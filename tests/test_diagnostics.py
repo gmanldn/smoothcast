@@ -68,6 +68,13 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("10.0.0.", blob)
         self.assertIn("[ip]", blob)  # addresses were masked, not left raw
 
+    def test_groups_error_log_entries_by_code(self):
+        lines = ["2026-01-02T03:04:05  [code:E_A] boom", "Traceback (most recent call last):",
+                 "2026-01-02T03:04:06  [code:E_A] again", "2026-01-02T03:04:07  plain"]
+        with mock.patch.object(diagnostics, "tool_version", return_value=""):
+            payload = diagnostics.collect(error_log=lines)
+        self.assertEqual(payload["error_groups"], {"E_A": 2, "uncoded": 1})
+
     def test_reports_missing_error_log_without_failing(self):
         with mock.patch.object(diagnostics, "tool_version", return_value=""):
             payload = diagnostics.collect(error_log=Path("/does/not/exist/errors.log"))
@@ -134,3 +141,145 @@ class WriteBundleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_redact_masks_ipv6_addresses_but_not_clock_times():
+    import diagnostics
+    text = ("connect to fe80::1ff:fe23:4567:890a%eth0 failed; peer [fd12:3456:789a::1]:8009 "
+            "and 2001:db8:0:0:0:0:0:1 at 12:30:45 error:: ::1")
+    out = diagnostics.redact(text)
+    for leaked in ("fe80", "fd12", "2001:db8", "890a"):
+        assert leaked not in out
+    assert "12:30:45" in out and "error::" in out
+    assert out.count("[ip]") == 4
+
+
+def test_redact_masks_url_credentials_and_bearer_tokens():
+    text = diagnostics.redact(
+        "GET https://user:hunter2@example.test/a?token=abc123&x=1 Authorization: Bearer abcdef123456 "
+        "password=swordfish api_key: k9")
+    for leaked in ("hunter2", "abc123", "abcdef123456", "swordfish", "k9"):
+        assert leaked not in text
+    assert "x=1" in text
+
+
+def test_redact_masks_quoted_and_json_style_secret_values():
+    cases = ['password="hunter2 and more"', '{"token": "abc123secret"}',
+             "api_key='k1k2k3'", "token: 'abc123secret'",
+             '{"client_secret":"abc123secret","ok":1}']
+    for line in cases:
+        out = diagnostics.redact(line)
+        for leaked in ("hunter2", "and more", "abc123secret", "k1k2k3"):
+            assert leaked not in out, (line, out)
+        assert "[redacted]" in out
+    assert diagnostics.redact('{"ok": "fine", "n": 1}') == '{"ok": "fine", "n": 1}'
+
+
+def test_redact_bounds_huge_input_without_leaking_cut_word():
+    text = diagnostics.redact("word " * 200000 + "token=secretvalue")
+    assert len(text) <= diagnostics.MAX_STRING + 1
+    assert "secretvalue" not in text
+    assert diagnostics.redact("a" * (diagnostics.MAX_REDACT_INPUT * 3)).endswith("…")
+
+
+def test_redact_config_survives_cycles_depth_and_odd_types():
+    loop: dict = {"name": "x"}
+    loop["self"] = loop
+    nested: object = "leaf"
+    for _ in range(5000):
+        nested = [nested]
+    result = diagnostics.redact_config(
+        {"loop": loop, "deep": nested, ("a", "b"): 1, "obj": object(), "n": float("nan")})
+    assert result["loop"]["self"] == "[truncated]"
+    json.dumps(result)
+
+
+def test_redact_config_bounds_items_and_redacts_keys():
+    config = {f"k{i}": i for i in range(diagnostics.MAX_CONFIG_ITEMS + 50)}
+    config["/home/bob/Movies/secret-film.mkv"] = 1
+    config["x" * 5000] = 1
+    result = diagnostics.redact_config(config, home="/home/bob")
+    assert len(result) <= diagnostics.MAX_CONFIG_ITEMS + 1
+    assert all(len(key) <= diagnostics.MAX_STRING + 1 for key in result)
+    assert "/home/bob" not in json.dumps(result)
+    assert len(diagnostics.redact_config(list(range(10_000)))) == diagnostics.MAX_CONFIG_ITEMS + 1
+
+
+def test_tail_bounds_unbounded_iterables_and_survives_bad_sources():
+    def endless():
+        for index in range(1_000_000):
+            yield "line %d" % index
+    assert diagnostics._tail(endless(), 3) == ["line 999997", "line 999998", "line 999999"]
+    assert diagnostics._tail(12345, 5) == []
+    assert diagnostics._tail(["", "  ", "a"], 5) == ["a"]
+
+
+def test_sqlite_storage_reports_real_pages_without_mutating_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "private # % catalogue.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA auto_vacuum=NONE")
+        db.execute("PRAGMA user_version=7")
+        db.execute("CREATE TABLE media (title TEXT)")
+        db.executemany("INSERT INTO media VALUES (?)", [("PRIVATE-MEDIA-" + "x" * 4000,)] * 30)
+        db.execute("DELETE FROM media")
+    db.close()
+    before = path.read_bytes()
+    names = sorted(p.name for p in tmp_path.iterdir())
+    result = diagnostics.sqlite_storage(path)
+    assert result["status"] == "available"
+    assert result["main_bytes"] == len(before)
+    assert result["schema_version"] == 7
+    assert result["journal_mode"] == "delete"
+    assert result["free_pages"] > 0
+    assert result["free_bytes"] == result["free_pages"] * result["page_size"]
+    assert result["wal_bytes"] == 0
+    assert "PRIVATE" not in json.dumps(result)
+    assert str(tmp_path) not in json.dumps(result)
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == names
+
+
+def test_sqlite_storage_missing_busy_and_corrupt_are_not_zero(tmp_path):
+    import sqlite3
+
+    missing = tmp_path / "absent.sqlite3"
+    result = diagnostics.sqlite_storage(missing)
+    assert result["status"] == "missing"
+    assert result["page_count"] is None
+    assert not missing.exists()
+    damaged = tmp_path / "damaged.sqlite3"
+    damaged.write_bytes(b"not a database" * 100)
+    result = diagnostics.sqlite_storage(damaged)
+    assert result["status"] == "corrupt"
+    assert result["page_count"] is None
+    assert damaged.read_bytes() == b"not a database" * 100
+    busy = tmp_path / "busy.sqlite3"
+    db = sqlite3.connect(busy)
+    try:
+        db.execute("CREATE TABLE media (title TEXT)")
+        db.commit()
+        db.execute("BEGIN EXCLUSIVE")
+        result = diagnostics.sqlite_storage(busy)
+        assert result["status"] == "busy"
+        assert result["free_pages"] is None
+    finally:
+        db.close()
+
+
+def test_sqlite_inventory_is_fixed_and_integrated_into_bundle(tmp_path, monkeypatch):
+    import sqlite3
+    import paths
+
+    monkeypatch.setattr(paths, "legacy_cache_dir", lambda home=None: tmp_path / "cache")
+    monkeypatch.setattr(paths, "data_dir", lambda home=None: tmp_path / "data")
+    with mock.patch.object(diagnostics, "tool_version", return_value=""):
+        result = diagnostics.collect(home=tmp_path)["sqlite"]
+    assert result["runtime_version"] == sqlite3.sqlite_version
+    assert set(result["capabilities"]) == {"fts5", "trigram"}
+    assert set(result["databases"]) == {"library", "replicas", "media_knowledge"}
+    assert all(row["status"] == "missing" for row in result["databases"].values())
+    assert not (tmp_path / "cache").exists()
+    assert not (tmp_path / "data").exists()
+    assert str(tmp_path) not in json.dumps(result)

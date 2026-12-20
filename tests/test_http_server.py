@@ -1,6 +1,7 @@
 """HTTP regression tests: cast media public, session metadata private."""
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -262,6 +263,104 @@ class StreamServerTests(unittest.TestCase):
         self.assertEqual((status, body), (200, b""))
 
 
+class TransferOutcomeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "segment-00000.ts").write_bytes(b"mpeg-ts")
+        root_patch = mock.patch.object(server, "ROOT", self.root)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
+        self.handler = object.__new__(server.H)
+        self.handler.path = "/segment-00000.ts"
+        self.handler.headers = {}
+        self.handler.close_connection = False
+        self.handler.send_response = mock.Mock()
+        self.handler.send_header = mock.Mock()
+        self.handler.end_headers = mock.Mock()
+        self.handler.send_error = mock.Mock()
+        self.handler.wfile = mock.Mock()
+
+    def test_completed_get_counts_bytes_and_head_does_not_count(self):
+        with mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(True)
+            record.assert_not_called()
+            self.handler.wfile.write.assert_not_called()
+            self.handler._serve_media(False)
+        self.handler.wfile.write.assert_called_once_with(b"mpeg-ts")
+        path, ok, elapsed, delivered = record.call_args.args
+        self.assertEqual((path, ok, delivered), (self.handler.path, True, 7))
+        self.assertGreaterEqual(elapsed, 0)
+
+    def test_short_body_closes_connection_and_counts_failure(self):
+        with mock.patch.object(server.os, "read", side_effect=[b"mp", b""]), \
+             mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(False)
+        self.assertTrue(self.handler.close_connection)
+        self.assertEqual(record.call_args.args[1], False)
+        self.assertEqual(record.call_args.args[3], 2)
+
+    def test_socket_error_closes_connection_and_counts_failure(self):
+        self.handler.wfile.write.side_effect = BrokenPipeError()
+        with mock.patch.object(server, "record_segment") as record:
+            self.handler._serve_media(False)
+        self.assertTrue(self.handler.close_connection)
+        self.assertEqual(record.call_args.args[1], False)
+
+    def test_transfer_metrics_omit_capability_filename(self):
+        health = server.StreamHealth()
+        token = "a" * 32
+        path = f"/segment-{token}-00000.m4s"
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot"):
+            server.record_segment(path, True, 10.0, 1000)
+            server.record_segment(path, False, 20.0, 0)
+        data = health.snapshot()
+        self.assertEqual((data["segments_ok"], data["segments_failed"]), (1, 1))
+        self.assertEqual(data["latency_ms"]["last"], 10.0)
+        self.assertEqual(data["throughput_kbps"]["last"], 800.0)
+        self.assertNotIn(token, str(data))
+
+
+    def test_health_publication_coalesces_and_never_writes_from_request(self):
+        health = server.StreamHealth()
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot") as write:
+            server.record_segment(self.handler.path, True, 10.0, 100)
+            server.record_segment(self.handler.path, False, 20.0, 0)
+            observed = server._health_observed_at
+            write.assert_not_called()
+            server._publish_health_if_dirty()
+            server._publish_health_if_dirty()
+            write.assert_called_once()
+            self.assertEqual(write.call_args.kwargs["now"], observed)
+            snap = write.call_args.args[1]
+            self.assertEqual((snap["segments_ok"], snap["segments_failed"]), (1, 1))
+
+    def test_new_observation_during_write_is_not_lost(self):
+        health = server.StreamHealth()
+        with mock.patch.object(server, "STREAM_HEALTH", health), \
+             mock.patch.object(server, "_health_pending", False), \
+             mock.patch.object(server, "_health_observed_at", 0.0), \
+             mock.patch.object(server.stream_health, "write_snapshot") as write:
+            server.record_segment(self.handler.path, True, 10.0, 100)
+            def newer(*args, **kwargs):
+                server.record_segment(self.handler.path, False, 20.0, 0)
+            write.side_effect = newer
+            server._publish_health_if_dirty()
+            self.assertTrue(server._health_pending)
+            write.side_effect = None
+            server._publish_health_if_dirty()
+            self.assertEqual(write.call_count, 2)
+            self.assertEqual(write.call_args.args[1]["segments_failed"], 1)
+            self.assertFalse(server._health_pending)
+
+
 class ListenLifecycleTests(unittest.TestCase):
     def test_partial_multibind_failure_closes_first_socket_before_retry(self):
         with tempfile.TemporaryDirectory() as work:
@@ -316,11 +415,29 @@ class AccessPolicyTests(unittest.TestCase):
         self.assertTrue(server.client_allowed("192.168.1.60", policy))
         self.assertFalse(server.client_allowed("8.8.8.8", policy))
 
+    def test_policy_store_failure_is_visible_to_the_publisher(self):
+        record = mock.Mock(last_error="disk_full")
+        record.write.return_value = False
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(server, "Store", return_value=record):
+            with self.assertRaisesRegex(OSError, "disk_full"):
+                server.write_policy(Path(work), self.RECEIVER)
+
     def test_policy_round_trips_and_missing_or_corrupt_file_fails_closed(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             self.assertEqual(server.load_policy(root), server.AccessPolicy())
             server.write_policy(root, self.RECEIVER)
+            self.assertEqual(server.load_policy(root), self.RECEIVER)
+            saved = json.loads((root / server.POLICY_NAME).read_text("utf-8"))
+            self.assertEqual(saved.pop("_schema"), 1)
+            self.assertEqual(saved, {
+                "hosts": sorted(self.RECEIVER.hosts),
+                "any_private": self.RECEIVER.any_private,
+                "token": self.RECEIVER.token,
+            })
+            # Existing unframed policies remain readable across the migration.
+            (root / server.POLICY_NAME).write_text(json.dumps(saved), "utf-8")
             self.assertEqual(server.load_policy(root), self.RECEIVER)
             (root / server.POLICY_NAME).write_text("{not json")
             self.assertEqual(server.load_policy(root), server.AccessPolicy())

@@ -24,10 +24,13 @@ def sub(index, language, *, forced=False, default=False, codec="subrip"):
 
 
 def write_config(monkeypatch, tmp_path, data):
-    folder = tmp_path / "cast-control"
+    import paths
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("APPDATA", str(tmp_path))  # the Windows config root
+    folder = paths.config_dir()
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "config.json").write_text(json.dumps(data) if not isinstance(data, str) else data)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
 
 
 # --- normalisation ------------------------------------------------------------
@@ -98,6 +101,7 @@ def test_load_reads_the_config_file_and_never_raises(monkeypatch, tmp_path):
     write_config(monkeypatch, tmp_path, "[]")
     assert lp.load("/m/Film.mkv") == lp.LanguagePrefs()
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "missing"))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "missing"))
     assert lp.load() == lp.LanguagePrefs()
 
 

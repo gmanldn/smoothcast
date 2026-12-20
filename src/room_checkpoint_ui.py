@@ -1,15 +1,13 @@
 """Automatic recovery of a shared-room queue checkpoint."""
 from __future__ import annotations
 
+import paths
 import room_checkpoint
 
 
 def _default_checkpoint():
-    # Preserve the GUI's existing platform-specific location. Only the real
-    # GUI path needs cast_widgets; injected paths must work without PyGObject.
-    from cast_widgets import ROOM_CHECKPOINT_FILE
-
-    return ROOM_CHECKPOINT_FILE
+    # Same profile directory as cast_widgets.ROOM_CHECKPOINT_FILE, without PyGObject (#690).
+    return paths.config_dir() / "room-checkpoint.json"
 
 
 def _checkpoint_path(window):
@@ -49,7 +47,22 @@ class RoomCheckpointController:
         if not saved.items and not saved.unavailable:
             w.toast("No saved room queue is available to recover.", error=True)
             return
-        w.queue = list(saved.items)
+        queue_controller = getattr(w, "_queue_ctl", None)
+        submit = getattr(queue_controller, "_submit_queue", None)
+        if callable(submit):
+            events = submit("replace", list(saved.items))
+        else:
+            # No controller installed: go through the same shared queue store the
+            # rest of the UI uses, so recovery works either way.
+            import secrets
+
+            import room_events
+
+            events = room_events.store_for(w).submit(
+                secrets.token_hex(8), "replace", list(saved.items))
+        if not events and tuple(w.queue) != saved.items:
+            w.toast("Saved room queue could not be restored", error=True)
+            return
         w._portal_queue_display_names = dict(saved.display_names)
         w.selected_index = None
         w.queue_durations = {}

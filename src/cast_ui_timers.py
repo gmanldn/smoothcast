@@ -1,11 +1,8 @@
 """Idle-aware UI timers and resize reflow for the main window (#443)."""
 from __future__ import annotations
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-
-from gi.repository import GLib
+import error_log
+import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
 
 import time
 
@@ -13,10 +10,12 @@ import castctl
 import idle_timers
 import playback_state
 import portal_status
+import settings
 import sleep_fade
 import stream_watchdog
 import streamer
-from cast_widgets import Async, save_config
+from config_persistence import save_config
+from ui_async import Async
 
 
 class UiTimerController:
@@ -33,15 +32,15 @@ class UiTimerController:
         # The first FFmpeg version query can take seconds; pay it before the first cast.
         Async.run(streamer.require_compatible_ffmpeg, failed=lambda _message: None)
         w._refresh_portal()
-        GLib.timeout_add_seconds(15, w._refresh_portal)
-        GLib.timeout_add_seconds(15, w._refresh_network_activity)
-        GLib.timeout_add_seconds(1, w._mesh_heartbeat_tick)
-        GLib.timeout_add_seconds(2, w._publish_core_status)
+        owner_loop.timeout_add_seconds(15, w._refresh_portal)
+        owner_loop.timeout_add_seconds(15, w._refresh_network_activity)
+        owner_loop.timeout_add_seconds(1, w._mesh_heartbeat_tick)
+        owner_loop.timeout_add_seconds(2, w._publish_core_status)
         w._sync_ui_timers()
-        GLib.timeout_add(900, lambda: (w._poll_device(), False)[1])
-        GLib.timeout_add(400, w._initial_scan)
-        GLib.timeout_add(600, w._adopt_session)
-        GLib.timeout_add_seconds(600, w._theme_tick)
+        owner_loop.timeout_add(900, lambda: (w._poll_device(), False)[1])
+        owner_loop.timeout_add(400, w._initial_scan)
+        owner_loop.timeout_add(600, w._adopt_session)
+        owner_loop.timeout_add_seconds(600, w._theme_tick)
 
     def _publish_core_status(self) -> bool:
         """Publish a bounded cast summary for the always-on sc-core coordinator.
@@ -52,6 +51,16 @@ class UiTimerController:
         w = self.w
         if w._closing:
             return False
+        # The GTK loop is the only witness to GUI responsiveness: post its beat
+        # so a supervisor can tell "core alive, GUI busy" from "process crashed"
+        # (#1993). This never raises and never touches a widget.
+        try:
+            import core_liveness
+
+            core_liveness.post_gui_beat()
+        except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
+            error_log.log_throttled("timer.gui_beat", "Timer tick failed (gui_beat)",
+                                    code="ui.timer_tick_failed")
         snapshot = getattr(w, "_core_status", None)
         if snapshot is None:
             return True
@@ -65,7 +74,8 @@ class UiTimerController:
                 "target": str(w._device() or ""),
             })
         except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
-            pass
+            error_log.log_throttled("timer.core_status", "Timer tick failed (core_status)",
+                                    code="ui.timer_tick_failed")
         return True
 
     def _mesh_heartbeat_tick(self) -> bool:
@@ -79,7 +89,8 @@ class UiTimerController:
                     and stack.get_visible_child_name() == "info"):
                 w._refresh_mesh_heartbeat()
         except Exception:  # noqa: BLE001 - a timer tick must never raise into GLib
-            pass
+            error_log.log_throttled("timer.mesh_heartbeat", "Timer tick failed (mesh_heartbeat)",
+                                    code="ui.timer_tick_failed")
         return True
 
     def _bind_surface_resize(self, *_args) -> None:
@@ -94,7 +105,7 @@ class UiTimerController:
     def _queue_reflow(self, *_args) -> None:
         w = self.w
         if not w._closing and w._reflow_source is None:
-            w._reflow_source = GLib.idle_add(w._flush_reflow)
+            w._reflow_source = owner_loop.idle_add(w._flush_reflow)
 
     def _flush_reflow(self) -> bool:
         w = self.w
@@ -130,22 +141,23 @@ class UiTimerController:
         ):
             return
         if previous is not None:
-            GLib.source_remove(previous)
+            owner_loop.source_remove(previous)
             w._timer_ids.pop(name, None)
         w._timer_periods[name] = interval
         if interval is not None:
-            w._timer_ids[name] = GLib.timeout_add(interval, callback)
+            w._timer_ids[name] = owner_loop.timeout_add(interval, callback)
 
     def _sync_ui_timers(self) -> None:
         w = self.w
         if not getattr(w, "_timers_enabled", False) or w._closing:
             return
-        sleep_armed = idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline"))
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        sleep_armed = idle_timers.active_deadline(playback.sleep_deadline)
         schedule = idle_timers.timer_plan(
             mapped=bool(w.get_mapped()), playing=w._ui_playing(),
             monitoring=w.monitor is not None, foreground=bool(w.is_active()),
             has_sleep=sleep_armed,
-            fade_enabled=bool(sleep_fade.valid_seconds(w.cfg.get("sleep_fade_seconds"))),
+            fade_enabled=bool(sleep_fade.valid_seconds(playback.sleep_fade_seconds)),
             fade_active=w._sleep_fader.phase is not None,
             transcoding=bool(w.session and getattr(w.session, "mode", None) == "transcode"
                              and getattr(w.session, "state", None)),
@@ -161,7 +173,7 @@ class UiTimerController:
         w._set_ui_timer("fade", schedule.fade_ms, w._scheduled_fade_tick)
         w._set_ui_timer("watchdog", schedule.watchdog_ms, w._hidden_watchdog_tick)
         if wake_seek:
-            w._seek_idle_source = GLib.idle_add(w._resume_seek_tick)
+            w._seek_idle_source = owner_loop.idle_add(w._resume_seek_tick)
         elif schedule.seek_ms is None:
             w._cancel_seek_resume()
 
@@ -174,7 +186,7 @@ class UiTimerController:
     def _cancel_seek_resume(self) -> None:
         w = self.w
         if w._seek_idle_source is not None:
-            GLib.source_remove(w._seek_idle_source)
+            owner_loop.source_remove(w._seek_idle_source)
             w._seek_idle_source = None
 
     def _hidden_watchdog_tick(self) -> bool:
@@ -189,7 +201,8 @@ class UiTimerController:
     def _scheduled_sleep_tick(self) -> bool:
         w = self.w
         w._sleep_tick()
-        if idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline")):
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        if idle_timers.active_deadline(playback.sleep_deadline):
             return True
         w._timer_ids.pop("sleep", None)
         w._timer_periods["sleep"] = None
@@ -198,8 +211,9 @@ class UiTimerController:
     def _scheduled_fade_tick(self) -> bool:
         w = self.w
         w._sleep_fade_tick()
-        armed = idle_timers.active_deadline(w.cfg.get("sleep_timer_deadline"))
-        fade = bool(sleep_fade.valid_seconds(w.cfg.get("sleep_fade_seconds")))
+        playback = settings.PlaybackSettings.from_config(w.cfg)
+        armed = idle_timers.active_deadline(playback.sleep_deadline)
+        fade = bool(sleep_fade.valid_seconds(playback.sleep_fade_seconds))
         if (armed and fade) or w._sleep_fader.phase is not None:
             return True
         w._timer_ids.pop("fade", None)
@@ -210,13 +224,24 @@ class UiTimerController:
         w = self.w
         w._timers_enabled = False
         for source in w._timer_ids.values():
-            GLib.source_remove(source)
+            owner_loop.source_remove(source)
         w._timer_ids.clear()
         w._timer_periods.clear()
         w._cancel_seek_resume()
         if w._reflow_source is not None:
-            GLib.source_remove(w._reflow_source)
+            owner_loop.source_remove(w._reflow_source)
             w._reflow_source = None
+        # The room-activity refresh belongs to the portal stop, which now runs on
+        # a worker (#1849). Remove its timer here, on the main thread, so that
+        # step never removes a GLib source off-thread.
+        portal_timer = getattr(w, "_portal_activity_timer", None)
+        if portal_timer is not None:
+            try:
+                owner_loop.source_remove(portal_timer)
+            except (ValueError, TypeError):
+                pass
+            w._portal_activity_timer = None
+            w._portal_activity_period = None
 
     def _sleep_timer(self, minutes: int) -> None:
         w = self.w
@@ -234,7 +259,7 @@ class UiTimerController:
 
     def _sleep_tick(self) -> bool:
         w = self.w
-        deadline = w.cfg.get("sleep_timer_deadline", 0.0)
+        deadline = settings.PlaybackSettings.from_config(w.cfg).sleep_deadline
         if not playback_state.timer_expired(deadline, time.time()):
             return True
         if w.busy:

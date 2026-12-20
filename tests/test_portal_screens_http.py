@@ -34,7 +34,7 @@ def headless_screen_command(monkeypatch):
                              room=SimpleNamespace(record=mock.Mock()), status_snapshot=None)
     portal_screens_http.attach(server)
     screen = server.screens.register("owner", "participant", "TV", CAPS)
-    handler = SimpleNamespace(server=server, _authenticated=lambda *, csrf: csrf,
+    handler = SimpleNamespace(server=server, _authorized=lambda path, method, *, csrf=False: True,
                               _cookie_token=lambda: "paired", _body=lambda: {
                                   "action": "play", "item": "item999", "follow": True},
                               _send=mock.Mock(), _error=mock.Mock())
@@ -324,7 +324,6 @@ def test_unsupported_methods_and_malformed_routes_are_rejected(rig):
     cookie, csrf = rig.login()
     screen = rig.register(cookie, csrf)
     for method, path in [("PUT", f"/api/screens/{screen['id']}"),
-                         ("GET", f"/api/screens/{screen['id']}"),
                          ("GET", f"/api/screens/{screen['id']}/command")]:
         assert rig.request(method, path, cookie=cookie, csrf=csrf)[0] in {404, 405, 401, 403}
     assert rig.request("GET", "/api/screens/ZZZZZZZZ/poll", cookie=cookie)[0] == 404
@@ -694,17 +693,15 @@ def test_screens_never_touch_the_hosts_own_playback_session(rig):
 
 
 def test_status_http_reads_snapshot_while_gtk_dispatcher_is_blocked(tmp_path):
-    snapshot = portal_status.PublishedStatus()
+    now = [100.0]
+    snapshot = portal_status.PublishedStatus(clock=lambda: now[0])
     snapshot.publish({"title": "Cached", "state": "PLAYING", "queue": []})
     rig = Rig(tmp_path, status_snapshot=snapshot.read)
     entered, release = threading.Event(), threading.Event()
-    blocked_at = [0.0]
-
     dispatch_calls = []
 
     def blocked_dispatch(operation, _payload):
         dispatch_calls.append(operation)
-        blocked_at[0] = time.monotonic()
         entered.set()
         release.wait()
         return {"title": "Live", "state": "PLAYING", "queue": []}
@@ -712,36 +709,30 @@ def test_status_http_reads_snapshot_while_gtk_dispatcher_is_blocked(tmp_path):
     rig.server.dispatch = blocked_dispatch
     blocker = threading.Thread(target=lambda: rig.server.dispatch("status", {}), daemon=True)
     blocker.start()
-    assert entered.wait(1.0)
+    assert entered.wait(5.0)
     try:
         guests = [rig.login(f"Guest {index}")[0] for index in range(32)]
 
         def read_status(cookie):
-            started = time.perf_counter()
-            status, data = rig.json("GET", "/api/status", cookie=cookie)
-            return status, data, time.perf_counter() - started
+            return rig.json("GET", "/api/status", cookie=cookie)
 
+        # ``release`` is never set while these run: if any read were served
+        # through the blocked GTK dispatcher it would not return at all (the
+        # timeout only bounds the failure case; success is not time-based).
         with ThreadPoolExecutor(max_workers=32) as pool:
-            replies = list(pool.map(read_status, guests))
-        assert all(status == 200 for status, _data, _elapsed in replies)
-        # A served-on-the-GTK-dispatcher regression would block for ~3 s until
-        # ``release``; 150 ms still proves the snapshot path is off-thread while
-        # tolerating scheduler jitter from 32 concurrent readers.
-        assert all(elapsed < 0.15 for _status, _data, elapsed in replies), \
-            f"status latency over 150 ms: {max(elapsed for _status, _data, elapsed in replies):.3f}s"
-        assert all(data["state"]["title"] == "Cached" for _status, data, _elapsed in replies)
-        assert all("snapshot_age_ms" in data["state"] for _status, data, _elapsed in replies)
+            futures = [pool.submit(read_status, cookie) for cookie in guests]
+            replies = [future.result(timeout=30) for future in futures]
+        assert not release.is_set()
+        assert all(status == 200 for status, _data in replies)
+        assert all(data["state"]["title"] == "Cached" for _status, data in replies)
+        assert all("snapshot_age_ms" in data["state"] for _status, data in replies)
         assert dispatch_calls == ["status"]
         first_age = replies[0][1]["state"]["snapshot_age_ms"]
-        time.sleep(0.03)
+        now[0] += 0.5
         status, later = rig.json("GET", "/api/status", cookie=guests[0])
         assert status == 200
-        assert later["state"]["snapshot_age_ms"] > first_age
+        assert later["state"]["snapshot_age_ms"] >= first_age + 500
         assert later["state"]["snapshot_version"] == 1
-        remaining = 3.0 - (time.monotonic() - blocked_at[0])
-        if remaining > 0:
-            time.sleep(remaining)
-        assert not release.is_set()
     finally:
         release.set()
         blocker.join(3.0)
@@ -772,7 +763,8 @@ def test_join_qr_is_public_png_for_bound_ip_and_never_contains_pin(rig, monkeypa
     assert rig.request("GET", "/join-qr.png", host="evil.example")[0] == 400
 
 
-def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(rig, monkeypatch):
+@pytest.mark.parametrize("stable", ["http://smoothcast.local/", "http://smoothcast.local:8080/"])
+def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(rig, monkeypatch, stable):
     seen_qr, seen_slate = [], []
     actual_qr, actual_slate = portal_join.qr_png, portal_join.render_join_slate
 
@@ -786,7 +778,6 @@ def test_join_qr_prefers_the_stable_server_join_url_while_slate_stays_numeric(ri
 
     monkeypatch.setattr(portal_join, "qr_png", capture_qr)
     monkeypatch.setattr(portal_join, "render_join_slate", capture_slate)
-    stable = "http://smoothcast.local:8080/"
     rig.server.join_url = lambda: stable
     assert rig.request("GET", "/join-qr.png")[0] == 200
     assert rig.request("GET", "/join-slate.png")[0] == 200
@@ -810,6 +801,37 @@ def test_join_qr_falls_back_to_the_bound_ip_without_an_entry_name(rig, monkeypat
     rig.server.join_url = lambda: None
     assert rig.request("GET", "/join-qr.png")[0] == 200
     assert seen == [f"http://127.0.0.1:{rig.port}/"]
+
+
+def test_live_invitation_and_qr_are_fenced_to_the_same_address(rig, monkeypatch):
+    from urllib.parse import urlencode
+
+    stable = "http://smoothcast.local/"
+    rig.server.join_url = lambda: stable
+    status, body, headers = rig.request("GET", "/join-info.json")
+    assert status == 200 and headers["Cache-Control"] == "no-store"
+    assert json.loads(body)["url"] == stable and PIN not in body.decode()
+    assert rig.request("GET", "/join-info.json", host="evil.example")[0] == 400
+    old_qr = "/join-qr.png?" + urlencode({"url": stable})
+    monkeypatch.setattr(portal_join, "qr_png", lambda url: url.encode())
+    assert rig.request("GET", old_qr)[:2] == (200, stable.encode())
+    stable = "http://smoothcast-2.local:8081/"
+    assert rig.request("GET", old_qr)[0] == 409
+    assert json.loads(rig.request("GET", "/join-info.json")[1])["url"] == stable
+    assert rig.request("GET", "/join-qr.png?" + urlencode({"url": stable}))[:2] == (200, stable.encode())
+    assert rig.request("GET", "/join-qr.png?url=http://evil.example/")[0] == 409
+
+
+def test_invitation_direct_fallback_and_loopback_only():
+    from types import SimpleNamespace
+    from portal_screens_http import _invite_addresses
+
+    server = SimpleNamespace(server_address=("192.168.1.5", 8080), join_url=lambda: "http://smoothcast.local/")
+    assert _invite_addresses(server) == {"url": "http://smoothcast.local/", "direct_url": "http://192.168.1.5:8080/"}
+    server.join_url = lambda: "http://evil.example/"
+    assert _invite_addresses(server) == {"url": "http://192.168.1.5:8080/", "direct_url": "http://192.168.1.5:8080/"}
+    server.server_address = ("127.0.0.1", 8080)
+    assert _invite_addresses(server) == {"url": None, "direct_url": None}
 
 
 def test_join_qr_invalid_binding_fails_closed_without_secret(rig, monkeypatch):
@@ -886,3 +908,385 @@ def test_screen_poll_omits_queue_hint_when_unknown_or_snapshot_fails(tmp_path, s
         assert polled["ok"] is True and "queue_empty" not in polled
     finally:
         rig.close()
+
+
+def test_get_single_screen_serves_its_public_row_and_404s_unknown(rig):
+    assert rig.request("GET", "/api/screens/abcdef01")[0] in {401, 403}
+    cookie, csrf = rig.login("Sam")
+    screen = rig.register(cookie, csrf)
+    status, body, _h = rig.request("GET", f"/api/screens/{screen['id']}", cookie=cookie)
+    assert status == 200
+    row = json.loads(body)["screen"]
+    assert row["id"] == screen["id"] and "owner" not in row and "key" not in row
+    assert rig.request("GET", "/api/screens/abcdef01", cookie=cookie)[0] == 404
+
+
+def test_local_preview_fences_ranges_and_rechecks_access(rig):
+    item = rig.add("preview.mp4", b"0123456789")
+    url = f"/api/media/{item}?preview=1"
+    assert rig.request("GET", url)[0] == 401
+    cookie, _ = rig.login()
+    status, doc = rig.json("GET", url, cookie=cookie)
+    assert status == 200 and doc["mime"] == "video/mp4"
+    assert set(doc) == {"ok", "mime", "generation"}
+    stream = url + "&generation=" + doc["generation"]
+    status, body, headers = rig.request("GET", stream, cookie=cookie, headers={"Range": "bytes=2-4"})
+    assert (status, body, headers["Content-Range"]) == (206, b"234", "bytes 2-4/10")
+    assert rig.request("HEAD", stream, cookie=cookie)[0] == 200
+    assert rig.request("GET", url + "&mode=transcode", cookie=cookie)[0] == 400
+    rig.files[item].write_bytes(b"replacement")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 409
+    rig.server.media_paths.put(item, {"path": str(rig.files[item])})
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", url, cookie=cookie)[0] == 403
+    assert rig.request("GET", stream, cookie=cookie)[0] == 403
+    assert not any(action in {"seek", "play_pause", "stop", "queue_play"} for action, _ in rig.calls)
+
+
+def test_local_preview_refuses_unsupported_and_empty_media(rig):
+    cookie, _ = rig.login()
+    for name, data, expected in (("growing.partial", b"abc", 415), ("empty.mp4", b"", 409)):
+        item = rig.add(name, data)
+        assert rig.request("GET", f"/api/media/{item}?preview=1", cookie=cookie)[0] == expected
+
+
+def test_prepared_local_rendition_http_end_to_end(rig, tmp_path):
+    """Real verification/cache and HTTP range delivery; only encoder is a fake."""
+    import tempfile
+    from portal_local_preview_http import Renditions
+    from portal_local_rendition_admission import RenditionAdmission
+    from portal_local_rendition_cache import RenditionCache
+
+    encoded = []
+    payload = b"prepared-compatible-fixture"
+
+    def prepare(path, directory, kind, generation, **kwargs):
+        encoded.append((path, kind, generation))
+        target = Path(tempfile.mkdtemp(dir=directory)) / "media.mp4"
+        target.write_bytes(payload)
+        return target
+
+    rig.server.local_renditions.close()
+    rig.server.local_renditions = Renditions(lambda: RenditionAdmission(
+        tmp_path / "renditions", cache_factory=lambda root: RenditionCache(
+            root, budget=2*1024**2, job_bytes=2*1024**2, prepare=prepare)))
+    item = rig.add("original.avi", b"original media")
+    url = f"/api/media/{item}?preview=1"
+    prepare_url = url + "&prepare=1"
+    cookie, csrf = rig.login()
+    assert rig.request("GET", prepare_url)[0] == 401
+    assert rig.request("GET", prepare_url, cookie=cookie)[0] == 403
+    assert rig.request("GET", prepare_url, cookie=cookie, csrf="wrong")[0] == 403
+    assert rig.request("HEAD", prepare_url, cookie=cookie, csrf=csrf)[0] == 400
+    assert rig.server.local_renditions.get() is None
+    assert rig.request("GET", url, cookie=cookie)[0] == 415
+
+    status, doc = rig.json("GET", prepare_url, cookie=cookie, csrf=csrf)
+    assert status == 202 and doc["state"] == "verifying"
+    generation = doc["generation"]
+    poll = prepare_url + "&generation=" + generation
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", poll, cookie=cookie, csrf=csrf)
+        if status == 200:
+            break
+        assert status == 202
+        time.sleep(.01)
+    assert status == 200 and doc["mime"] == "video/mp4"
+    assert set(doc) == {"ok", "generation", "rendition", "mime", "delivery"}
+    # The default profile really re-encodes, and the route says only that (#5153).
+    assert doc["delivery"]["chip"] == "Transcode" and doc["delivery"]["reason"]
+    assert doc["generation"] == generation
+    stream = url + "&generation=" + generation + "&rendition=" + doc["rendition"]
+    assert rig.request("GET", stream)[0] == 401
+    status, body, headers = rig.request("GET", stream, cookie=cookie, headers={"Range": "bytes=2-6"})
+    assert (status, body) == (206, payload[2:7])
+    assert headers["Content-Range"] == f"bytes 2-6/{len(payload)}"
+    assert headers["Content-Type"] == "video/mp4"
+    assert headers["Cache-Control"] == "private, no-store"
+    assert rig.request("HEAD", stream, cookie=cookie)[0] == 200
+    assert rig.request("GET", stream.replace(doc["rendition"], "0"*64), cookie=cookie)[0] == 409
+    other, other_csrf = rig.login("Second browser")
+    assert rig.request("GET", poll, cookie=other, csrf=csrf)[0] == 403
+    assert rig.json("GET", poll, cookie=other, csrf=other_csrf) == (200, doc)
+    assert len(encoded) == 1
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 403
+    rig.resolve_error = None
+    rig.files[item].write_bytes(b"replaced")
+    assert rig.request("GET", stream, cookie=cookie)[0] == 409
+    assert rig.request("GET", poll, cookie=cookie, csrf=csrf)[0] == 409
+    del rig.files[item]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 404
+    assert {action for action, _ in rig.calls} <= {"status", "media_path"}
+
+
+def test_prepared_local_rendition_reports_storage_exhaustion(rig, tmp_path):
+    """A full host disk is reported as capacity, never as unreadable media (#5144)."""
+    import guest_messages
+    from portal_local_preview_http import Renditions
+    from portal_local_rendition_admission import RenditionAdmission
+    from portal_local_rendition_cache import RenditionCache
+
+    def prepare(*_args, **_kwargs):
+        raise portal_media.MediaError(507, guest_messages.NO_SPACE)
+
+    rig.server.local_renditions.close()
+    rig.server.local_renditions = Renditions(lambda: RenditionAdmission(
+        tmp_path / "renditions", cache_factory=lambda root: RenditionCache(
+            root, budget=2*1024**2, job_bytes=2*1024**2, prepare=prepare,
+            disk_usage=lambda _: SimpleNamespace(free=0))))
+    item = rig.add("original.avi", b"original media")
+    prepare_url = f"/api/media/{item}?preview=1&prepare=1"
+    cookie, csrf = rig.login()
+    status, doc = rig.json("GET", prepare_url, cookie=cookie, csrf=csrf)
+    assert status == 202 and doc["state"] == "verifying"
+    poll = prepare_url + "&generation=" + doc["generation"]
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", poll, cookie=cookie, csrf=csrf)
+        if status != 202:
+            break
+        time.sleep(.01)
+    assert (status, doc) == (507, {"ok": False, "error": guest_messages.NO_SPACE})
+    # Still no room: the state stays actionable and no further encoder runs.
+    assert rig.json("GET", poll, cookie=cookie, csrf=csrf) == (507, doc)
+    assert {action for action, _ in rig.calls} <= {"status", "media_path"}
+
+
+def test_local_soundtrack_selection_end_to_end(rig, tmp_path):
+    """Track evidence, selection, per-track rendition and ranged read (#5030)."""
+    import tempfile
+    from portal_local_preview_http import Renditions
+    from portal_local_rendition_admission import RenditionAdmission
+    from portal_local_rendition_cache import RenditionCache
+
+    facts = {"streams": [
+        {"index": 0, "codec_type": "video", "codec_name": "h264", "profile": "High",
+         "level": 41, "pix_fmt": "yuv420p", "width": 1920, "height": 1080,
+         "disposition": {"default": 1}},
+        {"index": 1, "codec_type": "audio", "codec_name": "aac", "profile": "LC",
+         "channels": 2, "tags": {"language": "eng"}, "disposition": {"default": 1}},
+        {"index": 2, "codec_type": "audio", "codec_name": "aac", "profile": "LC",
+         "channels": 2, "tags": {"language": "deu"}, "disposition": {}},
+    ]}
+    encoded = []
+
+    def prepare(path, directory, kind, generation, **kwargs):
+        route = kwargs.get("route")
+        encoded.append((kind, route.audio_index if route else None))
+        target = Path(tempfile.mkdtemp(dir=directory)) / "media.mp4"
+        target.write_bytes(b"track-%d" % (route.audio_index if route else 0))
+        return target
+
+    rig.server.local_renditions.close()
+    rig.server.local_renditions = Renditions(lambda: RenditionAdmission(
+        tmp_path / "renditions", probe=lambda *_a, **_kw: facts,
+        cache_factory=lambda root: RenditionCache(
+            root, budget=2 * 1024**2, job_bytes=2 * 1024**2, prepare=prepare)))
+    item = rig.add("original.mkv", b"original media")
+    url = f"/api/media/{item}?preview=1"
+    cookie, csrf = rig.login()
+    status, doc = rig.json("GET", url, cookie=cookie)
+    assert status == 200
+    generation = doc["generation"]
+
+    tracks = url + "&tracks=1&generation=" + generation
+    assert rig.request("GET", tracks, cookie=cookie, csrf=csrf)[0] == 202
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", tracks, cookie=cookie, csrf=csrf)
+        if status == 200:
+            break
+        assert status == 202
+        time.sleep(.01)
+    assert status == 200
+    assert [row["index"] for row in doc["audio_tracks"]] == [1, 2]
+    assert all(row["available"] for row in doc["audio_tracks"])
+    assert doc["audio_tracks"][1]["label"] == "deu · AAC 2ch"
+    assert rig.request("GET", tracks, cookie=cookie)[0] == 403      # confirmation required
+
+    select = url + "&prepare=1&generation=" + generation + "&audio=2"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, doc = rig.json("GET", select, cookie=cookie, csrf=csrf)
+        if status == 200:
+            break
+        assert status == 202
+        time.sleep(.01)
+    assert status == 200 and doc["audio"] == 2 and doc["mime"] == "video/mp4"
+    assert encoded == [("video", 2)]
+    stream = url + "&generation=" + generation + "&rendition=" + doc["rendition"] + "&audio=2"
+    status, body, headers = rig.request("GET", stream, cookie=cookie,
+                                        headers={"Range": "bytes=0-6"})
+    assert (status, body) == (206, b"track-2")
+    assert headers["Content-Range"] == f"bytes 0-6/{len(b'track-2')}"
+    # The same rendition without its soundtrack is never silently mis-served.
+    assert rig.request("GET", url + "&generation=" + generation
+                       + "&rendition=" + doc["rendition"], cookie=cookie)[0] == 409
+    # A different soundtrack is its own bounded preparation.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        status, other = rig.json("GET", url + "&prepare=1&generation=" + generation + "&audio=1",
+                                 cookie=cookie, csrf=csrf)
+        if status == 200:
+            break
+        assert status == 202 and other["audio"] == 1
+        time.sleep(.01)
+    assert status == 200 and other["rendition"] != doc["rendition"]
+    assert encoded == [("video", 2), ("video", 1)]
+    assert {action for action, _ in rig.calls} <= {"status", "media_path"}
+
+
+@pytest.mark.parametrize("query", [
+    "preview=1&preview=", "preview=1&prepare=", "preview=1&prepare=1&prepare=1",
+    "preview=1&rendition=" + "a"*64, "preview=1&retry=1",
+    "preview=1&prepare=1&digest=" + "a"*64,
+    "preview=1&prepare=1&path=/private/file",
+    "prepare=1", "rendition=" + "a"*64,
+    "preview=1&" + "&".join(f"x{i}=1" for i in range(9)),
+    "preview=1&prepare=1&audio=abc",
+    "preview=1&prepare=1&audio=70000",
+    "preview=1&rendition=" + "a"*64 + "&audio=2&retry=1",
+])
+def test_local_preparation_rejects_malformed_queries_without_admission(rig, query):
+    item = rig.add("original.mp4", b"original")
+    cookie, csrf = rig.login()
+    assert rig.request("GET", f"/api/media/{item}?{query}", cookie=cookie, csrf=csrf)[0] == 400
+    assert rig.server.local_renditions.get() is None
+
+
+def test_native_local_play_never_creates_rendition_service(rig):
+    item = rig.add("native.mp4", b"native")
+    cookie, _ = rig.login()
+    url = f"/api/media/{item}?preview=1"
+    status, descriptor = rig.json("GET", url, cookie=cookie)
+    assert status == 200
+    stream = url + "&generation=" + descriptor["generation"]
+    assert rig.request("GET", stream, cookie=cookie)[:2] == (200, b"native")
+    assert rig.server.local_renditions.get() is None
+
+
+def test_local_preview_is_revoked_with_the_guest_session_on_every_route(rig):
+    item = rig.add("revoke.mp4", b"0123456789")
+    cookie, _ = rig.login("Sam")
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=cookie)
+    assert status == 200
+    stream = url + "&generation=" + doc["generation"]
+    routes = [url, stream, stream + "&tracks=1", url + "&prepare=1&generation=" + doc["generation"]]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 200
+    participant = rig.server.session_participant(cookie.split("=", 1)[1])
+    assert rig.server.revoke_participant(participant) == 1
+    for route in routes:
+        assert rig.request("GET", route, cookie=cookie)[0] == 401, route
+        assert rig.request("HEAD", route, cookie=cookie)[0] == 401, route
+    assert rig.request("GET", url)[0] == 401
+
+
+def test_local_preview_stops_when_the_queue_item_is_removed(rig):
+    item = rig.add("gone.mp4", b"0123456789")
+    cookie, _ = rig.login()
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=cookie)
+    stream = url + "&generation=" + doc["generation"]
+    assert rig.request("GET", stream, cookie=cookie)[0] == 200
+    del rig.files[item]
+    rig.queue.clear()
+    assert rig.request("GET", url, cookie=cookie)[0] == 404
+    assert rig.request("GET", stream, cookie=cookie)[0] == 404
+    assert not any(action in {"seek", "play_pause", "stop", "queue_play"} for action, _ in rig.calls)
+
+
+def test_local_preview_session_does_not_authorise_another_guest(rig):
+    item = rig.add("acl.mp4", b"0123456789")
+    first, _ = rig.login("Ann")
+    second, _ = rig.login("Bob")
+    url = f"/api/media/{item}?preview=1"
+    status, doc = rig.json("GET", url, cookie=first)
+    stream = url + "&generation=" + doc["generation"]
+    participant = rig.server.session_participant(first.split("=", 1)[1])
+    rig.server.revoke_participant(participant)
+    assert rig.request("GET", stream, cookie=first)[0] == 401
+    assert rig.request("GET", stream, cookie=second)[0] == 200
+
+
+def test_progressive_prepared_routes_serve_verified_fragments(rig, tmp_path):
+    """Playlist, init and fragments: ledger-only names, verified bytes, fresh authority (#5032)."""
+    import hashlib
+    import portal_local_progressive as ledger
+    from portal_local_segments import SegmentStore
+
+    item = rig.add("original.avi", b"original media")
+    cookie, _ = rig.login()
+    other, _ = rig.login("Second browser")
+    url = f"/api/media/{item}?preview=1"
+    # The route identifies the file by fstat of an open handle; path.stat() differs on Windows.
+    from portal_local_preview_http import _generation
+    generation = _generation(rig.files[item])
+    base = f"{url}&generation={generation}&progressive="
+    assert rig.request("GET", base + "playlist.m3u8")[0] == 401
+    # Nothing published yet: honest 409, never a guessed playlist.
+    assert rig.request("GET", base + "playlist.m3u8", cookie=cookie)[0] == 409
+
+    pub = ledger.Publication(generation, startup_ms=2000)
+    store = SegmentStore(tmp_path / "segments", generation)
+    rig.server.local_progressive.register(pub, store)
+    init, seg0, seg1 = b"INITBYTES", b"segment-zero-bytes", b"segment-one"
+    assert pub.publish_init(generation, *store.put("init", init))
+    assert pub.publish(generation, ledger.Fragment(0, 0, 1500, *store.put(0, seg0)))
+    # Not seekable/ready yet (under startup threshold): still preparing.
+    assert rig.request("GET", base + "playlist.m3u8", cookie=cookie)[0] == 409
+    assert pub.publish(generation, ledger.Fragment(1, 1500, 3000, *store.put(1, seg1)))
+
+    status, body, headers = rig.request("GET", base + "playlist.m3u8", cookie=cookie)
+    assert status == 200 and headers["Cache-Control"] == "private, no-store"
+    assert headers["Content-Type"] == "application/vnd.apple.mpegurl"
+    assert b"progressive=0.m4s" in body and b"progressive=1.m4s" in body
+    assert b"progressive=2.m4s" not in body and b"token/" not in body
+    # Every playlist URI is a query-only reference that the same route serves.
+    import re as _re
+    uris = _re.findall(rb'^(\?[^"\n]+)$|URI="(\?[^"]+)"', body, _re.M)
+    uris = [a or b for a, b in uris]
+    assert len(uris) == 3
+    for uri in uris:
+        suffix = uri.decode().split("progressive=")[1]
+        assert uri.decode().startswith(f"?preview=1&generation={generation}&progressive=")
+        assert rig.request("GET", base.split("?")[0] + uri.decode(), cookie=cookie)[0] == 200, suffix
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[1] == init
+    status, body, headers = rig.request("GET", base + "0.m4s", cookie=cookie,
+                                        headers={"Range": "bytes=3-6"})
+    assert (status, body, headers["Content-Range"]) == (206, seg0[3:7], f"bytes 3-6/{len(seg0)}")
+    assert headers["Cache-Control"] == "private, no-store"
+    assert rig.request("GET", base + "0.m4s", cookie=cookie,
+                       headers={"Range": "bytes=0-1,3-4"})[0] == 416
+    assert rig.request("GET", base + "0.m4s", cookie=cookie,
+                       headers={"Range": "bytes=999-"})[0] == 416
+    assert rig.request("HEAD", base + "1.m4s", cookie=cookie)[0] == 200
+    assert rig.request("GET", base + "2.m4s", cookie=cookie)[0] == 404
+    # Names are matched, never joined: traversal and malformed names are 400.
+    for bad in ("../x", "01.m4s", "1.m4s/x", "init.mp4%00", "playlist", "100000.m4s", ""):
+        assert rig.request("GET", base + bad, cookie=cookie)[0] == 400, bad
+    for extra in ("&prepare=1", "&rendition=" + "a" * 64, "&audio=1", "&tracks=1"):
+        assert rig.request("GET", base + "init.mp4" + extra, cookie=cookie)[0] == 400
+    assert rig.request("GET", f"{url}&progressive=init.mp4", cookie=cookie)[0] == 400
+    # Corrupt on-disk fragment fails the digest check; no bytes leak.
+    target = tmp_path / "segments" / generation / "1.m4s"
+    target.write_bytes(b"x" * len(seg1))
+    assert rig.request("GET", base + "1.m4s", cookie=cookie)[0] == 409
+    assert hashlib.sha256(seg0).hexdigest() == pub.snapshot(generation)["segments"][0].digest
+    # Authority is re-checked per request.
+    participant = rig.server.session_participant(other.split("=", 1)[1])
+    rig.server.revoke_participant(participant)
+    assert rig.request("GET", base + "init.mp4", cookie=other)[0] == 401
+    rig.resolve_error = portal.PortalRequestError(403, "Screens disabled")
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 403
+    rig.resolve_error = None
+    rig.files[item].write_bytes(b"replaced source")
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 409
+    del rig.files[item]
+    rig.queue.clear()
+    assert rig.request("GET", base + "init.mp4", cookie=cookie)[0] == 404
+    pub.cancel()
+    store.close()
+    assert not any(a in {"seek", "play_pause", "stop", "queue_play"} for a, _ in rig.calls)

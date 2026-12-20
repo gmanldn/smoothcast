@@ -31,7 +31,7 @@ def test_get_never_hashes_on_the_callers_thread_then_serves_from_cache(tmp_path)
     cache.wait()
     key = cache.get(path)
     assert fingerprint.valid_key(key) == key == fingerprint.quick_hash(path)
-    assert threads == [t for t in threads if t.startswith("content-key")] and len(threads) == 1
+    assert threads == [t for t in threads if t.startswith("sc-disk")] and len(threads) == 1
     assert cache.get(path) == key and len(threads) == 1    # cached: no second hash
 
 
@@ -47,6 +47,32 @@ def test_changed_or_missing_files_are_not_served_from_a_stale_cache(tmp_path):
     new = cache.get(path)
     assert new and new != old
     assert cache.get(tmp_path / "missing.mkv") is None
+
+
+def test_close_cancels_pending_scope_and_drops_late_hash_result(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_hasher(_path):
+        started.set()
+        release.wait(2)
+        return KEY_A
+
+    cache = fingerprint.KeyCache(slow_hasher)
+    path = media(tmp_path)
+    try:
+        assert cache.get(path) is None
+        assert started.wait(1)
+        scope = cache._pending[str(path)]
+        cache.close()
+        assert scope.cancelled
+        release.set()
+        cache.wait()
+        assert cache.get(path) is None
+        assert str(path) not in cache._cache
+    finally:
+        release.set()
+        cache.close()
 
 
 def test_cache_is_bounded_and_survives_hash_errors(tmp_path):

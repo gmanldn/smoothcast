@@ -72,6 +72,24 @@ def test_release_marker_ends_only_that_agents_claim():
     assert [c["agent"] for c in live] == ["a2"]
 
 
+def test_untrusted_commenters_cannot_forge_claims_or_releases():
+    """Public issues accept comments from anyone; only writers arbitrate leases."""
+    real = dict(marker_comment(1, 10, 20, "a1", ["src/x.py"]), author_association="OWNER")
+    forged_release = dict(comment(3, 10, 5, "Released\n<!-- sc-release v1 agent=a1 -->"),
+                          author_association="NONE")
+    assert [c["agent"] for c in claims(real, forged_release)] == ["a1"]
+    forged_claim = dict(marker_comment(4, 11, 2, "evil", ["src/y.py"], ttl=agent.TTL_MAX),
+                        author_association="FIRST_TIME_CONTRIBUTOR")
+    assert claims(forged_claim) == []
+    legacy = dict(comment(5, 12, 2, "Claim: taking this"), author_association="CONTRIBUTOR")
+    assert claims(legacy) == []
+    for assoc in ("OWNER", "MEMBER", "COLLABORATOR", "owner"):
+        ok = dict(marker_comment(6, 13, 2, "w", ["src/z.py"]), author_association=assoc)
+        assert [c["agent"] for c in claims(ok)] == ["w"]
+    assert agent.trusted_author({"author_association": None}) is True
+    assert agent.trusted_author({"author_association": ""}) is False
+
+
 def test_legacy_free_text_claims_and_releases_are_understood():
     text = "Claim: Claude on develop. Scope: `src/portal.py` and tests."
     live = claims(comment(1, 7, 10, text))
@@ -120,9 +138,9 @@ def test_conflicts_same_ticket_and_overlapping_files_but_not_shared_or_own():
     assert not agent.conflicts(10, {"src/a.py"}, "a1", live)  # my own claim never blocks me
 
 
-def test_predicted_files_ignore_shared_docs_and_tests():
+def test_predicted_files_include_ordinary_docs_and_tests():
     body = "Edit `src/mesh_files.py`, tests/test_mesh_files.py, docs/MESH.md and pyproject.toml; also `portal.py`"
-    assert agent.predicted_files(body) == {"src/mesh_files.py", "src/portal.py"}
+    assert agent.predicted_files(body) == {"src/mesh_files.py", "src/portal.py", "tests/test_mesh_files.py", "docs/MESH.md"}
 
 
 def test_blockers_only_count_open_dependencies():
@@ -154,7 +172,7 @@ def test_ranked_candidates_prefers_recent_shipment_without_per_issue_reads(monke
         comment(2, 101, 4, f"Progress: same commit\n<!-- sc-finish v1 issue=101 sha={sha} -->"),
         comment(3, 102, 2, "Progress: not shipped"),
     ]
-    monkeypatch.setattr(agent, "gh", lambda *args: rows)
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
     monkeypatch.setattr(agent, "recent_comments", lambda: recent)
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
@@ -167,13 +185,30 @@ def test_ranked_candidates_prefers_recent_shipment_without_per_issue_reads(monke
     assert agent.summarize_history(recent[2:])[0] == 0
 
 
+def test_dispatch_prioritises_sole_prerequisite(monkeypatch):
+    rows = [
+        {"number": n, "title": "[P1] Work", "state": "open",
+         "labels": [{"name": "now"}], "body": body}
+        for n, body in ((100, ""), (101, ""), (102, "Depends on #101"),
+                        (103, "Depends on #101"), (104, "Depends on #100, #101"))
+    ]
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    ranked, _, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["fleet"]))
+    assert ranked[0][1] == 101
+    assert agent.dependency_pressure(ranked) == {101: 2}
+
+
 def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
     """An open prerequisite cannot vanish because its priority tier differs."""
     ready = {"number": 100, "title": "[P1] Work now", "state": "open",
              "labels": [{"name": "now"}], "body": "Depends on #900"}
     prerequisite = {"number": 900, "title": "[P3] Waiting", "state": "open",
                     "labels": [{"name": "icebox"}], "body": ""}
-    monkeypatch.setattr(agent, "gh", lambda *args: [ready, prerequisite])
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else [ready, prerequisite])
     monkeypatch.setattr(agent, "recent_comments", lambda: [])
     monkeypatch.setattr(agent, "hot_files", lambda: set())
     monkeypatch.setattr(agent, "agent_id", lambda: "ours")
@@ -183,6 +218,51 @@ def test_ranked_candidates_count_dependencies_in_later_or_icebox(monkeypatch):
     assert not skipped
     assert len(ranked) == 1
     assert ranked[0][1] == 100 and ranked[0][4] == (900,)
+
+
+def _ticket_pr(n, branch, repo=agent.REPO, base="develop"):
+    return {"number": n, "head": {"ref": branch, "repo": {"full_name": repo}},
+            "base": {"ref": base}}
+
+
+def test_pending_pr_snapshot_paginates_and_uses_branch_identity(monkeypatch):
+    import pytest
+
+    first = [_ticket_pr(n, "unrelated") for n in range(1, 101)]
+    last = [_ticket_pr(101, "sc/issue-42-a"), _ticket_pr(102, "sc/issue-42-b"),
+            _ticket_pr(103, "sc/issue-42-fork", "other/smoothcast"),
+            _ticket_pr(104, "sc/issue-44-main", base="main"),
+            _ticket_pr(105, "sc/issue-420-real")]
+    calls = []
+    def pages(path):
+        calls.append(path)
+        return first if path.endswith("page=1") else last
+    monkeypatch.setattr(agent, "gh", pages)
+    assert agent.open_ticket_prs() == {42: [(101, "sc/issue-42-a"), (102, "sc/issue-42-b")],
+                                       420: [(105, "sc/issue-420-real")]}
+    assert len(calls) == 2
+    with pytest.raises(agent.td.DigestError, match="pagination bound"):
+        agent.open_ticket_prs(max_pages=1)
+    monkeypatch.setattr(agent, "gh", lambda *args: [{"number": 1}])
+    with pytest.raises(agent.td.DigestError, match="identity"):
+        agent.open_ticket_prs()
+
+
+def test_dispatch_excludes_pending_pr_even_with_include_skipped(monkeypatch):
+    rows = [{"number": n, "title": "[P0] Work", "state": "open",
+             "labels": [{"name": "now"}], "body": ""}
+            for n in (42, 43)]
+    monkeypatch.setattr(agent, "gh", lambda path:
+                        [_ticket_pr(100, "sc/issue-42-pending")] if "/pulls?" in path else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    for flags in ([], ["--include-skipped"]):
+        args = agent.build_parser().parse_args(["fleet", *flags])
+        ranked, skipped, _, _, _ = agent.ranked_candidates(args)
+        assert [c[1] for c in ranked] == [43]
+        assert skipped[0][0] == 42 and "pending PR #100" in skipped[0][1]
 
 
 def test_open_issue_snapshot_paginates_and_refuses_incomplete_data(monkeypatch):
@@ -474,9 +554,13 @@ def test_confirmed_claim_survives_advisory_label_failure(monkeypatch):
     assert agent.cmd_claim(agent.build_parser().parse_args(["claim", "584"])) == 0
 
 
-def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
+def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch, tmp_path):
     """When GitHub's comment read lags, keep advisory labels until visible."""
     posted = []
+    release_log = tmp_path / "release-times.json"
+    monkeypatch.setattr(agent, "_release_log", lambda: release_log)
+    monkeypatch.setattr(agent, "_local_lease_table", lambda: None)
+    monkeypatch.setattr(agent.time, "time", lambda: NOW.timestamp())
 
     def fake_gh(*args):
         if args[:2] == ("-X", "POST") and args[2].endswith("/comments"):
@@ -493,6 +577,8 @@ def test_release_confirmation_prevents_false_advisory_cleanup(monkeypatch):
         AssertionError("must never delete labels before release is visible")))
     agent.release(584, "finish.")
     assert len(posted) == 1
+    import json
+    assert json.loads(release_log.read_text(encoding="utf-8")) == {"584": NOW.timestamp()}
 
     monkeypatch.setattr(agent, "gh", lambda *args: {})
     import pytest
@@ -521,7 +607,7 @@ def test_heartbeat_renews_with_new_arbitrated_claim_event(monkeypatch):
     assert len(requested) == 1
     assert requested[0].number == 584
     assert requested[0].files == "src/a.py,src/b.py"
-    assert requested[0].ttl == 45
+    assert requested[0].ttl == 45 and requested[0].renewal
 
 
 def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypatch, tmp_path):
@@ -537,8 +623,8 @@ def test_scope_expansion_fences_new_source_files_and_persists_metadata(monkeypat
     assert len(acquired) == 1
     assert acquired[0].number == 584
     assert acquired[0].ttl == 40
-    assert acquired[0].files == "src/first.py,src/second.py"
-    assert task["files"] == ["src/first.py", "src/second.py"]
+    assert acquired[0].files == "src/first.py,src/second.py,tests/test_second.py"
+    assert task["files"] == ["src/first.py", "src/second.py", "tests/test_second.py"]
     assert json.loads((tmp_path / "sc-agent-task.json").read_text())["files"] == task["files"]
     # No duplicate lease or work when a subsequent ship touches the same files.
     assert agent.ensure_task_scope(task, ["src/second.py"])
@@ -572,13 +658,35 @@ def test_rival_lease_on_version_py_does_not_overlap_other_claims():
     assert agent.lease_paths({"src/a.py"}) & agent.lease_paths(["src/a.py", "src/version.py"])
 
 
-def test_scope_expansion_does_not_claim_merge_friendly_tests_or_docs(monkeypatch):
-    monkeypatch.setattr(agent, "cmd_claim", lambda *args: (_ for _ in ()).throw(
-        AssertionError("tests and docs are merge-friendly shared paths")))
+def test_scope_expansion_fences_new_docs_and_tests_but_not_named_shared_paths(monkeypatch, tmp_path):
+    acquired = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: acquired.append(args) or 0)
+    monkeypatch.setattr(agent, "git", lambda *args, **kwargs: str(tmp_path))
+    task = {"issue": 584, "files": []}
     assert agent.ensure_task_scope(
-        {"issue": 584, "files": []},
-        ["tests/test_widget.py", "docs/COORDINATION.md", "pyproject.toml"]
+        task, ["tests/test_widget.py", "docs/COORDINATION.md", "pyproject.toml"]
     )
+    assert acquired[0].files == "docs/COORDINATION.md,tests/test_widget.py"
+    assert task["files"] == ["docs/COORDINATION.md", "tests/test_widget.py"]
+
+
+def test_sqlite_inventory_and_regression_files_are_real_contention():
+    live = claims(marker_comment(1, 5758, 1, "other",
+                                 ["src/library_index_v2.py", "docs/SQLITE.md", "tests/test_sqlite.py"]))
+    for path in ("docs/SQLITE.md", "tests/test_sqlite.py"):
+        reasons = agent.conflicts(5757, {path}, "me", live)
+        assert len(reasons) == 1 and "#5758" in reasons[0] and path in reasons[0]
+    assert not agent.conflicts(5757, {"docs/MESH.md", "tests/test_media.py"}, "me", live)
+    assert not agent.lease_paths(set(agent.SHARED) | set(agent.RELEASE_LANE))
+
+
+def test_worker_routing_keeps_shared_inventory_out_of_parallel_disjoint_lanes():
+    candidates = [(100, 5758, {}, {"src/library_index_v2.py", "docs/SQLITE.md"}, []),
+                  (90, 5757, {}, {"src/media_knowledge.py", "docs/SQLITE.md"}, []),
+                  (80, 100, {}, {"src/mesh.py", "tests/test_mesh.py"}, [])]
+    lanes = agent.worker_lanes(candidates)
+    assert any({5758, 5757} <= {c[1] for c in lane} for lane in lanes)
+    assert not any({5758, 5757} <= {lane[0][1] for lane in lanes} for _ in (0,))
 
 
 def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
@@ -587,7 +695,7 @@ def test_scope_narrows_remote_claim_and_private_journal(monkeypatch):
     persisted = []
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "git", lambda *args: "")
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "cmd_claim", lambda args: renewed.append(args) or 0)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: persisted.append(task) or True)
     args = agent.build_parser().parse_args(["scope", "--files", "src/keep.py"])
@@ -611,22 +719,47 @@ def test_scope_keeps_path_with_unpublished_edits(monkeypatch):
 def test_plan_checks_runs_mypy_only_for_gated_modules(monkeypatch):
     monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/gated.py"})
     (agent.ROOT / "src").mkdir(exist_ok=True)
-    labels = [name for name, _ in agent.plan_checks(["src/cast_ui.py"], {})]
+    labels = [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
     assert "mypy" not in labels and "ruff" in labels
-    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/cast_ui.py"})
-    assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_ui.py"], {})]
+    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/cast_host.py"})
+    assert "mypy" in [name for name, _ in agent.plan_checks(["src/cast_host.py"], {})]
+
+
+def test_ship_mypy_checks_only_changed_gated_files_with_a_shared_cache(monkeypatch, tmp_path):
+    """#5794: a cold per-worktree whole-scope mypy overran the ship budget every time."""
+    monkeypatch.setattr(agent, "mypy_gated", lambda: {"src/a.py", "src/b.py", "src/c.py"})
+    monkeypatch.setenv("SMOOTHCAST_MYPY_CACHE_DIR", str(tmp_path / "shared"))
+    (agent.ROOT / "src").mkdir(exist_ok=True)
+    cmd = dict(agent.plan_checks(["src/a.py", "src/other.py", "README.md"], {}))["mypy"]
+    assert cmd[0] == "mypy" and cmd[cmd.index("--cache-dir") + 1] == str(tmp_path / "shared")
+    assert cmd[cmd.index("--cache-dir") + 2:] == ["src/a.py"]  # not b.py, c.py or the whole table
+
+
+def test_mypy_cache_is_keyed_by_python_and_mypy_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("SMOOTHCAST_MYPY_CACHE_DIR", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "1.0")
+    one = agent.mypy_cache_dir()
+    monkeypatch.setattr(agent, "_mypy_version", lambda: "2.0")
+    two = agent.mypy_cache_dir()
+    assert one != two and one.startswith(str(tmp_path)) and "mypy-1.0" in one
+    assert f"py{sys.version_info[0]}.{sys.version_info[1]}" in one
+
+
+def test_mypy_overrun_is_reported_loudly_and_owed_by_name():
+    note = agent.mypy_owed_note(["mypy", "--cache-dir", "/c", "src/a.py", "src/b.py"])
+    assert "UNVERIFIED" in note and "src/a.py" in note and "src/b.py" in note
+    assert "batch certification" in note and "/c" not in note
 
 
 def test_missing_optional_checker_returns_unverified_instead_of_crashing(monkeypatch):
-    import subprocess
-
     check, reason = agent.run_headless_check(["smoothcast-does-not-exist-584"])
     assert check is None and "unavailable" in reason
 
     def timed_out(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+        return agent.process_budget.Result("timeout", None, "")
 
-    monkeypatch.setattr(agent.subprocess, "run", timed_out)
+    monkeypatch.setattr(agent.process_budget, "run_bounded", timed_out)
     check, reason = agent.run_headless_check(["pytest", "-q"], timeout=3)
     assert check is None and "exceeded 3s" in reason
 
@@ -936,3 +1069,549 @@ def test_start_packet_bounds_each_handover_without_discarding_earlier_evidence()
     assert "evidence abbreviated" in packet
     assert "Handover: inspect crash" in packet
     assert len(packet) < 6000
+
+
+def test_verification_queue_excluded_from_automatic_implementation(monkeypatch):
+    rows = [
+        {"number": n, "title": "[P0] Work", "state": "open",
+         "labels": [{"name": "now"}], "body": ""}
+        for n in (100, 101, 102, 103, 104, 105)
+    ]
+    rows[0]["labels"].append({"name": "awaiting-verification"})
+    sha = "a" * 40
+
+    def receipt(cid, n, digest):
+        return dict(comment(cid, n, 5,
+                    f"Required tests: tests/test_core.py\n"
+                    f"<!-- sc-await-tests v1 issue={n} sha={sha} acceptance={digest} -->"),
+                    author_association="OWNER")
+
+    recent = [
+        receipt(1, 101, agent.acceptance_digest(rows[1])),
+        receipt(2, 102, agent.acceptance_digest(rows[2])),
+        comment(3, 102, 2, "New regression: more implementation required."),
+        receipt(4, 103, "b" * 64),  # issue text changed
+        receipt(5, 104, agent.acceptance_digest(rows[4])),
+    ]
+    recent[-1]["author_association"] = "NONE"
+    rows[5]["body"] = "Depends on #100"
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: recent)
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "issue_comments", lambda n: (_ for _ in ()).throw(
+        AssertionError("routing must not fetch individual histories")))
+    args = agent.build_parser().parse_args(["next"])
+    ranked, skipped, _, _, _ = agent.ranked_candidates(args)
+    assert {r[1] for r in ranked} == {102, 103, 104, 105}
+    assert {n for n, _ in skipped} == {100, 101}
+    assert next(r for r in ranked if r[1] == 105)[4] == (100,)
+    args = agent.build_parser().parse_args(["next", "--include-skipped"])
+    assert {r[1] for r in agent.ranked_candidates(args)[0]} == set(range(100, 106))
+
+
+def test_batch_ticket_history_matches_individual_git_searches(monkeypatch, tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True)
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+
+    def commit(message, body=""):
+        git("commit", "--allow-empty", "-qm", message, "-m", body)
+        return git("rev-parse", "HEAD").strip()
+
+    commit("Initial #12")
+    multi = commit("Refs #123", "Also #12, #7 and #70")
+    newer = commit("Fix #12 (again)")
+    commit("Unrelated #1234 and #71")
+    calls = []
+
+    def counted(*args):
+        calls.append(args)
+        return git(*args)
+
+    monkeypatch.setattr(agent, "git", counted)
+    snapshot = git("rev-parse", "HEAD").strip()
+    result = agent.latest_ticket_commits([7, 12, 123, 99], snapshot)
+    assert result == {7: multi, 12: newer, 123: multi}
+    assert len(calls) == 1 and calls[0][0] == "log"
+    for number in (7, 12, 123, 99):
+        assert result.get(number) == next(iter(agent.ticket_commits(number, snapshot)), None)
+
+
+def test_claim_exports_only_confirmed_same_issue_comments(monkeypatch):
+    older = comment(10, 584, 5, "Progress: existing work")
+    newer = comment(20, 584, 1, "Handover: latest remaining work")
+    mine = marker_comment(55, 584, 0, "ours", ["src/a.py"])
+    other = comment(30, 585, 1, "Progress: unrelated")
+    feeds = iter([[], [newer, other, mine]])
+    monkeypatch.setattr(agent, "load_issue", lambda n: {"body": "edit src/a.py"})
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "recent_comments", lambda: next(feeds))
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [older])
+    monkeypatch.setattr(agent, "post_claim", lambda *a: 55)
+    monkeypatch.setattr(agent, "gh", lambda *a: {})
+    args = agent.build_parser().parse_args(["claim", "584"])
+    assert agent.cmd_claim(args) == 0
+    assert [c["id"] for c in args.confirmed_comments] == [10, 20, 55]
+
+
+def test_issue_routes_are_independent_of_product_regression_authority(monkeypatch):
+    monkeypatch.setattr(agent, "ISSUE_REPO", "owner/test-ledger")
+    calls = []
+    sha = "a" * 40
+
+    def gh(*args):
+        endpoint = args[0]
+        calls.append(endpoint)
+        if endpoint.endswith("/jobs?per_page=100"):
+            return {"jobs": [{"name": f"Regression suite ({r})", "conclusion": "success"}
+                             for r in ("ubuntu-24.04", "macos-15", "windows-2025")]}
+        if "/actions/" in endpoint:
+            return {"total_count": 1, "workflow_runs": [
+                {"head_sha": sha, "head_branch": "develop", "event": "push",
+                 "status": "completed", "conclusion": "success", "id": 11}]}
+        return []
+
+    monkeypatch.setattr(agent, "gh", gh)
+    assert agent.issue_comments(584) == []
+    assert agent.recent_comments() == []
+    assert agent.regression_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/11"
+    assert all(x.startswith("repos/owner/test-ledger/issues") for x in calls[:2])
+    assert calls[2].startswith(f"repos/{agent.REPO}/actions/")
+
+def test_start_reuses_ranked_snapshot_after_definite_contention(monkeypatch):
+    args = agent.build_parser().parse_args(["start"])
+    # Forty disjoint primaries fill every slot (#3048); two alternatives that
+    # touch only slot 1's scope become that lane's bounded fallback.
+    candidates = [(100, n, {}, {f"src/lane{n}.py"}, ()) for n in range(1, 41)]
+    candidates += [(100, n, {}, {"src/lane1.py"}, ()) for n in (41, 42)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = number != 42
+        return 3 if number != 42 else 0
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(args) == 0
+    assert calls == [1, 41, 42]
+
+
+def test_start_fallback_bounded_and_never_after_uncertain_claim(monkeypatch):
+    candidates = [(100, n, {}, set(), ()) for n in range(1, 26)]
+    calls = []
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    def pick(args, number):
+        calls.append(number)
+        args.retry_selection = True
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1, 2, 3]
+    calls.clear()
+    assert agent.cmd_start(agent.build_parser().parse_args(["start", "5"])) == 3
+    assert calls == [5]
+    calls.clear()
+    scoped = [(100, 1, {}, {"src/x.py"}, ())] + candidates[1:]
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (scoped, [], [], set(), "ours"))
+    assert agent.cmd_start(agent.build_parser().parse_args(
+        ["start", "--files", "src/x.py"])) == 3
+    assert calls == [1]
+    calls.clear()
+    def uncertain(args, number):
+        calls.append(number)
+        return 3
+    monkeypatch.setattr(agent, "_start_ticket", uncertain)
+    assert agent.cmd_start(agent.build_parser().parse_args(["start"])) == 3
+    assert calls == [1]
+
+def test_worker_slots_prefer_independent_ready_scopes():
+    candidates = [
+        (100, 1, {}, {"src/a.py"}, ()),
+        (99, 2, {}, {"src/a.py", "src/b.py"}, ()),
+        (98, 3, {}, set(), ()),
+        (97, 4, {}, {"src/c.py"}, ()),
+        (96, 5, {}, {"src/d.py"}, ()),
+        (95, 6, {}, {"src/e.py"}, ()),
+    ]
+    assert [agent.worker_order(candidates, slot)[0][1]
+            for slot in range(1, 5)] == [1, 4, 5, 6]
+    assert [c[1] for c in agent.worker_order(candidates, 2)] == [4]
+    assert [c[1] for c in agent.worker_order(candidates, 5)] == [3]
+    assert agent.worker_order(candidates[:3], 4) == []
+    assert agent.worker_order([], 4) == []
+
+
+def test_forty_worker_slots_and_bounded_lookahead():
+    import pytest
+
+    candidates = []
+    for n in range(40):
+        path = f"src/worker_{n}.py"
+        candidates.extend([
+            (100, 3*n + 1, {}, {path}, ()),
+            (99, 3*n + 2, {}, {path}, ()),
+            (98, 3*n + 3, {}, set(), ()),
+        ])
+    assert agent.WORKER_SLOTS == 40
+    assert agent.WORKER_LOOKAHEAD == 120
+    assert [agent.worker_order(candidates, slot)[0][1]
+            for slot in range(1, 41)] == list(range(1, 120, 3))
+    lanes = agent.worker_lanes(candidates)
+    assert len(lanes) == 40
+    assert sum(len(lane) for lane in lanes) == 80
+    assert agent.worker_order(candidates[:57], 40) == []
+    beyond = candidates[:117] + [(100, n, {}, set(), ()) for n in (121, 122, 123)] + [candidates[117]]
+    assert all(c[1] != 118 for lane in agent.worker_lanes(beyond) for c in lane)
+    parser = agent.build_parser()
+    for slot in range(1, 41):
+        assert parser.parse_args(["start", "--worker-slot", str(slot)]).worker_slot == slot
+    for slot in (0, 41):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["start", "--worker-slot", str(slot)])
+
+
+def test_fallback_union_prevents_secondary_scope_collision():
+    candidates = [(100, 1, {}, {"src/a.py"}, ()),
+                  (99, 2, {}, {"src/b.py"}, ()),
+                  (98, 3, {}, {"src/a.py", "src/x.py"}, ()),
+                  (97, 4, {}, {"src/b.py", "src/x.py"}, ()),
+                  (96, 5, {}, {"src/a.py"}, ()),
+                  (95, 6, {}, {"src/a.py"}, ())]
+    assert [[c[1] for c in lane] for lane in agent.worker_lanes(candidates)] == [[1, 3, 5], [2]]
+
+
+def test_scope_proportional_lease_defaults_and_explicit_overrides():
+    assert agent.proportional_ttl(set()) == 30
+    assert agent.proportional_ttl({"src/a.py", "tests/test_a.py"}) == 45
+    assert agent.proportional_ttl({"src/a.py", "src/b.py"}) == 45
+    assert agent.proportional_ttl({f"src/{n}.py" for n in range(4)}) == 60
+    assert agent.proportional_ttl(set(), 90) == 90
+    assert agent.proportional_ttl(set(), 999) == agent.TTL_MAX
+    assert agent.build_parser().parse_args(["start"]).ttl is None
+    assert agent.build_parser().parse_args(["claim", "42"]).ttl is None
+
+
+def test_fleet_defers_cross_lane_overlap_and_reports_blockers(monkeypatch, capsys):
+    candidates = [(100, 1, {"title": "A"}, {"src/a.py"}, ()),
+                  (99, 2, {"title": "B"}, {"src/b.py"}, ()),
+                  (98, 3, {"title": "Cross"}, {"src/a.py", "src/b.py"}, ()),
+                  (97, 4, {"title": "Blocked"}, {"src/c.py"}, (1,))]
+    assert [[c[1] for c in lane] for lane in agent.worker_lanes(candidates[:3])] == [[1], [2]]
+    assert agent.dependency_pressure(candidates) == {1: 1}
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [(9, "live lease")], [], set(), "ours"))
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert "slot 01: #1" in output and "slot 02: #2" in output
+    assert "unlocks 1" in output and "avoid #9" in output and "blocked #4" in output
+    assert "idle; no independent lane" in output
+
+
+def test_unknown_scopes_share_one_discovery_lane_and_fleet_labels_it(monkeypatch, capsys):
+    candidates = [(100, 1, {"title": "U1"}, set(), ()),
+                  (99, 2, {"title": "A"}, {"src/a.py"}, ()),
+                  (98, 3, {"title": "U2"}, set(), ()),
+                  (97, 4, {"title": "U3"}, set(), ())]
+    lanes = [[c[1] for c in lane] for lane in agent.worker_lanes(candidates)]
+    assert lanes == [[2], [1, 3, 4][:agent.WORKER_ATTEMPTS]]
+    assert agent.worker_order(candidates, 3) == []
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert "slot 01: #2" in output
+    assert "slot 02: #1" in output and "scope discovery only" in output
+    assert "slot 03: idle" in output
+
+
+def test_start_worker_slot_preserves_explicit_ticket_and_custom_scope(monkeypatch):
+    candidates = [(100, n, {}, {f"src/{n}.py"}, ()) for n in range(1, 21)]
+    candidates[0] = (100, 1, {}, {"src/1.py", "src/x.py"}, ())
+    monkeypatch.setattr(agent, "git", lambda *args, **kw: "")
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    calls = []
+    def pick(args, number):
+        calls.append(number)
+        return 0
+    monkeypatch.setattr(agent, "_start_ticket", pick)
+    for argv in (["start", "--worker-slot", "20"],
+                 ["start", "2", "--worker-slot", "20"],
+                 ["start", "--worker-slot", "20", "--files", "src/x.py"]):
+        assert agent.cmd_start(agent.build_parser().parse_args(argv)) == 0
+    assert calls == [20, 2, 1]
+
+def test_claim_reuses_direct_start_snapshot_but_still_checks_live_conflicts(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.fresh_issue = {"title": "Existing", "body": "Edit src/x.py", "state": "open"}
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent, "load_issue",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("duplicate issue GET")))
+    monkeypatch.setattr(agent, "recent_comments",
+                        lambda: [marker_comment(10, 42, 1, "other", ["src/x.py"])])
+    monkeypatch.setattr(agent, "post_claim",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("must not claim")))
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+
+def test_automatic_claim_skips_fresh_verification_label(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.automatic = True
+    args.fresh_issue = {"state": "open", "body": "edit src/a.py",
+                        "labels": ["awaiting-verification"]}
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "post_claim",
+                        lambda *a: (_ for _ in ()).throw(AssertionError("must not claim")))
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+
+
+def test_automatic_claim_withdraws_when_verification_receipt_appears(monkeypatch):
+    args = agent.build_parser().parse_args(["claim", "42"])
+    args.automatic = True
+    issue = {"title": "Ticket", "body": "edit src/a.py", "state": "open"}
+    args.fresh_issue = issue
+    digest = agent.acceptance_digest(issue)
+    receipt = dict(comment(9, 42, 1, "Required tests: tests/test_core.py\n"
+                           f"<!-- sc-await-tests v1 issue=42 sha={'a' * 40} acceptance={digest} -->"),
+                   author_association="OWNER")
+    ours = comment(10, 42, 0, "Claim: ours\n" +
+                   agent.claim_marker("ours", ["src/a.py"], 30, NOW.timestamp()))
+    calls = []
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    feeds = iter([[], [ours]])
+    monkeypatch.setattr(agent, "recent_comments", lambda: next(feeds))
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [receipt, ours])
+    monkeypatch.setattr(agent, "post_claim", lambda *a: 10)
+    def gh(*argv):
+        calls.append(argv)
+        assert argv[:2] == ("-X", "DELETE")
+        return {}
+    monkeypatch.setattr(agent, "gh", gh)
+    assert agent.cmd_claim(args) == 3
+    assert args.retry_selection
+    assert calls == [("-X", "DELETE", f"repos/{agent.ISSUE_REPO}/issues/comments/10")]
+
+
+
+def test_malformed_timestamps_never_crash_claim_scan():
+    good = {"id": 9, "issue": 5, "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z", "body": "<!-- sc-claim v1 agent=a ttl=30 files=src/x.py -->"}
+    bad = [
+        {"id": 1, "issue": 5, "body": "<!-- sc-claim v1 agent=b ttl=30 -->"},  # no created_at
+        {"id": 2, "issue": 5, "created_at": "garbage", "body": "<!-- sc-release v1 agent=a -->"},
+        {"id": 3, "issue": 5, "created_at": None, "body": "**Claim** x"},
+        {"id": 4, "issue_url": "x/notanumber", "created_at": "2026-01-01T00:00:00Z", "body": "hi"},
+    ]
+    events = agent.parse_events(bad + [good])
+    assert [e["id"] for e in events] == [9]
+    # A claim with a valid created_at but a malformed updated_at falls back to created_at.
+    odd = dict(good, id=10, updated_at="nope", body="<!-- sc-claim v1 agent=c ttl=30 -->")
+    assert [e["id"] for e in agent.parse_events([odd])] == [10]
+
+
+# Optimistic private worktree coordination (#3048).
+def test_work_claims_fence_ticket_not_files_and_keep_legacy_compatibility():
+    body = agent.claim_marker("a", ["src/hot.py"], 30, NOW.timestamp(), phase="work")
+    assert "files= scope=src/hot.py phase=work" in body
+    live = claims(comment(1, 10, 1, body))
+    assert live[0]["files"] == {"src/hot.py"}
+    assert live[0]["phase"] == "work"
+    assert agent.conflicts(10, set(), "b", live)
+    assert not agent.conflicts(11, {"src/hot.py"}, "b", live)
+    assert agent.scope_report({"src/hot.py"}, live, "b", NOW) == ([], ["src/hot.py"])
+    legacy = claims(marker_comment(2, 12, 1, "legacy", ["src/hot.py"]))
+    assert agent.conflicts(11, {"src/hot.py"}, "b", legacy)
+
+
+def test_optimistic_dispatch_fills_forty_hot_file_slots_without_duplicate_tickets():
+    candidates = [(100, n, {}, {"src/hot.py"}, ()) for n in range(1, 81)]
+    lanes = agent.worker_lanes(candidates, allow_overlap=True)
+    assert len(lanes) == 40
+    all_tickets = [c[1] for lane in lanes for c in lane]
+    assert len(all_tickets) == len(set(all_tickets))
+    assert [lane[0][1] for lane in lanes] == list(range(1, 41))
+
+
+
+def test_untiered_release_p0_is_visible_without_overriding_explicit_deferral(monkeypatch):
+    labels = [
+        ["P0", "release-2.8.0"],
+        ["P0", "release-2.8.0", "later"],
+        ["P1", "release-2.8.0"],
+        ["P0"],
+        ["P0", "release-2.8.0", "now"],
+        ["P0", "release-2.8.0", "icebox"],
+    ]
+    rows = [
+        {"number": n, "title": "[P0] Work", "state": "open",
+         "labels": [{"name": label} for label in values], "body": ""}
+        for n, values in enumerate(labels, 1)
+    ]
+    monkeypatch.setattr(agent, "gh", lambda *args: [] if "/pulls?" in args[0] else rows)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent.agent_dispatch, "develop_log", lambda root: ({}, {}))
+    pool, opened = agent.all_open_issue_pool({"now", "next"})
+    assert set(pool) == {1, 5, 6}
+    assert opened == set(range(1, 7))
+    assert 2 in agent.all_open_issue_pool({"now", "next", "later"})[0]
+    ranked, _, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["next"]))
+    assert [row[1] for row in ranked] == [5, 1]
+    unlabelled = agent.score(issue("P0", ["P0", "release-2.8.0"]), set(), set(), False, 0)
+    explicit_next = agent.score(issue("P0", ["P0", "next"]), set(), set(), False, 0)
+    assert unlabelled[0] == explicit_next[0]
+    assert "untiered release P0" in unlabelled[1]
+
+
+def test_optimistic_fallback_prefers_fewer_shared_scopes_then_rank(monkeypatch, capsys):
+    candidates = [
+        (100, 1, {"title": "A"}, {"src/a.py"}, ()),
+        (99, 2, {"title": "B"}, {"src/b.py"}, ()),
+        (98, 3, {"title": "Wide"}, {"src/a.py", "src/b.py"}, ()),
+        (97, 4, {"title": "Narrow A"}, {"src/a.py"}, ()),
+        (96, 5, {"title": "Narrow B"}, {"src/b.py"}, ()),
+        (95, 6, {"title": "Unknown"}, set(), ()),
+    ]
+    lanes = agent.worker_lanes(candidates, allow_overlap=True)
+    assert [lane[0][1] for lane in lanes] == [1, 2, 4, 5, 3, 6]
+    assert [lane[0][1] for lane in agent.worker_lanes(candidates)] == [1, 2, 6]
+    assert len({c[1] for lane in lanes for c in lane}) == 6
+    monkeypatch.setattr(agent, "ranked_candidates",
+                        lambda args: (candidates, [], [], set(), "ours"))
+    monkeypatch.setattr(agent.queue_health, "report", lambda gh: [])
+    assert agent.cmd_fleet(agent.build_parser().parse_args(["fleet"])) == 0
+    output = capsys.readouterr().out
+    assert output.count("shared scope; coordinate before editing") == 5
+    assert "scope discovery only" in output
+
+def test_work_heartbeat_preserves_advisory_phase(monkeypatch):
+    body = agent.claim_marker("me", ["src/hot.py"], 30, NOW.timestamp(), phase="work")
+    monkeypatch.setattr(agent, "issue_comments", lambda n: [comment(1, n, 1, body)])
+    monkeypatch.setattr(agent, "agent_id", lambda: "me")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    calls = []
+    monkeypatch.setattr(agent, "cmd_claim", lambda args: calls.append(args) or 0)
+    assert agent.cmd_heartbeat(agent.build_parser().parse_args(["heartbeat", "42"])) == 0
+    assert calls[0].phase == "work" and calls[0].files == "src/hot.py"
+
+
+def test_ship_pytest_checks_fail_fast_and_use_a_90s_cap(monkeypatch):
+    """#3271: focused local checks stop at the first failure and are capped near 90 s."""
+    monkeypatch.delenv("SMOOTHCAST_SHIP_CHECK_SECONDS", raising=False)
+    tests = {"tests/test_widget.py": "import widget\n"}
+    steps = dict(agent.plan_checks(["src/widget.py"], tests))
+    assert "-x" in steps["pytest (1 files)"]
+    assert agent._ship_check_seconds() == 90
+    monkeypatch.setenv("SMOOTHCAST_SHIP_CHECK_SECONDS", "45")
+    assert agent._ship_check_seconds() == 45
+    monkeypatch.setenv("SMOOTHCAST_SHIP_CHECK_SECONDS", "junk")
+    assert agent._ship_check_seconds() == 90
+    seen = []
+    monkeypatch.setattr(agent, "_run_once", lambda cmd, timeout: seen.append(timeout) or (None, "x"))
+    agent.run_headless_check(["pytest", "-q"])
+    assert seen == [90]
+
+
+def test_develop_log_reads_utf8_and_treats_absent_output_as_no_history(monkeypatch, tmp_path):
+    """Windows can hand back stdout=None after a locale-codec decode failure: no history, no crash."""
+    from types import SimpleNamespace
+    agent_dispatch = agent.agent_dispatch
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, stdout=None)
+
+    monkeypatch.setattr(agent_dispatch.subprocess, "run", fake_run)
+    assert agent_dispatch.develop_log(tmp_path) == ({}, {})
+    assert seen["encoding"] == "utf-8" and seen["errors"] == "replace"
+
+
+def test_qualification_first_ranking_preserves_own_claim_and_release_boundaries():
+    release = ["P0", "release-2.8.0"]
+    blocker = agent.score(issue("P0", release + ["CI_BLOCKED", "next"]),
+                          set(), set(), False, 0)
+    defect = agent.score(issue("P0", release + ["regression", "now"]),
+                         set(), set(), False, 0)
+    feature = agent.score(issue("P0", release + ["now", "agent-ready"]),
+                          set(), set(), False, 0)
+    other = agent.score(issue("P0", ["P0", "release-2.9.0", "CI_BLOCKED", "now"]),
+                        set(), set(), False, 0)
+    owned = agent.score(issue("P3", ["later"]), set(), set(), True, 0)
+    assert owned[0] > blocker[0] > defect[0] > feature[0] > other[0]
+    assert "2.8 qualification blocker" in blocker[1]
+    assert "2.8 release-critical defect" in defect[1]
+
+
+def test_qualification_first_does_not_dispatch_pending_claimed_or_deferred(monkeypatch):
+    release = ["P0", "release-2.8.0"]
+    labels = {
+        10: release + ["now", "agent-ready"],
+        11: release + ["CI_BLOCKED"],
+        12: release + ["CI_BLOCKED", "awaiting-verification"],
+        13: release + ["CI_BLOCKED"],
+        14: release + ["CI_BLOCKED", "later"],
+        15: release + ["CI_BLOCKED"],
+        16: release + ["CI_BLOCKED", "needs-human"],
+    }
+    rows = [{"number": n, "title": "[P0] Work", "state": "open",
+             "labels": [{"name": label} for label in tags], "body": ""}
+            for n, tags in labels.items()]
+    monkeypatch.setattr(agent, "gh", lambda path:
+                        [_ticket_pr(100, "sc/issue-13-pending")] if "/pulls?" in path else rows)
+    monkeypatch.setattr(agent, "recent_comments",
+                        lambda: [marker_comment(1, 15, 1, "rival", [])])
+    monkeypatch.setattr(agent, "hot_files", lambda: set())
+    monkeypatch.setattr(agent, "agent_id", lambda: "ours")
+    monkeypatch.setattr(agent, "utcnow", lambda: NOW)
+    monkeypatch.setattr(agent.agent_dispatch, "develop_log", lambda root: ({}, {}))
+    ranked, skipped, _, _, _ = agent.ranked_candidates(agent.build_parser().parse_args(["next"]))
+    assert [row[1] for row in ranked] == [11, 10]
+    reasons = dict(skipped)
+    assert "verification queue" in reasons[12]
+    assert "pending PR" in reasons[13]
+    assert "claimed" in reasons[15]
+
+
+def test_ship_plan_prioritises_author_tests_and_ring1_without_losing_impact(monkeypatch):
+    own = "tests/test_z_author.py"
+    guard = "tests/test_z_guard.py"
+    heavy = "tests/test_a_heavy.py"
+    other = "tests/test_b_other.py"
+    reused = "tests/test_reused.py"
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())
+    monkeypatch.setattr(agent, "STATIC_GUARDS", (guard, reused))
+    monkeypatch.setattr(agent, "tests_for", lambda *args: [heavy, own, other, reused])
+    label, cmd = agent.plan_checks([own], {}, extra=[guard, reused], skip=[reused])[-1]
+    assert label == "pytest (4 files)"
+    assert [name for name in cmd if name.startswith("tests/")] == [own, guard, heavy, other]
+    assert "-n" in cmd and reused not in cmd
+
+
+def test_ship_runs_cheap_files_before_slow_browser_files_after_the_priority_set():
+    """#7653: an overflowing 90s budget must defer browser/daemon files, not unit files."""
+    files = [f"tests/test_near{i}.py" for i in range(agent.PRIORITY_FILES)]
+    files += ["tests/test_x_browser_flow.py", "tests/test_plain_unit.py", "tests/test_headless_e2e_fakecast.py",
+              "tests/test_other_unit.py"]
+    ordered = agent.cheapest_first(files)
+    assert ordered[:agent.PRIORITY_FILES] == files[:agent.PRIORITY_FILES]
+    assert ordered[agent.PRIORITY_FILES:] == ["tests/test_plain_unit.py", "tests/test_other_unit.py",
+                                              "tests/test_x_browser_flow.py", "tests/test_headless_e2e_fakecast.py"]
+    assert sorted(ordered) == sorted(files)

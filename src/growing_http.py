@@ -7,16 +7,47 @@ is random, per source, and never sent to the browser.
 """
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import re
 import secrets
 import threading
 
 from growing_file import Cancelled, Stalled, Superseded
+from http_listener import ThreadingHTTPServer
 import task_runtime
 
-_RANGE = re.compile(r"bytes=(\d{1,15})-(\d{0,15})\Z")
+_RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
+READ_WAIT_SECONDS = 20.0
+MAX_READERS = 8
+# A sequential upload cannot deliver bytes this far past its frontier within
+# one read wait. Container probes (Matroska Tags/Cues near EOF) land here. When
+# the uploading browser serves ranges on demand (``PartialFile.index``), those
+# blocks are fetched from it directly so the demuxer gets its index, duration
+# and seek table at once; otherwise the read fails immediately so the demuxer
+# continues without the tail instead of stalling past the watchdog (#2303).
+FAR_AHEAD_BYTES = 64 * 1024 * 1024
+
+
+def _range_bounds(header: str, total: int) -> tuple[int, int] | None:
+    """One bounded HTTP byte range; support tail probes without guessing EOF."""
+    match = _RANGE.fullmatch(header.strip())
+    if match is None or total <= 0:
+        return None
+    first, last = match.groups()
+    if not first:
+        if not last or int(last) == 0:
+            return None
+        return max(0, total - int(last)), total - 1
+    start = int(first)
+    end = int(last) if last else total - 1
+    if start >= total or end < start:
+        return None
+    return start, min(end, total - 1)
+
+
+class NotYetArrived(Stalled):
+    """The requested offset is far beyond the sequential upload frontier."""
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -46,24 +77,23 @@ class _Handler(BaseHTTPRequestHandler):
         total = int(src.total)
         start, end = 0, total - 1
         status = 200
+        range_window = getattr(src, "http_range_window", None)
         header = self.headers.get("Range")
-        if header:
-            m = _RANGE.match(header.strip())
-            if not m:
+        if header is not None:
+            bounds = _range_bounds(header, total)
+            if bounds is None:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{total}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            start = int(m.group(1))
-            requested_end = int(m.group(2)) if m.group(2) else total - 1
-            if start >= total or requested_end < start:
-                self.send_response(416)
-                self.send_header("Content-Range", f"bytes */{total}")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
-            end = min(total - 1, requested_end)
+            start, end = bounds
+            status = 206
+        if (type(range_window) is int and range_window > 0
+                and end - start + 1 > range_window):
+            end = start + range_window - 1
+            # A bounded browser response is a real partial response, even
+            # when the decoder omitted an end offset (or the Range header).
             status = 206
         self.send_response(status)
         self.send_header("Content-Type", "application/octet-stream")
@@ -80,7 +110,11 @@ class _Handler(BaseHTTPRequestHandler):
                 data = src.read(pos, min(CHUNK, end - pos + 1),
                                 wait=self.server.wait, stall=self.server.stall)
                 if not data:
-                    break
+                    # The advertised range is not complete. Close the socket
+                    # immediately; keeping HTTP/1.1 alive strands the client
+                    # waiting for bytes (or lets another response corrupt it).
+                    self.close_connection = True
+                    return
                 self.wfile.write(data)
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
@@ -92,11 +126,29 @@ class _Handler(BaseHTTPRequestHandler):
 class GrowingServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, *, wait: float = 10.0, stall: float = 30.0) -> None:
+    def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
         self.wait, self.stall = wait, stall
         self._scope: task_runtime.Scope | None = None
+        self._readers = threading.BoundedSemaphore(MAX_READERS)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._readers.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(self.wait)
+            super().process_request(request, client_address)
+        except BaseException:  # noqa: BLE001 - release reader capacity, then preserve the admission failure
+            self._readers.release()
+            raise
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._readers.release()
 
     def start(self) -> None:
         runtime = task_runtime.shared()
@@ -127,6 +179,10 @@ class GrowingServer(ThreadingHTTPServer):
         self.server_close()
 
 
+# Seconds a stalled read waits once the far-ahead index's guest has stopped serving.
+GUEST_GONE_STALL = 5.0
+
+
 class PartialFile:
     """``Growing``-compatible reader over a file another thread is appending to.
 
@@ -143,6 +199,9 @@ class PartialFile:
         self._progress, self._cancelled = progress, cancelled
         self._changed = changed
         self._clock = clock or time.time
+        # Optional on-demand range server for far-ahead reads: has ``serving()``
+        # and ``read(pos, n, *, wait, stall)`` (browser_range_transport.RangeSession).
+        self.index = None
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
         import time
@@ -158,7 +217,10 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if pos - received > FAR_AHEAD_BYTES:
+                    break  # decided below, outside the producer's lock
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 time.sleep(min(remaining, 0.05))
@@ -175,13 +237,40 @@ class PartialFile:
                 if pos < received:
                     n = min(n, received - pos)
                     break
-                remaining = min(deadline - time.monotonic(), stall - (self._clock() - last))
+                if pos - received > FAR_AHEAD_BYTES:
+                    break  # decided below, outside the producer's lock
+                remaining = min(deadline - time.monotonic(),
+                                self._stall_bound(stall) - (self._clock() - last))
                 if remaining <= 0:
                     raise Stalled()
                 self._changed.wait(remaining)
+        if pos >= received:
+            # Far ahead of the frontier: ask the uploader for exactly this block,
+            # or refuse at once so the demuxer continues without it.
+            if not self._index_serving():
+                raise NotYetArrived()
+            return self.index.read(pos, n, wait=wait, stall=stall)
         with open(self.path, "rb") as f:
             f.seek(pos)
             return f.read(n)
+
+    def _stall_bound(self, stall: float) -> float:
+        """Shorter stall once the guest that fed the far-ahead index has gone."""
+        index = self.index
+        if index is None:
+            return stall
+        try:
+            gone = not index.is_serving()
+        except Exception:  # noqa: BLE001 - unknown state keeps the full stall
+            return stall
+        return min(stall, GUEST_GONE_STALL) if gone else stall
+
+    def _index_serving(self) -> bool:
+        index = self.index
+        try:
+            return index is not None and bool(index.serving())
+        except Exception:  # noqa: BLE001 - a broken side channel only disables the fast path
+            return False
 
     def complete(self) -> bool:
         """Whether the producer has published every byte of this source."""
@@ -247,9 +336,46 @@ def is_arriving(path) -> bool:
         return str(path) in _ARRIVING
 
 
+def _publish_locked(source) -> str:
+    global _shared
+    if _shared is None:
+        _shared = GrowingServer()
+        _shared.start()
+    return _shared.add(source)
+
+
+def publish(source) -> str:
+    """Expose a source whose lifetime is owned by the caller."""
+    with _lock:
+        return _publish_locked(source)
+
+
+def unpublish(url: str) -> None:
+    """Refuse new reads through a retired source URL."""
+    with _lock:
+        if _shared is not None:
+            _shared.remove(url)
+
+
+def shutdown() -> None:
+    """Stop the shared loopback server and drop every registered source.
+
+    The server is process-wide (one listener for all arriving uploads and
+    browser ranges), so it must be stopped explicitly on full exit and between
+    tests; otherwise a listener outlives the work that started it. Idempotent:
+    the next ``publish`` starts a fresh server.
+    """
+    global _shared
+    with _lock:
+        server, _shared = _shared, None
+        _ARRIVING.clear()
+        _INPUT_URLS.clear()
+    if server is not None:
+        server.close()
+
+
 def input_for(path) -> str:
     """URL ffmpeg should read for *path* while it arrives, else the path itself."""
-    global _shared
     with _lock:
         key = str(path)
         source = _ARRIVING.get(key)
@@ -258,10 +384,6 @@ def input_for(path) -> str:
         existing = _INPUT_URLS.get(key)
         if existing is not None:
             return existing
-        if _shared is None:
-            _shared = GrowingServer()
-            _shared.start()
-        server = _shared
-        url = server.add(source)
+        url = _publish_locked(source)
         _INPUT_URLS[key] = url
         return url

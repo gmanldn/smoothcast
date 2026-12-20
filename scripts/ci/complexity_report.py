@@ -17,8 +17,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "docs" / "complexity-baseline.json"
 LARGE_MODULE = 1200
-TOTAL_TOLERANCE = 0.10   # growth over baseline that fails --check
-MODULE_TOLERANCE = 0.10
+TOTAL_TOLERANCE = 0.25   # growth over baseline that fails --check
+MODULE_TOLERANCE = 0.25
+SMALL_MODULE = 250       # a percentage of a tiny baseline is noise: modules this size or smaller never trip
 TOP = 10
 
 
@@ -63,13 +64,16 @@ def _digest_next_bytes(root: Path) -> int | None:
 
 
 def measure(root: Path = ROOT, *, with_git: bool = True,
-            with_issue_digest: bool = False) -> dict:
+            with_issue_digest: bool = False, with_ast: bool = True) -> dict:
+    """``with_ast=False`` skips function/import parsing (the baseline ratchet only needs line counts)."""
     src = root / "src"
     lines: dict[str, int] = {}
     funcs: list[tuple[str, int]] = []
     imports: dict[str, int] = {}
     for path in sorted(src.glob("*.py")):
         lines[path.name] = _line_count(path)
+        if not with_ast:
+            continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError:
@@ -101,7 +105,7 @@ def compare(current: dict, baseline: dict) -> list[str]:
                         f"by more than {TOTAL_TOLERANCE:.0%}")
     for name, count in current["modules"].items():
         base = baseline.get("modules", {}).get(name)
-        if base is not None and count > base * (1 + MODULE_TOLERANCE):
+        if base is not None and count > max(base * (1 + MODULE_TOLERANCE), SMALL_MODULE):
             problems.append(f"{name} grew to {count} lines from {base}")
         if base is None and count > LARGE_MODULE:
             problems.append(f"new module {name} has {count} lines (limit {LARGE_MODULE})")

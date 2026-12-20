@@ -1,134 +1,168 @@
-"""Check official develop for a registered, idle Linux source installation."""
+"""Dispatch cold-start checks through the installed remote updater (#1695)."""
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
+import time
 
-import checkout_refresh
-import managed_source
-import managed_startup
+# Boot budget (#3003): the cold-start update check may delay a launch by at most
+# this long. Expiry never kills the updater (its stage/switch steps are
+# transactional and a large download must be able to finish); it is left running
+# detached, exactly like the timer-driven updater, and the installed build starts.
+DEFAULT_BUDGET_S = 20.0
+BUDGET_ENV = "SMOOTHCAST_BOOT_UPDATE_BUDGET_S"
+STATUS_NAME = "boot-update-status.json"
+MAX_REASON_CHARS = 200
 
-ORIGIN = "https://github.com/gmanldn/smoothcast.git"
-BRANCH = "refs/heads/develop"
-COMMIT = re.compile(r"[0-9a-f]{40}")
-LATEST_TIP_ENV = "SMOOTHCAST_LATEST_DEVELOP_TIP"
+# Launcher-injected state that must never reach the installed updater. The
+# invoking checkout contributes its import path (`PYTHONPATH`/`PYTHONHOME`/
+# `VIRTUAL_ENV`) and a launch-source hint; the launcher also passes one-use
+# activation/handoff markers and an announced develop tip. Dropping all of
+# them keeps installed candidate selection and update success independent of
+# whatever checkout (or injected environment) started this process: the
+# installed updater resolves and qualifies its own candidate from the official
+# remote. `GIT_*` is filtered separately so a surrounding repository's
+# configuration can never leak in.
+_DROPPED_ENV = frozenset({
+    "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV",
+    "SMOOTHCAST_LAUNCH_SOURCE", "SMOOTHCAST_HANDOFF", "SMOOTHCAST_UPDATE_APPLIED",
+    "SMOOTHCAST_LATEST_DEVELOP_TIP", "SMOOTHCAST_ACTIVATION_READY",
+})
 
 
-def _source_at_tip(source: Path, installed: Path, tip: str) -> Path | None:
-    """Only use a clean official develop checkout when it matches the pinned tip."""
+def _installed_env(setup: Path, source: Path) -> dict:
+    """Minimal environment for the installed updater: no invoking-checkout state."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_") and key not in _DROPPED_ENV}
+    env["PYTHONPATH"] = os.pathsep.join((str(setup), str(source)))
+    return env
+
+
+def budget_seconds(environ=None) -> float:
+    """Boot budget in seconds: ``DEFAULT_BUDGET_S`` unless a sane 1..600 s override is set."""
+    raw = (os.environ if environ is None else environ).get(BUDGET_ENV)
     try:
-        if not source.is_absolute():
+        value = float(raw) if raw else DEFAULT_BUDGET_S
+    except ValueError:
+        return DEFAULT_BUDGET_S
+    return value if 1.0 <= value <= 600.0 else DEFAULT_BUDGET_S
+
+
+def status_path() -> Path | None:
+    try:
+        # This launcher runs in the system interpreter, before src is on
+        # sys.path. Load the canonical path helper without importing app code.
+        spec = importlib.util.spec_from_file_location(
+            "_smoothcast_boot_paths", Path(__file__).resolve().parents[1] / "src" / "paths.py")
+        if spec is None or spec.loader is None:
             return None
-        source = source.resolve(strict=True)
-        destination = installed.resolve()
-        if (source == destination or source in destination.parents or destination in source.parents
-                or not (source / ".git").exists()
-                or not (source / "setup" / "bootstrap.py").is_file()
-                or 'name = "smoothcast"' not in
-                (source / "pyproject.toml").read_text(encoding="utf-8")):
-            return None
-        head = _git(source, "rev-parse", "--verify", "HEAD", timeout=5)
-        branch = _git(source, "symbolic-ref", "--short", "HEAD", timeout=5)
-        origin = _git(source, "remote", "get-url", "origin", timeout=5).rstrip("/")
-        clean = checkout_refresh.install_location._clean_source_revision(source)
-    except (OSError, subprocess.SubprocessError):
+        paths = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(paths)
+        return paths.cache_dir() / STATUS_NAME
+    except Exception:  # noqa: BLE001 - status is advisory and must never block a launch
         return None
-    official = {
-        ORIGIN.removesuffix(".git"),
-        "git@github.com:gmanldn/smoothcast",
-        "ssh://git@github.com/gmanldn/smoothcast",
-    }
-    if (head != tip or clean != tip or branch != "develop"
-            or origin.removesuffix(".git") not in official):
+
+
+def record_status(state: str, reason: str = "") -> None:
+    """Best-effort, atomic, size-bounded record of the last boot check for the UI."""
+    path = status_path()
+    if path is None:
+        return
+    payload = {"state": state, "reason": " ".join(str(reason).split())[:MAX_REASON_CHARS],
+               "at": int(time.time())}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".boot-status-", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle)
+            os.replace(name, path)
+        except BaseException:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+            raise
+    except (OSError, ValueError):
+        pass
+
+
+def _self_repair(installed: Path, python: Path | None, env: dict) -> str | None:
+    """Restore a broken updater from the same verified installed revision; never raises."""
+    if python is None:
         return None
-    return source
+    try:
+        import updater_repair
+
+        reason = updater_repair.repair(installed)
+    except Exception as exc:  # noqa: BLE001 - repair is best effort and must never block a launch
+        detail = exc.name if isinstance(exc, ModuleNotFoundError) else type(exc).__name__
+        reason = f"installed updater repair unavailable ({detail or type(exc).__name__})"
+    if reason:
+        print(f"SmoothCast: {reason}", file=sys.stderr, flush=True)
+        record_status("repaired" if "repaired from" in reason else "kept", reason)
+    return reason
 
 
-def _local_source_at_tip(installed: Path, tip: str) -> Path | None:
-    """Resolve the invoking checkout or install-recorded checkout, independent of cwd."""
-    requested = os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
-    candidates = []
-    if isinstance(requested, str) and requested:
-        candidates.append(Path(requested))
-    registered = checkout_refresh.installed_source(installed)
-    if registered is not None:
-        candidates.append(registered)
-    for source in candidates:
-        accepted = _source_at_tip(source, installed, tip)
-        if accepted is not None:
-            return accepted
-    return None
+def _spawn(argv: list, env: dict, *, installed: Path):
+    """Start the installed updater in its own session so it can outlive a budget expiry."""
+    return subprocess.Popen(argv, env=env, cwd=str(installed),
+                            stdin=subprocess.DEVNULL, start_new_session=True)
 
 
-def _git(repo: Path, *args: str, timeout: int = 30) -> str:
-    # Do not inherit a caller's Git repository, index, or object store.
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    result = subprocess.run(["git", "-C", str(repo), *args], env=env,
-                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=True)
-    return result.stdout.strip()
+def _keep_current(reason: str) -> int:
+    """Fail safe: report why no update ran, point at the fix, keep the running build."""
+    record_status("kept", reason)
+    print(f"SmoothCast: {reason}; keeping the installed build. Update later from the "
+          "official release (rerun the SmoothCast installer or `sc.py --update`); "
+          "no local checkout is used.", file=sys.stderr, flush=True)
+    return 0
 
 
 def refresh(installed: Path, target: str, running) -> int:
-    """Use the existing source installer after a signed forward update is pinned."""
-    if (target != "linux" or not Path("/proc/self/cmdline").is_file()
-            or managed_startup.activated(installed) or running()):
+    """Run the installed updater; never let the invoking checkout source an update."""
+    os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
+    if target != "linux" or not Path("/proc/self/cmdline").is_file():
         return 0
-    previous = checkout_refresh.installed_revision(installed)
     try:
-        with tempfile.TemporaryDirectory(prefix="smoothcast-develop-") as scratch:
-            directory = Path(scratch)
-            tip, sep, ref = _git(directory, "ls-remote", "--exit-code", ORIGIN, BRANCH,
-                                 timeout=5).partition("\t")
-            if not sep or ref != BRANCH or not COMMIT.fullmatch(tip):
-                raise managed_source.SourceError("develop did not resolve to a commit")
-            if tip == previous:
-                os.environ[LATEST_TIP_ENV] = tip
-                return 0
+        if running():
+            return 0
+        installed = Path(installed).resolve()
+    except (OSError, RuntimeError, ValueError, TypeError) as exc:
+        return _keep_current(f"update precheck failed ({type(exc).__name__})")
+    setup, source = installed / "setup", installed / "src"
+    updater = setup / "auto_update.py"
+    python = next((path for path in (installed / ".venv/bin/python",
+                                     installed / ".venv/bin/python3")
+                   if path.is_file()), None)
+    env = _installed_env(setup, source)
+    _self_repair(installed, python, env)
+    try:
+        unavailable = updater.is_symlink() or not updater.is_file() or python is None
+    except (OSError, ValueError):
+        unavailable = True
+    if unavailable:
+        return _keep_current("installed remote updater unavailable")
 
-            print("SmoothCast: checking the newer develop build…", file=sys.stderr, flush=True)
-            source = directory / "source"
-            _git(directory, "clone", "--quiet", "--filter=blob:none", "--single-branch",
-                 "--branch", "develop", "--no-checkout", ORIGIN, str(source))
-            if _git(source, "rev-parse", "HEAD") != tip:
-                raise managed_source.SourceError("develop advanced during download; retry on next launch")
-            # Use the same trusted signature mechanism as managed acquisition.
-            # Resolve only local tags from this official clone.
-            try:
-                _git(source, "verify-commit", tip, timeout=5)
-            except subprocess.CalledProcessError:
-                for tag in _git(source, "tag", "--points-at", tip).splitlines()[:managed_source.MAX_TAGS]:
-                    try:
-                        _git(source, "verify-tag", "--", tag, timeout=5)
-                        break
-                    except subprocess.CalledProcessError:
-                        continue
-                else:
-                    # Agent commits can be unsigned. Preserve signature policy for
-                    # downloaded candidates; an explicitly registered, clean local
-                    # develop checkout may supply the exact pinned tip instead.
-                    local_source = _local_source_at_tip(installed, tip)
-                    if local_source is None:
-                        raise managed_source.SourceError("develop build has no trusted signature") from None
-                    print("SmoothCast: using the clean local develop checkout for the "
-                          f"pinned build {tip[:12]}.", file=sys.stderr, flush=True)
-                    code = checkout_refresh.refresh(
-                        local_source, installed, target, running, verified_tip=tip)
-                    if code == 0 and checkout_refresh.installed_revision(installed) == tip:
-                        os.environ[LATEST_TIP_ENV] = tip
-                    return code
-            _git(source, "-c", "core.hooksPath=/dev/null", "reset", "--hard", tip)
-            code = checkout_refresh.refresh(source, installed, target, running,
-                                            verified_tip=tip)
-            if code == 0 and checkout_refresh.installed_revision(installed) == tip:
-                os.environ[LATEST_TIP_ENV] = tip
-            return code
-    except (OSError, subprocess.SubprocessError, managed_source.SourceError) as exc:
-        reason = str(exc) if isinstance(exc, managed_source.SourceError) else type(exc).__name__
-        print(f"SmoothCast: develop update unavailable ({reason}); loading installed build.",
-              file=sys.stderr, flush=True)
-        return 0
+    try:
+        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)],
+                      env, installed=installed)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
+    budget = budget_seconds()
+    try:
+        returncode = proc.wait(timeout=budget)
+    except subprocess.TimeoutExpired:
+        return _keep_current(f"update check still running after {budget:g} s; it continues in "
+                             "the background")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
+    if returncode:
+        return _keep_current(f"remote updater exited {returncode}")
+    record_status("ok")
+    return 0

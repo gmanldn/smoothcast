@@ -210,6 +210,7 @@ def test_shutdown_discards_pending_jobs_and_already_scheduled_callbacks():
         assert started.wait(2)
         assert pool.submit(lambda: ran.append("pending"), domain="media")
         pool.shutdown()
+        assert all(scope.cancelled for scope in pool._worker_scopes["media"])
         release.set()
         assert pool.submit(lambda: ran.append("late"), domain="media") is False
         pool._workers["media"][0].join(timeout=2)
@@ -238,23 +239,40 @@ def test_invalid_domains_and_limits_fail_early():
         pool.shutdown()
 
 
-def test_work_domains_are_inherited_by_real_gui_adapter_without_importing_gtk():
+def test_work_domains_are_inherited_by_the_owner_adapter_without_importing_gtk():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    widget_source = (root / "src" / "cast_widgets.py").read_text("utf-8")
-    queue_source = "".join((root / "src" / name).read_text("utf-8")
-                           for name in ("cast_queue.py", "cast_discovery.py"))
+    # The windowless host wires its owner-loop dispatcher into the GTK-free ui_async owner (#2007).
+    owner_source = "".join((root / "src" / name).read_text("utf-8")
+                           for name in ("cast_host.py", "ui_async.py"))
+    # Queue and discovery work live in the GTK-free cores (#3171, slice 7a);
+    # the hosts hand them the same Async.run owner.
+    queue_source = (root / "src" / "queue_core.py").read_text("utf-8")
     session_source = "".join((root / "src" / name).read_text("utf-8")
                              for name in ("cast_session.py", "cast_path.py"))
-    assert "async_jobs.WorkDomains(" in widget_source
-    assert "GLib.idle_add, on_error=error_log.log" in widget_source
+    assert "async_jobs.WorkDomains(" in owner_source
+    assert "CoalescingDispatcher(owner_loop.idle_add)" in owner_source
+    assert "task_runtime.configure(dispatcher)" in owner_source
+    assert "ui_async.configure(dispatcher)" in owner_source
+    assert "_owner(), on_error=_log_job_error" in owner_source
+    assert "runtime.shutdown(budget=0.75)" in owner_source
     assert 'domain="media"' in queue_source
-    discovery_source = (root / "src" / "cast_discovery.py").read_text("utf-8")
-    assert 'domain="discovery"' in discovery_source
-    assert 'domain="status"' in discovery_source
+    adapter_source = (root / "src" / "cast_queue.py").read_text("utf-8")
+    assert "queue_core.enqueue(" in adapter_source and "run_async=Async.run" in adapter_source
+    discovery_source = (root / "src" / "headless_discovery.py").read_text("utf-8")
+    discovery_core = (root / "src" / "device_discovery_core.py").read_text("utf-8")
+    # The daemon's scan scheduler runs on the directory's own background runner (never the owner
+    # thread), its completion is generation-fenced, and protocol scans run separately.
+    assert 'self._run(self._source, done=lambda devices: self._finish_scan(ticket, devices),' in discovery_source
+    assert 'failed=lambda message: self._finish_scan(ticket, failure=message),' in discovery_source
+    assert 'ticket is not self._scan_ticket' in discovery_source
+    assert 'runtime.submit("network_probe"' in discovery_source
+    assert "run: Callable[..., None] = _background" in discovery_source
+    assert "device_discovery_core.scan_receivers(" in discovery_source
+    assert 'runtime.submit("discovery_protocol"' in discovery_core
+    assert 'domain="discovery"' in discovery_core
     for domain in ("transport", "status", "media", "cast_start"):
         assert f'domain="{domain}"' in session_source
-
 
 
 def test_cast_start_does_not_wait_behind_saturated_media_workers():
@@ -299,3 +317,66 @@ def test_thread_inventory_reports_live_threads_and_drops_finished_threads():
         release.set()
         thread.join(timeout=3)
     assert not any("sc-inventory-test" in row for row in thread_inventory())
+
+
+def test_dead_domain_worker_is_replaced_on_next_submission():
+    pool, callbacks, _ = fixture({"media": (1, 2)})
+    def fatal():
+        raise SystemExit("worker exited")
+    results = []
+    try:
+        assert pool.submit(fatal, domain="media")
+        previous = pool._workers["media"][0]
+        previous.join(timeout=2)
+        assert not previous.is_alive()
+        assert pool.submit(lambda: 42, done=results.append, domain="media")
+        deliver(callbacks, timeout=2)
+        assert results == [42]
+        assert len(pool._workers["media"]) == 1
+        assert pool._workers["media"][0] is not previous
+        assert pool._workers["media"][0].is_alive()
+    finally:
+        pool.shutdown()
+
+
+def test_refill_failure_preserves_surviving_worker_and_rejects_new_work(monkeypatch):
+    pool, callbacks, _ = fixture({"media": (2, 2)})
+    started, release = threading.Event(), threading.Event()
+    dead = []
+    results, failures = [], []
+    fatal_entered = threading.Event()
+
+    def hold():
+        started.set()
+        assert release.wait(5)
+        return "held"
+
+    def fatal():
+        dead.append(threading.current_thread())
+        fatal_entered.set()
+        raise SystemExit("worker exited")
+
+    try:
+        assert pool.submit(hold, done=results.append, domain="media")
+        assert started.wait(2)
+        assert pool.submit(fatal, domain="media")
+        assert fatal_entered.wait(2)
+        dead[0].join(timeout=2)
+        assert not dead[0].is_alive()
+        with monkeypatch.context() as patch:
+            patch.setattr(pool._runtime, "spawn_daemon", lambda *a, **kw: None)
+            assert not pool.submit(lambda: "rejected", failed=failures.append, domain="media")
+            assert len(pool._workers["media"]) == 1
+            assert not pool._worker_scopes["media"][0].cancelled
+            deliver(callbacks)
+            assert failures == ["Background work runtime is closed"]
+        release.set()
+        deliver(callbacks)
+        assert results == ["held"]
+        assert pool.submit(lambda: "replacement", done=results.append, domain="media")
+        deliver(callbacks)
+        assert results == ["held", "replacement"]
+        assert len(pool._workers["media"]) == 2
+    finally:
+        release.set()
+        pool.shutdown()

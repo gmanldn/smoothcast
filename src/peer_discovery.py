@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import error_log
 import ipaddress
 import re
 import secrets
@@ -214,17 +215,17 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
             try:
                 browser.cancel()
             except Exception:  # noqa: BLE001 - best-effort browser cancel on close
-                pass
+                error_log.log("Peer browser cancel failed", exc_info=True, code="discovery.cleanup_failed")
         zeroconf = self._zc
         if zeroconf is not None:
             try:
                 if self._service is not None:
                     zeroconf.unregister_service(self._service)
             except Exception:  # noqa: BLE001 - best-effort unregister on close
-                pass
+                error_log.log("Peer service unregister failed", exc_info=True, code="discovery.cleanup_failed")
             self._zc = None
             if self._owns_zeroconf:
                 try:
                     zeroconf.close()
                 except Exception:  # noqa: BLE001 - best-effort close
-                    pass
+                    error_log.log("Peer zeroconf close failed", exc_info=True, code="discovery.cleanup_failed")

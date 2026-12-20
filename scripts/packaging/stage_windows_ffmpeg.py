@@ -42,9 +42,13 @@ def validate_lock(lock) -> dict:
         raise StageError("lock sha256 must be 64 lowercase hex")
     if not isinstance(lock["size"], int) or isinstance(lock["size"], bool) or not 0 < lock["size"] <= MAX_ARCHIVE:
         raise StageError("lock size out of range")
-    if sorted(lock["tools"]) != sorted(TOOLS):
+    tools = lock["tools"]
+    if not isinstance(tools, (list, tuple)) or not all(isinstance(t, str) for t in tools) or sorted(tools) != sorted(TOOLS):
         raise StageError("lock must list exactly ffmpeg.exe, ffprobe.exe and ffplay.exe")
-    for d in lock.get("dlls", []):
+    dlls = lock.get("dlls", [])
+    if not isinstance(dlls, (list, tuple)):
+        raise StageError("lock dlls must be a list")
+    for d in dlls:
         if not (isinstance(d, str) and _NAME.match(d) and d.lower().endswith(".dll")):
             raise StageError(f"bad dll name: {d!r}")
     return lock
@@ -133,7 +137,8 @@ def check_capabilities(version_text: str, encoders_text: str, filters_text: str,
         missing.append("version: unreadable")
     elif major < MIN_FFMPEG_MAJOR:
         missing.append(f"version: {major} < {MIN_FFMPEG_MAJOR}")
-    words = lambda t: set(re.findall(r"[A-Za-z0-9_]+", t or ""))
+    def words(t):
+        return set(re.findall(r"[A-Za-z0-9_]+", t or ""))
     enc, fil = words(encoders_text), words(filters_text)
     missing += [f"encoder: {e}" for e in need_encoders if e not in enc]
     missing += [f"filter: {f}" for f in need_filters if f not in fil]

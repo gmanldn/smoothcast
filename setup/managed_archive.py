@@ -10,6 +10,7 @@ must happen first. No network, subprocess, GTK, pip or access to ``current``.
 from __future__ import annotations
 
 import hashlib
+import lzma
 import os
 from pathlib import Path
 import shutil
@@ -17,6 +18,7 @@ import stat
 import tarfile
 import unicodedata
 import zipfile
+import zlib
 
 import managed_generations as mg
 
@@ -137,7 +139,8 @@ def _tar(archive: Path, scratch: Path, plan: _Plan) -> dict:
                 tail += len(block)
                 if tail > 16 * mg.BUFFER:
                     raise mg.StageError("Archive has excessive trailing data")
-    except (tarfile.TarError, EOFError, OSError, UnicodeError) as exc:
+    except (tarfile.TarError, EOFError, OSError, UnicodeError, zlib.error,
+            lzma.LZMAError) as exc:
         if isinstance(exc, mg.StageError):
             raise
         raise mg.StageError(f"Unreadable or corrupt tar archive: {type(exc).__name__}") from exc
@@ -172,7 +175,8 @@ def _zip(archive: Path, scratch: Path, plan: _Plan) -> dict:
                     digest = _write(reader, scratch.joinpath(*name.split("/")),
                                     info.file_size, bool(mode & 0o100))
                 entries[name] = {"size": info.file_size, "sha256": digest}
-    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, UnicodeError) as exc:
+    except (zipfile.BadZipFile, EOFError, OSError, RuntimeError, UnicodeError,
+            zlib.error, lzma.LZMAError) as exc:
         if isinstance(exc, mg.StageError):
             raise
         raise mg.StageError(f"Unreadable or corrupt zip archive: {type(exc).__name__}") from exc

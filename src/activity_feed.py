@@ -8,6 +8,7 @@ No paths, addresses or exception text: only titles, names, stages and percentage
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -23,9 +24,11 @@ _STAGES = {
 def _pct(received: object, size: object) -> int | None:
     try:
         r, s = float(received), float(size)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # float(10**400) overflows
         return None
-    return None if s <= 0 else max(0, min(100, int(r * 100 / s)))
+    if not (math.isfinite(r) and math.isfinite(s)) or s <= 0:
+        return None
+    return max(0, min(100, int(r * 100 / s)))
 
 
 class ActivityFeed:
@@ -53,6 +56,12 @@ class ActivityFeed:
     def _next(self) -> int:
         self._seq += 1
         return self._seq
+
+    def clear(self) -> None:
+        """Drop the visible lines; the next change still logs (the signature is kept)."""
+        with self._lock:
+            self._lines.clear()
+            self._seen.clear()
 
     def note(self, text: str, level: str = "info", key: str | None = None) -> None:
         with self._lock:

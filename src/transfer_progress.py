@@ -64,7 +64,8 @@ def route_text(source: str, node: str | None, dest: str | None, stored_on_node: 
 
 def view(s: dict, meter: Meter, *, receiver_confirmed: bool = False, source: str = "This device", dest: str | None = None, file_available: bool = True) -> dict:
     """One row. 'Playing' is shown only when the receiver confirmed it."""
-    state = s.get("state") if s.get("state") in STAGES else "failed"
+    raw_state = s.get("state")
+    state = raw_state if isinstance(raw_state, str) and raw_state in STAGES else "failed"
     size, got = _num(s.get("size")) or 0.0, _num(s.get("received_bytes")) or 0.0
     got = min(got, size) if size else got
     if state == "playing" and not receiver_confirmed:

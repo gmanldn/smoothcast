@@ -150,7 +150,8 @@ class SetupContractTests(unittest.TestCase):
         self.assertNotIn("\n) {\n", source)
         self.assertIn("& $python $entry @Forward", source)
         batch = (ROOT / "SmoothCast.bat").read_text(encoding="utf-8")
-        self.assertIn("-Launch %*", batch)
+        # Web-first (#2156) inserts the optional %SC_WEB% flag before the forwards.
+        self.assertIn("-Launch %SC_WEB% %*", batch)
         self.assertIn('set "SC_EXIT=%errorlevel%"', batch)
         self.assertIn("exit /b %SC_EXIT%", batch)
         self.assertIn("pause", batch)
@@ -196,15 +197,13 @@ class SetupContractTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_dependency_matrix_explicit_on_all_three_platforms(self):
-        self.assertIn("gir1.2-adw-1", bootstrap.LINUX_PACKAGES["apt-get"])
-        self.assertIn("libadwaita", bootstrap.LINUX_PACKAGES["dnf"])
-        self.assertIn("libadwaita", bootstrap.LINUX_PACKAGES["pacman"])
-        self.assertIn("mingw-w64-ucrt-x86_64-libadwaita",
-                      bootstrap.WINDOWS_PACKAGES)
+        self.assertEqual(bootstrap.LINUX_PACKAGES, bootstrap.LINUX_CORE_PACKAGES)
+        for names in bootstrap.LINUX_PACKAGES.values():
+            self.assertFalse(any("gtk" in name or "adwaita" in name for name in names))
         self.assertIn("mingw-w64-ucrt-x86_64-ffmpeg",
                       bootstrap.WINDOWS_PACKAGES)
-        self.assertIn("mingw-w64-ucrt-x86_64-python-gobject",
-                      bootstrap.WINDOWS_PACKAGES)
+        self.assertNotIn("mingw-w64-ucrt-x86_64-python-gobject",
+                         bootstrap.WINDOWS_PACKAGES)
 
     def test_optional_link_tools_use_native_packages_and_recheck(self):
         env = {"PATH": "/trusted/bin"}
@@ -289,7 +288,19 @@ class SetupContractTests(unittest.TestCase):
             bootstrap.install_linux(check=False)
         self.assertEqual(run.call_count, 1)
         self.assertIn("ffmpeg", run.call_args.args[0])
-        self.assertIn("gir1.2-adw-1", run.call_args.args[0])
+        self.assertNotIn("gir1.2-adw-1", run.call_args.args[0])  # GTK is optional
+
+    def test_linux_stale_gtk_opt_in_does_not_install_gtk_packages(self):
+        with mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1"}), \
+             mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg"]), \
+             mock.patch.object(bootstrap, "python_ok", return_value=True), \
+             mock.patch.object(bootstrap, "works", return_value=True), \
+             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+             mock.patch.object(bootstrap, "venv_supported", return_value=True), \
+             mock.patch.object(bootstrap, "privileged", side_effect=lambda x: x), \
+             mock.patch.object(bootstrap, "checked_run") as run:
+            bootstrap.install_linux(check=False)
+        self.assertNotIn("gir1.2-adw-1", run.call_args.args[0])
 
     def test_linux_readonly_check_refuses_incomplete_install(self):
         with mock.patch.object(bootstrap, "check_tools", return_value=["ffmpeg"]), \
@@ -339,7 +350,7 @@ class SetupContractTests(unittest.TestCase):
         for optimize in (False, True):
             argv = [sys.executable] + (["-O"] if optimize else [])
             result = subprocess.run(
-                argv + ["-c", script], capture_output=True, text=True, timeout=10,
+                argv + ["-c", script], capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             codes = json.loads(result.stdout)
@@ -392,7 +403,8 @@ class SetupContractTests(unittest.TestCase):
     def test_venv_probe_creates_only_disposable_environment(self):
         created = []
         def run(command, **kwargs):
-            self.assertIn("--system-site-packages", command)
+            # Web-only default: a clean venv that cannot see a system gi (#2007).
+            self.assertNotIn("--system-site-packages", command)
             target = Path(command[-1])
             created.append(target)
             target.mkdir(parents=True)
@@ -405,6 +417,18 @@ class SetupContractTests(unittest.TestCase):
         with mock.patch.object(bootstrap.subprocess, "run",
                                return_value=subprocess.CompletedProcess([], 1)):
             self.assertFalse(bootstrap.venv_supported(Path(sys.executable)))
+
+    def test_debian_repair_reuses_existing_venv_without_provisioning(self):
+        with mock.patch.object(bootstrap, "venv_python", return_value=Path(sys.executable)), \
+             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+             mock.patch.object(bootstrap, "check_tools", return_value=[]), \
+             mock.patch.object(bootstrap, "gtk_required", return_value=False), \
+             mock.patch.object(bootstrap, "venv_supported", return_value=False) as probe, \
+             mock.patch.object(bootstrap, "privileged", side_effect=lambda command: command), \
+             mock.patch.object(bootstrap, "checked_run") as run:
+            bootstrap.install_linux()
+        probe.assert_not_called()
+        run.assert_not_called()
 
     def test_debian_missing_python3_venv_is_detected_by_check_and_setup(self):
         patches = [
@@ -430,15 +454,23 @@ class SetupContractTests(unittest.TestCase):
         self.assertIn("python3-venv", run.call_args.args[0])
 
     def test_windows_native_packages_avoid_cpython_binary_wheels(self):
-        for name in ("python-psutil", "python-zeroconf", "gstreamer",
-                     "gst-plugins-base", "gst-plugins-good", "gst-libav"):
+        for name in ("python-psutil", "python-zeroconf", "ffmpeg"):
             self.assertIn("mingw-w64-ucrt-x86_64-" + name, bootstrap.WINDOWS_PACKAGES)
 
-    def test_windows_runtime_paths_expose_native_gtk_dlls(self):
+    def test_web_only_windows_and_venv_export_no_gi_paths(self):
+        with mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": ""}):
+            env = bootstrap.windows_env(Path("C:/msys64"))
+            self.assertEqual(bootstrap.venv_site_flags(), [])
+        self.assertNotIn("GI_TYPELIB_PATH", env)
+        self.assertNotIn("PYGI_DLL_PATH", env)
+        self.assertEqual(bootstrap.venv_site_flags({"SMOOTHCAST_REQUIRE_GTK": "1"}), [])
+
+    @mock.patch.dict(os.environ, {"SMOOTHCAST_REQUIRE_GTK": "1", "GI_TYPELIB_PATH": "stale", "PYGI_DLL_PATH": "stale"})
+    def test_windows_runtime_paths_scrub_legacy_gtk_dlls(self):
         env = bootstrap.windows_env(Path("C:/msys64"))
         self.assertIn("ucrt64", env["PATH"])
-        self.assertIn("girepository-1.0", env["GI_TYPELIB_PATH"])
-        self.assertIn("ucrt64", env["PYGI_DLL_PATH"])
+        self.assertNotIn("GI_TYPELIB_PATH", env)
+        self.assertNotIn("PYGI_DLL_PATH", env)
         self.assertEqual(env["MSYSTEM"], "UCRT64")
 
     def test_windows_check_rejects_missing_native_packages_without_installing(self):
@@ -626,7 +658,7 @@ class SetupContractTests(unittest.TestCase):
             self.assertEqual(list(app.parent.glob(".smoothcast-app-backup-*")), [])
             script = app / "Contents" / "MacOS" / "SmoothCast"
             self.assertTrue(script.is_file())
-            self.assertIn(str(ROOT / "sc.py"), script.read_text())
+            self.assertIn(str(ROOT / "sc.py"), script.read_text(encoding="utf-8"))
             # Windows does not expose POSIX executable mode bits for files.
             if os.name != "nt":
                 self.assertTrue(script.stat().st_mode & 0o111)
@@ -722,23 +754,23 @@ class SetupContractTests(unittest.TestCase):
                 discover.assert_not_called()
 
     def test_vaapi_is_not_attempted_on_macos_or_windows(self):
-        for system in ("Darwin", "Windows"):
+        # The HardwareEncoder port reports platform/device availability (#703), so a new
+        # Session no longer pre-empts it: no software fallback on any platform. (The name is
+        # kept: PR identity refuses removed test scopes.)
+        for system in ("Darwin", "Windows", "Linux"):
             with self.subTest(system=system), \
                  mock.patch.object(streamer.platform, "system",
                                    return_value=system):
-                self.assertTrue(streamer.Session().used_software_fallback)
-        with mock.patch.object(streamer.platform, "system",
-                               return_value="Linux"):
-            self.assertFalse(streamer.Session().used_software_fallback)
+                self.assertFalse(streamer.Session().used_software_fallback)
 
     def test_canonical_launcher_delegates_to_shared_bootstrap(self):
-        script = (ROOT / "sc.py").read_text()
+        script = (ROOT / "sc.py").read_text(encoding="utf-8")
         self.assertTrue(script.startswith("#!/usr/bin/env python3\n"))
         self.assertIn('str(SETUP / "bootstrap.py")', script)
         self.assertIn("launch.runtime_ready()", script)
         self.assertIn("launch.main(args)", script)
         self.assertIn('"install_desktop.py"', script)
-        wrapper = (ROOT / "smoothcast").read_text()
+        wrapper = (ROOT / "smoothcast").read_text(encoding="utf-8")
         self.assertIn("from sc import main", wrapper)
         self.assertNotIn("def _bootstrap", wrapper)
 

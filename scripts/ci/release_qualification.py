@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -31,7 +32,12 @@ CHECKS = {
     "wheel-linux": ("Artifact", "Linux installed wheel", True, False),
     "wheel-macos": ("Artifact", "macOS installed wheel", True, False),
     "wheel-windows": ("Artifact", "Windows installed wheel", True, False),
-    "gtk-isolated": ("GTK", "Isolated Xvfb GTK smoke", True, False),
+    # Also required for the 2.7 release series (owner policy, #4377).
+    "browser-journeys": ("Web", "Real-browser journeys (major_browser_smoke.py)", False, False),
+    "regression-linux": ("CI", "Full Linux automated regression suite", False, False),
+    "regression-macos": ("CI", "Full macOS automated regression suite", False, False),
+    "regression-windows": ("CI", "Full Windows automated regression suite", False, False),
+    "simulated-receivers": ("Receiver", "Simulated receiver reliability and continuity", False, False),
     "cast-chromecast": ("Receiver", "Chromecast playback, seek, stop", True, True),
     "dlna-lg": ("Receiver", "LG DLNA MediaRenderer", False, True),
     "dlna-samsung": ("Receiver", "Samsung DLNA MediaRenderer", False, True),
@@ -39,6 +45,12 @@ CHECKS = {
     "airplay-apple-tv": ("Receiver", "Apple TV AirPlay", False, True),
     "roku": ("Receiver", "Roku receiver", False, True),
 }
+# Browser pass evidence must quote the runner's clean-run PASS line for the
+# exact commit (exit 0, never UNQUALIFIED). For 2.7, missing physical hardware
+# is not a release blocker; the strict automated evidence replaces that gate.
+MAJOR_ONLY = frozenset({"browser-journeys"})
+STRICT_27 = frozenset({"browser-journeys", "regression-linux", "regression-macos",
+                       "regression-windows", "simulated-receivers"})
 STATUSES = frozenset({"pending", "pass", "fail", "unsupported"})
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+\Z")
@@ -123,13 +135,17 @@ def validate_entry(release: str, entry: object) -> None:
         if not isinstance(item, dict) or item.get("status") not in STATUSES:
             raise QualificationError(f"{release}/{key}: invalid status")
         status = item["status"]
-        if status == "unsupported" and CHECKS[key][2]:
+        if status == "unsupported" and is_required(key, False, release):
             raise QualificationError(f"{release}/{key}: a mandatory gate cannot be unsupported")
         if status in {"pass", "fail"}:
             if not _is_https_url(item.get("evidence")) or not _dated(item.get("checked_at")):
                 raise QualificationError(f"{release}/{key}: dated HTTPS evidence required")
             if not isinstance(item.get("commit"), str) or not SHA.fullmatch(item["commit"]):
                 raise QualificationError(f"{release}/{key}: full evidence commit required")
+            if key in MAJOR_ONLY and status == "pass" and (
+                    f"major-browser-smoke: PASS sha={item['commit']}" not in str(item.get("notes", ""))):
+                raise QualificationError(f"{release}/{key}: notes must quote the runner's "
+                                         f"'major-browser-smoke: PASS sha={item['commit']}' line")
             if CHECKS[key][3] and (not str(item.get("device_model", "")).strip()
                                     or not str(item.get("notes", "")).strip()):
                 raise QualificationError(f"{release}/{key}: device model and test notes required")
@@ -147,13 +163,51 @@ def validate_entry(release: str, entry: object) -> None:
             raise QualificationError(f"{release}: failure requires an HTTPS issue URL")
 
 
-def summary(manifest: dict, release: str) -> dict:
+def macos_native_advisory(release: str) -> bool:
+    """Native macOS regression is advisory for every well-formed release (owner, 11 Dec 2026).
+
+    Hosted macOS capacity is not ours to guarantee: a lane that never acquires a runner
+    must not block promotion. Supersedes the #4754 limit to 2.6.x and 2.7.0. The lane still
+    runs and is reported; macOS setup/wheel stay mandatory; Linux, Windows and
+    Python 3.10 are never softened. Malformed releases fail closed (not advisory).
+    """
+    return bool(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", release))
+
+
+def is_required(key: str, major_transition: bool, release: str = "") -> bool:
+    """Owner-approved 2.7 automated release gates, without changing historical policy."""
+    if key == "regression-macos" and macos_native_advisory(release):
+        return False
+    if release.split(".")[:2] == ["2", "7"]:
+        if key == "cast-chromecast":
+            return False
+        if key in STRICT_27:
+            return True
+    return CHECKS[key][2] or (major_transition and key in MAJOR_ONLY)
+
+
+def major_transition(release: str, main_ref: str = "origin/main") -> bool:
+    """Whether *release* raises MAJOR above *main_ref*; unreadable fails safe to True."""
+    try:
+        source = subprocess.run(["git", "show", f"{main_ref}:src/version.py"], cwd=ROOT,
+                                capture_output=True, text=True, check=True, timeout=30).stdout
+        found = re.search(r"^MAJOR\s*=\s*(\d+)\s*$", source, re.MULTILINE)
+        if found is None:
+            return True
+        return int(release.split(".", 1)[0]) > int(found.group(1))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return True
+
+
+def summary(manifest: dict, release: str, *, major_transition: bool = False) -> dict:
+    required = {key: is_required(key, major_transition, release) for key in CHECKS}
     entry = manifest["releases"].get(release)
     if entry is None:
         statuses = {key: "pending" for key in CHECKS}
         return {"release": release, "commit": None, "recorded": False,
                 "statuses": statuses, "checks": {}, "known_failures": [], "ready": False,
-                "blocked": False, "pending_required": sum(v[2] for v in CHECKS.values())}
+                "blocked": False, "pending_required": sum(required.values()),
+                "required": required}
     validate_entry(release, entry)
     statuses = {}
     for key in CHECKS:
@@ -164,12 +218,14 @@ def summary(manifest: dict, release: str) -> dict:
             status = "stale"
         statuses[key] = status
     failures = [f for f in entry.get("known_failures", []) if f["status"] == "open"]
-    required_missing = sum(statuses[key] != "pass" for key, value in CHECKS.items() if value[2])
-    blocked = bool(failures or "fail" in statuses.values())
+    required_missing = sum(statuses[key] != "pass" for key in CHECKS if required[key])
+    # Preserve the actual advisory status; do not count it as a pass.
+    blocked = bool(failures or any(status == "fail" for key, status in statuses.items()
+                                   if not (key == "regression-macos" and macos_native_advisory(release))))
     return {"release": release, "commit": entry["commit"], "recorded": True,
             "statuses": statuses, "checks": entry["checks"],
             "known_failures": failures, "ready": not blocked and required_missing == 0,
-            "blocked": blocked, "pending_required": required_missing}
+            "blocked": blocked, "pending_required": required_missing, "required": required}
 
 
 def markdown(result: dict) -> str:
@@ -181,7 +237,8 @@ def markdown(result: dict) -> str:
              "**Source:** version-specific evidence manifest; never infer test success from a source checkout.",
              "", "| Area | Check | Required | Result | Evidence |",
              "| --- | --- | --- | --- | --- |"]
-    for key, (area, label, required, _physical) in CHECKS.items():
+    for key, (area, label, _gate, _physical) in CHECKS.items():
+        required = result["required"][key]
         status = result["statuses"][key].upper()
         item = result["checks"].get(key, {})
         url = item.get("evidence") if status not in {"PENDING"} else None
@@ -200,6 +257,11 @@ def markdown(result: dict) -> str:
             lines.append(f"- {label} — [issue]({failure['issue']})")
         lines.append("")
     lines.append("Physical receiver checks require named hardware and recorded results; CI cannot replace them.")
+    if result["release"].split(".")[:2] == ["2", "7"]:
+        lines.append("Owner #4754 (widened 11 Dec 2026): full native macOS qualification is advisory and not "
+                     "claimed as passed. Linux, Windows, macOS setup/wheel, browser and simulated-receiver gates "
+                     "remain required.")
+        lines.append("Missing physical hardware evidence is not a release blocker; track it separately in #208.")
     return "\n".join(lines) + "\n"
 
 
@@ -231,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sha", help="Exact 40-character commit SHA required by --init")
     parser.add_argument("--output", type=Path, help="Write Markdown report instead of stdout")
     parser.add_argument("--strict", action="store_true", help="Exit nonzero unless qualified")
+    parser.add_argument("--main-ref", default="origin/main",
+                        help="Ref whose MAJOR decides MAJOR-only checks (unreadable: required)")
     args = parser.parse_args(argv)
     try:
         release = args.release or canonical_version()
@@ -244,7 +308,8 @@ def main(argv: list[str] | None = None) -> int:
             atomic_write(args.manifest, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
         elif args.sha:
             raise QualificationError("--sha may only be used with --init")
-        report = summary(manifest, release)
+        report = summary(manifest, release,
+                         major_transition=major_transition(release, args.main_ref))
         output = markdown(report)
         if args.output:
             if args.output.resolve() == args.manifest.resolve():

@@ -103,3 +103,25 @@ def run_probe(seconds: int = 4, height: int = 1080, encoder: str = "libx264",
     if elapsed > 0:
         return (SOURCE_RATE * seconds) / elapsed
     return None
+
+
+def gate_regression(samples, baseline: float, tolerance: float = 0.10,
+                    *, higher_is_better: bool = True) -> dict:
+    """Compare the median of N runs to a baseline within a noise tolerance (#206).
+
+    Invalid or empty input fails closed: a gate never passes on missing evidence.
+    """
+    def good(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < float("inf")
+
+    values = sorted(float(v) for v in (samples or ()) if good(v))
+    if not values or not good(baseline) or baseline <= 0 or not tolerance >= 0:
+        return {"ok": False, "median": None, "baseline": baseline, "limit": None,
+                "reason": "No valid samples or baseline; gate fails closed."}
+    mid = len(values) // 2
+    median = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+    limit = baseline * (1 - tolerance if higher_is_better else 1 + tolerance)
+    ok = median >= limit if higher_is_better else median <= limit
+    reason = (f"Median {median:.3f} within tolerance of baseline {baseline:.3f}." if ok else
+              f"Median {median:.3f} misses limit {limit:.3f} (baseline {baseline:.3f}).")
+    return {"ok": ok, "median": median, "baseline": baseline, "limit": limit, "reason": reason}

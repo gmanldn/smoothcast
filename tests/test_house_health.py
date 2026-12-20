@@ -9,7 +9,8 @@ HB = {"node": "Lounge PC", "version": "2.2.10", "platform": "linux", "uptime_s":
 
 
 def test_validate_accepts_good_and_rejects_oversized_malformed_and_paths():
-    ok, _ = hh.validate(HB); assert ok["encoders"] == ["cpu", "nvenc"] and ok["roots"] == {"Movies": 500 * 10**9}
+    ok, _ = hh.validate(HB)
+    assert ok["encoders"] == ["cpu", "nvenc"] and ok["roots"] == {"Movies": 500 * 10**9}
     assert hh.validate(json.dumps(HB))[0] and hh.validate("x" * 3000) == (None, "too_large")
     assert hh.validate({**HB, "pad": "x" * 3000})[1] == "too_large"
     for bad, why in [({**HB, "roots": {"/home/sam/Movies": 1}}, "bad_root"), ({**HB, "roots": {"C:\\Users\\sam": 1}}, "bad_root"),
@@ -22,7 +23,8 @@ def test_validate_accepts_good_and_rejects_oversized_malformed_and_paths():
 
 
 def test_no_path_or_username_in_clean_heartbeat():
-    clean = hh.validate(HB)[0]; blob = json.dumps(clean)
+    clean = hh.validate(HB)[0]
+    blob = json.dumps(clean)
     assert "/" not in blob and "\\" not in blob and "@" not in blob
 
 
@@ -45,14 +47,18 @@ def test_rules_table_disk_version_offline():
         assert all(any(t in x for x in r["N"]["reasons"]) for t in texts), (free, seen, r["N"]["reasons"])
     _, r = rows(({**HB, "node": "Old", "version": "2.2.9"}, 99.0), ({**HB, "node": "New"}, 99.0))
     assert r["Old"]["status"] == "amber" and r["Old"]["reasons"] == ["Update available"] and r["New"]["status"] == "green"
-    _, r = rows(({**HB, "node": "N", "roots": {"A": 4 * 10**9, "B": 10**8}}, 99.0)); assert r["N"]["status"] == "red" and len(r["N"]["reasons"]) == 2
+    _, r = rows(({**HB, "node": "N", "roots": {"A": 4 * 10**9, "B": 10**8}}, 99.0))
+    assert r["N"]["status"] == "red" and len(r["N"]["reasons"]) == 2
 
 
 def test_offline_boundary_receive_time_and_sorting():
-    b, r = rows((HB, 40.0), now=100.0); assert r["Lounge PC"]["online"] and r["Lounge PC"]["last_seen_s"] == 60
+    b, r = rows((HB, 40.0), now=100.0)
+    assert r["Lounge PC"]["online"] and r["Lounge PC"]["last_seen_s"] == 60
     assert b.rows(100.1)[0]["status"] == "red" and not b.rows(100.1)[0]["online"]
-    b.set_receiver("TV", False, 100); b.heartbeat({**HB, "node": "A"}, 100)
-    order = [x["node"] for x in b.rows(100)]; assert order[0] == "TV" and "isn't answering" in b.rows(100)[0]["reasons"][0]
+    b.set_receiver("TV", False, 100)
+    b.heartbeat({**HB, "node": "A"}, 100)
+    order = [x["node"] for x in b.rows(100)]
+    assert order[0] == "TV" and "isn't answering" in b.rows(100)[0]["reasons"][0]
     assert b.summary(100) == "1 of 3 need attention." and hh.Board().summary(0) == "Everything looks good."
 
 
@@ -71,4 +77,5 @@ def test_multi_node_simulated_house_converges():
     b = hh.Board()
     for i, (v, free) in enumerate([("2.2.10", 900 * 10**9), ("2.2.9", 900 * 10**9), ("2.2.10", 2 * 10**9)]):
         b.heartbeat({**HB, "node": f"n{i}", "version": v, "roots": {"Lib": free}}, 90.0)
-    st = {r["node"]: r["status"] for r in b.rows(100)}; assert st == {"n2": "amber", "n1": "amber", "n0": "green"}
+    st = {r["node"]: r["status"] for r in b.rows(100)}
+    assert st == {"n2": "amber", "n1": "amber", "n0": "green"}

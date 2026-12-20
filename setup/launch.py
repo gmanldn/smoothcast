@@ -14,12 +14,16 @@ import sys
 import tempfile
 
 import bootstrap
+import daemon_default
 import managed_startup
 import native_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 VENV = ROOT / ".venv"
-RUNTIME_CHECK = bootstrap.GUI_CHECK + "; " + bootstrap.CAST_DEPENDENCIES_CHECK
+# Packaging entries (desktop entry, SmoothCast.bat, macOS app) pass this once the launcher
+# lists it (setup/web_first.py); the daemon launch drops it, the GTK path ignores it.
+WEB_ENTRY_FLAG = "--web"
+RUNTIME_CHECK = bootstrap.CAST_DEPENDENCIES_CHECK
 
 
 def runtime_python() -> Path | None:
@@ -71,7 +75,7 @@ def runtime_ready() -> bool:
 
 
 def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, str]:
-    """Construct a launch environment from the *installed* native GTK prefix."""
+    """Construct a launch environment from the *installed* native runtime prefix."""
     env = dict(initial)
     record = native_runtime.load(VENV, target=target)
     if record is not None:
@@ -95,8 +99,6 @@ def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, 
         env["PATH"] = os.pathsep.join(
             (str(ucrt / "bin"), str(root / "usr" / "bin"), env.get("PATH", "")),
         )
-        env["PYGI_DLL_PATH"] = str(ucrt / "bin")
-        env["GI_TYPELIB_PATH"] = str(ucrt / "lib" / "girepository-1.0")
         env["XDG_DATA_DIRS"] = os.pathsep.join(
             (str(ucrt / "share"), env.get("XDG_DATA_DIRS", "")),
         )
@@ -116,11 +118,6 @@ def _runtime_environment_for(target: str, initial: dict[str, str]) -> dict[str, 
             env["PATH"] = os.pathsep.join(
                 (str(prefix / "bin"), str(prefix / "sbin"), env.get("PATH", "")),
             )
-            typelib = prefix / "lib" / "girepository-1.0"
-            if typelib.is_dir():
-                env["GI_TYPELIB_PATH"] = os.pathsep.join(
-                    (str(typelib), env.get("GI_TYPELIB_PATH", "")),
-                )
     return env
 
 
@@ -176,8 +173,12 @@ def media_arguments_from_caller(args: list[str], caller: Path) -> list[str]:
 
 def app_identity() -> tuple[str, str]:
     """Read the application id and D-Bus object path without importing GTK."""
-    source = (ROOT / "src" / "cast_widgets.py").read_text(encoding="utf-8")
-    match = re.search(r'^APP_ID\s*=\s*"([^"]+)"', source, re.MULTILINE)
+    try:
+        with (ROOT / "src" / "smoothcast_assets" / "__init__.py").open("rb") as stream:
+            source = stream.read(1 << 20).decode("utf-8")
+    except (OSError, ValueError):  # half-installed or corrupt tree: use the default id
+        source = ""
+    match = re.search(r'^APP_ID\s*=\s*"([A-Za-z0-9_.-]+)"', source, re.MULTILINE)
     app_id = match.group(1) if match else "local.cast-control"
     # GApplication maps dots to path separators and dashes to underscores.
     return app_id, "/" + app_id.replace("-", "_").replace(".", "/")
@@ -188,6 +189,11 @@ def app_identity() -> tuple[str, str]:
 _PYTHON_NO_VALUE_SWITCHES = frozenset({
     "-B", "-E", "-I", "-O", "-OO", "-P", "-s", "-S", "-u",
 })
+
+
+# Single-letter switches that take no value may be combined (``-Bu``); -c, -m and any
+# unknown letter are absent so they still fail closed.
+_COMBINED_NO_VALUE_SWITCHES = re.compile(r"-[BEIOPsSuqvdbRx]+")
 
 
 def is_gui_python_command(argv: list[str], target: str) -> bool:
@@ -203,7 +209,7 @@ def is_gui_python_command(argv: list[str], target: str) -> bool:
     index = 1
     while index < len(argv):
         option = argv[index]
-        if option in _PYTHON_NO_VALUE_SWITCHES:
+        if option in _PYTHON_NO_VALUE_SWITCHES or _COMBINED_NO_VALUE_SWITCHES.fullmatch(option):
             index += 1
         elif option in ("-W", "-X"):
             # Python consumes exactly one value after these switches.
@@ -219,17 +225,50 @@ def is_gui_python_command(argv: list[str], target: str) -> bool:
     return index < len(argv) and argv[index] == target
 
 
+# The two entries that own a user's receivers: the GTK app and the headless daemon
+# (``sc.py --core`` / the web launch run ``sc_core_daemon.py``). Both are "an instance".
+GUI_SCRIPT = "cast_control.py"
+DAEMON_SCRIPT = "sc_core_daemon.py"
+APP_SCRIPTS = (GUI_SCRIPT, DAEMON_SCRIPT)
+
+
+def _instance_targets(target: str, *, daemon_only: bool = False) -> list[str]:
+    """The exact script paths one instance probe matches: the app and its sibling daemon."""
+    path = Path(target)
+    if path.name == DAEMON_SCRIPT:
+        return [target]
+    daemon = str(path.with_name(DAEMON_SCRIPT))
+    return [daemon] if daemon_only else [target, daemon]
+
+
 def known_gui_script(candidate: str) -> bool:
     """Recognise a SmoothCast source tree, not just a matching filename."""
     try:
         path = Path(candidate)
-        if not path.is_absolute() or path.name != "cast_control.py" or path.parent.name != "src":
+        if not path.is_absolute() or path.name not in APP_SCRIPTS or path.parent.name != "src":
             return False
         root = path.parent.parent
         return (path.is_file() and (root / "setup" / "launch.py").is_file()
                 and 'name = "smoothcast"' in (root / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+
+
+def _test_runtime_environment(env) -> bool:
+    """Only positive test markers exclude a process; a worktree alone is not evidence."""
+    return env.get("SMOOTHCAST_TEST_CONTEXT") == "1" or bool(env.get("PYTEST_CURRENT_TEST"))
+
+
+def isolated_test_process(entry: Path) -> bool:
+    """Inspect only matching candidates; never log the process environment."""
+    try:
+        with (entry / "environ").open("rb") as handle:
+            raw = handle.read(1024 * 1024)
+        return any(part == b"SMOOTHCAST_TEST_CONTEXT=1"
+                   or part.startswith(b"PYTEST_CURRENT_TEST=") and len(part) > len(b"PYTEST_CURRENT_TEST=")
+                   for part in raw.split(b"\0"))
+    except OSError:
+        return False  # unknown is not evidence of isolation
 
 
 def _portable_processes() -> list[tuple[int, list[str]]]:
@@ -249,6 +288,11 @@ def _portable_processes() -> list[tuple[int, list[str]]]:
             for process in psutil.process_iter(["pid", "cmdline", "username"]):
                 info = process.info
                 if info.get("username") == me and info.get("cmdline"):
+                    try:
+                        if _test_runtime_environment(process.environ()):
+                            continue
+                    except (OSError, AttributeError, psutil.Error):
+                        pass  # unknown context remains a possible primary
                     found.append((int(info["pid"]), list(info["cmdline"])))
         except Exception:  # AccessDenied and platform errors must not block launch.
             return []
@@ -281,32 +325,51 @@ def _flat_argv(command: str, target: str) -> list[str] | None:
 def gui_instances(proc_root: Path = Path("/proc"),
                   exclude: set[int] | None = None, *,
                   all_installations: bool = False,
-                  target: Path | None = None) -> list[int]:
-    """Same-user GUI PIDs; optionally include recognised other installations."""
+                  target: Path | None = None, daemon_only: bool = False,
+                  include_self: bool = False) -> list[int]:
+    """Same-user instance PIDs (GTK app or headless daemon); optionally other installations.
+
+    ``daemon_only`` narrows the match to ``sc_core_daemon.py`` so callers can tell a
+    daemon (stopped by signal, never activated over D-Bus) from a GTK primary.
+    """
     target = str((target or ROOT / "src" / "cast_control.py").resolve())
-    skip = {os.getpid()} | ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
+    targets = _instance_targets(target, daemon_only=daemon_only)
+    scripts = (DAEMON_SCRIPT,) if daemon_only else APP_SCRIPTS
+
+    def ours(argv: list[str]) -> bool:
+        return any(is_gui_python_command(argv, t) for t in targets) or (
+            all_installations and any(
+                argument.replace("\\", "/").rsplit("/", 1)[-1] in scripts
+                and is_gui_python_command(argv, argument) and known_gui_script(argument)
+                for argument in argv[1:]))
+
+    skip = ({os.getppid()} if hasattr(os, "getppid") else set()) | (exclude or set())
+    if not include_self:
+        skip.add(os.getpid())
     found: list[int] = []
     if not proc_root.is_dir():  # not Linux: enumerate through psutil / ps
-        for pid, argv in _portable_processes():
+        listing = _portable_processes()
+        if not listing and all_installations and sys.platform not in ("linux", "darwin"):
+            # Windows without psutil cannot list command lines. The daemon publishes its pid
+            # (core.json) and ipc_platform.pid_alive is Windows-safe, so it is still found.
+            endpoint = _daemon_endpoint()
+            if endpoint and endpoint["pid"] not in skip:
+                found.append(int(endpoint["pid"]))
+            return found
+        for pid, argv in listing:
             if pid in skip:
                 continue
             if argv[:1] == ["\0flat"]:
-                rebuilt = _flat_argv(argv[1], target)
-                argvs = [rebuilt] if rebuilt else []
+                argvs = [a for a in (_flat_argv(argv[1], t) for t in targets) if a]
                 if all_installations and not argvs:
                     argvs = [a for a in (
                         _flat_argv(argv[1], token) for token in argv[1].split()
-                        if token.endswith("cast_control.py")) if a]
+                        if token.endswith(scripts)) if a]
                 argv_options = argvs
             else:
                 argv_options = [argv]
-            for candidate in argv_options:
-                if is_gui_python_command(candidate, target) or (
-                    all_installations and any(
-                        is_gui_python_command(candidate, argument) and known_gui_script(argument)
-                        for argument in candidate[1:])):
-                    found.append(pid)
-                    break
+            if any(ours(candidate) for candidate in argv_options):
+                found.append(pid)
         return found
     try:
         entries = [entry for entry in proc_root.iterdir() if entry.name.isdecimal()]
@@ -322,12 +385,7 @@ def gui_instances(proc_root: Path = Path("/proc"),
                     for part in (entry / "cmdline").read_bytes().split(b"\0") if part]
         except OSError:
             continue
-        if is_gui_python_command(argv, target) or (
-            all_installations and any(
-                is_gui_python_command(argv, argument) and known_gui_script(argument)
-                for argument in argv[1:]
-            )
-        ):
+        if ours(argv) and not isolated_test_process(entry):
             found.append(int(entry.name))
     return found
 
@@ -364,6 +422,26 @@ def activate_existing(timeout: float = 6.0) -> bool | None:
 RELOAD_SERVICES_ARG = "--reload-services"
 
 
+def _daemon_endpoint() -> dict | None:
+    try:
+        import daemon_launch
+        return daemon_launch.read_endpoint()
+    except Exception:  # noqa: BLE001 - discovery must never fail the launch
+        return None
+
+
+def _only_the_daemon(pids: list[int]) -> bool:
+    """True when every found instance is the daemon that published its endpoint."""
+    endpoint = _daemon_endpoint()
+    return bool(endpoint) and set(pids) == {endpoint["pid"]}
+
+
+def _daemon_url_hint() -> str:
+    """`` at <url>`` from the daemon's published endpoint, or an empty string."""
+    endpoint = _daemon_endpoint()
+    return f" at {endpoint['url']}" if endpoint else ""
+
+
 def ensure_single_instance(args: list[str], target: Path | None = None,
                            reclaim=None) -> int | None:
     """Exit code to stop launching, or None to start a new instance.
@@ -374,6 +452,12 @@ def ensure_single_instance(args: list[str], target: Path | None = None,
     pids = gui_instances(all_installations=True)
     if not pids:
         return None
+    if _only_the_daemon(pids):
+        # A headless daemon owns the receivers. It has no D-Bus window to activate and
+        # must never be reclaimed as "hung"; point at its web UI instead (#2007).
+        print("SmoothCast is already running as the background service. Open its web UI"
+              f"{_daemon_url_hint()} or stop that process first.", file=sys.stderr)
+        return 3
     # Do not mistake successful activation of a different source tree for
     # successful startup of the selected installed runtime.
     if target is None:
@@ -445,7 +529,8 @@ def systemd_service_cgroup(pid: int) -> str | None:
     """Identify an enclosing service, excluding the user manager itself."""
     if not sys.platform.startswith("linux"):
         return None
-    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+    for line in Path(f"/proc/{pid}/cgroup").read_text(
+            encoding="utf-8", errors="replace").splitlines():
         hierarchy, _, group = line.partition("::")
         if hierarchy == "0":
             for part in reversed(group.split("/")):
@@ -478,11 +563,11 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     except Exception:  # noqa: BLE001 - a corrupt journal is rolled back on recovery
         pass
     ready_dir = None
-    if pending is not None:
-        ready_dir = tempfile.mkdtemp(prefix="smoothcast-activation-")
-        os.chmod(ready_dir, 0o700)
-        env[managed_startup.READY_ENV] = str(Path(ready_dir) / "ready")
     try:
+        if pending is not None:
+            ready_dir = tempfile.mkdtemp(prefix="smoothcast-activation-")
+            os.chmod(ready_dir, 0o700)
+            env[managed_startup.READY_ENV] = str(Path(ready_dir) / "ready")
         if os.name != "nt":
             os.chdir(root)
         try:
@@ -505,6 +590,107 @@ def run_managed(root: Path, command: list[str], env: dict[str, str]) -> int:
     finally:
         if ready_dir is not None:
             shutil.rmtree(ready_dir, ignore_errors=True)
+
+
+def _rollback_failed_daemon(txn, commit, spawned, adopted):
+    """Do not switch references while any primary may still use the candidate."""
+    import daemon_launch
+
+    if not adopted:
+        return
+    try:
+        if any(process.poll() is None for process in spawned) or daemon_launch.core_running():
+            return
+        if managed_startup.rollback_adopted(ROOT, txn, commit):
+            print("SmoothCast: failed generation rolled back; next launch uses the previous build.",
+                  file=sys.stderr)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"SmoothCast: rollback deferred ({type(exc).__name__}); preserve activation journal.",
+              file=sys.stderr)
+
+
+def start_managed_daemon(command, *, cwd, env, opener, quiet, pending):
+    """A detached daemon must publish its own exact activation receipt."""
+    import daemon_launch
+
+    txn, commit = pending
+    adopted = managed_startup.adopt_pending(ROOT, txn, commit)
+    with tempfile.TemporaryDirectory(prefix="smoothcast-activation-") as directory:
+        ready = Path(directory) / "ready"
+        child_env = dict(env)
+        child_env[managed_startup.READY_ENV] = str(ready)
+        spawned = []
+        try:
+            result = daemon_launch.start(command, cwd=cwd, env=child_env, opener=opener,
+                                         quiet=quiet, on_started=spawned.append)
+        except (OSError, RuntimeError):
+            _rollback_failed_daemon(txn, commit, spawned, adopted)
+            raise
+        if result:
+            if result != daemon_launch.ALREADY_RUNNING:
+                _rollback_failed_daemon(txn, commit, spawned, adopted)
+            return result
+        # A lost singleton race can return success by attaching to another
+        # process. That is not proof that our selected generation was loaded.
+        process = spawned[0] if spawned else None
+        if process is None or process.poll() is not None:
+            print("SmoothCast: activation not acknowledged by our daemon.", file=sys.stderr)
+            if process is not None and process.poll() != daemon_launch.ALREADY_RUNNING:
+                _rollback_failed_daemon(txn, commit, spawned, adopted)
+            return 1
+        try:
+            if managed_startup.await_acknowledgement(ROOT, txn, commit, ready):
+                return 0
+        except (OSError, RuntimeError) as exc:
+            print(f"SmoothCast: daemon activation receipt failed ({type(exc).__name__}).",
+                  file=sys.stderr)
+        print("SmoothCast: daemon activation unconfirmed; stopping the unverified child.",
+              file=sys.stderr)
+        if process.poll() is None:
+            try:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                print("SmoothCast: could not confirm child exit; preserve activation journal.",
+                      file=sys.stderr)
+        _rollback_failed_daemon(txn, commit, spawned, adopted)
+        return 1
+
+
+def launch_daemon(args: list[str]) -> int:
+    """Select a matching verified source tree and interpreter for headless boot."""
+    import functools
+
+    target = None
+    pending = None
+    if managed_startup.activated(ROOT):
+        managed_startup.settle(ROOT)
+        pending = managed_startup.pending(ROOT)
+        target = managed_startup.active_launch(ROOT, entry=managed_startup.managed_probe.DAEMON_ENTRY)
+        if pending is not None and (target is None or target[1].parents[1].name != pending[1]):
+            # Verification failed before any child exists: undo the candidate only
+            # under our own exact lease and only when no core owns the profile, or
+            # an awaiting_launch journal would refuse every future launch.
+            try:
+                adopted = managed_startup.adopt_pending(ROOT, *pending)
+            except (OSError, RuntimeError):
+                adopted = False
+            _rollback_failed_daemon(*pending, [], adopted)
+            raise RuntimeError("pending activation has no verified matching daemon; recovery required")
+    env = runtime_environment()
+    if target is None:
+        return daemon_default.run(args, python=runtime_python() or Path(sys.executable),
+                                  root=ROOT, env=env)
+    interpreter, app = target
+    for key in ("PYTHONPATH", "PYTHONHOME", managed_startup.READY_ENV):
+        env.pop(key, None)
+    start = functools.partial(start_managed_daemon, pending=pending) if pending else None
+    return daemon_default.run(args, python=interpreter, root=ROOT, app_root=app.parents[1],
+                              env=env, start=start)
 
 
 def recovery_web(exit_code: int) -> int:
@@ -581,12 +767,25 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
     # Direct shortcut/launcher calls reach the same isolated demo as sc.py (#523):
     # before any single-instance check, so a real running SmoothCast is untouched.
     if any(arg == "--demo" or arg.startswith("--demo=") for arg in args):
-        sys.path.insert(0, str(ROOT / "src"))
-        import demo_launch
         if args != ["--demo"]:
-            return demo_launch.run(args)
+            print("smoothcast --demo takes no other arguments; no receiver was contacted.",
+                  file=sys.stderr)
+            return 2
         try:
-            return demo_launch.run(args, str(python_path()), runtime_environment())
+            env = runtime_environment()
+            src = str(ROOT / "src")
+            env["PYTHONPATH"] = os.pathsep.join(
+                part for part in (src, env.get("PYTHONPATH", "")) if part
+            )
+            # Load demo_launch in the selected interpreter. Its source modules
+            # are available through this child-only environment, so the
+            # launcher process never changes its import path.
+            return subprocess.call(
+                [str(python_path()), "-c",
+                 "import sys; import demo_launch; "
+                 "raise SystemExit(demo_launch.run(sys.argv[1:]))", *args],
+                cwd=ROOT, env=env,
+            )
         except (OSError, RuntimeError) as exc:
             print(f"SmoothCast demo could not start: {exc}", file=sys.stderr)
             return 1
@@ -606,43 +805,23 @@ def main(argv: list[str] | None = None, *, prechecked: bool = False) -> int:
         return subprocess.call(
             [sys.executable, str(ROOT / "src" / "diagnostics.py"), *args[1:]],
         )
-    # Native desktop shortcuts and direct launcher calls are not GUI test
-    # harnesses. Refuse before starting another GTK process.
+    if args[:1] == ["--core"]:
+        # Windowless GTK-free sc-core daemon (#1232): no display, no second receiver owner.
+        return subprocess.call([sys.executable, str(ROOT / "src" / "sc_core_daemon.py"), *args[1:]])
+    # Never start the service (a LAN-facing portal on the real profile) from a test run.
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        print("Refusing GUI startup during testing; use "
-              "python3 scripts/test_gui_isolated.py for opt-in Xvfb smoke.",
-              file=sys.stderr)
+        print("Refusing to start the SmoothCast service during testing.", file=sys.stderr)
         return 2
-    # An activated generation (managed install) runs instead of the flat tree.
-    target = managed_target()
-    app = target[1] if target is not None else ROOT / "src" / "cast_control.py"
-    # Always activate/diagnose the existing primary BEFORE checking the venv.
-    # Its environment may have been moved during an update, while it remains
-    # healthy and able to forward the caller's request.
-    if not prechecked:
-        guarded = ensure_single_instance(args, app)
-        if guarded is not None:
-            return guarded
+    # The only launch since the GTK cutover (#2007): the supervised GTK-free daemon with the
+    # web UI in the browser. No native window, no --gtk, no fallback.
+    args = [a for a in args if a not in (daemon_default.FLAG, WEB_ENTRY_FLAG)]
+    # The service's cwd is ROOT: resolve the caller's relative media paths first.
+    args = media_arguments_from_caller(args, Path.cwd())
     try:
-        installed = target[0] if target is not None else python_path()
-    except FileNotFoundError as exc:
-        print(f"SmoothCast: {exc}", file=sys.stderr, flush=True)
-        return _desktop_exit(1)
-    # GTK's process cwd is intentionally ROOT; preserve the caller's media
-    # paths before os.chdir/Windows subprocess cwd changes that reference.
-    media_args = media_arguments_from_caller(args, Path.cwd())
-    command = desktop_command([str(installed), str(app), *media_args])
-    try:
-        env = runtime_environment()
-        if target is not None:
-            # Keep the launcher resident to acknowledge the new primary.
-            return _desktop_exit(run_managed(ROOT, command, env))
-        # Supervise the desktop instead of replacing the launcher: even an
-        # import error or native crash must leave a browser recovery path.
-        return _desktop_exit(subprocess.call(command, cwd=ROOT, env=env))
+        return launch_daemon(args)
     except (OSError, RuntimeError) as exc:
         print(f"SmoothCast could not start: {exc}", file=sys.stderr, flush=True)
-        return _desktop_exit(1)
+        return 1
 
 
 if __name__ == "__main__":

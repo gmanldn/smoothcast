@@ -9,10 +9,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import json
 import os
 import secrets
 from pathlib import Path
+
+import store
+from name_key import name_key
 
 VERSION = 1
 MAX_RESIDENTS = 12
@@ -29,16 +31,13 @@ class Residents:
         self.path = Path(path)
         self.items: dict[str, dict] = {}
         self._fails: dict[str, list[float]] = {}
-        try:
-            data = json.loads(self.path.read_text("utf-8"))
-            if data.get("version") == VERSION:
-                self.items = {k: v for k, v in data.get("residents", {}).items() if isinstance(v, dict)}
-        except (OSError, ValueError, AttributeError):
-            pass
+        data = store.Store(self.path, VERSION).read()
+        if data.get("version") == VERSION and isinstance(data.get("residents"), dict):
+            self.items = {k: v for k, v in data["residents"].items() if isinstance(v, dict)}
 
     def add(self, name: str, color: str = "#3584e4", kid: bool = False) -> str | None:
         name = (name or "").strip()[:30]
-        if not name or len(self.items) >= MAX_RESIDENTS or any(r["name"].lower() == name.lower() for r in self.items.values()):
+        if not name or len(self.items) >= MAX_RESIDENTS or any(name_key(r["name"]) == name_key(name) for r in self.items.values()):
             return None
         rid = "r" + secrets.token_hex(6)
         self.items[rid] = {"name": name, "color": color[:9], "kid": bool(kid), "pin": None}
@@ -47,7 +46,7 @@ class Residents:
 
     def rename(self, rid: str, name: str) -> bool:
         name = (name or "").strip()[:30]
-        if rid not in self.items or not name or any(k != rid and r["name"].lower() == name.lower() for k, r in self.items.items()):
+        if rid not in self.items or not name or any(k != rid and name_key(r["name"]) == name_key(name) for k, r in self.items.items()):
             return False
         self.items[rid]["name"] = name
         self._save()
@@ -98,6 +97,5 @@ class Residents:
                 for k, v in sorted(self.items.items(), key=lambda kv: kv[1]["name"].lower())]
 
     def _save(self) -> None:
-        import store  # atomic, fsynced, owner-only (#701)
-        if not store.Store(self.path).write({"version": VERSION, "residents": self.items}):
+        if not store.Store(self.path, VERSION).write({"version": VERSION, "residents": self.items}):
             raise OSError(f"could not save {self.path}")

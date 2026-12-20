@@ -1,44 +1,76 @@
 # SmoothCast agent workflow — ticket branches and automatic PR integration
 
-**Authority:** [GitHub Issues](../ISSUES.md). `develop` is the only active development
-branch and the only integration branch. Agents never check out, commit to, or
-push to `develop`; every ticket gets a private worktree on its own
-`sc/issue-N-*` branch and a PR targeting `develop`. `main` remains
-owner-controlled.
+**Authority:** [GitHub Issues](../ISSUES.md). Work only in a private
+`sc/issue-N-*` worktree, PR to `develop`; never check out, commit or push
+directly to it. `develop` is the only active development branch; `main` is owner-controlled release-only.
+
+## Granite 1 — mandatory for every change
+
+Follow [Granite 1](../GRANITE_1.md): state preserved behaviour, acceptance
+and tests before coding. In the PR body, declare [structured test impact](../TEST_IMPACT.md),
+evidence, unverified checks and intentional replacements, bound to the final
+source-only head and actual merge-base (not a self-SHA commit). Native preflight
+is optional; hosted agents mark unrun checks UNVERIFIED. Never invent evidence.
+Only the coordinator integrates; exact-SHA qualification governs acceptance.
+
+[CI2](../CANONICAL_TEST_SYSTEM.md) is canonical; legacy latch/`test`/hosted status is evidence only.
 
 ## Start and work
 
-1. Read root `AGENTS.md`, inspect `python3 scripts/agent.py board` and
-   `python3 scripts/agent.py next`, then claim with
-   `python3 scripts/agent.py start [ISSUE]`. The command creates a ticket
-   branch and private worktree from the latest `origin/develop`, writes a
-   scoped brief and records the lease. Do not run ticket implementation from
-   the owner checkout.
-2. Keep the change small, stage **named files** and commit via
+1. `python3 scripts/agent.py start [ISSUE]` claims one ready ticket and creates
+   a private worktree from current `origin/develop`. Use unique
+   `start --worker-slot N` (1–40): disjoint scopes first, distinct overlapping
+   tickets next, at most one unknown-scope lane. Set concrete advisory scope
+   before editing. `agent.py fleet` previews slots. A shared 10-second ranking
+   snapshot never replaces live claim, pending PR and shipment fences.
+   Explicit issue or `--files` overrides advice; unmatched paths suggest
+   `start --new "title" --files a,b` (exit 3).
+   `agent.py scope-check a,b` is read-only; exit 1 means exclusive overlap.
+   Legacy/manual exclusive locks are respected; advisory scopes never block
+   distinct tickets. Retry definite contention in the assigned lane at most
+   three times; stop on uncertainty. Work leases default 30/45/60 minutes;
+   `--ttl` permits 30–180.
+   Never set `SMOOTHCAST_PYTEST_PERMIT=0` except for nested runs; it bypasses the host-wide test permit (#3271).
+2. Stage a small change's **named files** and ship via
    `python3 scripts/agent.py ship --message "fix: concrete outcome (Refs #N)"`.
-   **Lazy, risk-weighted CI**: optional checks may be skipped when they delay a
-   coherent slice; report those checks as UNVERIFIED. Correctness, safety and
-   mandatory integrity checks remain required. A reproduced baseline failure is
-   recorded as unresolved (including its test ID), not a blocker for unrelated
-   integration, even without a quarantine owner. New or unclassified failures
-   still block checked shipments. Triage baseline failures independently; never
-   count them as passing acceptance or qualify a red build. A failing check prints a bounded
-   summary (exit status, pytest tally, failing node ids, exact error lines,
-   omitted-byte count); the full **unredacted** output stays private in
-   `<git dir>/sc-agent-logs/`, which you may delete to clear — it is never
-   committed, and identical output reuses one file.
-3. `ship` pushes only the issue branch, creates or reuses its PR, and requests
-   automatic merge into `develop`, fenced to the exact reviewed head SHA. It never pushes `develop`. GitHub merges the
-   PR when repository merge rules permit; if checks or a conflict prevent
-   immediate merge, the PR and worktree remain available for recovery. Rerun
-   `ship` after resolving the stated blocker.
-4. Once the PR is merged, record the handover with `agent.py finish`. Close an
+   **Author tests at ship; broader tests centrally (owner, 2026-12-11, #5614)**:
+   `ship` runs compile, ruff, mypy where gated, the static guards and the test
+   files the author added or edited. Other selected tests are recorded for central
+   certification and reported UNVERIFIED. If that debt cannot be recorded, ship
+   stops before publishing the PR. Do not run broad pytest locally to compensate;
+   `SC_SHIP_LOCAL_TESTS=1` opts in for one invocation.
+   **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
+   correctness, safety and integrity checks. Record reproduced baseline failures
+   by test ID; they do not block unrelated integration. New/unclassified reds
+   block, and no red counts as acceptance. Failures print a bounded summary;
+   full logs stay private in `<git dir>/sc-agent-logs/`.
+   **Never `git stash`**: worktrees share one `refs/stash`. Use a temporary
+   commit or `git diff > file` (hook-enforced, #3562).
+3. `ship` pushes only the issue branch, creates or reuses its source-only PR,
+   and labels it `sc-integration-ready`. Only the coordinator reconciles
+   develop, allocates the PATCH, and requests an exact-head merge. If stopped,
+   work stays queued; no classic fallback or independent merge.
+   Preserve genuine conflicts and uncertain receipts for explicit recovery.
+4. Resume clean pending work before creating another worktree. Recover exact
+   receipts after winning the claim; `finish` reconciles queued receipts.
+   Legacy unmerged receipts require coordinator handoff. Never use `--fresh`
+   to escape conflict. Open same-repo `sc/issue-N-*` develop PRs exclude automatic
+   coding (even `--include-skipped`); recover on the original host with `start N`
+   or via serial integration. Recheck PRs under the lease; stop on ambiguity.
+5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
 
+## Fleet operating contract
+
+One numbered slot per session; a successful `start` claim is permission to edit;
+never duplicate merged or pending work; stop on uncertain ownership. Full
+contract: [COORDINATION](../COORDINATION.md#fleet-operating-contract).
+
 ## Lazy test-to-close reconciliation
 
-Keep coding while tests run; do not keep leases merely to poll CI.
+Never hold leases to poll CI. Hosted sweeps reconcile named tests (#3766); not CI2 release certification. Merged PRs and PATCH checks are not acceptance. On idle cycles use
+`agent.py reconcile --close-tested --limit 30`.
 
 - Partial implementation: normal `finish --next "specific remaining work"`.
 - Fully implemented and acceptance already tested: `finish --close` with
@@ -50,10 +82,11 @@ Keep coding while tests run; do not keep leases merely to poll CI.
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
-At the start/end of an engineering cycle, spend one bounded pass reviewing the
-queue instead of repeatedly checking every job:
+Review once per cycle, not per job:
 
 ```sh
+# Close eligible --defer-close receipts with passing required tests.
+python3 scripts/agent.py reconcile --close-tested
 python3 scripts/agent.py reconcile --limit 10 --check-tests
 python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA
 # Review the checklist; --close also verifies every named JUnit case.
@@ -61,44 +94,28 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
   --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
 ```
 
-The default sweep checks current develop or a recent verified ancestor.
-Reconciliation checks the exact run's Linux, macOS and Windows JUnit files once
-per sweep with `--check-tests` (mandatory with `--close`). Required selectors
-are whitespace-separated pytest paths/node IDs; quote parameterised IDs if
-needed. All three platforms are required by default; prefix a selector with
-`linux:`, `macos:` or `windows:` only when acceptance explicitly permits that
-platform restriction. Missing, skipped, ambiguous or failed cases prevent
-closure. The reviewer still confirms the full acceptance checklist; the
-command never infers feature completeness from CI alone. It requires a
-successful public exact-SHA run containing the latest ticket commit. It rechecks under a short
-lease before writing closure evidence. An edited issue, subsequent substantive
-comment, newer ticket commit or another active claim invalidates the receipt.
-If the label is missing, recent receipts or explicit issue numbers still work.
-If a receipt is stale, review and issue a fresh one. If posting closure evidence
-succeeds but closing fails, review the posted evidence and retry closure
-manually rather than treating the issue as completed. Do not auto-close from
-commit messages or use a private runner result as a public deployment verdict.
+`--check-tests` verifies the named cases in the exact run's Linux, macOS and
+Windows JUnit; missing, skipped or failed cases block closure. Sweep and selector details:
+[COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
 ## Versions and changelog
 
-Canonical SemVer lives in [`src/version.py`](../../src/version.py) and changes
-only in a dedicated release PR, not in ticket PRs.
-Keep `pyproject.toml` aligned with `python3 scripts/ci/sync_pyproject.py`.
-Ordinary `ship` never allocates PATCH or regenerates `CHANGELOG.md`.
-The legacy flag `--assign-patch` has no effect. The automatic PATCH workflow runs after develop pushes, serialises one
-release writer and coalesces bursts into a single PATCH for the latest
-integrated batch. Version-changing tips need no further bump. The writer
-opens a dedicated version-only PR, verifies its head and integrated ancestry,
-and refuses stale version candidates rather than conflict resolving. The version-history guard still runs for every shipment. The SHA,
-datetime and codename distinguish builds sharing a version. Generate the
-journal on demand with `python3 scripts/ci/changelog.py --revision origin/develop`.
+Canonical SemVer: `src/version.py`; packaging mirror: `scripts/ci/sync_pyproject.py`.
+Only the serial coordinator allocates one PATCH per integrated ticket, relative
+to current develop; private work and source PRs never edit release metadata.
+The generated version-only commit (`chore(version): advance shipment PATCH [sc-auto-patch]`)
+is bound by BUILD_ALLOCATION to its preceding source SHA
+(`scripts/ci/ship_patch.py:shipment_source`). Same-PATCH candidates conflict;
+recover only provably generated unmerged tails. Never regenerate the tracked
+changelog in ticket PRs; journal: `python3 scripts/ci/changelog.py --revision origin/develop`.
 
-MINOR and MAJOR remain owner-directed. Exact-SHA CI results qualify deployment;
-they do not retroactively gate integration. Agents never push to `develop` or
-`main`, tag, publish, force-update another branch, or rewrite a colleague's
-ticket branch. `ship` may use `--force-with-lease` only on its own ticket branch
-when rebasing an open PR onto current `develop`.
+### Serial integration and required identity
+
+See [CI2](../CANONICAL_TEST_SYSTEM.md). Queue use is mandatory (#3910),
+including fresh clones and outages. The old queue flag is inert. Source checks do not qualify
+the integrated tree. Preserve old unmerged allocated receipts for explicit
+coordinator handoff; never reallocate them independently.
 
 ## Main — manual owner action only
 
@@ -109,23 +126,24 @@ content is merged and accepted.
 
 ## Claims, recovery and cleanup
 
-- Structured issue-comment leases arbitrate duplicate tickets and overlapping
-  production files. Assignees and `in-flight` labels are advisory.
+- Structured issue-comment leases arbitrate duplicate tickets. New worktree
+  claims use `phase=work` and advisory `scope=`, with empty exclusive `files=`
+  for mixed-version compatibility. Explicit legacy file locks remain respected.
+  Private commits and checks need no exclusive file lease; the exact-head PR
+  merge and serial integration queue arbitrate actual publication. Assignees
+  and `in-flight` labels are advisory.
 - On resume, `start` prints a compact `Resume state` built from the newest
   durable comment: lease (free/held) and next action. A recorded SHA that is
   not on `develop` marks prior test evidence STALE — re-read the changed files
   and re-run; never trust green from an older tree.
-- Keep the private worktree after failed pushes, PR creation failures, merge
-  conflicts, uncertain outcomes or pending handovers. Never discard a delivery
-  receipt without checking the remote branch and PR state.
+- Keep the private worktree after failed pushes, PR failures, merge conflicts,
+  uncertain outcomes or pending handovers. Never discard a delivery receipt
+  without checking the remote branch and PR state.
 - `python3 scripts/agent.py prune` removes only clean issue worktrees whose
   branch head is already merged into `origin/develop` and whose issue has no
-  active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and
-  manual worktrees.
-- The hosted GitHub connector must follow the same branch → PR → merge path.
-  Connector code that attempts to update `develop` directly is retired and
+  active claim. It preserves dirty, unmerged, leased, owner, Kilo, Claude and manual worktrees.
+- Hosted connector: same branch → PR → merge path; direct `develop` updates
   must fail closed.
 
-See [coordination](../COORDINATION.md), [testing](testing.md), and
-[sandbox networking](sandbox-network.md) for detailed claim, check and
-transport behavior.
+Details: [coordination](../COORDINATION.md), [testing](testing.md),
+[sandbox networking](sandbox-network.md).

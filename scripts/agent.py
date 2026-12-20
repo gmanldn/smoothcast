@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import concurrent.futures
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -29,15 +30,32 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_network  # noqa: E402
-import ticket_digest as td  # noqa: E402
-from ci import ship_patch, changelog, closure_evidence  # noqa: E402
+import agent_dispatch
+import agent_repair
+import agent_leases
+import queue_health
+import agent_network
+import agent_snapshot
+import gh_tally
+import ticket_digest as td
+from ci import ship_patch, changelog, closure_evidence, process_budget, ship_slots, ship_telemetry, finish_resolve, ship_impact, conflict_markers
+from ci import regression_attribution, selective_receipt
+from ci import tmp_clean
+from ci import pipeline_lag
+from ci import fast_gate
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
+# Issue identity and product integration are separate authorities. Keep the
+# current ledger until a coordinated migration can preserve ticket identities.
+ISSUE_REPO = REPO
 TTL_MIN, TTL_MAX = 30, 180
 LEGACY_TTL = 45
 HOT_MINUTES = 45
+WORKER_SLOTS = 40
+WORKER_LOOKAHEAD = 3 * WORKER_SLOTS
+MAX_LIVE_CLAIMS = 3  # owner decision (#7433): the dev host carries three concurrent agents, not forty
+WORKER_ATTEMPTS = 3
 SKIP_LABELS = {"epic", "icebox", "needs-human", "needs-split"}
 TIER_SCORE = {"now": 300, "next": 200, "later": 100}
 PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
@@ -45,8 +63,12 @@ PRIORITY_SCORE = {"P0": 150, "P1": 50, "P2": 20, "P3": 0}
 SHARED = {"CHANGELOG.md", "pyproject.toml", "docs/complexity-baseline.json", ".github/workflows/verify.yml",
           "docs/a11y-baseline.json", "docs/silent-except-baseline.json"}
 # Cheap static ratchets that a src/ or baseline change can silently trip (red heads so far).
+# Every static ratchet belongs here: one left out is only reached when the pytest budget allows,
+# and develop then collects a fresh violation per merge behind the recorded red one (#5622).
 RATCHETS = ("tests/test_complexity_budget.py", "tests/test_a11y_inventory.py",
-            "tests/test_no_silent_swallow.py")
+            "tests/test_no_silent_swallow.py", "tests/test_broad_except_ratchet.py",
+            "tests/test_request_path_file_openers_ratchet.py", "tests/test_settings_key_literals.py",
+            "tests/test_openapi_drift.py")
 PLAN_FIRST = {"src/cast_session.py", "src/streamer.py", "src/startup_cleanup.py", "src/dlna.py"}
 _MARK = re.compile(r"<!--\s*sc-(claim|release)\s+v1\s+([^>]*?)\s*-->")
 _PATH = re.compile(r"(?<![\w/.-])((?:src|tests|scripts|setup|docs|packaging|fakecast|\.github)/[\w./-]+\.(?:py|md|yml|json|toml|sh))")
@@ -74,9 +96,14 @@ def predicted_files(*texts: str, root: Path = ROOT) -> set[str]:
     return lease_paths(found)
 
 
-def claim_marker(agent: str, files: list[str], ttl: int, beat: float | None = None) -> str:
+def claim_marker(agent: str, files: list[str], ttl: int, beat: float | None = None,
+                 *, phase: str = "exclusive") -> str:
+    paths = ",".join(sorted(files))
+    # Old readers see no exclusive file paths, but still fence the issue.
+    scope = (f"files= scope={paths} phase=work" if phase == "work"
+             else f"files={paths} phase=ship" if phase == "ship" else f"files={paths}")
     return (f"<!-- sc-claim v1 agent={agent} ttl={ttl} beat={int(beat or time.time())} "
-            f"files={','.join(sorted(files))} -->")
+            f"{scope} -->")
 
 
 def safe_claim_ttl(raw: str | int | None) -> int:
@@ -94,25 +121,65 @@ def safe_claim_ttl(raw: str | int | None) -> int:
     return min(max(value, TTL_MIN), TTL_MAX)
 
 
+def proportional_ttl(files: set[str], requested: int | None = None) -> int:
+    """Short default slices; explicit operator overrides keep legacy bounds."""
+    if requested is not None:
+        return safe_claim_ttl(requested)
+    count = len(lease_paths(files))
+    return 30 if count <= 1 else 45 if count <= 3 else 60
+
+
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+
+def trusted_author(comment: dict) -> bool:
+    """Only repository writers may arbitrate leases on the public issue tracker.
+
+    Anyone can comment on a public issue, so an unprivileged account could
+    otherwise forge a claim marker (denying the fleet a ticket for up to the
+    maximum lease) or a release marker (stealing a live lease). GitHub always
+    sets author_association on REST comments; synthetic comments that omit it
+    keep the historical behaviour.
+    """
+    assoc = comment.get("author_association")
+    return assoc is None or str(assoc).upper() in TRUSTED_ASSOCIATIONS
+
+
 def parse_events(comments: list[dict]) -> list[dict]:
     """Claim/release events, structured and legacy, oldest first."""
     events = []
     for c in comments:
+        if not trusted_author(c):
+            continue
         body = c.get("body") or ""
-        issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
-        created = parse_time(c["created_at"])
+        # One malformed comment must not crash every agent's claim scan.
+        try:
+            issue = c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+            created = parse_time(c["created_at"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
         marker = _MARK.search(body)
         if marker:
             fields = dict(p.split("=", 1) for p in marker.group(2).split() if "=" in p)
             # GitHub's created/updated timestamps are the lease clock.
             # A client's beat field is informative only: trusting it lets a
             # badly skewed clock create a near-permanent lock.
-            updated = parse_time(c.get("updated_at") or c["created_at"])
+            try:
+                updated = parse_time(c.get("updated_at") or c["created_at"])
+            except (TypeError, ValueError, AttributeError):
+                updated = created
             at = max(created, updated)
             events.append({"kind": marker.group(1), "issue": issue, "agent": fields.get("agent", "?"),
                            "at": at,
-                           "ttl": safe_claim_ttl(fields.get("ttl")),
-                           "files": {f for f in fields.get("files", "").split(",") if f}, "id": c.get("id", 0)})
+                           "ttl": (agent_leases.clamp_ship_ttl(fields.get("ttl")) if fields.get("phase") == "ship"
+                                   else agent_leases.clamp_work_ttl(fields.get("ttl"))
+                                   if fields.get("phase") == "work" and not fields.get("files")
+                                   else safe_claim_ttl(fields.get("ttl"))),
+                           "phase": ("work" if fields.get("phase") == "work" and not fields.get("files")
+                                     else "ship" if fields.get("phase") == "ship" else "exclusive"),
+                           "files": {f for f in (fields.get("scope", "") if fields.get("phase") == "work"
+                                                 and not fields.get("files") else fields.get("files", "")).split(",") if f},
+                           "id": c.get("id", 0)})
         elif re.match(r"\s*(?:\*\*)?claim\b", body, re.IGNORECASE) and "releas" not in body[:200].lower():
             events.append({"kind": "claim", "issue": issue, "agent": "legacy", "at": created,
                            "ttl": LEGACY_TTL, "files": predicted_files(body), "id": c.get("id", 0)})
@@ -142,9 +209,47 @@ RELEASE_LANE = {"src/version.py"}
 
 
 def lease_paths(files: set[str]) -> set[str]:
-    """Exclude generated and merge-friendly metadata even from explicit claims."""
-    return {f for f in files if f not in SHARED and f not in RELEASE_LANE
-            and not f.startswith(("docs/", "tests/"))}
+    """Fence ordinary source, docs and tests; exempt only named shared metadata."""
+    return {f for f in files if f not in SHARED and f not in RELEASE_LANE}
+
+
+def exclusive_paths(claim: dict) -> set[str]:
+    """Work-phase scopes describe intent, not exclusive ownership."""
+    return set() if claim.get("phase") == "work" else lease_paths(claim["files"])
+
+
+AGENT_GATE_LOAD = 16.0      # same limits as the pytest permit gate (#7451)
+AGENT_GATE_MEM_MIB = 1024
+
+
+def host_pressure(load: float | None, mem_mib: int | None) -> str:
+    """Why the host cannot take another agent now (empty when healthy or unmeasurable)."""
+    if load is not None and load > AGENT_GATE_LOAD:
+        return f"load1 {load:.1f} > {AGENT_GATE_LOAD:g}"
+    if mem_mib is not None and mem_mib < AGENT_GATE_MEM_MIB:
+        return f"MemAvailable {mem_mib} MiB < {AGENT_GATE_MEM_MIB} MiB"
+    return ""
+
+
+def cap_refusal(claims: list[dict], cap: int = MAX_LIVE_CLAIMS, load: float | None = None,
+                mem_mib: int | None = None) -> str:
+    """Why a new ticket may not start (empty = allowed).
+
+    Only claims still working count: a ship-phase claim waits on integration and costs the
+    host nothing. At the ceiling, or when the host is overloaded and someone is already
+    working, a new agent waits. One agent may always start on a healthy or empty host.
+    """
+    working = [c for c in claims if c.get("phase") != "ship"]
+    held = ", ".join(f"#{c['issue']} ({c['agent']})" for c in sorted(working, key=lambda c: c["issue"]))
+    if len(working) >= cap:
+        return (f"agent cap reached: {len(working)} working claims (max {cap}): {held}. "
+                f"{len(claims) - len(working)} more are shipping and do not count. "
+                "Finish or release one (agent.py finish) or let its lease expire; the laptop cannot carry more.")
+    pressure = host_pressure(load, mem_mib)
+    if working and pressure:
+        return (f"host overloaded ({pressure}) with {len(working)} agent(s) working: {held}. "
+                "Wait for load to fall rather than starting another agent.")
+    return ""
 
 
 def conflicts(issue: int, files: set[str], me: str, claims: list[dict]) -> list[str]:
@@ -156,7 +261,7 @@ def conflicts(issue: int, files: set[str], me: str, claims: list[dict]) -> list[
             continue
         if c["issue"] == issue:
             reasons.append(f"#{issue} already claimed by {c['agent']}")
-        elif files & lease_paths(c["files"]):
+        elif files & exclusive_paths(c):
             reasons.append(f"overlaps #{c['issue']} ({c['agent']}): {', '.join(sorted(files & lease_paths(c['files']))[:3])}")
     return reasons
 
@@ -172,10 +277,15 @@ def score(issue: dict, files: set[str], hot: set[str], me_claim: bool, slices: i
     why = []
     total = 0
     tier = next((t for t in TIER_SCORE if t in labels), None)
-    total += TIER_SCORE.get(tier, 150)
-    why.append(tier or "untiered")
+    release_p0 = tier is None and {"P0", "release-2.8.0"} <= labels
+    total += TIER_SCORE.get(tier, TIER_SCORE["next"] if release_p0 else 150)
+    why.append(tier or ("untiered release P0" if release_p0 else "untiered"))
     total += PRIORITY_SCORE.get(issue["priority"], 10)
     why.append(issue["priority"])
+    bonus, reason = agent_dispatch.convergence_bonus(labels)
+    if bonus:
+        total += bonus
+        why.append(reason)
     if "agent-ready" in labels:
         total += 60
         why.append("agent-ready")
@@ -261,35 +371,83 @@ def lane_line(issue: dict, files: set[str], **kwargs) -> str:
 
 
 
+def _repo_rel(path: Path, root: Path | None = None) -> str:
+    """Repo-relative path with forward slashes on every platform, as git reports changed files."""
+    return path.relative_to(ROOT if root is None else root).as_posix()
+
+
 def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
-    """Tests worth running for a change: own test files, name matches, importers."""
-    chosen = {f for f in changed if f.startswith("tests/") and f in tests}
+    """Tests worth running for a change, most relevant first: own and name-matched tests,
+    then ratchets, then importers. Order is the priority order the gate schedules in."""
+    direct = {f for f in changed if f.startswith("tests/") and f in tests}
+    ratchets: set[str] = set()
+    importers: set[str] = set()
     if any(f.startswith("src/") or f.endswith("-baseline.json") for f in changed):
-        chosen.update(r for r in RATCHETS if r in tests)
+        ratchets.update(r for r in RATCHETS if r in tests)
     for f in changed:
         if f.startswith("tests/"):
             continue
         if not f.endswith(".py"):  # data/doc/workflow files: tests that name the file
-            chosen.update(n for n, text in tests.items() if Path(f).name in text)
+            importers.update(n for n, text in tests.items() if Path(f).name in text)
             continue
         if not f.startswith(("src/", "scripts/", "setup/")):
             continue
         mod = Path(f).stem
         pat = re.compile(rf"(^|\n)\s*(import {mod}\b|from {mod} import|.*[\"']{re.escape(f)}[\"'])")
         for name, text in tests.items():
-            if Path(name).stem.startswith(f"test_{mod}") or pat.search(text):
-                chosen.add(name)
-    return sorted(chosen)
+            if Path(name).stem.startswith(f"test_{mod}"):
+                direct.add(name)
+            elif pat.search(text):
+                importers.add(name)
+    ordered: list[str] = []
+    for group in (direct, ratchets, importers):
+        ordered += [n for n in sorted(group) if n not in ordered]
+    return ordered
 
 
 # ------------------------------------------------------------------- plumbing
+def _mark_feed_stale() -> None:
+    """After a write, no worker may reuse a scan that began before it (#6931)."""
+    directory = _feed_cache_dir()
+    if directory is None:
+        return
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / FEED_STALE_MARK).write_text(repr(time.time()))   # content, not mtime: mtime lags the clock
+    except OSError:
+        pass
+
+
 def gh(*args: str) -> object:
-    out = td._run_gh(["api", *args])
+    writing = bool(_FEED_WRITE_FLAGS.intersection(args))
+    if writing:
+        _feed_memo.clear()      # a write may change the claim feed: the next read must be fresh
+    try:
+        out = td._run_gh(["api", *args])
+    finally:
+        if writing:
+            _mark_feed_stale()  # also on failure: the write may have landed
     return json.loads(out) if out.strip() else None
+
+
+_viewer_memo: list = []
+
+
+def viewer_login() -> str | None:
+    """The signed-in GitHub login, asked once per process; failures and empty answers are never remembered."""
+    if _viewer_memo:
+        return _viewer_memo[0]
+    who = gh("user")
+    login = who.get("login") if isinstance(who, dict) else None
+    if isinstance(login, str) and login:
+        _viewer_memo.append(login)
+        return login
+    return None
 
 
 def gh_cli(*args: str) -> subprocess.CompletedProcess:
     """One stubbable seam for `gh` CLI calls (ticket PRs); tests replace it offline."""
+    gh_tally.note(args)
     return subprocess.run(["gh", *args], cwd=ROOT, capture_output=True, text=True)
 
 
@@ -319,11 +477,22 @@ def git(*args: str, check: bool = True) -> str:
     return r.stdout
 
 
-def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
-    since = (utcnow() - timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+FEED_RECHECK_S = 600      # re-read this much recent history on every scan: it catches edits AND deletions
+FEED_OVERLAP_S = 120      # re-read slack before the newest cached update, for clock and ordering skew
+FEED_FULL_REFRESH_S = 1800  # a full read at least this often bounds any deletion the recheck window missed
+FEED_MEMO_S = 15          # same-process reuse; any write through gh() clears it
+FEED_SHARED_TTL_S = 8     # another worker's scan this fresh is reused; any write by any worker voids it (#6931)
+FEED_STALE_MARK = "sc-feed-stale"
+_FEED_WRITE_FLAGS = {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"}
+_feed_memo: dict = {}
+_feed_dir_cache: list = []
+
+
+def _fetch_feed(since: str, pages: int) -> list[dict]:
+    """Every comment updated since *since*; refuses a feed that fills *pages* full pages."""
     out: list[dict] = []
     for page in range(1, pages + 1):
-        chunk = gh(f"repos/{REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
+        chunk = gh(f"repos/{ISSUE_REPO}/issues/comments?since={since}&per_page=100&page={page}&sort=created")
         if not isinstance(chunk, list) or any(not isinstance(c, dict) for c in chunk):
             raise td.DigestError("GitHub returned an invalid global claim feed")
         if not chunk:
@@ -334,6 +503,209 @@ def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[
     raise td.DigestError(
         f"global claim feed exceeded {100 * pages} recent comments; "
         "refusing an incomplete conflict check")
+
+
+def _feed_cache_dir() -> Path | None:
+    """Where the shared incremental feed cache lives; None disables it (SC_FEED_CACHE=off)."""
+    setting = os.environ.get("SC_FEED_CACHE", "")
+    if setting == "off":
+        return None
+    if setting:
+        return Path(setting)
+    if not _feed_dir_cache:
+        try:
+            _feed_dir_cache.append(ROOT / git("rev-parse", "--git-common-dir").strip())
+        except (OSError, subprocess.SubprocessError, SystemExit):
+            _feed_dir_cache.append(None)
+    return _feed_dir_cache[0]
+
+
+def _stamp(c: dict) -> str:
+    return str(c.get("updated_at") or c.get("created_at") or "")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read_feed_cache(path: Path) -> dict:
+    """The cached feed, or an empty one when absent, unreadable or for another repo."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        rows = data["comments"]
+        if (data["repo"] != ISSUE_REPO or not isinstance(rows, list)
+                or any(type(c) is not dict or type(c.get("id")) is not int for c in rows)):
+            raise ValueError("unusable cache")
+        return {"hours": float(data["hours"]), "full_at": float(data["full_at"]),
+                "scanned_at": float(data.get("scanned_at") or 0.0),
+                "comments": {c["id"]: c for c in rows}}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"hours": 0.0, "full_at": 0.0, "scanned_at": 0.0, "comments": {}}   # corrupt means a full read, never an empty feed
+
+
+def _write_feed_cache(path: Path, state: dict) -> None:
+    body = json.dumps({"repo": ISSUE_REPO, "hours": state["hours"], "full_at": state["full_at"],
+                       "scanned_at": state.get("scanned_at", 0.0),
+                       "comments": list(state["comments"].values())}, separators=(",", ":"))
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(body, encoding="utf-8")
+        os.replace(tmp, path)       # atomic: a concurrent reader sees the old or the new file, never half
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+FEED_TMP_STALE_S = 300
+
+
+def _sweep_feed_tmp(directory: Path) -> None:
+    """Remove ``sc-feed-cache.json.<pid>.tmp`` left by a writer that died, once old and its pid is gone (#5805)."""
+    try:
+        names = [p for p in directory.iterdir() if p.name.startswith("sc-feed-cache.json.") and p.name.endswith(".tmp")]
+    except OSError:
+        return
+    for path in names:
+        pid = path.name[len("sc-feed-cache.json."):-len(".tmp")]
+        try:
+            if not pid.isdigit() or time.time() - path.stat().st_mtime < FEED_TMP_STALE_S:
+                continue
+            if agent_leases.pid_alive(int(pid)):
+                continue                    # the writer is still alive (or not ours to signal)
+            path.unlink()
+        except (OSError, ValueError):
+            continue
+
+
+def _locked_feed_cache(directory: Path):
+    """Exclusive advisory lock on the cache; yields False when it cannot be taken in time."""
+    from contextlib import contextmanager
+
+    def try_lock(handle) -> bool:
+        """One non-blocking exclusive attempt: fcntl.flock on POSIX, msvcrt.locking on Windows."""
+        try:
+            import fcntl
+        except ImportError:
+            import msvcrt
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return True
+            except OSError:
+                return False
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def unlock(handle) -> None:
+        try:
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except (ImportError, OSError, ValueError):
+            pass        # POSIX releases on close; a failed Windows unlock releases on close too
+
+    @contextmanager
+    def lock():
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            handle = open(directory / "sc-feed-cache.lock", "a+")
+        except OSError:
+            yield False
+            return
+        try:
+            deadline = time.monotonic() + 30
+            while not try_lock(handle):
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.05)
+            try:
+                yield True
+            finally:
+                unlock(handle)
+        finally:
+            handle.close()
+    return lock()
+
+
+def _shared_scan_fresh(directory: Path, state: dict, now: float) -> bool:
+    age = now - state.get("scanned_at", 0.0)
+    if not 0 <= age < FEED_SHARED_TTL_S:
+        return False
+    try:
+        return float((directory / FEED_STALE_MARK).read_text()) < state["scanned_at"]
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
+    """Comments updated in the last *hours*, the same answer as a full read of the feed.
+
+    With the shared cache enabled this reads only what changed: every scan re-reads the last
+    FEED_RECHECK_S of history (or since the newest cached update, if older). A comment updated
+    in that range but absent from the read was deleted and is dropped, so a withdrawn
+    provisional claim never stays live; an edit is seen because ``since`` filters on
+    ``updated_at``. A full read happens when the cache is missing, corrupt, for another repo,
+    too narrow, or older than FEED_FULL_REFRESH_S. A feed that fills *pages* still raises.
+    """
+    directory = _feed_cache_dir()
+    if directory is None:
+        return _fetch_feed(_iso(utcnow() - timedelta(hours=hours)), pages)
+    memo = _feed_memo.get((hours, pages))
+    if memo is not None and time.monotonic() - memo[0] < FEED_MEMO_S:
+        return [dict(c) for c in memo[1]]
+    now = utcnow()
+    window_start = _iso(now - timedelta(hours=hours))
+    with _locked_feed_cache(directory) as locked:
+        if not locked:
+            return _fetch_feed(window_start, pages)       # no safe shared state: read it all
+        path = directory / "sc-feed-cache.json"
+        _sweep_feed_tmp(directory)
+        state = _read_feed_cache(path)
+        comments = state["comments"]
+        scan_began = time.time()
+        full = (state["hours"] < hours or time.time() - state["full_at"] > FEED_FULL_REFRESH_S
+                or time.time() < state["full_at"])
+        if full:
+            fetched = _fetch_feed(window_start, pages)
+            comments = {c["id"]: c for c in fetched if type(c.get("id")) is int}
+            state = {"hours": hours, "full_at": time.time(), "scanned_at": scan_began, "comments": comments}
+        elif _shared_scan_fresh(directory, state, scan_began):
+            pass                    # another worker read the feed moments ago and nobody has written since
+        else:
+            state["scanned_at"] = scan_began
+            newest = max((_stamp(c) for c in comments.values()), default="")
+            horizon = _iso(now - timedelta(seconds=FEED_RECHECK_S))
+            if newest:
+                try:
+                    newest_cut = _iso(parse_time(newest) - timedelta(seconds=FEED_OVERLAP_S))
+                    horizon = min(horizon, newest_cut)
+                except (ValueError, TypeError):
+                    horizon = min(horizon, window_start)
+            horizon = max(horizon, window_start)
+            fetched = _fetch_feed(horizon, pages)
+            seen = {c["id"] for c in fetched if type(c.get("id")) is int}
+            for cid in [i for i, c in comments.items() if _stamp(c) > horizon and i not in seen]:
+                del comments[cid]            # updated inside the re-read range yet not returned: deleted
+            for c in fetched:
+                if type(c.get("id")) is int:
+                    old = comments.get(c["id"])
+                    if old is None or _stamp(c) >= _stamp(old):
+                        comments[c["id"]] = c    # the newer update wins
+        keep = _iso(now - timedelta(hours=state["hours"]))
+        state["comments"] = {i: c for i, c in comments.items() if _stamp(c) >= keep}
+        _write_feed_cache(path, state)
+    result = sorted((c for c in state["comments"].values() if _stamp(c) >= window_start),
+                    key=lambda c: (str(c.get("created_at") or ""), c["id"]))
+    _feed_memo[(hours, pages)] = (time.monotonic(), [dict(c) for c in result])
+    return result
 
 
 def issue_comments(number: int, max_pages: int = 10) -> list[dict]:
@@ -347,7 +719,7 @@ def issue_comments(number: int, max_pages: int = 10) -> list[dict]:
     all_comments: list[dict] = []
     for page in range(1, max_pages + 1):
         suffix = "" if page == 1 else f"&page={page}"
-        batch = gh(f"repos/{REPO}/issues/{number}/comments?per_page=100{suffix}")
+        batch = gh(f"repos/{ISSUE_REPO}/issues/{number}/comments?per_page=100{suffix}")
         if not isinstance(batch, list) or any(not isinstance(c, dict) for c in batch):
             raise td.DigestError(f"cannot read complete comments for issue #{number}")
         all_comments.extend(dict(c, issue=number) for c in batch)
@@ -365,10 +737,11 @@ def hot_files(minutes: int = HOT_MINUTES) -> set[str]:
 
 
 def load_issue(n: int) -> dict:
-    raw = gh(f"repos/{REPO}/issues/{n}")
+    raw = gh(f"repos/{ISSUE_REPO}/issues/{n}")
     assert isinstance(raw, dict)
     issue = td.normalize(td._rest_issue(raw))
     issue["body"] = raw.get("body") or ""
+    issue["acceptance_digest"] = acceptance_digest(raw)
     return issue
 
 
@@ -379,7 +752,22 @@ def cmd_board(_a: argparse.Namespace) -> int:
     print(f"me={agent_id()}  live claims: {len(claims)}")
     for c in sorted(claims, key=lambda c: c["issue"]):
         mins = int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60)
-        print(f"  #{c['issue']:<4} {c['agent']:<14} {mins:>3}m left  {', '.join(sorted(c['files'])[:3])}")
+        print(f"  #{c['issue']:<4} {c['agent']:<14} {mins:>3}m left  "
+              f"{c.get('phase', 'exclusive')}: {', '.join(sorted(c['files'])[:3])}")
+    try:
+        for issue, holder, _path in release_stale_leases(
+                claims, git("rev-parse", "origin/develop", check=False).strip() or "origin/develop",
+                here=Path.cwd().resolve(), dry_run=True):
+            print(f"  STALE #{issue} {holder}: merged, clean, nothing pending; "
+                  "run 'agent.py prune' from any worktree to release it")
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        print("  (stale-lease check skipped)")
+    print("\n".join(queue_health.report(gh)))
+    try:
+        print("\n".join(ship_impact.bc.board_lines(ship_impact.bc.ledger_path())))
+    except Exception as exc:  # noqa: BLE001 - board stays fast and readable
+        print(f"batch certification: ledger unreadable ({type(exc).__name__})")
+    print(pipeline_lag.board_line(ROOT))
     hot = sorted(hot_files())
     print(f"hot files (develop, last {HOT_MINUTES}m): {', '.join(hot[:12]) or 'none'}")
     # CI is deliberately lazy. Running head_verdict here consumes multiple
@@ -388,6 +776,49 @@ def cmd_board(_a: argparse.Namespace) -> int:
     print(f"develop head {git('rev-parse', 'origin/develop', check=False)[:12]}: "
           "CI deferred; use scripts/ci/head_verdict.py when verifying")
     return 0
+
+
+def scope_report(files: set[str], claims: list[dict], me: str, now: datetime):
+    """Split *files* into (held, free): held = (file, issue, agent, minutes left) under another live lease."""
+    held, blocked = [], set()
+    for c in sorted(claims, key=lambda c: c["issue"]):
+        if c["agent"] == me or c["at"] + timedelta(minutes=c["ttl"]) <= now:
+            continue
+        mins = int((c["at"] + timedelta(minutes=c["ttl"]) - now).total_seconds() // 60)
+        for f in sorted(lease_paths(files) & exclusive_paths(c)):
+            held.append((f, c["issue"], c["agent"], mins))
+            blocked.add(f)
+    return held, sorted(files - blocked)
+
+
+def scope_alternatives(files: set[str], ranked: list, limit: int = 3) -> list[tuple[int, str]]:
+    """Ready, unblocked tickets whose scope sits in the same directory as *files*."""
+    lanes = {str(Path(f).parent) for f in files}
+    out = []
+    for _, n, issue, predicted, wait in ranked:
+        if not wait and any(str(Path(f).parent) in lanes for f in predicted):
+            out.append((n, td.display_title(issue.get("title", ""))[:70]))
+    return out[:limit]
+
+
+def cmd_scope_check(a: argparse.Namespace) -> int:
+    """Read-only preflight: which wanted files are under another agent's live lease."""
+    files = {f.strip() for f in a.files.split(",") if f.strip()}
+    if not files:
+        raise SystemExit("scope-check needs comma-separated paths")
+    now = utcnow()
+    claims = active_claims(parse_events(recent_comments()), now)
+    held, free = scope_report(files, claims, agent_id(), now)
+    for f, issue, who, mins in held:
+        print(f"HELD {f}: #{issue} {who}, {mins}m left")
+    if free:
+        print("free: " + ", ".join(free))
+    if held:
+        ranked = ranked_candidates(argparse.Namespace(lane="", later=False, include_skipped=False))[0]
+        for n, title in scope_alternatives({f for f, *_ in held}, ranked):
+            print(f"  alternative in the same lane: #{n} {title}  (agent.py start {n})")
+        print('  or avoid the held files; new scope: agent.py start --new "title" --files <free paths>')
+    return 1 if held else 0
 
 
 def summarize_history(comments: list[dict]) -> tuple[int, str, str]:
@@ -528,7 +959,7 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
     open_numbers: set[int] = set()
     for page in range(1, max_pages + 1):
         suffix = "" if page == 1 else f"&page={page}"
-        rows = gh(f"repos/{REPO}/issues?state=open&per_page=100{suffix}")
+        rows = gh(f"repos/{ISSUE_REPO}/issues?state=open&per_page=100{suffix}")
         if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
             raise td.DigestError("cannot read complete open issue list for dependency checks")
         for row in rows:
@@ -539,7 +970,10 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
                 raise td.DigestError("invalid issue number in open issue response")
             open_numbers.add(number)
             labels = {v.get("name") for v in row.get("labels") or [] if isinstance(v, dict)}
-            if tiers & labels:
+            # Explicit deferral still wins; an untiered release P0 must not
+            # disappear merely because it lacks a second scheduling label.
+            release_p0 = {"P0", "release-2.8.0"} <= labels and not labels & TIER_SCORE.keys()
+            if tiers & labels or (release_p0 and "next" in tiers):
                 candidates[number] = row
         if len(rows) < 100:
             return candidates, open_numbers
@@ -548,47 +982,154 @@ def all_open_issue_pool(tiers: set[str], max_pages: int = 20) -> tuple[dict, set
         "refusing incomplete dependency detection")
 
 
+def open_ticket_prs(max_pages: int = 10) -> dict[int, list[tuple[int, str]]]:
+    """Complete bounded snapshot of same-repository open develop ticket PRs.
+
+    Branch identity, not a loose issue reference in a title/body, owns a ticket.
+    A fork or unrelated branch mentioning the issue must not block dispatch.
+    """
+    pending: dict[int, list[tuple[int, str]]] = {}
+    for page in range(1, max_pages + 1):
+        rows = gh(f"repos/{REPO}/pulls?state=open&base=develop&per_page=100&page={page}")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot establish open ticket PR snapshot")
+        for row in rows:
+            if not isinstance(row, dict):
+                raise td.DigestError("invalid open PR row")
+            head, base, number = row.get("head"), row.get("base"), row.get("number")
+            if (not isinstance(head, dict) or not isinstance(base, dict)
+                    or type(number) is not int or number < 1
+                    or not isinstance(head.get("ref"), str)
+                    or not isinstance(base.get("ref"), str) or "repo" not in head):
+                raise td.DigestError("invalid open PR identity")
+            source = head["repo"]
+            if source is None:
+                continue  # deleted source repository
+            if not isinstance(source, dict) or not isinstance(source.get("full_name"), str):
+                raise td.DigestError("invalid open PR source repository")
+            if source["full_name"].casefold() != REPO.casefold() or base["ref"] != "develop":
+                continue
+            branch = head["ref"]
+            match = re.fullmatch(r"sc/issue-([1-9]\d*)-.+", branch)
+            if match:
+                pending.setdefault(int(match[1]), []).append((number, branch))
+        if len(rows) < 100:
+            return pending
+    raise td.DigestError("open PR snapshot exceeded pagination bound; refusing incomplete dispatch")
+
+
+def pending_pr_reason(prs: list[tuple[int, str]]) -> str:
+    return ("pending PR " + ", ".join(f"#{n} ({branch})" for n, branch in prs[:3])
+            + "; recover existing delivery, do not implement again")
+
+
+def advisory_issue_pool(tiers: set[str]) -> tuple[dict, set]:
+    """Share only read-only backlog ranking inputs, never claim authority."""
+    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+        return all_open_issue_pool(tiers)
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    if not common:
+        return all_open_issue_pool(tiers)
+    directory = (ROOT / common).resolve() / "sc-fleet-snapshot"
+    key = f"v2:{REPO}:{ISSUE_REPO}:{','.join(sorted(tiers))}"
+    try:
+        return agent_snapshot.backlog(directory, key, lambda: all_open_issue_pool(tiers))
+    except agent_snapshot.SnapshotBusy as exc:
+        raise td.DigestError(str(exc)) from exc
+    except OSError as exc:
+        raise td.DigestError(f"fleet backlog cache unavailable: {exc}") from exc
+
+
 def ranked_candidates(a: argparse.Namespace) -> tuple[list, list, list, set, str]:
     me, now = agent_id(), utcnow()
     recent = recent_comments()
     claims = active_claims(parse_events(recent), now)
     # Reuse the complete, bounded lease feed for a recent-shipment ranking hint.
     # Never fetch N issue histories just to choose one ticket.
-    shipped = {c.get("issue") or int((c.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
-               for c in recent if shipment_receipts(str(c.get("body") or ""))}
+    shipped = set()
+    by_issue: dict[int, list[dict]] = {}
+    for comment in recent:
+        number = comment.get("issue") or int((comment.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+        by_issue.setdefault(number, []).append(comment)
+        if shipment_receipts(str(comment.get("body") or "")):
+            shipped.add(number)
     hot = hot_files()
     tiers = ["now", "next"] + (["later"] if a.later else [])
-    pool, open_numbers = all_open_issue_pool(set(tiers))
+    pool, open_numbers = advisory_issue_pool(set(tiers))
+    pending = open_ticket_prs()
+    closers, _refs = agent_dispatch.develop_log(ROOT)
     ranked, skipped = [], []
     for n, raw in pool.items():
         issue = td.normalize(td._rest_issue(raw))
         labels = set(issue["labels"])
         if labels & SKIP_LABELS and not a.include_skipped:
             continue
+        # A completed implementation awaiting tests belongs to reconciliation,
+        # not another coding agent. The label covers older receipts; the
+        # existing global feed also covers failed advisory label writes.
+        # Explicit selection remains available for stale or changed work.
+        if not a.include_skipped:
+            receipt = deferred_candidate(n, by_issue.get(n, []))
+            if ("awaiting-verification" in labels
+                    or (receipt is not None and receipt[1] == acceptance_digest(raw))):
+                skipped.append((n, "verification queue; run agent.py reconcile --check-tests"))
+                continue
+        # Landed or owner-only work is never dispatched; owner-queue lists it (#2433).
+        verdict = None if a.include_skipped else agent_dispatch.assess(n, labels, by_issue.get(n, []), closers)
+        if verdict:
+            skipped.append((n, f"needs owner: {verdict.reason}"))
+            continue
         files = predicted_files(raw.get("body") or "")
         if a.lane and not any(f.startswith(a.lane) or a.lane in f for f in files):
+            continue
+        if n in pending:
+            skipped.append((n, pending_pr_reason(pending[n])))
             continue
         bad = conflicts(n, files, me, claims)
         if bad:
             skipped.append((n, bad[0]))
             continue
+        if agent_dispatch.hot_blocked(n, files, hot, [{"issue": c["issue"], "files": c["files"]} for c in claims]):
+            skipped.append((n, "a live ticket already edits a hot file it needs (one per hot file)"))
+            continue
         wait = tuple(blockers(raw.get("body") or "", open_numbers))
         base, _ = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims),
                         int(n in shipped), wait)
+        base -= agent_dispatch.spread_penalty(files, set(), {f for c in claims for f in c["files"]})
         ranked.append((base, n, issue, files, wait))
+    pressure = dependency_pressure(ranked)
+    ranked = [(base + min(60, 15 * pressure.get(n, 0)), n, issue, files, wait)
+              for base, n, issue, files, wait in ranked]
     ranked.sort(key=lambda r: (-r[0], r[1]))
     return ranked, skipped, claims, hot, me
 
 
+def dependency_pressure(ranked: list) -> dict[int, int]:
+    """Count tickets for which a single open prerequisite is the remaining gate."""
+    counts: dict[int, int] = {}
+    for _, _, _, _, wait in ranked:
+        if len(wait) == 1:
+            counts[wait[0]] = counts.get(wait[0], 0) + 1
+    return counts
+
+
 def cmd_next(a: argparse.Namespace) -> int:
     ranked, skipped, claims, hot, me = ranked_candidates(a)
+    if getattr(a, "owner_queue", False):
+        # (c) done-but-open, decision-needed and hardware-only tickets (#3270).
+        queue = [f"#{n} {why}" for n, why in skipped if why.startswith("needs owner:")]
+        print("\n".join(queue) or "owner queue empty")
+        return 0
+    pressure = dependency_pressure(ranked)
     for _base, n, issue, files, wait in ranked[: a.limit]:
         # Older issue comments can span multiple pages. Showing only page
         # one hides the latest handover and makes successors repeat work.
         comments = issue_comments(n)
         slices, progress, handover = summarize_history(comments)
         total, why = score(issue, files, hot, any(c["issue"] == n and c["agent"] == me for c in claims), slices, wait)
-        print(f"#{n:<4} {total:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
+        if pressure.get(n):
+            why.append(f"sole prerequisite for {pressure[n]} ticket(s)")
+        print(f"#{n:<4} {_base:>4}  {td.display_title(issue['title'])[:70]}\n       {', '.join(why)}"
               f"\n       {lane_line(issue, files, blocked=wait)}"
               f"\n       files: {', '.join(sorted(files)[:4]) or '(none named; read the brief)'}")
         if progress:
@@ -598,13 +1139,13 @@ def cmd_next(a: argparse.Namespace) -> int:
         print(f"       -> review comments/commits; python3 scripts/agent.py claim {n}")
     if not ranked:
         print("nothing free: every candidate is claimed, blocked or excluded")
-    for n, reason in skipped[:5]:
+    for n, reason in (skipped if getattr(a, "explain", False) else skipped[:5]):
         print(f"  skipped #{n}: {reason}")
     return 0
 
 
 
-BRIEF_POLICY_VERSION = 2
+BRIEF_POLICY_VERSION = 7
 BRIEF_VOLATILE_MARKER = (
     "\n<!-- volatile: issue-specific context follows; keep the byte-stable "
     "policy prefix above unchanged for client prompt caching -->\n\n"
@@ -622,15 +1163,26 @@ def brief_policy(version: int | None = None) -> str:
         "Transport: work only in this private per-ticket worktree; develop receives\n"
         "changes only through the ticket PR and is never pushed directly; main is\n"
         "owner-only.\n"
-        "Lease: claim only named production files and release promptly; never bypass\n"
-        "a live lease or update another agent's branch.\n"
+        "Lease: exclusive ticket ownership; production paths are advisory in private\n"
+        "worktrees. Honour legacy explicit file locks and never update another branch.\n"
+        "Fleet: keep a stable numbered worker slot (1–40); use start, not raw ticket\n"
+        "digests. Read prior handovers and check existing PR/source before coding.\n"
+        "Recover pending delivery rather than rebuilding. Pending ticket PRs are\n"
+        "excluded from coding; resume on their original host or integration lane.\n"
+        "Narrow scope with scope;\n"
+        "never wait on a rival lease or poll CI holding a lease. Report blockers,\n"
+        "release after durable handover, then start another eligible ticket. Stop\n"
+        "on uncertain claims; never bypass them. Prefer the live serial integration\n"
+        "lane when available. See docs/agents/workflow.md.\n"
         "Flow: smallest complete diff, focused tests for changed behavior, then\n"
         "python3 scripts/agent.py ship; record skipped checks plainly.\n"
         "Safety: never launch the real GUI or control real receivers; use isolated\n"
         "headless runners; never weaken security, privacy or ownership.\n"
-        "Token discipline: .kilo/skills/ponytail/SKILL.md (smallest complete diff);\n"
-        ".kilo/skills/caveman/SKILL.md (terse evidence). Never trade correctness,\n"
-        "tests or evidence for brevity.\n"
+        "Default skills (automatic; no invocation needed):\n"
+        "Ponytail: .kilo/skills/ponytail/SKILL.md; plan, implement and review the\n"
+        "smallest complete diff. Caveman: .kilo/skills/caveman/SKILL.md; concise\n"
+        "progress, review and handover. Use normal prose for risky actions.\n"
+        "Never trade correctness, safety, tests or evidence for brevity.\n"
         "Prompt caching is client-controlled: this brief only keeps the prefix above\n"
         "byte-stable; never claim cache savings without imported usage metrics.\n"
     )
@@ -688,11 +1240,13 @@ def issue_context_packet(number: int, issue: dict, comments: list[dict], base: s
     suffix = (
         f"## Issue #{number}: {issue.get('title', '')}\n"
         f"Source baseline: {base}\n"
-        f"Full issue: https://github.com/{REPO}/issues/{number}\n"
+        f"Full issue: https://github.com/{ISSUE_REPO}/issues/{number}\n"
         f"Likely files: {', '.join(named) or 'not specified; inspect issue and source'}\n"
         f"{guidance}\n"
         "Additional context: python3 scripts/agent_context.py list; read source\n"
-        "ranges directly; never load the entire archive.\n\n"
+        "ranges directly; never load the entire archive.\n"
+        f"Ticket history (bounded): python3 scripts/ticket_digest.py --show {number} "
+        "--history 6; never dump 'gh issue view --comments' (it is unbounded).\n\n"
         f"## Acceptance and background\n{body[:30000]}\n\n"
         f"## Recent durable handovers (oldest to newest; verify source)\n{latest}\n\n"
         f"## Resume state\n{resume_state(number, comments, base)}\n"
@@ -749,9 +1303,357 @@ def worktree_pool() -> Path:
     return Path(base).expanduser() / "smoothcast" / "worktrees"
 
 
+def conflict_requests() -> dict[int, agent_repair.Request]:
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    return agent_repair.read_requests(ROOT / common / queue_health.CONFLICTS_NAME) if common else {}
+
+
+def repair_worktree_matches(path, lines, number, branch, prs, repairs):
+    """Read-only advisory filter; the confirmed lease rechecks everything."""
+    if len(prs) != 1 or prs[0][1] != branch:
+        return False
+    request = repairs.get(prs[0][0])
+    if request is None or f"HEAD {request.head}" not in lines:
+        return False
+    try:
+        admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+        if not admin:
+            return False
+        prior = json.loads((Path(admin) / "sc-agent-task.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return agent_repair.journal_matches(prior, number, branch, request)
+
+
+def pending_recovery_candidates(pending: dict[int, list[tuple[int, str]]], *,
+                                repairs=None) -> list[tuple[int, tuple[int, str]]]:
+    """Advisory local match only; all delivery and lease checks run again at start."""
+    pool = worktree_pool().resolve()
+    matches: dict[tuple[int, str], int] = {}
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        path_line = next((x for x in lines if x.startswith("worktree ")), "")
+        branch_line = next((x for x in lines if x.startswith("branch refs/heads/")), "")
+        if not path_line or not branch_line or any(x.startswith(("locked", "prunable")) for x in lines):
+            continue
+        path = Path(path_line.removeprefix("worktree "))
+        number = _worktree_issue(path)
+        branch = branch_line.removeprefix("branch refs/heads/")
+        if (number not in pending or not (path / ".git").exists()
+                or not re.fullmatch(rf"sc/issue-{number}-[a-zA-Z0-9._-]+", branch)):
+            continue
+        try:
+            path.resolve().relative_to(pool)
+        except (OSError, ValueError):
+            continue
+        if repairs is not None and not repair_worktree_matches(path, lines, number, branch,
+                                                                pending[number], repairs):
+            continue
+        key = (number, branch)
+        matches[key] = matches.get(key, 0) + 1
+    candidates = [(number, prs[0]) for number, prs in pending.items()
+                  if len(prs) == 1 and matches.get((number, prs[0][1])) == 1]
+    return sorted(candidates, key=lambda item: (item[1][0], item[0]))
+
+
+def resumable_worktree(number: int, remote: str, *, expected_branch: str | None = None) -> tuple[Path, str] | None:
+    """An existing clean, unmerged private worktree for this ticket, if any.
+
+    Lets ``start`` genuinely resume a ticket whose lease expired or whose agent
+    restarted, instead of minting yet another ``sc/issue-<n>-*`` branch and
+    checkout (the cause of tens of duplicate branches per ticket). Only
+    agent.py's own pool worktrees with a clean tree, an unmerged HEAD or an
+    unresolved delivery receipt qualify. Pending deliveries take precedence;
+    dirty, merged-without-receipt and Kilo/Claude/manual trees are preserved.
+    """
+    pool = worktree_pool()
+    try:
+        pool_resolved = pool.resolve()
+    except OSError:
+        return None
+    best: tuple[bool, float, Path, str] | None = None
+    matching = 0
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        if expected_branch is not None:
+            entries = block.splitlines()
+            if f"branch refs/heads/{expected_branch}" not in entries:
+                continue
+            matching += 1
+            if matching > 1 or any(x.startswith(("locked", "prunable")) for x in entries):
+                return None  # ambiguous or locked original checkout
+        line = next((entry for entry in block.splitlines() if entry.startswith("worktree ")), "")
+        if not line:
+            continue
+        path = Path(line.split(" ", 1)[1])
+        if _worktree_issue(path) != number or not (path / ".git").exists():
+            continue
+        try:
+            path.resolve().relative_to(pool_resolved)
+        except (OSError, ValueError):
+            continue
+        head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        if not head:
+            continue
+        ancestry = subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
+                                  cwd=ROOT, capture_output=True).returncode
+        if ancestry not in (0, 1):
+            continue
+        status = subprocess.run(["git", "-C", str(path), "status", "--porcelain"],
+                                capture_output=True, text=True)
+        if status.returncode or status.stdout.strip():
+            continue  # uncommitted work must never be silently adopted
+        branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
+                                capture_output=True, text=True).stdout.strip()
+        if (not branch.startswith(f"sc/issue-{number}-")
+                or (expected_branch is not None and branch != expected_branch)):
+            continue
+        admin = subprocess.run(["git", "-C", str(path), "rev-parse", "--absolute-git-dir"],
+                               capture_output=True, text=True).stdout.strip()
+        marker = Path(admin) / "sc-agent-task.json" if admin else None
+        pending = False
+        if expected_branch is not None and (marker is None or not marker.is_file()):
+            continue  # automatic recovery requires an agent-owned task journal
+        if marker is not None and marker.exists():
+            try:
+                prior = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # unreadable journal: never adopt it
+            if (not isinstance(prior, dict) or prior.get("issue") != number
+                    or (expected_branch is not None and prior.get("branch") != expected_branch)):
+                continue
+            receipts = [prior[key] for key in ("pending_push", "pending_pr", "pending_handover")
+                        if key in prior]
+            if receipts:
+                receipt = receipts[0] if len(receipts) == 1 and isinstance(receipts[0], dict) else {}
+                source = receipt.get("sha")
+                coordinator_patch_tail = (
+                    receipt.get("queued") is True
+                    and isinstance(source, str)
+                    and re.fullmatch(r"[0-9a-f]{40}", source) is not None
+                    and coordinator_tail(source, head)
+                )
+                receipt_matches_head = (
+                    receipt.get("sha") == head
+                    or (receipt.get("queued") is True and receipt.get("merge_sha") == head)
+                    or coordinator_patch_tail
+                )
+                if (prior.get("branch") != branch or len(receipts) != 1
+                        or not isinstance(receipts[0], dict)
+                        or not receipt_matches_head):
+                    raise td.DigestError("pending delivery journal needs manual review; no new branch created")
+                pending = True
+        if ancestry == 0 and not pending:
+            continue
+        if not path.exists():
+            continue
+        stamp = subprocess.run(["git", "-C", str(path), "log", "-1", "--format=%ct"],
+                               capture_output=True, text=True).stdout.strip()
+        try:
+            when = float(stamp)
+        except ValueError:
+            when = 0.0
+        candidate = (pending, when, path, branch)
+        if best is None or candidate[:2] > best[:2]:
+            best = candidate
+    return (best[2], best[3]) if best else None
+
+
+def worker_lanes(candidates: list, *, allow_overlap: bool = False) -> list[list]:
+    """Bounded disjoint lane unions, with at most one unknown discovery lane."""
+    window = candidates[:WORKER_LOOKAHEAD]
+    lanes, scopes, used = [], [], set()
+    unknown = []
+    for candidate in window:
+        files = lease_paths(candidate[3])
+        if not files:
+            unknown.append(candidate)
+        elif len(lanes) < WORKER_SLOTS and not files & used:
+            lanes.append([candidate])
+            scopes.append(files)
+            used.update(files)
+    selected = {lane[0][1] for lane in lanes}
+    # Fill otherwise idle slots with distinct known tickets. Prefer disjoint
+    # work first and reserve one discovery slot; overlap is safe in worktrees.
+    if allow_overlap:
+        capacity = WORKER_SLOTS - bool(unknown and len(lanes) < WORKER_SLOTS)
+        remaining = [(candidate, lease_paths(candidate[3])) for candidate in window
+                     if candidate[1] not in selected and lease_paths(candidate[3])]
+        while remaining and len(lanes) < capacity:
+            # Prefer fewer potentially conflicting workers; stable input order
+            # breaks ties by existing ticket rank, never by arbitrary path order.
+            index = min(range(len(remaining)), key=lambda i: sum(
+                bool(remaining[i][1] & scope) for scope in scopes))
+            candidate, files = remaining.pop(index)
+            lanes.append([candidate])
+            scopes.append(files)
+            selected.add(candidate[1])
+    for candidate in window:
+        if candidate[1] in selected:
+            continue
+        files = lease_paths(candidate[3])
+        if not files:
+            continue
+        owners = [i for i, scope in enumerate(scopes) if files & scope]
+        if len(owners) != 1:
+            # Every known alternative intersects a primary (or a previous
+            # alternative) once the slots are filled. If none, balance it.
+            if owners or not lanes:
+                continue
+            owners = [min(range(len(lanes)), key=lambda i: (len(lanes[i]), i))]
+        lane = owners[0]
+        if len(lanes[lane]) >= WORKER_ATTEMPTS:
+            continue
+        lanes[lane].append(candidate)
+        scopes[lane].update(files)
+    if unknown and len(lanes) < WORKER_SLOTS:
+        lanes.append(unknown[:WORKER_ATTEMPTS])
+    return lanes
+
+
+def worker_order(candidates: list, slot: int, *, allow_overlap: bool = False) -> list:
+    """Never send excess workers to another slot's lane in the same snapshot."""
+    lanes = worker_lanes(candidates, allow_overlap=allow_overlap)
+    return lanes[slot - 1] if 1 <= slot <= len(lanes) else []
+
+
+def cmd_fleet(a: argparse.Namespace) -> int:
+    """Read-only feedback for all slots from one claim/backlog snapshot."""
+    ranked, skipped, claims, _, _ = ranked_candidates(a)
+    ready = [c for c in ranked if not c[4]]
+    lanes = worker_lanes(ready, allow_overlap=True)
+    pressure = dependency_pressure(ranked)
+    pending = sum(reason.startswith("pending PR ") for _, reason in skipped)
+    print(f"Fleet: {WORKER_SLOTS} slots; {len(claims)} live claims; "
+          f"{len(ready)} ready; {len(ranked) - len(ready)} dependency-blocked; "
+          f"{len(skipped)} excluded ({pending} pending delivery); {len(lanes)} advisory lanes")
+    print("\n".join(queue_health.report(gh)))
+    for slot in range(1, WORKER_SLOTS + 1):
+        if slot > len(lanes):
+            print(f"  slot {slot:02}: idle; no independent lane")
+            continue
+        queue = lanes[slot - 1]
+        _, n, issue, files, _ = queue[0]
+        fallback = ", ".join(f"#{c[1]}" for c in queue[1:4]) or "rescan"
+        primary_scope = lease_paths(files)
+        shared = " (scope discovery only)" if not primary_scope else (
+            " (shared scope; coordinate before editing)" if any(
+                other != slot - 1 and primary_scope & lease_paths(lane[0][3])
+                for other, lane in enumerate(lanes)) else "")
+        unlock = f"; unlocks {pressure[n]}" if n in pressure else ""
+        print(f"  slot {slot:02}: #{n} {td.display_title(issue['title'])[:70]}{shared}"
+              f"; scope={', '.join(sorted(files)[:3]) or 'unknown'}; fallback={fallback}{unlock}")
+    # Delivery work is actionable; do not bury it behind live file conflicts.
+    exclusions = sorted(skipped, key=lambda row: not row[1].startswith("pending PR "))
+    for n, reason in exclusions[:10]:
+        print(f"  avoid #{n}: {reason}")
+    for _, n, _, _, wait in [c for c in ranked if c[4]][:10]:
+        print(f"  blocked #{n}: depends on {', '.join(f'#{b}' for b in wait)}")
+    print("Advisory only; start --worker-slot N rechecks live claims. "
+          "Do not claim a blocked ticket or rebuild a pending PR.")
+    return 0
+
+
+FROZEN_RELEASE, NEXT_RELEASE = "release-2.8.0", "release-2.9.0"
+FREEZE_EXEMPT = frozenset({"bug", "regression", "2.8-must-ship"})
+
+
+def frozen_scope_labels(labels: str) -> list[str]:
+    """Labels for a new ticket under the 2.8 scope freeze (#5617).
+
+    2.8 takes only regressions and release blockers: a new ticket asking for
+    the frozen release without a ``bug``, ``regression`` or ``2.8-must-ship``
+    label is filed against the next release instead. Nothing existing moves.
+    """
+    wanted = list(dict.fromkeys(filter(None, (part.strip() for part in labels.split(",")))))
+    if FROZEN_RELEASE in wanted and not FREEZE_EXEMPT & set(wanted):
+        wanted = [NEXT_RELEASE if label == FROZEN_RELEASE else label for label in wanted]
+        print(f"2.8 scope is frozen (#5617): filed against {NEXT_RELEASE}; "
+              "label it bug or regression if it blocks the release")
+    return wanted
+
+
+def create_issue(title: str, labels: str = "P1") -> int:
+    """File an ad-hoc task issue (#2341) and return its number; SystemExit on failure."""
+    title = " ".join(title.split())
+    if not title:
+        raise SystemExit("start --new needs a non-empty title")
+    body = "Ad-hoc owner-directed task created by `agent.py start --new`. Scope and acceptance are in the first comment."
+    cmd = ["issue", "create", "--title", title, "--body", body]
+    for label in frozen_scope_labels(labels):
+        cmd += ["--label", label]
+    result = gh_cli(*cmd)
+    match = re.search(r"/issues/(\d+)\s*$", (result.stdout or "").strip())
+    if result.returncode or not match:
+        raise SystemExit(f"could not create the issue: {(result.stderr or result.stdout).strip()[:200]}")
+    print(f"created issue #{match.group(1)}")
+    return int(match.group(1))
+
+
+def live_claims_for_cap() -> list[dict]:
+    """Live claims for the agent cap; the cap is advisory, so an unreadable feed means no claims."""
+    try:
+        return active_claims(parse_events(recent_comments()), utcnow())
+    except (td.DigestError, OSError):
+        return []
+
+
+def start_conflict_repair(a: argparse.Namespace) -> int | None:
+    """Prefer a real coordinator-requested local repair, not every queued PR."""
+    requests = conflict_requests()
+    if not requests:
+        return None
+    candidates = pending_recovery_candidates(open_ticket_prs(), repairs=requests)
+    for number, expected in candidates[:WORKER_ATTEMPTS]:
+        request = requests[expected[0]]
+        args = argparse.Namespace(**{**vars(a), "recovery_expected": expected,
+                                     "conflict_repair": request, "files": ",".join(request.paths)})
+        args.retry_selection = False
+        print(f"repair-first: issue #{number}, PR #{request.pr}, head {request.head[:12]}")
+        code = _start_ticket(args, number)
+        if code != 3 or not args.retry_selection:
+            return code
+    return None
+
+
 def cmd_start(a: argparse.Namespace) -> int:
     """Pick or resume a ticket with a fresh private checkout and durable context."""
+    recovery = getattr(a, "recover_pending", False)
+    if recovery and (a.number is not None or a.files or getattr(a, "new", "")
+                     or getattr(a, "fresh", False) or getattr(a, "lane", "")):
+        raise SystemExit("--recover-pending cannot be combined with explicit issue, --files, --new, --fresh or --lane")
     git("fetch", "-q", "origin", "develop")
+    sync_owner_quietly()
+    if not recovery and a.number is None:  # picking or creating a ticket; resuming a named one is allowed
+        try:
+            load = os.getloadavg()[0]
+        except (OSError, AttributeError):
+            load = None
+        refusal = cap_refusal(live_claims_for_cap(), load=load, mem_mib=process_budget._mem_available_mib())
+        if refusal:
+            print(refusal)
+            return 3
+    if recovery:
+        candidates = pending_recovery_candidates(open_ticket_prs())
+        for number, expected in candidates[:WORKER_ATTEMPTS]:
+            a.number, a.recovery_expected = number, expected
+            a.retry_selection = False
+            print(f"recovery-only: issue #{number}, existing PR #{expected[0]}")
+            code = _start_ticket(a, number)
+            if code != 3 or not a.retry_selection:
+                return code
+        print("no recoverable local pending delivery; inspect the original host and coordinator")
+        return 3
+    if (a.number is None and not a.files and not getattr(a, "new", "")
+            and not getattr(a, "fresh", False) and not getattr(a, "lane", "")):
+        result = start_conflict_repair(a)
+        if result is not None:
+            return result
+    if getattr(a, "new", ""):
+        if a.number is not None:
+            raise SystemExit("start --new creates its own issue; do not also give a number")
+        a.number = create_issue(a.new, getattr(a, "new_label", "P1"))
     if a.number is None:
         ranked, _, _, _, _ = ranked_candidates(a)
         if not ranked:
@@ -764,45 +1666,187 @@ def cmd_start(a: argparse.Namespace) -> int:
         if not available:
             print("all candidate tickets have open prerequisites; inspect agent.py next")
             return 3
-        number = available[0][1]
-    else:
-        number = a.number
+        # Several workers may rank the same ticket before any lease is visible.
+        # Reuse this one snapshot for a bounded fallback on definite contention.
+        # Never fall through after an uncertain claim or with a custom scope.
+        if a.files:
+            # The scope names what this agent will edit: take only a ticket
+            # whose predicted files overlap it, never an arbitrary top-ranked one.
+            wanted = {f.strip() for f in a.files.split(",") if f.strip()}
+            available = [c for c in available if c[3] & wanted]
+            if not available:
+                print(f"no ready ticket predicts files {', '.join(sorted(wanted))}; nothing claimed.\n"
+                      f'  create one for this scope: agent.py start --new "title" --files {a.files}\n'
+                      "  or pick an explicit issue: agent.py start N --files ...")
+                return 3
+        else:
+            slot = getattr(a, "worker_slot", 1)
+            cooled = agent_dispatch.load_released(_release_log(), time.time())
+            fresh = [c for c in available if not agent_dispatch.in_cooldown(cooled, c[1], time.time())]
+            available = worker_order(fresh or available, slot, allow_overlap=True)
+            print(f"slot {slot:02} dispatch: " + ", ".join(f"#{c[1]}" for c in available[:5]))
+        for candidate in available[:WORKER_ATTEMPTS]:
+            a.retry_selection = False
+            code = _start_ticket(a, candidate[1])
+            if code != 3 or not a.retry_selection:
+                return code
+        print("eligible lane exhausted or changed; refresh start rather than claim another lane's stale choices")
+        return 3
+    return _start_ticket(a, a.number)
+
+
+def resume_delivery(target: Path, identity: str, receipt: dict) -> int:
+    """Use the current coordinator in the claimed worktree, not an older script."""
+    launcher = ("import sys; from pathlib import Path; "
+                "sys.path.insert(0, sys.argv[1]); import agent; "
+                "agent.ROOT = Path.cwd(); raise SystemExit(agent.main(sys.argv[2:]))")
+    env = dict(os.environ, SC_AGENT=identity)
+    command = [sys.executable, "-c", launcher, str(ROOT / "scripts"), "ship",
+               "--next", receipt.get("next") or ""]
+    # Re-run checks by default after a stale allocation; do not promote previously
+    # unverified work to verified. Explicitly skipped shipments remain unverified.
+    if str(receipt.get("verification", "")).startswith("not run"):
+        command.append("--skip-checks")
+    return subprocess.run(command, cwd=target, env=env).returncode
+
+
+def repair_still_current(target, number, branch, prior, request):
+    """Under the confirmed ticket lease, require memo, journal, checkout and remote identity."""
+    if (not agent_repair.journal_matches(prior, number, branch, request)
+            or conflict_requests().get(request.pr) != request):
+        return False
+    try:
+        local = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
+                               capture_output=True, text=True, timeout=5, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if local != request.head:
+        return False
+    row = queue_json("pr", "view", str(request.pr), "--json",
+                     "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                     "isDraft,state,labels,autoMergeRequest")
+    return (agent_repair.pr_matches(row, branch, request)
+            and remote_branch_tip(branch) == ("ok", request.head))
+
+
+def _start_ticket(a: argparse.Namespace, number: int) -> int:
+    repair = getattr(a, "conflict_repair", None)
     issue = load_issue(number)
     if issue.get("state") == "closed":
         print(f"issue #{number} is already closed; no claim made")
+        a.retry_selection = True
         return 3
     chosen_files = a.files or ",".join(sorted(predicted_files(issue.get("body") or "")))
+    try:
+        overlap = related_work(number, issue)
+    except OSError:
+        overlap = []
+    if overlap:
+        print(f"possible related work for #{number} (check before building; not a block):")
+        for line in overlap:
+            print("  - " + line)
     # Do not inherit the shared checkout's identity: repeated starts are
     # independent agents even when the same automation account launches them.
     previous = os.environ.get("SC_AGENT")
     identity = f"{previous or 'agent'}-{uuid.uuid4().hex[:8]}"
     os.environ["SC_AGENT"] = identity
-    target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
+    remote = git("rev-parse", "origin/develop").strip()
+    resume = None
+    target: Path
+    branch = ""
     claimed = created = False
     try:
-        code = cmd_claim(argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl))
+        # This issue was fetched directly for this attempt, not from the
+        # ranked snapshot. Reuse it rather than doing a second identical GET.
+        claim_args = argparse.Namespace(number=number, files=chosen_files, ttl=a.ttl,
+                                        fresh_issue=issue, phase="work", advisory_ship_leases=True,
+                                        automatic=a.number is None and not a.include_skipped)
+        code = cmd_claim(claim_args)
         if code:
+            a.retry_selection = getattr(claim_args, "retry_selection", False)
             return code
         claimed = True
-        branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
-        run = subprocess.run(["git", "worktree", "add", "-b", branch, str(target), "origin/develop"],
-                             cwd=ROOT, capture_output=True, text=True)
-        if run.returncode:
-            raise RuntimeError((run.stderr or run.stdout).strip()[:500])
-        created = True
+        # A losing worker must never scan worktrees or prepare a checkout.
+        # Inspect resumable work only while holding the confirmed ticket lease.
+        expected = getattr(a, "recovery_expected", None)
+        if expected is not None:
+            resume = resumable_worktree(number, remote, expected_branch=expected[1])
+        elif not getattr(a, "fresh", False):
+            resume = resumable_worktree(number, remote)
+        # Recheck under the confirmed lease: a PR can appear after ranking.
+        # Only a unique matching managed local worktree may resume it; never
+        # adopt another host's branch or fork around pending delivery.
+        pending = open_ticket_prs().get(number, [])
+        if expected is not None and (pending != [expected] or resume is None or resume[1] != expected[1]):
+            reason = "recovery-only: pending PR or original worktree changed; no replacement"
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
+        if pending and (resume is None or len(pending) != 1 or resume[1] != pending[0][1]):
+            reason = pending_pr_reason(pending)
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
+        if resume is not None:
+            target, branch = resume
+        else:
+            target = worktree_pool() / f"smoothcast-issue-{number}-{uuid.uuid4().hex[:8]}"
+            branch = f"sc/issue-{number}-{uuid.uuid4().hex[:10]}"
+            run = subprocess.run(["git", "worktree", "add", "--no-track", "-b", branch, str(target), "origin/develop"],
+                                 cwd=ROOT, capture_output=True, text=True)
+            if run.returncode:
+                raise RuntimeError((run.stderr or run.stdout).strip()[:500])
+            created = True
         admin = subprocess.run(["git", "-C", str(target), "rev-parse", "--absolute-git-dir"],
                                capture_output=True, text=True, check=True).stdout.strip()
         folder = Path(admin)
-        folder.joinpath("sc-agent-id").write_text(identity + "\n", encoding="utf-8")
         head = git("rev-parse", "origin/develop").strip()
-        metadata = {"issue": number, "title": issue.get("title") or "",
-                    "files": sorted(p for p in chosen_files.split(",") if p),
+        marker = folder / "sc-agent-task.json"
+        prior = json.loads(marker.read_text(encoding="utf-8")) if resume and marker.exists() else {}
+        if not isinstance(prior, dict) or (prior and prior.get("issue") != number):
+            raise td.DigestError("cannot establish resumed task identity")
+        if repair is not None and not repair_still_current(target, number, branch, prior, repair):
+            reason = "repair source or authority changed; preserve original delivery"
+            print(f"DEFER #{number}: {reason}")
+            release(number, reason)
+            claimed = False
+            a.retry_selection = True
+            return 3
+        metadata = {**prior, "issue": number, "title": issue.get("title") or "",
+                    "files": sorted(set(prior.get("files") or []) |
+                                    {p for p in chosen_files.split(",") if p}),
                     "source_head": head, "branch": branch, "started_at": utcnow().isoformat(),
-                    "lease_ttl": safe_claim_ttl(a.ttl)}
-        folder.joinpath("sc-agent-task.json").write_text(
-            json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-        comments = issue_comments(number)
+                    "lease_phase": "work",
+                    "lease_ttl": getattr(claim_args, "effective_ttl",
+                                         proportional_ttl(set(chosen_files.split(",")) - {""}, a.ttl))}
+        if repair is not None:
+            metadata["conflict_repair_head"] = repair.head
+        temporary = folder / f"sc-agent-task-{uuid.uuid4().hex}.tmp"
+        try:
+            temporary.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+            temporary.replace(marker)
+        finally:
+            temporary.unlink(missing_ok=True)
+        folder.joinpath("sc-agent-id").write_text(identity + "\n", encoding="utf-8")
+        comments = getattr(claim_args, "confirmed_comments", None)
+        if comments is None:
+            comments = issue_comments(number)
         packet = issue_context_packet(number, issue, comments if isinstance(comments, list) else [], head)
+        if repair is not None:
+            packet += (
+                f"\n## Coordinator-requested repair (PR #{repair.pr})\n"
+                f"Exact source: {repair.head}; conflict paths: {', '.join(repair.paths)}.\n"
+                "Repair the original pending PR, not a replacement ticket. Fetch develop, "
+                "review both sides, resolve the conflict in this claimed worktree, and run "
+                "affected tests without dropping existing coverage. Recheck the live lease and "
+                "exact PR head before publishing only this ticket branch with "
+                f"--force-with-lease={branch}:{repair.head}. Refresh the PR's source-bound "
+                "test-impact declaration and evidence, then use agent.py ship. "
+                "Do not merge develop yourself or treat an unresolved conflict as delivered.\n")
         brief = folder / "sc-agent-brief.md"
         brief.write_text(packet, encoding="utf-8")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, td.DigestError) as exc:
@@ -821,11 +1865,23 @@ def cmd_start(a: argparse.Namespace) -> int:
     lane_files = predicted_files(issue.get("body") or "") | {f for f in chosen_files.split(",") if f}
     print(f"READY issue #{number}: {issue.get('title', '')}")
     print(f"  {lane_line(issue, lane_files)}")
+    if resume is not None:
+        print("  resumed existing private worktree (use --fresh only for deliberate recovery)")
+        warn_own_stash(subprocess.run(["git", "-C", str(target), "branch", "--show-current"],
+                                      capture_output=True, text=True).stdout.strip())
     print(f"  worktree: {target}")
     print(f"  context: {brief} (read the issue and latest handover)")
     print(f"  cd {__import__('shlex').quote(str(target))}")
+    if repair is not None:
+        print(f"  repair PR #{repair.pr} at {repair.head[:12]} first; see conflict brief")
+        return 0  # do not blindly resume the unchanged, already-conflicted shipment
     print("  python3 scripts/agent.py ship --message 'fix: concrete outcome'")
     print("  ship opens and merges a PR into develop; agents never push develop directly")
+    receipt = next((metadata[key] for key in ("pending_push", "pending_pr", "pending_handover")
+                    if key in metadata), None)
+    if receipt is not None:
+        print("  recovering pending delivery before new work", flush=True)
+        return resume_delivery(target, identity, receipt)
     return 0
 
 
@@ -833,7 +1889,7 @@ def post_claim(number: int, body: str) -> int:
     """Recover the ID of this specific claim if GitHub's response is lost."""
     receipt = f"<!-- sc-claim-request {uuid.uuid4().hex} -->"
     try:
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}\n{receipt}")
         if isinstance(posted, dict) and type(posted.get("id")) is int:
             return posted["id"]
@@ -847,28 +1903,100 @@ def post_claim(number: int, body: str) -> int:
         f"Claim on #{number} could not be confirmed. Check issue comments before retrying.")
 
 
+def _local_lease_table():
+    """Host-wide lease table in the git common dir; None when unavailable (comment protocol only)."""
+    if os.environ.get("SC_LOCAL_LEASES") == "0":
+        return None
+    try:
+        return agent_leases.LocalLeaseTable(ROOT / git("rev-parse", "--git-common-dir").strip() / "sc-local-leases")
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        return None
+
+
 def cmd_claim(a: argparse.Namespace) -> int:
+    a.retry_selection = False
     me = agent_id()
-    issue = load_issue(a.number)
+    issue = getattr(a, "fresh_issue", None)
+    if issue is None:
+        issue = load_issue(a.number)
     if issue.get("state", "open") != "open":
         print(f"issue #{a.number} is no longer open; refusing to claim stale work")
+        a.retry_selection = True
         return 3
-    files = lease_paths(set(a.files.split(","))) if a.files else predicted_files(issue["body"])
-    ttl = min(max(a.ttl, TTL_MIN), TTL_MAX)
+    automatic = getattr(a, "automatic", False)
+    if automatic and set(issue.get("labels") or []) & (SKIP_LABELS | {"awaiting-verification"}):
+        print(f"issue #{a.number} is no longer eligible for automatic implementation")
+        a.retry_selection = True
+        return 3
+    # exact_files: ship-time callers pass the real diff; an empty diff must never fall
+    # back to the paths scraped from the issue body (#3417).
+    explicit = {f for f in (a.files or "").split(",") if f}
+    files = lease_paths(explicit) if explicit or getattr(a, "exact_files", False) else predicted_files(issue["body"])
+    phase = getattr(a, "phase", "exclusive")
+    ttl = (agent_leases.clamp_ship_ttl(a.ttl) if phase == "ship"
+           else agent_leases.clamp_work_ttl(a.ttl) if phase == "work" else proportional_ttl(files, a.ttl))
+    a.effective_ttl = ttl
+    taken = None  # a host lease this call created; rolled back if the claim fails (#3417)
+    if phase != "ship" and (local := _local_lease_table()):
+        fresh = local.holder(a.number) != me
+        state, holder = local.acquire(a.number, me, ttl)  # host-wide fast path (#3269)
+        if state == "held":
+            print(f"CONFLICT: #{a.number} already claimed by {holder} on this host")
+            a.retry_selection = True
+            return 3
+        taken = local if fresh and state == "ok" else None
+    try:
+        code = _claim_remote(a, issue, files, phase, ttl, me)
+    except BaseException:
+        if taken is not None:
+            taken.release(a.number, me)
+        raise
+    if code and taken is not None:
+        taken.release(a.number, me)
+    return code
+
+
+def _claim_remote(a: argparse.Namespace, issue: dict, files: set[str], phase: str, ttl: int, me: str) -> int:
+    """Comment-ledger half of cmd_claim: conflict check, post, confirm, advisory labels."""
+    automatic = getattr(a, "automatic", False)
+    # narrowing: a confirmed live claim shrinks to a subset of its own paths. That cannot
+    # add overlap, so only same-ticket rivals are fenced (#3417). A lapsed claim gets the
+    # full arbitration below.
+    narrowing = False
+    # start's work claim covers PREDICTED paths only. Work leases are advisory (#3269), so a
+    # foreign ship lease on one is a warning; the real diff is fenced at ship (#3438).
+    advisory = phase == "work" and getattr(a, "advisory_ship_leases", False)
+
+    def outranks(c: dict) -> bool:
+        return not (advisory and c.get("phase") == "ship" and c["issue"] != a.number)
 
     def check() -> list[str]:
-        return conflicts(a.number, files, me, active_claims(parse_events(recent_comments()), utcnow()))
+        nonlocal narrowing
+        live = active_claims(parse_events(recent_comments()), utcnow())
+        if getattr(a, "narrowing", False):
+            narrowing = any(c["issue"] == a.number and c["agent"] == me for c in live)
+            if narrowing:
+                live = [c for c in live if c["issue"] == a.number]
+        if advisory and (shipping := [c for c in live if c["agent"] != me and not outranks(c)
+                                      and files & lease_paths(c["files"])]):
+            print("note (advisory): predicted scope overlaps live ship lease(s): " + "; ".join(
+                f"#{c['issue']} ({c['agent']}): {', '.join(sorted(files & lease_paths(c['files']))[:3])}"
+                for c in shipping) + "; ship refuses only if your real diff still overlaps")
+        return conflicts(a.number, files, me, [c for c in live if outranks(c)])
 
     if (bad := check()):
-        print("CONFLICT: " + "; ".join(bad) + "\nPick another ticket: python3 scripts/agent.py next")
+        print("CONFLICT: " + "; ".join(bad))
+        a.retry_selection = True
         return 3
     body = (f"Claim: {me} · ~{ttl} min lease, refresh with `agent.py heartbeat {a.number}` · "
-            f"files: {', '.join(sorted(files)) or 'tbd'}\n{claim_marker(me, sorted(files), ttl)}")
+            f"{'advisory scope' if phase == 'work' else 'ship-time files' if phase == 'ship' else 'exclusive files'}: {', '.join(sorted(files)) or 'tbd'}\n"
+            f"{claim_marker(me, sorted(files), ttl, phase=phase)}")
     claim_id = post_claim(a.number, body)
     # Never leave an orphan claim when a post succeeded but the follow-up
     # freshness request times out or returns an incomplete comment ledger.
     # A rejected claim must be deleted even if a second GitHub read fails.
     confirmed = False
+    lost_race = False
     try:
         recent = recent_comments()
         # Always inspect this issue directly; a bounded global feed can omit
@@ -880,45 +2008,77 @@ def cmd_claim(a: argparse.Namespace) -> int:
         mine = [e for e in events if e["id"] == claim_id and e["kind"] == "claim"]
         rivals = [c for c in active_claims(events, utcnow())
                   if c["agent"] != me
-                  and (c["issue"] == a.number or files & lease_paths(c["files"]))
+                  and (c["issue"] == a.number or (not narrowing and outranks(c) and files & exclusive_paths(c)))
                   and c["id"] < claim_id]
         if not mine or rivals:
             if rivals:
+                lost_race = True
                 print(f"LOST RACE to {rivals[0]['agent']} on #{rivals[0]['issue']}; "
                       "withdrawing claim. Run: python3 scripts/agent.py next")
             else:
                 print("CLAIM NOT CONFIRMED in GitHub comments; withdrawing and retrying")
             return 3
+        # Startup can reuse this post-claim ledger for its brief. Keep only
+        # the selected issue, including any newer rows visible in the global
+        # feed but not yet in the direct issue response.
+        selected = {c["id"]: c for c in direct if type(c.get("id")) is int}
+        for comment in recent:
+            number = comment.get("issue") or int((comment.get("issue_url") or "0").rsplit("/", 1)[-1] or 0)
+            if number == a.number and type(comment.get("id")) is int:
+                selected[comment["id"]] = comment
+        ledger = sorted(selected.values(), key=lambda c: c["id"])
+        if automatic:
+            receipt = deferred_candidate(a.number, ledger)
+            digest = issue.get("acceptance_digest") or acceptance_digest(issue)
+            if receipt is not None and receipt[1] == digest:
+                # The ticket became verification-only after initial ranking.
+                # Withdraw this provisional claim before any checkout is made.
+                lost_race = True
+                print(f"issue #{a.number} now awaits verification; withdrawing claim")
+                return 3
+        a.confirmed_comments = ledger
         confirmed = True
     finally:
         if not confirmed:
             try:
-                gh("-X", "DELETE", f"repos/{REPO}/issues/comments/{claim_id}")
+                gh("-X", "DELETE", f"repos/{ISSUE_REPO}/issues/comments/{claim_id}")
+                a.retry_selection = lost_race
             except td.DigestError as exc:
                 print(f"WARNING: could not remove unconfirmed claim {claim_id}: {exc}; "
                       "lease will expire", file=sys.stderr)
     # The confirmed structured comment is the lock. GitHub labels/assignees
     # are advisory and must never turn a successful lease into a false failure.
     # Otherwise start() can leave an invisible orphan lease on metadata 403.
-    try:
-        gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
-        login = gh("user")
-        if isinstance(login, dict) and login.get("login"):
-            gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/assignees",
-               "-f", f"assignees[]={login['login']}")
-    except td.DigestError as exc:
-        print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
-    print(f"claimed #{a.number} as {me}; lease {ttl} min (heartbeat to extend). Files: {', '.join(sorted(files)) or 'tbd'}")
+    if not getattr(a, "renewal", False):
+        try:
+            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/labels", "-f", "labels[]=in-flight")
+            login = viewer_login()
+            if login:
+                gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/assignees",
+                   "-f", f"assignees[]={login}")
+        except td.DigestError as exc:
+            print(f"claim confirmed; advisory labels/assignees unavailable: {exc}")
+    print(f"claimed #{a.number} as {me}; {phase} lease {ttl} min (heartbeat to extend). "
+          f"Files: {', '.join(sorted(files)) or 'tbd'}")
     if files & PLAN_FIRST:
         print("NOTE: plan-first module; comment a short plan before editing (CLAUDE.md).")
     return 0
 
 
-def ensure_live_task_claim(task: dict) -> bool:
-    """Refuse a successor's active lease; safely reclaim an expired task."""
+def branch_diff() -> set[str]:
+    """Files this ticket branch really changes against origin/develop (#3233, #3417)."""
+    return {f for f in git("diff", "--name-only", "origin/develop...HEAD", check=False).split() if f}
+
+
+def ensure_live_task_claim(task: dict, diff_files: set[str] | None = None) -> bool:
+    """Refuse a successor's active lease; safely reclaim an expired task.
+
+    *diff_files* (ship time) are the files really changed: a foreign live lease then blocks
+    only on overlap with those, never on this task's predicted, possibly stale scope (#3048).
+    """
     number = task["issue"]
     me = agent_id()
-    files = set(task.get("files") or [])
+    files = set(task.get("files") or []) if diff_files is None else set(diff_files)
     comments = issue_comments(number)
     # An issue-specific ledger catches same-ticket successors; the global
     # comment feed also fences other tickets claiming the SAME source files.
@@ -933,24 +2093,103 @@ def ensure_live_task_claim(task: dict) -> bool:
         print("another agent now owns this scope: " + "; ".join(bad))
         return False
     mine = [c for c in live if c["issue"] == number and c["agent"] == me]
+    if mine and diff_files is not None:
+        remaining = (mine[-1]["at"] + timedelta(minutes=mine[-1]["ttl"]) - utcnow()).total_seconds()
+        if lease_paths(files) <= lease_paths(mine[-1]["files"]) and remaining >= min(900, mine[-1]["ttl"] * 30):
+            return True
+        # Renew over the real diff, never the stale predicted scope: a heartbeat would
+        # re-assert every predicted path and collide with leases the diff never touches.
+        return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)), exact_files=True,
+                                            ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])),
+                                            phase=task.get("lease_phase", "exclusive"), renewal=True)) == 0
     if mine:
         if not lease_paths(files) <= lease_paths(mine[-1]["files"]):
             # Private task metadata may lag a confirmed scope change. Reclaim
             # missing paths with normal race arbitration; never assume coverage.
             return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
-                                                ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])))) == 0
+                                                ttl=safe_claim_ttl(task.get("lease_ttl", mine[-1]["ttl"])),
+                                                phase=task.get("lease_phase", "exclusive"))) == 0
         remaining = (mine[-1]["at"] + timedelta(minutes=mine[-1]["ttl"]) - utcnow()).total_seconds()
-        if remaining < 900:
+        if remaining < min(900, mine[-1]["ttl"] * 30):
             return cmd_heartbeat(argparse.Namespace(number=number)) == 0
         return True
     # Claim expiry grants no ownership. Existing race arbitration must win.
     print(f"claim on #{number} expired; attempting a fresh short-lived lease")
     return cmd_claim(argparse.Namespace(number=number, files=",".join(sorted(files)),
-                                        ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)))) == 0
+                                        exact_files=diff_files is not None,
+                                        ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)),
+                                        phase=task.get("lease_phase", "exclusive"))) == 0
+
+
+def ship_queue() -> "agent_leases.ShipQueue | None":
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    return agent_leases.ShipQueue((ROOT / common).resolve() / "sc-ship-queue.json") if common else None
+
+
+def wait_for_ship_leases(task: dict, files) -> bool:
+    """Wait (bounded, host FIFO) for other tickets' ship leases on these files to clear (#3513).
+
+    Only reads leases: never extends, edits or releases another agent's claim.
+    Same-ticket rivals and work scopes are left to ``ensure_live_task_claim``.
+    A lookup failure stops waiting and lets the normal claim check decide.
+    """
+    number, me = task["issue"], agent_id()
+    paths = lease_paths(set(files))
+    budget = agent_leases.ship_wait_budget()
+    if not paths or not budget:
+        return True  # SC_SHIP_LEASE_WAIT=0: the claim check refuses at once, as before #3513
+
+    def blockers() -> list[str]:
+        try:
+            live = active_claims(parse_events(recent_comments()), utcnow())
+        except (td.DigestError, SystemExit, OSError):
+            return []
+        others = [c for c in live if c["issue"] != number]
+        return agent_leases.ship_conflicts(paths, others, me, number, lease_paths, now=utcnow())
+
+    queue = ship_queue()
+    ok = agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
+                                      issue=number, queue=queue,
+                                      max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
+    if queue is not None:
+        import atexit
+        atexit.register(queue.leave, me)  # a refused or crashed ship never holds its place
+    return ok
+
+
+_SHIP_LEASE: "agent_leases.ShipLease | None" = None
+
+
+def begin_ship_lease(task: dict, changed: list[str]) -> bool:
+    """Take the short ship-time lease for the files actually in the diff (#3048)."""
+    global _SHIP_LEASE
+    number, me = task["issue"], agent_id()
+
+    def acquire(files: list[str], renewal: bool) -> bool:
+        return cmd_claim(argparse.Namespace(number=number, files=",".join(files),
+                                            ttl=agent_leases.SHIP_TTL, phase="ship", renewal=renewal)) == 0
+
+    def drop() -> None:
+        release(number, "ship finished; short file lease released.", as_agent=me)
+
+    common = Path(git("rev-parse", "--git-common-dir").strip())
+    if _SHIP_LEASE is None or _SHIP_LEASE.issue != number:
+        _SHIP_LEASE = agent_leases.ShipLease(acquire, drop, pid_dir=(ROOT / common / "sc-ship-pids"),
+                                             agent=me, issue=number)
+    held = _SHIP_LEASE.begin(lease_paths(set(changed)))
+    queue = ship_queue() if held else None
+    if queue is not None:
+        queue.leave(me)  # our lease now fences the files; let the next waiter queue on it
+    return held
+
+
+def end_ship_lease() -> None:
+    if _SHIP_LEASE is not None:
+        _SHIP_LEASE.end()
 
 
 def ensure_task_scope(task: dict, changed: list[str]) -> bool:
-    """Fenced lease expansion for source files first discovered during work.
+    """Fenced lease expansion for files first discovered during work.
 
     A task brief predicts files, but tests/refactors may reveal a second
     production file. Do not push it under a narrower claim: another agent
@@ -962,11 +2201,14 @@ def ensure_task_scope(task: dict, changed: list[str]) -> bool:
     missing = scoped - owned
     if not missing:
         return True
-    combined = sorted(owned | scoped)
+    # Ship time: the real diff is the scope; re-asserting predicted, untouched paths
+    # would let a stale prediction refuse the shipment (#3417).
+    combined = sorted(scoped)
     print(f"source scope expanded: {', '.join(sorted(missing)[:8])}; checking other leases")
     claimed = cmd_claim(argparse.Namespace(number=task["issue"],
                                            files=",".join(combined),
-                                           ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN))))
+                                           ttl=safe_claim_ttl(task.get("lease_ttl", TTL_MIN)),
+                                           phase=task.get("lease_phase", "exclusive")))
     if claimed:
         print("new source files conflict with another lease; worktree preserved")
         return False
@@ -993,10 +2235,14 @@ def cmd_scope(a: argparse.Namespace) -> int:
     if task is None:
         print("scope requires a private agent worktree")
         return 2
-    wanted = set(p.strip() for p in a.files.split(",") if p.strip())
+    asked = {p.strip() for p in a.files.split(",") if p.strip()}
+    # Only explicitly exempt shared/generated metadata is filtered from a full diff.
+    wanted = lease_paths(asked)
+    if ignored := sorted(asked - wanted):
+        print("not leased (shared/generated metadata): " + ", ".join(ignored[:8]))
     owned = lease_paths(set(task.get("files") or []))
     if not wanted or not wanted <= owned:
-        print("scope must be a nonempty subset of the current production lease")
+        print("scope must be a nonempty subset of the current file scope")
         return 2
     if wanted == owned:
         return 0
@@ -1006,10 +2252,10 @@ def cmd_scope(a: argparse.Namespace) -> int:
     if changed & (owned - wanted):
         print("cannot relinquish paths with unpublished edits")
         return 3
-    if not ensure_live_task_claim(task):
-        return 3
+    # Narrowing never re-checks the dropped paths: a subset of a held claim adds no overlap.
     ttl = safe_claim_ttl(a.ttl if a.ttl is not None else task.get("lease_ttl", TTL_MIN))
-    if cmd_claim(argparse.Namespace(number=task["issue"], files=",".join(sorted(wanted)), ttl=ttl)):
+    if cmd_claim(argparse.Namespace(number=task["issue"], files=",".join(sorted(wanted)), ttl=ttl,
+                                    phase=task.get("lease_phase", "exclusive"), narrowing=True)):
         return 3
     newer = dict(task, files=sorted(wanted), lease_ttl=ttl)
     if not persist_private_task(newer):
@@ -1030,7 +2276,7 @@ def cmd_progress(a: argparse.Namespace) -> int:
             f"Commit: {a.commit.strip() or 'not pushed'}\n"
             f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
             f"Files: {a.files.strip() or 'see commit'}")
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/comments",
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/comments",
                 "-f", f"body={body}")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm handover on #{a.number}")
@@ -1055,7 +2301,8 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
         current = max(mine, key=lambda c: c["id"])
         renewed = cmd_claim(argparse.Namespace(
             number=a.number, files=",".join(sorted(current["files"])),
-            ttl=safe_claim_ttl(current["ttl"])))
+            ttl=safe_claim_ttl(current["ttl"]), renewal=True,
+            phase=current.get("phase", "exclusive")))
         if renewed == 0:
             print(f"lease on #{a.number} refreshed")
         return renewed
@@ -1063,9 +2310,87 @@ def cmd_heartbeat(a: argparse.Namespace) -> int:
     return 1
 
 
-def release(number: int, note: str) -> None:
-    me = agent_id()
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+def coordinator_lease() -> dict | None:
+    """Read a validated local observation of the coordinator lease."""
+    try:
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%B", "refs/sc-integration/seen"],
+            cwd=ROOT, capture_output=True, text=True, timeout=15)
+        if result.returncode:
+            return None
+        data = json.loads(result.stdout)
+        if (isinstance(data, dict) and isinstance(data.get("holder"), str)
+                and data["holder"].strip() and type(data.get("expires")) is int
+                and data["expires"] >= 0):
+            return data
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def refresh_coordinator_lease() -> bool:
+    try:
+        return agent_network.remote_command(
+            ["fetch", "--no-tags", "origin", "+refs/sc-integration/lease:refs/sc-integration/seen"],
+            cwd=ROOT).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def coordinator_live(now: float | None = None) -> bool:
+    """Live observation for diagnostics, never a permission to allocate."""
+    data = coordinator_lease() if refresh_coordinator_lease() else None
+    return bool(data and data["expires"] > (time.time() if now is None else now))
+
+
+def coordinator_configured() -> bool:
+    """Once observed, retain queue mode across outages and lease expiry.
+
+    The shared local ref survives worktree/session changes. This is only
+    a routing decision, NOT a lease or permission to mutate a remote ref.
+    The coordinator must still acquire and fence every actual integration.
+    """
+    if coordinator_lease() is not None:
+        return True  # no network probe for an already enrolled clone
+    return refresh_coordinator_lease() and coordinator_lease() is not None
+
+
+def use_integration_queue(explicit: bool = False) -> bool:
+    """Compatibility query only; all ticket shipments use the serial queue."""
+    return True
+
+
+def local_agent_ids() -> set[str]:
+    """Every agent identity created on this machine's checkout (one per ticket worktree)."""
+    ids: set[str] = set()
+    common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=ROOT, capture_output=True, text=True)
+    if common.returncode:
+        return ids
+    base = (ROOT / common.stdout.strip()).resolve()
+    for path in [base / "sc-agent-id", *base.glob("worktrees/*/sc-agent-id")]:
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if value:
+            ids.add(value)
+    return ids
+
+
+def _release_log() -> Path:
+    """Host-wide release times for the dispatcher's cooldown (best effort, beside the lease table)."""
+    try:
+        return ROOT / git("rev-parse", "--git-common-dir").strip() / "sc-release-times.json"
+    except (OSError, subprocess.SubprocessError, SystemExit):
+        return Path(os.devnull)
+
+
+def release(number: int, note: str, as_agent: str | None = None) -> None:
+    me = as_agent or agent_id()
+    agent_dispatch.note_released(_release_log(), number, time.time())
+    if (local := _local_lease_table()) is not None:
+        local.release(number, me)
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                 f"body=Released: {me}. {note}\n<!-- sc-release v1 agent={me} -->")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm release on #{number}")
@@ -1077,18 +2402,73 @@ def release(number: int, note: str) -> None:
         return
     left = active_claims(parse_events(current), utcnow())
     if not any(c["issue"] == number for c in left):
-        subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/{number}/labels/in-flight"],
+        gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"])
+        subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/labels/in-flight"],
                        capture_output=True)
-        me_login = gh("user")
-        if isinstance(me_login, dict) and me_login.get("login"):
-            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{REPO}/issues/{number}/assignees",
-                            "-f", f"assignees[]={me_login['login']}"], capture_output=True)
+        me_login = viewer_login()
+        if me_login:
+            gh_tally.note(["api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees"])
+            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{ISSUE_REPO}/issues/{number}/assignees",
+                            "-f", f"assignees[]={me_login}"], capture_output=True)
+
+
+def local_holders(number: int, me: str) -> list[str]:
+    """Live claim holders on *number* that this machine owns: the caller and sibling worktrees.
+
+    Agent identity is per ticket worktree, so `release` run from another worktree used to
+    post a release for the wrong id and free nothing. A claim whose id is not stored on this
+    machine is never touched.
+    """
+    comments = issue_comments(number)
+    if not isinstance(comments, list):
+        return []
+    held = {c["agent"] for c in active_claims(parse_events(comments), utcnow()) if c["issue"] == number}
+    local = local_agent_ids() | {me}
+    return sorted(held & local)
 
 
 def cmd_release(a: argparse.Namespace) -> int:
-    release(a.number, a.note)
-    print(f"released #{a.number}")
+    me = agent_id()
+    holders = local_holders(a.number, me)
+    for holder in holders or [me]:
+        release(a.number, a.note, as_agent=holder)
+    names = ", ".join(holders) if holders else f"{me} (no live local claim found)"
+    print(f"released #{a.number}: {names}")
     return 0
+
+
+def related_work(number: int, issue: dict, runner=None) -> list[str]:
+    """Open PRs and recent develop commits that already mention this ticket or its title words.
+
+    Advisory and bounded: it prints before a claim so duplicate work is noticed, and never
+    blocks. *runner* is the stubbable gh seam.
+    """
+    runner = runner or gh_cli
+    lines: list[str] = []
+    prs = runner("pr", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", f"#{number}",
+                 "--limit", "5", "--json", "number,title")
+    try:
+        for row in json.loads(prs.stdout or "[]")[:5]:
+            lines.append(f"open PR #{row['number']}: {str(row['title'])[:90]}")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    log = subprocess.run(["git", "log", "origin/develop", "--since=3 days ago", "--oneline",
+                          f"--grep=#{number}\\b", "-n", "5"], cwd=ROOT, capture_output=True, text=True)
+    lines += [f"recent develop commit: {row[:100]}" for row in log.stdout.splitlines()[:5]]
+    words = [w for w in re.findall(r"[A-Za-z]{5,}", str(issue.get("title") or "")) if w.lower() not in _STOP][:3]
+    if words:
+        found = runner("issue", "list", "--repo", ISSUE_REPO, "--state", "open", "--search", " ".join(words),
+                       "--limit", "6", "--json", "number,title")
+        try:
+            for row in json.loads(found.stdout or "[]"):
+                if row["number"] != number:
+                    lines.append(f"similar open issue #{row['number']}: {str(row['title'])[:90]}")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+    return lines[:8]
+
+
+_STOP = {"magnet", "should", "which", "their", "about", "every", "other", "after", "before", "with"}
 
 
 DOC_FILES = {"AGENTS.md", "CONTRIBUTING.md", "README.md", "CLAUDE.md"}
@@ -1108,7 +2488,7 @@ def doc_guard_steps(changed: list[str], tests: dict[str, str]) -> list[tuple[str
         return []
     xdist = ["-n", "auto"] if len(chosen) > 3 else []
     return [(f"doc-guard pytest ({len(chosen)} files)",
-             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *xdist, *chosen])]
+             [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen])]
 
 
 def conflict_help(conflicted: list[str], claims: list[dict]) -> str:
@@ -1146,18 +2526,81 @@ def mypy_gated() -> set[str]:
     return set(files)
 
 
-def plan_checks(changed: list[str], tests: dict[str, str]) -> list[tuple[str, list[str]]]:
+# Owner direction 2026-12-11 (#5669): agents do not run test suites. Tests run centrally
+# (batch certification and the qualify-and-promote workflow). Twenty agents each running
+# hundreds of test files kept the shared host above the coordinator's load gate for hours.
+# ship therefore runs compile, ruff, mypy and these static guards only: each scans
+# source text for a class of drift that had gone red on develop within a day, and all of
+# them together take a few seconds. Every other selected test file is recorded for
+# central certification and reported UNVERIFIED. SC_SHIP_LOCAL_TESTS=1 restores local runs.
+STATIC_GUARDS = fast_gate.EARLY_WARNING_TESTS  # the maintained fast-gate list (scripts/ci/fast_gate.py)
+
+
+def ship_local_tests(environ=os.environ) -> bool:
+    """True only when the caller explicitly asks for local test suites."""
+    return environ.get("SC_SHIP_LOCAL_TESTS", "").strip() == "1"
+
+
+def central_split(selected: list[str], *, local: bool, root: Path | None = None,
+                  own: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
+    """(static guards and author-edited tests to run here, centrally owed tests)."""
+    if local:
+        return [], []
+    base = ROOT if root is None else root
+    guards = [g for g in STATIC_GUARDS if (base / g).is_file()]
+    chosen = list(dict.fromkeys([*guards, *own]))
+    return chosen, [t for t in selected if t not in chosen]
+
+
+def _mypy_version() -> str:
+    try:
+        from importlib import metadata
+        return metadata.version("mypy")
+    except Exception:  # noqa: BLE001 - an unreadable version only makes the cache key coarser
+        return "unknown"
+
+
+def mypy_cache_dir() -> str:
+    """One incremental mypy cache shared by every worktree, keyed by python and mypy version.
+
+    A per-worktree ``.mypy_cache`` is cold for every ticket, so a whole-scope run overran the
+    ship budget (#5794). mypy validates entries by source hash, so sharing across worktrees is safe.
+    """
+    override = os.environ.get("SMOOTHCAST_MYPY_CACHE_DIR")
+    base = Path(override) if override else (
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        / "smoothcast" / "mypy" / f"py{sys.version_info[0]}.{sys.version_info[1]}-mypy-{_mypy_version()}")
+    base.mkdir(parents=True, exist_ok=True)
+    return str(base)
+
+
+def mypy_owed_note(cmd: list[str]) -> str:
+    """Loud, named record of a mypy run that did not finish: owed, never a pass."""
+    files = [c for c in cmd[1:] if c.endswith(".py")]
+    return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
+
+
+def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
+                skip: list[str] = ()) -> list[tuple[str, list[str]]]:
+    """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
     py = [f for f in changed if f.endswith(".py") and (ROOT / f).exists()]
     steps: list[tuple[str, list[str]]] = []
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
-    if any(f in mypy_gated() for f in changed):
-        steps.append(("mypy", ["mypy"]))
-    chosen = tests_for(changed, tests)
+    if any(f.startswith("tests/") for f in changed):
+        steps.append(("test-retention", [sys.executable, str(ROOT / "scripts/ci/ship_retention.py")]))
+    gated = mypy_gated()
+    typed = sorted(f for f in changed if f in gated)
+    if typed:
+        steps.append(("mypy", ["mypy", "--cache-dir", mypy_cache_dir(), *typed]))
+    skipped = set(skip)
+    chosen = [t for t in tests_for(changed, tests) if t not in skipped]
+    chosen += [t for t in extra if t not in chosen and t not in skipped]
     if chosen:
+        chosen = fast_gate.ship_order(chosen, changed, STATIC_GUARDS)
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
-        steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *xdist, *chosen]))
+        steps.append((f"pytest ({len(chosen)} files)", [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", *xdist, *chosen]))
     return steps
 
 
@@ -1173,16 +2616,166 @@ def polite(cmd: list[str]) -> list[str]:
     return [*(a for w in wrap for a in w), *cmd]
 
 
-def run_headless_check(cmd: list[str], timeout: int = 180
-                       ) -> tuple[subprocess.CompletedProcess | None, str]:
-    """Never let a missing or stalled optional checker monopolise an agent."""
+_TEST_FILE = re.compile(r"^tests/.+\.py$")
+PYTEST_BATCH_MIN = 4  # a couple of files is cheaper as a single invocation
+PYTEST_BATCH_CAP = 2  # per-agent fan-out; the shared limiter caps the host
+PYTEST_WORKER_MIB = 600  # budget per concurrent pytest process when sizing the pool
+_MYPY_SECONDS = 240      # mypy gets its own, longer cap: a cold cache fill is slow once, then incremental
+SHIP_CHECK_SECONDS = 90  # per-phase cap for ship's local checks; overflow is UNVERIFIED + deferred
+PRIORITY_FILES = 8       # the most relevant files get one budget extension before UNVERIFIED
+
+
+def pytest_workers(files: int, available_mib: int | None = None) -> int:
+    """Pool size: capped, and shrunk when the machine is short of memory (never below one)."""
+    if available_mib is None:
+        try:
+            with open("/proc/meminfo", encoding="ascii") as handle:
+                for line in handle:
+                    if line.startswith("MemAvailable:"):
+                        available_mib = int(line.split()[1]) // 1024
+                        break
+        except (OSError, ValueError, IndexError):
+            available_mib = None
+    cap = PYTEST_BATCH_CAP if available_mib is None else max(1, min(PYTEST_BATCH_CAP, available_mib // PYTEST_WORKER_MIB))
+    return max(1, min(files, cap))
+
+
+def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
+                    ) -> tuple[subprocess.CompletedProcess | None, str]:
+    """Bound both permit wait and execution; never interpret contention as a pass."""
+    # Generated multi-file plans are split before reaching here. Refuse direct
+    # xdist fan-out instead of silently charging one permit for many workers.
+    if "pytest" in cmd or Path(cmd[0]).stem == "pytest":
+        if any(arg.startswith(("-n", "--numprocesses", "--dist", "--tx", "--px"))
+               for arg in cmd[1:]):
+            return None, "pytest parallelism requires separately budgeted workers"
+        if os.environ.get("PYTEST_ADDOPTS", "").strip():
+            return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
+    wait = min(10.0, timeout / 4)
     try:
-        return subprocess.run(polite(cmd), cwd=ROOT, capture_output=True, text=True,
-                              timeout=timeout), ""
-    except (FileNotFoundError, PermissionError) as exc:
+        # compile/ruff/1-3 file pytest take the memory-capped micro lane (#3444)
+        result = process_budget.run_micro(polite(cmd), cwd=cwd, wait=wait,
+                                          timeout=timeout - wait)
+    except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
-    except subprocess.TimeoutExpired:
+    if result.status == "budget-wait":
+        return None, f"{cmd[0]} shared process budget unavailable: {result.output}"
+    if result.status == "timeout":
         return None, f"{cmd[0]} exceeded {timeout}s time budget"
+    if result.status not in ("ok", "failed") or result.returncode is None:
+        return None, f"{cmd[0]} returned no definitive result"
+    return subprocess.CompletedProcess(cmd, result.returncode, stdout=result.output, stderr=""), ""
+
+
+def _run_once(cmd: list[str], timeout: int) -> tuple[subprocess.CompletedProcess | None, str]:
+    """One low-priority checker invocation under a host-wide permit."""
+    return _budgeted_check(cmd, timeout, ROOT)
+
+
+_HEAVY_TEST = re.compile(r"browser|journey|e2e|headless|visual|playwright|daemon|fakecast|soak", re.I)
+
+
+def cheapest_first(files: list[str], keep: int = PRIORITY_FILES) -> list[str]:
+    """Keep the most relevant ``keep`` files first, then cheap files before slow ones (#7653).
+
+    Browser and real-daemon files dominate ship's 90s budget; running them last means an
+    overflow defers those, not the unit files that would have resolved in a second.
+    Order within each group is preserved, so relevance still breaks ties.
+    """
+    head, tail = files[:keep], files[keep:]
+    return head + [f for f in tail if not _HEAVY_TEST.search(f)] + [f for f in tail if _HEAVY_TEST.search(f)]
+
+
+def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
+    """Split a multi-file pytest command into (shared args, test files).
+
+    Returns ``None`` for anything that is not a plain multi-file pytest run so
+    every other checker keeps a single invocation. xdist is dropped because the
+    files are run as separate processes here.
+    """
+    if "pytest" not in cmd:
+        return None
+    files = [t for t in cmd if _TEST_FILE.match(t)]
+    if len(files) < PYTEST_BATCH_MIN:
+        return None
+    base: list[str] = []
+    drop = False
+    for token in cmd:
+        if drop:
+            drop = False
+            continue
+        if token == "-n":
+            drop = True
+            continue
+        if token not in files:
+            base.append(token)
+    return base, cheapest_first(files)
+
+
+def _ship_check_seconds() -> int:
+    """Local ship-check wall budget (#3271): the rest is deferred to hosted CI/batch_certify."""
+    try:
+        return max(5, int(os.environ.get("SMOOTHCAST_SHIP_CHECK_SECONDS", SHIP_CHECK_SECONDS)))
+    except ValueError:
+        return SHIP_CHECK_SECONDS
+
+
+def run_headless_check(cmd: list[str], timeout: int = 0
+                       ) -> tuple[subprocess.CompletedProcess | None, str]:
+    """Never let a missing or stalled optional checker monopolise an agent.
+
+    A whole-suite pytest step is split across bounded, low-priority processes
+    (one per file). Those tests are process/IO-bound — each spawns git and gh
+    children — so waiting on them serially, or through xdist's test-level split,
+    blows the budget on a shared desktop. Running files concurrently keeps the
+    wall clock near the slowest single file, the whole phase still respects one
+    *timeout* deadline, a real failure is decisive, and anything not reached in
+    time is reported as UNVERIFIED instead of silently passing.
+    """
+    timeout = timeout or _ship_check_seconds()
+    # Canonical ship plans use fail-fast (-x). Other checker invocations keep
+    # their original command and cannot generate local cache credit.
+    def run(check_cmd, budget):
+        if check_cmd[1:3] == ["-m", "pytest"] and "-x" in check_cmd:
+            return ship_impact.receipted_check(check_cmd, budget, _run_once)
+        return _run_once(check_cmd, budget)
+
+    split = _split_pytest(cmd)
+    if split is None:
+        return run(cmd, timeout)
+    base, files = split
+    workers = pytest_workers(len(files))
+    outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    # Files arrive most-relevant first, so a short budget drops the least relevant importers.
+    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
+    done, waiting = concurrent.futures.wait(pending, timeout=timeout)
+    priority = {name for name in files[:PRIORITY_FILES]}
+    if any(pending[f] in priority for f in waiting):
+        # The tests nearest the change are never allowed to fall off the budget silently.
+        more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
+        done |= more
+    for future in done:
+        outcomes[pending[future]] = future.result()
+    pool.shutdown(wait=False, cancel_futures=True)
+    failed = [name for name in files
+              if outcomes.get(name, (None, ""))[0] is not None
+              and outcomes[name][0].returncode]
+    if failed:
+        text = "".join(outcomes[name][0].stdout + outcomes[name][0].stderr for name in failed)
+        return subprocess.CompletedProcess(cmd, 1, stdout=text, stderr=""), ""
+    unresolved = [name for name in files
+                  if name not in outcomes or outcomes[name][0] is None]
+    if unresolved:
+        detail = outcomes.get(unresolved[0], (None, "not reached before the phase budget"))[1]
+        near = [n for n in unresolved if n in priority]
+        scope = (f"{len(near)} of the {min(len(files), PRIORITY_FILES)} most relevant files" if near
+                 else "only lower-priority importer files")
+        return None, (f"{detail}; {len(unresolved)} of {len(files)} test files unresolved ({scope})")
+    result = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+    result.sc_positive_files = [name for name in files
+                                if ship_impact.positive_files(outcomes[name][0], [name])]
+    return result, ""
 
 
 _NODE_ID = re.compile(r"(\S+::\S+)")
@@ -1312,20 +2905,40 @@ def unquarantined(ids: list[str]) -> list[str]:
     return [i for i in ids if not live(entries.get(i))]
 
 
-def failing_on_develop(ids: list[str]) -> set[str]:
-    """Which of these tests also fail on a pristine origin/develop (not your regression)."""
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="sc-base-") as tmp:
-        tree = Path(tmp) / "tree"
-        if subprocess.run(["git", "worktree", "add", "--detach", "-q", str(tree), "origin/develop"],
-                          cwd=ROOT, capture_output=True).returncode:
-            return set()  # cannot prove it: treat every failure as yours
-        try:
-            res = subprocess.run(polite([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *ids]),
-                                 cwd=tree, capture_output=True, text=True)
-            return set(failing_ids(res.stdout))
-        finally:
-            subprocess.run(["git", "worktree", "remove", "--force", str(tree)], cwd=ROOT, capture_output=True)
+def attribute_failures(ids: list[str], head_output: str) -> dict[str, dict]:
+    """Per failing id: baseline / new / unknown against the exact base commit (#3449).
+
+    Baseline means it fails the same way at ``merge-base HEAD origin/develop``
+    (exact-SHA cache first, else one run at that SHA under a host test permit).
+    Passing or absent at base is new; an unestablished base result is unknown.
+    """
+    base = git("merge-base", "HEAD", "origin/develop", check=False).strip()
+    common = git("rev-parse", "--git-common-dir", check=False).strip()
+    cache = (ROOT / common).resolve() / "sc-baseline-results.json" if common else None
+    return regression_attribution.attribute(ids, head_output, base, ROOT, cache=cache,
+                                            head_root=str(ROOT))
+
+
+def blocking_red(label: str, res: subprocess.CompletedProcess, verdicts: dict[str, dict]) -> bool:
+    """Print each failing test's verdict; True when anything is new or unproven."""
+    by = {kind: sorted((i, v["reason"]) for i, v in verdicts.items() if v["verdict"] == kind)
+          for kind in ("baseline", "new", "unknown")}
+    for test, why in by["baseline"][:20]:
+        print(f"  baseline red (nonblocking, recorded): {test}: {why}")
+    if not by["new"] and not by["unknown"]:
+        return False
+    log = private_log_path("check-" + re.sub(r"\W+", "-", label), res.stdout + res.stderr)
+    print(summarize_output(res.stdout, res.stderr, res.returncode, label=label, log_path=log))
+    if by["new"]:
+        print(f"  YOUR failures ({len(by['new'])}, new at this head; they block):")
+        for test, why in by["new"][:20]:
+            print(f"    {test}: {why}")
+    if by["unknown"]:
+        print(f"  BASELINE UNPROVEN ({len(by['unknown'])}; blocks, nothing is excused without proof):")
+        for test, why in by["unknown"][:20]:
+            print(f"    {test}: {why}")
+        print("  Rerun ship when a test permit is free; exact-base results are cached once known.")
+    return True
 
 
 def commit_private_slice(a: argparse.Namespace) -> int:
@@ -1414,12 +3027,15 @@ def persist_private_task(task: dict) -> bool:
 
 
 def shipment_verification(skip_checks: bool, checks_run: list[str],
-                          unverified_checks: list[str]) -> str:
+                          unverified_checks: list[str], baseline_red=()) -> str:
     """Stable evidence for a pushed SHA, including an uncertain push result."""
     detail = ("not run (unverified)" if skip_checks else
               (", ".join(sorted(set(checks_run))) or "no affected tests selected"))
     if unverified_checks:
         detail += "; unresolved checks: " + ", ".join(sorted(set(unverified_checks)))
+    if baseline_red:
+        detail += ("; baseline red (nonblocking, same failure at the exact base): "
+                   + ", ".join(sorted(set(baseline_red)))[:1500])
     return detail
 
 
@@ -1508,97 +3124,8 @@ def recover_pending_handover(task: dict) -> bool:
 
 
 def complete_ticket_pr(task: dict, sha: str, verification: str) -> tuple[bool, str]:
-    """Create a ticket PR and request automatic completion; never push develop."""
-    issue, branch = task["issue"], task.get("branch")
-    if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{issue}-"):
-        return False, "private worktree has no valid ticket branch; refusing develop publication"
-    listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                    "--base", "develop", "--state", "open", "--json", "number,url")
-    if listed.returncode:
-        return False, "cannot inspect existing ticket PR: " + (listed.stderr or listed.stdout).strip()[:300]
-    try:
-        prs = json.loads(listed.stdout)
-    except ValueError:
-        return False, "GitHub returned invalid open-PR metadata"
-    if not prs:
-        subject = git("log", "-1", "--format=%s").strip()
-        body = (f"Refs #{issue}\n\nTicket branch: `{branch}`\n"
-                f"Source SHA: `{sha}`\nVerification: {verification}\n\n"
-                "This PR is automatically merged into `develop` when GitHub accepts it. "
-                "Release metadata is maintained separately; ticket integration does not allocate PATCH or regenerate the journal.")
-        created = gh_cli("pr", "create", "--repo", REPO, "--base", "develop",
-                         "--head", branch, "--title", subject[:240], "--body", body)
-        if created.returncode:
-            listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                            "--base", "develop", "--state", "open", "--json", "number,url")
-            try:
-                prs = json.loads(listed.stdout) if listed.returncode == 0 else []
-            except ValueError:
-                prs = []
-            if not prs:
-                return False, "PR creation failed: " + (created.stderr or created.stdout).strip()[:300]
-        else:
-            url = created.stdout.strip()
-            suffix = url.rsplit("/", 1)[-1]
-            if suffix.isdigit():
-                prs = [{"number": int(suffix), "url": url}]
-            else:
-                listed = gh_cli("pr", "list", "--repo", REPO, "--head", branch,
-                                "--base", "develop", "--state", "open", "--json", "number,url")
-                try:
-                    prs = json.loads(listed.stdout) if listed.returncode == 0 else []
-                except ValueError:
-                    prs = []
-    if not prs or type(prs[0].get("number")) is not int:
-        return False, "ticket PR was not confirmed; branch and worktree preserved"
-    pr = prs[0]["number"]
-    # A branch name alone does not authorise merging a PR into another ref.
-    target = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                    "--json", "baseRefName,headRefName,headRefOid,state")
-    try:
-        meta = json.loads(target.stdout) if not target.returncode else {}
-    except ValueError:
-        meta = {}
-    if (not isinstance(meta, dict) or meta.get("baseRefName") != "develop"
-            or meta.get("headRefName") != branch or meta.get("headRefOid") != sha
-            or meta.get("state") not in {"OPEN", "MERGED"}):
-        return False, f"PR #{pr} target/head changed or unavailable; preserving worktree"
-    merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
-                    "--merge", "--auto", "--match-head-commit", sha, "--delete-branch")
-    view = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                  "--json", "state,mergedAt,url")
-    if view.returncode:
-        return False, f"PR #{pr} exists; merge state unavailable; retry from this worktree"
-    try:
-        state = json.loads(view.stdout)
-    except ValueError:
-        return False, f"PR #{pr} exists; merge state response invalid"
-    if not state.get("mergedAt") and state.get("state") != "MERGED":
-        # Development qualification is asynchronous. The repository ruleset
-        # allows the repo owner to complete this PR immediately; it still
-        # rejects direct ref updates to develop.
-        merged = gh_cli("pr", "merge", str(pr), "--repo", REPO,
-                        "--merge", "--admin", "--match-head-commit", sha, "--delete-branch")
-        view = gh_cli("pr", "view", str(pr), "--repo", REPO,
-                      "--json", "state,mergedAt,url")
-        if view.returncode == 0:
-            try:
-                state = json.loads(view.stdout)
-            except ValueError:
-                return False, f"PR #{pr} merge state response invalid"
-    if state.get("mergedAt") or state.get("state") == "MERGED":
-        try:
-            git("fetch", "-q", "origin", "develop")
-        except SystemExit:
-            return False, f"PR #{pr} reports merged; develop fetch unavailable"
-        integrated = subprocess.run(
-            ["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
-            cwd=ROOT, capture_output=True)
-        if integrated.returncode:
-            return False, f"PR #{pr} reports merged; source ancestry unconfirmed"
-        return True, f"PR #{pr} merged into develop"
-    detail = (merged.stderr or merged.stdout).strip()[:240]
-    return False, f"PR #{pr} is open with auto-merge requested; {detail or state.get('url', '')}"
+    """Retired classic merge entry point; preserve legacy work without publishing."""
+    return False, "classic shipment retired; explicit coordinator handoff required (#3910)"
 
 
 def recover_pending_pr(task: dict) -> bool:
@@ -1648,7 +3175,7 @@ def publish_ship_handover(task: dict | None, sha: str, changed: list[str],
                 f"Handover: {next_action or 'Review remaining issue acceptance criteria against develop'}\n"
                 f"Commit: {sha}\nVerification: {verification}\n"
                 f"Files: {', '.join(changed[:20]) or 'see commit'}\n{marker}")
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm ship handover")
@@ -1682,36 +3209,540 @@ def abandon_generated(remote_before: str, code: int) -> int:
     return code
 
 
+def pending_pr_freshness(task: dict) -> str:
+    """Classify the exact pending SHA against the already fetched develop."""
+    pending = task.get("pending_pr")
+    if not isinstance(pending, dict) or not re.fullmatch(r"[a-f0-9]{40,64}", str(pending.get("sha", ""))):
+        return "unknown"
+    sha = pending["sha"]
+    integrated = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/develop"],
+                                cwd=ROOT, capture_output=True)
+    if integrated.returncode == 0:
+        return "integrated"
+    if integrated.returncode != 1:
+        return "unknown"
+    fresh = subprocess.run(["git", "merge-base", "--is-ancestor", "origin/develop", sha],
+                           cwd=ROOT, capture_output=True)
+    if fresh.returncode == 0:
+        return "current"
+    if fresh.returncode != 1:
+        return "unknown"
+    return "stale"
+
+
+def resume_pending_shipment(task: dict) -> int:
+    """Reconcile integrated legacy receipts only; never reallocate or merge."""
+    if pending_pr_freshness(task) == "integrated":
+        return 0 if recover_pending_pr(task) else 7
+    print("legacy PR receipt preserved; explicit coordinator handoff required (#3910)")
+    return 7
+
+
+
+QUEUE_LABEL = "sc-integration-ready"
+
+
+def queued_receipt(task: dict | None) -> dict | None:
+    receipt = (task or {}).get("pending_pr")
+    return receipt if isinstance(receipt, dict) and receipt.get("queued") is True else None
+
+
+def queue_journal(task: dict, receipt: dict | None) -> bool:
+    newer = dict(task)
+    if receipt is None:
+        newer.pop("pending_pr", None)
+    else:
+        newer["pending_pr"] = receipt
+    if not persist_private_task(newer):
+        return False
+    task.clear()
+    task.update(newer)
+    return True
+
+
+def queue_json(*args):
+    response = gh_cli(*args, "--repo", REPO)
+    if response.returncode:
+        raise td.DigestError("queue PR operation failed: " + (response.stderr or response.stdout).strip()[:240])
+    try:
+        return json.loads(response.stdout)
+    except ValueError as exc:
+        raise td.DigestError("invalid queue PR response") from exc
+
+
+INTEGRATION_MERGE = "chore(integration): merge current develop into source"
+
+
+def coordinator_tail(head: str, tip: str) -> bool:
+    """True when *tip* is the serial coordinator's integration of exactly *head*.
+
+    That is one generated PATCH commit touching only the version file, on top of
+    *head* itself or of the coordinator's object-only merge of develop into it.
+    """
+    parents = git("show", "-s", "--format=%P", tip, check=False).split()
+    if (len(parents) != 1
+            or not git("show", "-s", "--format=%s", tip, check=False).strip().endswith(ship_patch.MARKER)
+            or git("diff", "--name-only", parents[0], tip, check=False).split() != ["src/version.py"]):
+        return False
+    if parents[0] == head:
+        return True
+    pair = git("show", "-s", "--format=%P", parents[0], check=False).split()
+    return (len(pair) == 2 and pair[1] == head
+            and git("show", "-s", "--format=%s", parents[0], check=False).strip() == INTEGRATION_MERGE)
+
+
+def only_coordinator_commits(head: str, tip: str, develop: str) -> bool:
+    """*tip* contains *head*, and everything else it adds beyond develop is the coordinator's (#3560).
+
+    The serial coordinator may merge develop into a waiting source more than once
+    before its PATCH commit. Allow only those object-only integration merges and
+    generated PATCH commits that touch nothing but the version file; any other
+    commit is someone's unreviewed work and fails closed.
+    """
+    if not _ancestor(head, tip):
+        return False
+    extra = git("rev-list", "--parents", tip, f"^{head}", f"^{develop}", check=False).splitlines()
+    for line in extra:
+        sha, *parents = line.split()
+        subject = git("show", "-s", "--format=%s", sha, check=False).strip()
+        if len(parents) == 2:
+            if subject != INTEGRATION_MERGE:
+                return False
+        elif (len(parents) != 1 or not subject.endswith(ship_patch.MARKER)
+              or git("diff", "--name-only", parents[0], sha, check=False).split() != ["src/version.py"]):
+            return False
+    return bool(extra) or head == tip
+
+
+def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
+    """Re-point a queued receipt at the owner's rebased head (#3426, #3461); None fails closed.
+
+    After a queue merge conflict the owner rebases its own ticket branch, so the
+    PR head no longer equals the receipt's source. Accept the new head only when
+    it is this ticket's same-repo PR to develop and the net change against
+    develop is still source-only (no version or changelog edit, not a generated
+    PATCH head). An open PR's head and the remote branch must equal local HEAD.
+    A PR the coordinator already merged (so ``finish`` can reconcile it) must
+    have the remote branch equal to its head, and that head must be HEAD or the
+    coordinator's integration of exactly HEAD (``coordinator_tail``).
+    """
+    number, branch = receipt.get("pr"), task["branch"]
+    if type(number) is not int or number < 1 or not re.fullmatch(r"[0-9a-f]{40}", head):
+        return None
+    try:
+        git("fetch", "-q", "origin", "develop")
+        probe = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+                               cwd=ROOT, capture_output=True, text=True)
+        remote_tip = "" if probe.returncode else (probe.stdout.split() or [""])[0]
+        row = queue_json("pr", "view", str(number), "--json",
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state,"
+                         "mergeCommit")
+    except (td.DigestError, SystemExit, OSError):
+        return None
+    merged = isinstance(row, dict) and row.get("state") == "MERGED"
+    if (not isinstance(row, dict) or row.get("number") != number
+            or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
+            or row.get("isCrossRepository") is not False or row.get("isDraft") is not False
+            or (remote_tip or not merged) and row.get("headRefOid") != remote_tip):
+        return None  # GitHub may delete a merged PR's branch; an open PR's must match
+    develop = "origin/develop"
+    if merged:
+        merge = str((row.get("mergeCommit") or {}).get("oid") or "")
+        pr_head = str(row.get("headRefOid") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", merge) or not re.fullmatch(r"[0-9a-f]{40}", pr_head):
+            return None
+        # #3560: HEAD is already inside the merged PR (a follow-up the coordinator
+        # integrated, however many develop merges it took): nothing local is unshipped.
+        if not (head == pr_head or coordinator_tail(head, pr_head)
+                or only_coordinator_commits(head, pr_head, merge + "^1")):
+            return None
+        develop = merge + "^1"
+    elif row.get("state") != "OPEN" or remote_tip != head:
+        return None
+    base = git("merge-base", develop, head, check=False).strip()
+    if (not re.fullmatch(r"[0-9a-f]{40}", base) or ship_patch.is_generated_head(ROOT)
+            or git("diff", "--name-only", base, head, "--", "src/version.py", "CHANGELOG.md",
+                   check=False).strip()):
+        return None
+    newer = {key: value for key, value in receipt.items() if key != "merge_sha"}
+    newer.update(sha=head, remote_sha=head)
+    if task.get("conflict_repair_head") == receipt.get("sha") and head != receipt.get("sha"):
+        newer["verification"] = "not run (unverified; repaired source requires fresh evidence)"
+    if not queue_journal(task, newer):
+        return None
+    action = "reconciling its merge" if row.get("state") == "MERGED" else "re-handing"
+    print(f"queued receipt re-pointed {str(receipt.get('sha'))[:12]} -> {head[:12]} "
+          f"(own rebased branch, source-only); {action} PR #{number}")
+    return newer
+
+
+def resume_queued_shipment(task: dict) -> int:
+    """Resume source-only submission; never allocate or rewrite after handoff."""
+    receipt = queued_receipt(task)
+    if receipt is None:
+        return 7
+    source, branch = receipt.get("sha"), task.get("branch")
+    if (not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source)
+            or not isinstance(branch, str) or not re.fullmatch(
+                rf"sc/issue-{task['issue']}-[a-zA-Z0-9._-]+", branch)
+            or git("branch", "--show-current").strip() != branch
+            or git("status", "--porcelain").strip()):
+        print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+        return 7
+    head = git("rev-parse", "HEAD").strip()
+    if head not in (source, receipt.get("merge_sha")):
+        # The serial coordinator may already have added exactly its object-only
+        # develop merge and generated PATCH to this ticket branch. Keep the
+        # original source receipt in that case: the exact PR identity and merge
+        # ancestry below decide whether it is safe to hand off or reconcile.
+        # User rebases still go through the stricter source-only requeue path.
+        if not coordinator_tail(source, head):
+            requeued = requeue_rebased_head(task, receipt, head)
+            if requeued is None:
+                print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+                return 7
+            receipt, source = requeued, head
+    try:
+        git("fetch", "-q", "origin", "develop")
+        number = receipt.get("pr")
+        if number is None:
+            if not ensure_live_task_claim(task, branch_diff()):
+                return 7
+            # Receipt precedes network mutations; discover a PR whose create
+            # acknowledgement was lost instead of submitting a second one.
+            rows = queue_json("pr", "list", "--head", branch, "--base", "develop",
+                              "--state", "open", "--json", "number,headRefOid")
+            if not isinstance(rows, list) or len(rows) > 1:
+                return 7
+            if rows:
+                if rows[0].get("headRefOid") != source:
+                    return 7
+                number = rows[0].get("number")
+            else:
+                expected = receipt.get("remote_sha")
+                if not isinstance(expected, str) or (expected and not re.fullmatch(r"[0-9a-f]{40}", expected)):
+                    return 7
+                probe = subprocess.run(["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+                                       cwd=ROOT, capture_output=True, text=True)
+                if probe.returncode:
+                    return 7
+                actual = probe.stdout.split()[0] if probe.stdout.split() else ""
+                if actual != source:
+                    if actual != expected:
+                        print("queue branch changed; refusing overwrite")
+                        return 7
+                    push = agent_network.remote_command(
+                        ["push", f"--force-with-lease=refs/heads/{branch}:{expected}",
+                         "origin", f"{source}:refs/heads/{branch}"], cwd=ROOT)
+                    if push.returncode:
+                        return 7
+                title = git("log", "-1", "--format=%s", source).strip()[:240]
+                created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
+                                 "--title", title, "--label", QUEUE_LABEL, "--body",
+                                 f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
+                                 f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
+                                 "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                if created.returncode:
+                    return 7
+                suffix = created.stdout.strip().rsplit("/", 1)[-1]
+                number = int(suffix) if suffix.isdigit() else None
+            if type(number) is not int or number < 1:
+                return 7
+            receipt = dict(receipt, pr=number)
+            if not queue_journal(task, receipt):
+                return 7
+        if type(number) is not int or number < 1:
+            return 7
+        row = queue_json("pr", "view", str(number), "--json",
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                         "isDraft,state,labels,autoMergeRequest,mergeCommit")
+        if (not isinstance(row, dict) or row.get("number") != number
+                or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
+                or row.get("isCrossRepository") is not False or row.get("isDraft") is not False):
+            return 7
+        if row.get("state") == "OPEN":
+            # A worker may have force-with-lease-rebased the original ticket
+            # branch after this worktree last wrote its receipt. Do not report
+            # the old source as handed off again: first prove the PR and branch
+            # still name the same head, then adopt only a fast-forward from the
+            # receipt's exact source. Divergent rebases remain explicit owner
+            # recovery; nothing here force-pushes or resolves conflicts.
+            pr_head = row.get("headRefOid")
+            state, remote_tip = remote_branch_tip(branch)
+            if (not isinstance(pr_head, str) or not re.fullmatch(r"[0-9a-f]{40}", pr_head)
+                    or state != "ok" or remote_tip != pr_head):
+                print(f"queued PR #{number} head does not match its remote branch; preserving receipt")
+                return 7
+            local_head = git("rev-parse", "HEAD").strip()
+            if local_head != pr_head:
+                if (local_head != source
+                        or _git_rc("merge-base", "--is-ancestor", local_head, pr_head).returncode):
+                    print(f"queued PR #{number} advanced outside the receipt's fast-forward; "
+                          "manual recovery required")
+                    return 7
+                fetch = _git_rc("fetch", "-q", "origin", branch)
+                if fetch.returncode:
+                    print(f"cannot fetch queued PR #{number} head; preserving receipt")
+                    return 7
+                ff = _git_rc("merge", "--ff-only", pr_head)
+                if ff.returncode or git("rev-parse", "HEAD").strip() != pr_head:
+                    print(f"cannot fast-forward to queued PR #{number} head; preserving receipt")
+                    return 7
+                updated = requeue_rebased_head(task, receipt, pr_head)
+                if updated is None:
+                    print(f"queued PR #{number} head failed source-only revalidation; "
+                          "preserving receipt")
+                    return 7
+                receipt, source = updated, pr_head
+            labels = {label.get("name") for label in row.get("labels", [])}
+            if row.get("autoMergeRequest") is not None:
+                print("independent auto-merge is enabled; refusing queue handoff")
+                return 7
+            if QUEUE_LABEL not in labels:
+                if row.get("headRefOid") != source or not ensure_live_task_claim(task, branch_diff()):
+                    return 7
+                label = gh_cli("pr", "edit", str(number), "--repo", REPO, "--add-label", QUEUE_LABEL)
+                if label.returncode:
+                    return 7
+                # A successful edit acknowledgement is not queue membership.
+                # The coordinator may already advance the head; in that case
+                # preserve the receipt and let normal reconciliation prove it.
+                confirmed = queue_json("pr", "view", str(number), "--json",
+                                       "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
+                                       "isDraft,state,labels,autoMergeRequest")
+                if (not isinstance(confirmed, dict)
+                        or confirmed.get("number") != number
+                        or confirmed.get("headRefName") != branch
+                        or confirmed.get("headRefOid") != source
+                        or confirmed.get("baseRefName") != "develop"
+                        or confirmed.get("isCrossRepository") is not False
+                        or confirmed.get("isDraft") is not False
+                        or confirmed.get("state") != "OPEN"
+                        or "autoMergeRequest" not in confirmed
+                        or confirmed["autoMergeRequest"] is not None
+                        or QUEUE_LABEL not in {item.get("name") for item in confirmed.get("labels") or []
+                                               if isinstance(item, dict)}):
+                    print(f"PR #{number} handoff not confirmed; preserving receipt; rerun ship")
+                    return 7
+            print(f"PR #{number} handed to serial integration; source {source[:12]}; rerun ship to reconcile")
+            return 7
+        if row.get("state") != "MERGED":
+            print("queued PR closed without merge; preserving source and receipt")
+            return 7
+        head = row.get("headRefOid")
+        merge = (row.get("mergeCommit") or {}).get("oid")
+        if not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha)
+                   for sha in (head, merge)):
+            return 7
+        git("fetch", "-q", "origin", "develop")
+        parents = git("show", "-s", "--format=%P", merge).split()
+        if (len(parents) != 2 or parents[1] != head
+                or any(subprocess.run(["git", "merge-base", "--is-ancestor", a, b],
+                                      cwd=ROOT, capture_output=True).returncode
+                       for a, b in ((source, head), (merge, "origin/develop")))):
+            print("queued merge ancestry not confirmed; preserving receipt")
+            return 7
+        if receipt.get("merge_sha") not in (None, merge):
+            return 7
+        receipt = dict(receipt, merge_sha=merge)
+        if not queue_journal(task, receipt):
+            return 7
+        # A restart after this fast-forward can still match the durable merge
+        # SHA. The local branch never loses source commits.
+        git("merge", "--ff-only", merge)
+        verification = (str(receipt.get("verification") or "not run (unverified)")
+                        + "; source checks only; integrated tree UNVERIFIED")
+        if not publish_ship_handover(task, merge, receipt.get("files") or [],
+                                     verification, receipt.get("next") or ""):
+            return 7
+        if not queue_journal(task, None):
+            return 7
+        print(f"PR #{number} integrated at {merge[:12]}; queued source reconciled")
+        return 0
+    except (td.DigestError, SystemExit, OSError, ValueError) as exc:
+        print(f"queued delivery preserved: {exc}")
+        return 7
+
+
+GENERATED_METADATA = ("src/version.py", "CHANGELOG.md")
+
+
+def _git_rc(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def remote_branch_tip(branch: str) -> tuple[str, str]:
+    """('ok', sha) / ('absent', '') / ('error', '') from ``git ls-remote`` (#2988)."""
+    probe = _git_rc("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}")
+    if probe.returncode == 2:
+        return "absent", ""
+    if probe.returncode:
+        return "error", ""
+    words = probe.stdout.split()
+    return ("ok", words[0]) if words else ("error", "")
+
+
+def merge_origin_develop(issue: int) -> tuple[bool, list[str]]:
+    """Bring HEAD up to date with origin/develop by MERGE, never rebase or reset (#2988).
+
+    A pushed ticket branch may then only grow by fast-forward. Generated release
+    metadata (src/version.py, CHANGELOG.md) always resolves to develop's content
+    so the final PATCH allocator starts from the canonical base. Any other
+    conflict aborts the merge and leaves the branch untouched.
+    """
+    if _git_rc("merge-base", "--is-ancestor", "origin/develop", "HEAD").returncode == 0:
+        return True, []
+    _git_rc("merge", "--no-commit", "--no-ff", "origin/develop")
+    unmerged = [f for f in _git_rc("diff", "--name-only", "--diff-filter=U").stdout.split() if f]
+    other = [f for f in unmerged if f not in GENERATED_METADATA]
+    if other or _git_rc("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode:
+        _git_rc("merge", "--abort")
+        return False, other
+    for path in GENERATED_METADATA:
+        if _git_rc("cat-file", "-e", f"origin/develop:{path}").returncode == 0:
+            _git_rc("checkout", "origin/develop", "--", path)
+    done = _git_rc("commit", "--no-edit", "-m", f"Merge origin/develop into ticket branch (Refs #{issue})")
+    if done.returncode:
+        _git_rc("merge", "--abort")
+        return False, ["(merge commit failed: " + (done.stderr or done.stdout).strip()[:160] + ")"]
+    return True, []
+
+
+def merge_conflict_help(conflicted: list[str]) -> str:
+    return "\n".join([
+        f"MERGE CONFLICT with origin/develop in {', '.join(conflicted) or '?'}; merge aborted, "
+        "your branch is untouched (ship never rebases or resets).",
+        "To resolve: git merge origin/develop ; edit ; git add <file> ; git commit ; rerun 'agent.py ship'.",
+        "Re-read the upstream text first; keep other agents' wording and re-apply only your change."])
+
+
+def adopt_remote_branch(branch: str, remote_sha: str, issue: int) -> int | None:
+    """Reconcile an existing remote ticket branch with HEAD without rewriting anything (#2988).
+
+    Returns None to continue shipping, or an exit code. A remote tip that is an
+    ancestor of HEAD is normal; one that descends from HEAD is adopted by
+    fast-forward; a true divergence is reported with the non-force recovery.
+    """
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch this ticket's existing PR branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        return None
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        ff = _git_rc("merge", "--ff-only", remote_sha)
+        if ff.returncode:
+            print(f"cannot fast-forward to the pushed ticket branch: {(ff.stderr or ff.stdout).strip()[:200]}")
+            return 5
+        print(f"adopted remote ticket branch tip {remote_sha[:12]} (fast-forward); continuing")
+        return None
+    print("remote ticket branch has commits absent from this worktree; refusing overwrite")
+    _benign, report = remote_divergence_report(branch, remote_sha, remote_only_commits(remote_sha), issue)
+    print("\n".join(report))
+    print(f"  non-force recovery: python3 scripts/agent.py recover {issue}  "
+          "(merges the remote tip into this branch), then rerun 'agent.py ship'")
+    return 5
+
+
+def cmd_recover(a: argparse.Namespace) -> int:
+    """Non-force recovery of a diverged pushed ticket branch: merge the remote tip in (#2988)."""
+    task = private_task()
+    if task is None or task.get("issue") != a.number:
+        print(f"run recover from issue #{a.number}'s private worktree")
+        return 2
+    branch = task.get("branch")
+    if not isinstance(branch, str) or not branch.startswith(f"sc/issue-{a.number}-"):
+        print("ticket worktree has no safe issue branch")
+        return 2
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        print("tracked files are uncommitted: commit them first (stage by name).")
+        return 2
+    state, remote_sha = remote_branch_tip(branch)
+    if state != "ok":
+        print("remote ticket branch is absent or unreadable; nothing to recover")
+        return 0 if state == "absent" else 5
+    if _git_rc("fetch", "-q", "origin", branch).returncode:
+        print("cannot fetch the remote ticket branch; preserving worktree")
+        return 5
+    if _git_rc("merge-base", "--is-ancestor", remote_sha, "HEAD").returncode == 0:
+        print("local branch already contains the remote tip; nothing to recover")
+        return 0
+    if _git_rc("merge-base", "--is-ancestor", "HEAD", remote_sha).returncode == 0:
+        merged = _git_rc("merge", "--ff-only", remote_sha)
+    else:
+        merged = _git_rc("merge", "--no-edit", "-m",
+                         f"Merge remote ticket branch {branch} (Refs #{a.number})", remote_sha)
+    if merged.returncode:
+        _git_rc("merge", "--abort")
+        print("recovery merge conflicted and was aborted; resolve by hand "
+              f"(git merge {remote_sha[:12]}), never force-push")
+        return 4
+    print(f"merged remote tip {remote_sha[:12]} into {branch}; rerun 'agent.py ship'")
+    return 0
+
+
+def own_stash_entries(branch: str | None) -> list[str]:
+    """Shared-stash entries this worktree's branch created (#3562).
+
+    Every worktree of the clone shares one ``refs/stash``; another agent's
+    ``git stash pop`` can take these. Entries made on a detached HEAD cannot be
+    attributed and are not reported.
+    """
+    if not branch:
+        return []
+    listing = subprocess.run(["git", "stash", "list"], cwd=ROOT, capture_output=True, text=True)
+    if listing.returncode:
+        return []
+    marker = f"on {branch}:"
+    return [line for line in listing.stdout.splitlines() if marker in line.lower()]
+
+
+def warn_own_stash(branch: str | None) -> None:
+    entries = own_stash_entries(branch)
+    if entries:
+        print(f"WARNING: {len(entries)} shared git stash entr{'y' if len(entries) == 1 else 'ies'} "
+              f"from this ticket branch ({entries[0].split(':', 1)[0]}); all worktrees share "
+              "refs/stash, so restore them as a commit now and never stash (#3562)")
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
+    """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
+        return _cmd_ship(a)
+    try:
+        with ship_slots.ship_slot(urgent=ship_slots.urgent_requested(getattr(a, "urgent", False))):
+            os.environ[ship_slots.HELD_ENV] = "1"
+            try:
+                return _cmd_ship(a)
+            finally:
+                os.environ.pop(ship_slots.HELD_ENV, None)
+    except process_budget.BudgetWaitExceeded:
+        print(ship_slots.TIMEOUT_MESSAGE)
+        return 4
+
+
+def _cmd_ship(a: argparse.Namespace) -> int:
     if refusal := primary_checkout_refusal():
         print(refusal)
         return 2
+    sync_owner_quietly()
     task = private_task()
     if task is not None and git("branch", "--show-current").strip() != task.get("branch"):
         print("refusing to ship: switch to this ticket's private branch/worktree")
         return 2
+    warn_own_stash(task.get("branch") if task else None)
+    if queued_receipt(task) is not None:
+        return resume_queued_shipment(task)
     if task is not None and task.get("pending_pr"):
         try:
             git("fetch", "-q", "origin", "develop")
         except SystemExit as exc:
             print(str(exc))
             return 7
-        pending_sha = task["pending_pr"].get("sha", "")
-        integrated = subprocess.run(["git", "merge-base", "--is-ancestor", pending_sha,
-                                     "origin/develop"], cwd=ROOT, capture_output=True)
-        if integrated.returncode == 0:
-            return 0 if recover_pending_pr(task) else 7
-        if integrated.returncode not in (1,):
-            print("cannot check pending PR integration; preserving receipt")
-            return 7
-        # The PR is open or auto-merge was waiting. Preserve the branch and PR,
-        # then refresh its private branch against current develop below.
-        newer = dict(task)
-        newer.pop("pending_pr", None)
-        if not persist_private_task(newer):
-            return 7
-        task.clear()
-        task.update(newer)
+        result = resume_pending_shipment(task)
+        if result is not None:
+            if result == 0:
+                release_after_merge(task)
+            return result
     result = commit_private_slice(a)
     if result:
         return result
@@ -1722,6 +3753,7 @@ def cmd_ship(a: argparse.Namespace) -> int:
     checked_base = ""  # origin/develop at the moment our checks last passed
     checks_run: list[str] = []
     unverified_checks: list[str] = []
+    baseline_red: set[str] = set()  # proven at the exact base; recorded, nonblocking (#3449)
     for attempt in range(1, 6):
         try:
             git("fetch", "-q", "origin", "develop")
@@ -1733,6 +3765,12 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 return 7  # Confirmed push, handover still pending.
             return 6
         remote_before = git("rev-parse", "origin/develop").strip()
+        if task is not None and task.get("pending_pr"):
+            result = resume_pending_shipment(task)
+            if result is not None:
+                if result == 0:
+                    release_after_merge(task)
+                return result
         if task is not None and not recover_uncertain_push(task):
             print("push outcome remains uncertain; worktree preserved")
             return 5
@@ -1742,14 +3780,15 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if task is not None:
             # Fast feedback when an issue was closed while the agent worked.
             try:
-                state = gh(f"repos/{REPO}/issues/{task['issue']}")
+                state = gh(f"repos/{ISSUE_REPO}/issues/{task['issue']}")
             except td.DigestError as exc:
                 print(f"ticket freshness check failed: {exc}; refusing unreviewed push")
                 return 3
             if not isinstance(state, dict) or state.get("state") != "open":
                 print(f"issue #{task['issue']} is no longer open; review latest state before shipping")
                 return 3
-            if not ensure_live_task_claim(task):
+            diff = branch_diff()
+            if not wait_for_ship_leases(task, diff) or not ensure_live_task_claim(task, diff):
                 print("worktree preserved; review current claims before shipping")
                 return 3
         branch = task.get("branch") if task else None
@@ -1764,21 +3803,14 @@ def cmd_ship(a: argparse.Namespace) -> int:
             return 5
         remote_branch_sha = remote_branch.stdout.split()[0] if remote_branch.stdout.split() else ""
         if remote_branch.returncode == 0:
-            fetched = subprocess.run(["git", "fetch", "-q", "origin", branch], cwd=ROOT,
-                                     capture_output=True, text=True)
-            if fetched.returncode:
-                print("cannot fetch this ticket's existing PR branch; preserving worktree")
-                return 5
-            if subprocess.run(["git", "merge-base", "--is-ancestor", remote_branch_sha, "HEAD"],
-                              cwd=ROOT, capture_output=True).returncode:
-                print("remote ticket branch has commits absent from this worktree; refusing overwrite")
-                return 5
-        # Check the existing remote branch against the original local history
-        # BEFORE dropping obsolete generated commits. The exact remote SHA
-        # remains the force-with-lease fence for publishing our rewritten branch.
-        # A contested push may have left our own unpublished version commit.
-        # Remove ONLY that verified generated commit before rebasing the code.
-        if task is not None:
+            outcome = adopt_remote_branch(branch, remote_branch_sha, task["issue"])
+            if outcome is not None:
+                return outcome
+        # A contested push may have left our own *unpublished* version commit.
+        # Remove ONLY that verified generated commit; a commit already on the
+        # remote ticket branch is published and is never dropped.
+        published_head = bool(remote_branch_sha) and git("rev-parse", "HEAD").strip() == remote_branch_sha
+        if task is not None and not published_head:
             try:
                 changelog.recover(ROOT, remote_before)
                 ship_patch.recover_private_patch(ROOT, remote_before)
@@ -1786,42 +3818,57 @@ def cmd_ship(a: argparse.Namespace) -> int:
                 print(f"GENERATED METADATA RECOVERY REFUSED: {exc}")
                 return 6
         before = git("rev-parse", "HEAD").strip()
-        r = subprocess.run(["git", "-c", "rebase.autoStash=false", "rebase", "origin/develop"],
-                           cwd=ROOT, capture_output=True, text=True)
-        if r.returncode:
-            conflicted = git("diff", "--name-only", "--diff-filter=U", check=False).split()
-            git("rebase", "--abort", check=False)
-            print(conflict_help(conflicted, []))
-            return 4
+        # Queue-only: a missing or stopped coordinator is never authority to
+        # allocate a version. Published legacy metadata needs an explicit handoff.
+        if ship_patch.is_generated_head(ROOT) and before != remote_before:
+            if _git_rc("merge-base", "--is-ancestor", before, remote_before).returncode:
+                print("legacy allocated head preserved; explicit coordinator handoff required (#3910)")
+                return 7
+        guard_base = git("merge-base", remote_before, before).strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
+            print("cannot establish source ancestry; preserving worktree")
+            return 6
+        for path in ("src/version.py", "CHANGELOG.md"):
+            if git("log", "--full-history", "--no-merges", "--format=%H",
+                   f"{remote_before}..{before}", "--", path).strip():
+                print(f"RELEASE METADATA REFUSED: source history edits {path}")
+                return 6
+        if guard_base != remote_before:
+            print("  source-only submission: coordinator will merge current develop")
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
         if not changed:
             print("nothing to ship: HEAD equals origin/develop")
             return 0
         if task is not None and not ensure_task_scope(task, changed):
             return 3
-        # Ticket integration never writes shared release metadata (#873).
+        if task is not None and not (wait_for_ship_leases(task, changed)
+                                     and begin_ship_lease(task, changed)):
+            print("files in this diff are leased by another shipment; worktree preserved, rerun ship shortly")
+            try:
+                held = agent_leases.ship_conflicts(
+                    changed, active_claims(parse_events(recent_comments()), utcnow()),
+                    agent_id(), task["issue"], lease_paths, now=utcnow())
+            except (OSError, subprocess.SubprocessError, SystemExit):
+                held = []
+            for line in held[:3]:
+                print(f"  wait for: {line}")
+            return 3
+        # Source work must not edit release metadata; the final allocator owns it.
         # Legacy generated tail commits were recovered above; refuse anything
         # else rather than silently resolving or discarding an owner's edit.
         if "CHANGELOG.md" in changed:
             print("RELEASE METADATA REFUSED: regenerate the journal outside ticket PRs.")
             return 6
         if "src/version.py" in changed:
-            try:
-                old = ship_patch.parsed(git("show", remote_before + ":src/version.py"))
-                new = ship_patch.parsed(git("show", "HEAD:src/version.py"))
-            except ship_patch.PatchAllocationError as exc:
-                print(f"VERSION INTEGRITY FAILED: {exc}")
-                return 6
-            if old != new:
-                print("RELEASE METADATA REFUSED: allocate SemVer in the explicit release lane.")
-                return 6
+            print("RELEASE METADATA REFUSED: final PATCH is allocated by the coordinator, not source edits.")
+            return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
         # Inspect *every* unpublished commit after rebasing, not only HEAD.
         version_guard = subprocess.run(
             [sys.executable, "scripts/ci/check_version_history.py",
-             "--before", git("rev-parse", "origin/develop").strip(),
+             "--before", guard_base,
              "--after", git("rev-parse", "HEAD").strip()],
             cwd=ROOT, capture_output=True, text=True,
         )
@@ -1839,46 +3886,92 @@ def cmd_ship(a: argparse.Namespace) -> int:
             recheck = bool(incoming & (set(changed) | SHARED))
             if not recheck:
                 print(f"  {len(incoming)} incoming file(s) do not touch yours; reusing the earlier checks")
+        marked = conflict_markers.scan(changed, ROOT)  # always on: no permit, not skippable
+        if marked:
+            print("CONFLICT MARKERS; refusing to ship. Resolve the merge in: " + conflict_markers.describe(marked))
+            return abandon_generated(remote_before, 1)
         if not a.skip_checks and recheck:
-            tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            tests = {_repo_rel(p): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
-            for label, cmd in plan_checks(changed, tests):
+            near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
+            if note:
+                print(f"  {note}")
+            selected = tests_for(changed, tests)
+            selected += [t for t in near if t not in selected]
+            own = tuple(sorted(set(changed) & tests.keys()))
+            local = ship_local_tests()
+            guards, central = central_split(selected, local=local, own=own)
+            if not local:
+                owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
+                        if central else None)
+                if central:
+                    if not owed:
+                        print("Cannot record central test debt; retry ship before publishing the PR."
+                              + (f" (reason: {ship_impact.LAST_DEFER_ERROR})" if getattr(ship_impact, "LAST_DEFER_ERROR", "") else ""))
+                        return abandon_generated(remote_before, 1)
+                    where = f"ledger id {owed}"
+                    print(f"  tests: {len(central)} file(s) left to central certification ({where}); "
+                          "not run here (SC_SHIP_LOCAL_TESTS=1 to run)")
+                    unverified_checks.append(f"pytest ({len(central)} files) (UNVERIFIED; central certification"
+                                             + (f", ledger id {owed})" if owed else ")"))
+                near, selected = list(guards), list(guards)
+            proven, to_run, reuse_note = ship_impact.reuse(selected)
+            if reuse_note:
+                print(f"  {reuse_note}")
+            if proven and not to_run:
+                print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
+            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
-                res, unavailable = run_headless_check(cmd)
+                res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
+                if res is None and label == "mypy":
+                    unverified_checks.append(mypy_owed_note(cmd))
+                    print(f"  MYPY NOT RUN: {unavailable}. {mypy_owed_note(cmd)}")
+                    continue
                 if res is None:
-                    unverified_checks.append(label)
-                    print(f"  {label}: UNVERIFIED ({unavailable})")
+                    owed = (ship_impact.defer_unverified([t for t in cmd if _TEST_FILE.match(t)], changed,
+                                                         issue=(task or {}).get("issue"))
+                            if label.startswith("pytest") else None)
+                    note = f"; deferred to batch_certify (ledger id {owed})" if owed else ""
+                    # Still UNVERIFIED: a deferral is owed work for the batch certifier, never a pass.
+                    unverified_checks.append(f"{label} (UNVERIFIED{note})" if note else label)
+                    print(f"  {label}: UNVERIFIED ({unavailable}){note}")
                     continue
                 print(f"  {label}: {'ok' if res.returncode == 0 else 'FAIL'} "
                       f"({time.time() - started:.1f}s)")
+                if res.returncode == 0 and label.startswith("pytest"):
+                    # Zero exit alone does not prove skipped or xfailed cases.
+                    selected_files = [t for t in cmd if _TEST_FILE.match(t)]
+                    remembered = ship_impact.record_passes(ship_impact.positive_files(res, selected_files))
+                    if remembered:
+                        print(f"  reuse: remembered {remembered} passing test file(s)")
                 if res.returncode:
                     ids = failing_ids(res.stdout)
-                    mine = (set(ids) - failing_on_develop(ids)
-                            if ids and label.startswith("pytest") else set(ids or ["?"]))
-                    if mine:
-                        log = private_log_path("check-" + re.sub(r"\W+", "-", label),
-                                               res.stdout + res.stderr)
-                        print(summarize_output(res.stdout, res.stderr, res.returncode,
-                                               label=label, log_path=log))
-                        print(f"  YOUR failures: {', '.join(sorted(mine))[:400]}")
+                    if label.startswith("pytest") and any(i.split("::")[0] in own for i in ids):
+                        print("Author-edited test failed; refusing shipment")
+                        return abandon_generated(remote_before, 1)
+                    verdicts = (attribute_failures(ids, res.stdout)
+                                if ids and label.startswith("pytest") else
+                                {i: {"verdict": "new", "reason": "failed (not attributable to a base test)"}
+                                 for i in ids or ["?"]})
+                    if blocking_red(label, res, verdicts):
                         return abandon_generated(remote_before, 1)
                     orphan = unquarantined(ids)
                     if orphan:
-                        print(f"  NOT yours, but UNOWNED: {len(orphan)} test(s) already fail on "
-                              f"origin/develop: {', '.join(orphan)[:300]}")
+                        print(f"  NOT yours, but UNOWNED: {len(orphan)} test(s) fail identically at "
+                              f"the exact base: {', '.join(orphan)[:300]}")
                         print("  Integrating unrelated work; record baseline red for triage. "
                               "No deployment or acceptance qualification is implied.")
                     else:
-                        print(f"  NOT yours: {len(ids)} quarantined test(s) fail on "
-                              f"origin/develop; integrating: {', '.join(ids)[:300]}")
-                    unverified_checks.append(
-                        label + " (baseline red: " + ", ".join(sorted(set(ids)))[:400] + ")")
+                        print(f"  NOT yours: {len(ids)} quarantined test(s) fail identically "
+                              f"at the exact base; integrating: {', '.join(ids)[:300]}")
+                    unverified_checks.append(label + " (red: baseline only)")
+                    baseline_red.update(f"{i} [{v['reason']}]" for i, v in verdicts.items())
                 else:
                     checks_run.append(label)
             checked_base = git("rev-parse", "origin/develop").strip()
         elif a.skip_checks:
             print("  checks skipped by request; this push is UNVERIFIED")
-            guard_tests = {str(p.relative_to(ROOT)): p.read_text(errors="replace")
+            guard_tests = {_repo_rel(p): p.read_text(errors="replace")
                            for p in (ROOT / "tests").glob("test_*.py")}
             skipped_doc_guards = doc_guard_steps(changed, guard_tests)
             if skipped_doc_guards:
@@ -1887,101 +3980,96 @@ def cmd_ship(a: argparse.Namespace) -> int:
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
-        sha = git("rev-parse", "HEAD").strip()
-        verification = shipment_verification(a.skip_checks, checks_run, unverified_checks)
-        receipt = {"sha": sha, "files": changed,
-                   "verification": verification, "next": a.next}
-        if task is not None:
-            # Write-ahead journal: once git push starts, a process kill,
-            # timeout or lost response can make the remote outcome unknown.
-            # Persist the exact attempted SHA *before* crossing that boundary.
-            newer = dict(task, pending_push=receipt)
-            if not persist_private_task(newer):
-                print("PUSH REFUSED: could not durably record delivery intent; worktree preserved")
-                return 5
-            task.update(newer)
-        push_args = ["push", "origin"]
-        if remote_branch.returncode == 0:
-            push_args.insert(1, f"--force-with-lease=refs/heads/{branch}:{remote_branch_sha}")
-        push_args.append(f"HEAD:refs/heads/{branch}")
-        push = agent_network.remote_command(push_args, cwd=ROOT)
-        if push.returncode:
-            # A lost acknowledgement after a successful remote push is not a
-            # reason to replay commits. Fetch and inspect ancestry first.
-            fetch = agent_network.remote_command(["fetch", "-q", "origin", branch], cwd=ROOT)
-            if fetch.returncode:
-                print(f"push outcome uncertain for {sha[:12]}; remote fetch failed.")
-                if task is not None:
-                    print("uncertain push saved; rerun 'agent.py ship' to verify "
-                          "remote ancestry and complete its handover")
-                print(agent_network.failure_guidance("push", push))
-                print(agent_network.failure_guidance("fetch", fetch))
-                return 5
-            remote_now = git("rev-parse", f"refs/remotes/origin/{branch}", check=False).strip()
-            if remote_now != sha:
-                print("ticket branch push is unconfirmed; worktree preserved")
-                print(agent_network.failure_guidance("push", push))
-                return 5
-            print("ticket branch contains the commit: treating failed push acknowledgement as success")
-        merged, pr_status = complete_ticket_pr(task, sha, verification)
-        if not merged:
-            newer = dict(task)
-            newer.pop("pending_push", None)
-            newer["pending_pr"] = dict(receipt)
-            if not persist_private_task(newer):
-                print("branch pushed and PR created; delivery journal needs retry")
-                return 7
-            task.clear()
-            task.update(newer)
-            print(f"ticket branch pushed; {pr_status}; rerun ship after PR completion to record handover")
+        receipt = {"queued": True, "sha": git("rev-parse", "HEAD").strip(),
+                   "remote_sha": remote_branch_sha, "files": changed,
+                   "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red),
+                   "next": a.next}
+        if not queue_journal(task, receipt):
             return 7
-        handover_recorded = True
-        if task is not None:
-            # Remote acknowledgement confirms the write-ahead receipt.
-            # If the transition fails, the on-disk pending_push is sufficient
-            # to recover. Do not delete it or pretend the handover succeeded.
-            newer = dict(task, pending_handover=receipt)
-            newer.pop("pending_push", None)
-            if not persist_private_task(newer):
-                print(f"PUSH SUCCEEDED at {sha[:12]} but journal transition failed; "
-                      "rerun 'agent.py ship' in this worktree")
-                return 7
-            task.clear()
-            task.update(newer)
-            handover_recorded = publish_ship_handover(
-                task, sha, changed, verification, a.next)
-            if handover_recorded:
-                newer = dict(task)
-                newer.pop("pending_handover", None)
-                if persist_private_task(newer):
-                    task.pop("pending_handover", None)
-                else:
-                    print("handover confirmed but journal cleanup failed; "
-                          "rerun 'agent.py ship' to reconcile it")
-                    return 7
-        print(f"merged ticket PR at {sha[:12]} into develop (attempt {attempt}); {verification}")
-        if not handover_recorded:
-            print("PUSH SUCCEEDED but ISSUE HANDOVER IS PENDING; run 'agent.py ship' again "
-                  "from this worktree to reconcile the saved receipt")
-            return 7
-        return 0
-    print("could not publish ticket branch after 5 attempts; preserve worktree and inspect its PR")
-    return 5
+        return resume_queued_shipment(task)
+    return 7
 
 
 def close_issue(number: int) -> None:
     """Close through REST and verify the response; gh issue close may hit GraphQL 403."""
-    result = gh("-X", "PATCH", f"repos/{REPO}/issues/{number}", "-f", "state=closed",
+    result = gh("-X", "PATCH", f"repos/{ISSUE_REPO}/issues/{number}", "-f", "state=closed",
                 "-f", "state_reason=completed")
     if not isinstance(result, dict) or result.get("state") != "closed":
         raise td.DigestError(f"GitHub did not confirm closing #{number}")
 
 
-def ticket_commits(number: int) -> list[str]:
+def ticket_commits(number: int, revision: str = "origin/develop") -> list[str]:
     """Commits actually mentioning #N, excluding #N0 and other prefix matches."""
     expression = f"(^|[^0-9])#{number}([^0-9]|$)"
     return git("log", "--extended-regexp", f"--grep={expression}",
-               "--format=%H", "origin/develop").splitlines()
+               "--format=%H", revision).splitlines()
+
+
+_LANE_FROM = re.compile(r"\bfrom \S+/sc/issue-(\d+)-")
+_LANE_LINE = re.compile(r"^(?:Refs #(\d+)[ \t]*$|Ticket branch: `sc/issue-(\d+)-)", re.M)
+
+
+def foreign_lane_commits(number: int, rng: str) -> set[str]:
+    """Commits in *rng* that another ticket's lane shipped (#3519).
+
+    A shipment merge names its own ticket on a line of its own: the PR body's
+    ``Refs #M`` or ``Ticket branch: `sc/issue-M-…```, or GitHub's ``from
+    owner/sc/issue-M-…``. Such a merge, and the side commits it brought in, belong
+    to M even when their messages also mention #N (shared tracking issues).
+    Commits no lane claims are never treated as foreign.
+    """
+    raw = git("log", "--merges", "--format=%H%x1f%P%x1f%B%x1e", rng, check=False)
+    out: set[str] = set()
+    for record in raw.split("\x1e"):
+        parts = record.strip("\n").split("\x1f")
+        if len(parts) != 3:
+            continue
+        sha, parents, body = parts
+        subject = body.split("\n", 1)[0]
+        lanes = {int(m) for m in _LANE_FROM.findall(subject)}
+        lanes |= {int(a or b) for a, b in _LANE_LINE.findall(body)}
+        parents = parents.split()
+        if not lanes or number in lanes or len(parents) != 2:
+            continue
+        out.add(sha)
+        out.update(git("rev-list", f"{parents[0]}..{parents[1]}", check=False).split())
+    return out
+
+
+def closing_commits(number: int, rng: str) -> set[str]:
+    """Commits in *rng* whose message closes #N (Closes/Fixes/Resolves): always the ticket's own."""
+    expression = f"(close[sd]?|fix(e[sd])?|resolve[sd]?):? *#{number}([^0-9]|$)"
+    return set(git("log", "-i", "--extended-regexp", f"--grep={expression}",
+                   "--format=%H", rng, check=False).split())
+
+
+def latest_ticket_commits(numbers: list[int], revision: str) -> dict[int, str]:
+    """Resolve a review batch with one history walk, retaining Git's log order.
+
+    Match full issue numbers in commit subjects and bodies; the same boundary
+    rule as ticket_commits excludes prefix collisions. Missing refs stay absent.
+    This is a read-only snapshot, never a substitute for the closure recheck.
+    """
+    wanted = {str(n): n for n in numbers if type(n) is int and n > 0}
+    if not wanted:
+        return {}
+    expression = "#(" + "|".join(sorted(wanted)) + ")([^0-9]|$)"
+    raw = git("log", "--extended-regexp", f"--grep={expression}",
+              "--format=%H%x00%B", "-z", revision)
+    fields = raw.split("\0")
+    if fields[-1] != "" or (len(fields) - 1) % 2:
+        raise td.DigestError("invalid batched ticket history")
+    latest: dict[int, str] = {}
+    for sha, message in zip(fields[0:-1:2], fields[1:-1:2]):
+        if not _SHA40.fullmatch(sha):
+            raise td.DigestError("invalid commit in batched ticket history")
+        for match in re.finditer(r"#([0-9]+)", message):
+            number = wanted.get(match[1])
+            if number is not None:
+                latest.setdefault(number, sha)
+        if len(latest) == len(wanted):
+            break
+    return latest
 
 
 def cmd_done(a: argparse.Namespace) -> int:
@@ -2010,7 +4098,7 @@ def cmd_done(a: argparse.Namespace) -> int:
             f"Files: {', '.join(files[:12]) or 'see commits'}. "
             f"Checklist: {a.checklist.strip()}. "
             f"Verification: {a.verification.strip() or 'not run (unverified)'}.")
-    posted = gh("-X", "POST", f"repos/{REPO}/issues/{a.number}/comments",
+    posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{a.number}/comments",
                 "-f", f"body={body}")
     if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
         raise td.DigestError(f"GitHub did not confirm legacy handover on #{a.number}")
@@ -2028,6 +4116,7 @@ def cmd_done(a: argparse.Namespace) -> int:
 
 def cmd_finish(a: argparse.Namespace) -> int:
     """Durable, retry-safe ticket handover; closure only with explicit evidence."""
+    sync_owner_quietly()
     task = private_task()
     # 'finish' is an ownership-sensitive lifecycle operation. Standalone
     # historical evidence is still supported via the explicit 'done' command.
@@ -2069,26 +4158,52 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # A lost push acknowledgement may also have lost its follow-up fetch.
     # Resolve that exact SHA before completion; never release an unrecorded
     # delivery or treat the remote's new HEAD as sufficient evidence.
+    if queued_receipt(task) is not None:
+        result = resume_queued_shipment(task)
+        if result:
+            return result
+        task = private_task()
+        if task is None:
+            return 7
     if not recover_uncertain_push(task):
         print("finish blocked by uncertain push; rerun 'agent.py ship'")
         return 5
-    if task.get("pending_pr") and not recover_pending_pr(task):
-        print("finish blocked by pending PR; rerun 'agent.py ship' after PR integration")
-        return 7
+    if task.get("pending_pr"):
+        receipt = task["pending_pr"]
+        if pending_pr_freshness(task) == "stale":
+            print("pending PR allocation is stale; refreshing before finish")
+            retry = build_parser().parse_args(["ship", "--next", receipt.get("next") or ""])
+            if str(receipt.get("verification", "")).startswith("not run"):
+                retry.skip_checks = True
+            result = cmd_ship(retry)
+            if result:
+                return result
+            task = private_task()
+            if task is None:
+                return 7
+        elif not recover_pending_pr(task):
+            print("finish blocked by pending PR; rerun 'agent.py ship' after PR integration")
+            return 7
     # A prior push may have landed before GitHub accepted its delivery
     # evidence. Never release the claim or close the ticket while the
     # durable local receipt is still pending.
     if not recover_pending_handover(task):
         print("finish blocked by unrecorded pushed SHA; run agent.py ship to retry")
         return 7
-    if not ensure_live_task_claim(task):
-        print("another agent owns this work or the lease could not be renewed")
-        return 3
     head = git("rev-parse", "HEAD").strip()
     remote = git("rev-parse", "origin/develop").strip()
-    if subprocess.run(["git", "merge-base", "--is-ancestor", head, remote],
-                      cwd=ROOT, capture_output=True).returncode:
-        print("local HEAD is not on develop; ship before finishing")
+    # ship released this agent's own lease after the merge and recorded that head;
+    # re-checking the claim would re-take a lease (or exit 3 because another agent
+    # now holds the files) for work that is already on develop.
+    lease_released = at_released_head(task, head, remote)
+    # Like ship (#3233): only the files really changed can collide, never stale predictions (#3438).
+    if not lease_released and not ensure_live_task_claim(task, branch_diff()):
+        print("another agent owns this work or the lease could not be renewed")
+        return 3
+    # Squash/rebase auto-merge: the merged PR for this exact head is proof too.
+    head = finish_resolve.integrated_head(ROOT, task["branch"], head, remote)
+    if not head:
+        print("local HEAD is not on develop and no merged PR carries it; ship before finishing")
         return 2
     refs = ticket_commits(number)
     if not refs:
@@ -2101,9 +4216,21 @@ def cmd_finish(a: argparse.Namespace) -> int:
     # declaring completion or releasing ownership.
     if subprocess.run(["git", "merge-base", "--is-ancestor", latest, head],
                       cwd=ROOT, capture_output=True).returncode:
-        print(f"issue #{number} advanced at {latest[:12]} since this worktree; "
-              "update/review the ticket before finishing")
-        return 3
+        # GitHub repeats the issue reference in its merge message. Accept that
+        # integration wrapper only when it merged this exact head and is the
+        # sole ticket-referencing commit outside the reviewed worktree.
+        # Shared tracking issues (#3519): other tickets' shipments that only say
+        # "Refs #N" are not this ticket advancing; their own lane owns them.
+        span = f"{head}..{remote}"
+        foreign = foreign_lane_commits(number, span) - closing_commits(number, span)
+        own = [c for c in ticket_commits(number, span) if c not in foreign]
+        wrappers = [c for c in own if git("show", "-s", "--format=%P", c).split()[1:] == [head]]
+        if own != wrappers or len(wrappers) > 1:
+            latest = next(c for c in own if c not in wrappers) if own != wrappers else latest
+            print(f"issue #{number} advanced at {latest[:12]} since this worktree; "
+                  "update/review the ticket before finishing")
+            return 3
+        latest = own[0] if own else next(iter(ticket_commits(number, head)), latest)
     marker = f"<!-- sc-finish v1 issue={number} sha={latest} -->"
     # A partial handover at the same SHA is not final acceptance evidence.
     close_marker = f"<!-- sc-close v1 issue={number} sha={latest} -->"
@@ -2125,23 +4252,28 @@ def cmd_finish(a: argparse.Namespace) -> int:
                 f"Commit: {latest}\n"
                 f"Verification: {a.verification.strip() or 'not run (unverified)'}\n"
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
-                f"{marker}" + (f"\n{close_marker}" if a.close else "") +
+                f"{marker}\n{agent_dispatch.handover_marker(agent_id(), getattr(a, 'empty', False))}"
+                + (f"\n{close_marker}" if a.close else "") +
                 (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
-        posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments",
+        posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
             raise td.DigestError("GitHub did not confirm finish handover")
     if defer:
         # The receipt remains authoritative even if advisory metadata fails.
         try:
-            gh("-X", "POST", f"repos/{REPO}/issues/{number}/labels",
+            gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/labels",
                "-f", "labels[]=awaiting-verification")
         except td.DigestError as exc:
             print(f"deferred receipt recorded; queue label unavailable: {exc}")
     if a.close:
         close_issue(number)
         print(f"closed #{number} with recorded acceptance evidence at {latest[:12]}")
-    release(number, "durable finish handover recorded.")
+    if not lease_released:
+        release(number, "durable finish handover recorded.")
+    # Bounded, best-effort reclamation of this ticket's now-merged duplicate
+    # worktrees; it never changes the recorded finish outcome.
+    reclaim_issue_worktrees(number)
     print(f"finished #{number} at {latest[:12]}; claim released")
     return 0
 
@@ -2149,6 +4281,12 @@ def cmd_finish(a: argparse.Namespace) -> int:
 _AWAIT_TESTS = re.compile(
     r"(?m)^<!-- sc-await-tests v1 issue=(\d+) sha=([0-9a-f]{40}) "
     r"acceptance=([0-9a-f]{64}) -->$")
+_TESTED_NOTICE = re.compile(r"(?m)^<!-- sc-tested v1 issue=\d+ sha=[0-9a-f]{40} -->$")
+QUALIFY_WORKFLOW = "qualify-test.yml"
+QUALIFY_PROMOTE_JOB = "Promote test or record red"
+# Runs only after test was fast-forwarded (promote output promoted=true), so a
+# non-skipped conclusion proves a promotion even when baseline-known lanes are red (#3697).
+QUALIFY_PROMOTED_JOB = "Mark covered tickets tested"
 
 
 def acceptance_digest(issue: dict) -> str:
@@ -2163,6 +4301,11 @@ def deferred_candidate(number: int, comments: list[dict]):
         body = str(comment.get("body") or "")
         if _MARK.search(body) and body.startswith(("Claim:", "Released:")):
             continue
+        # The qualification's "Tested:" notice (promote_test.py mark) is CI
+        # bookkeeping, not a change to acceptance; only the owner token posts it.
+        if (body.startswith("Tested: ") and _TESTED_NOTICE.search(body)
+                and comment.get("author_association") == "OWNER"):
+            continue
         match = _AWAIT_TESTS.search(body)
         if (match and int(match[1]) == number
                 and comment.get("author_association") == "OWNER"
@@ -2174,7 +4317,94 @@ def deferred_candidate(number: int, comments: list[dict]):
 
 
 def regression_run(sha: str) -> str | None:
-    """Read the public full regression gate; focused private runs do not qualify."""
+    """Read the public full regression gate; focused private runs do not qualify.
+
+    The singleton qualification that promotes ``test`` is checked first: a
+    PATCH-class per-push gate can pass with every suite skipped and no JUnit.
+    Either way the caller still verifies the named JUnit cases.
+    """
+    return qualification_run(sha) or _gate_run(sha)
+
+
+def qualification_run(sha: str) -> str | None:
+    """A qualify-test run at ``sha`` that really ran its lanes and promoted ``test``.
+
+    A superseded or already-promoted head also ends "success" with its lanes
+    skipped, so the run conclusion alone proves nothing: require the promote
+    job and every regression suite job to have succeeded, or (baseline-relative
+    promotion, #3697) every suite to have finished and the promotion marker job
+    to have run while the run itself is red only on baseline-known test ids.
+    """
+    payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                 f"?head_sha={sha}&branch=develop&status=completed&per_page=20")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
+                      key=lambda r: r["id"], reverse=True):
+        if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
+                or run.get("event") not in ("push", "schedule", "workflow_dispatch")
+                or run.get("status") != "completed"
+                or run.get("conclusion") not in ("success", "failure")):
+            continue
+        jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+        rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+        if not isinstance(rows, list) or len(rows) >= 100:
+            continue
+        advisory_red = any(isinstance(job, dict)
+                           and job.get("name") in closure_evidence.STAGING_ADVISORIES
+                           and job.get("conclusion") == "failure" for job in rows)
+        if (run["conclusion"] == "success" or advisory_red) and results_pass(
+                rows, "Regressions / ", promote=True):
+            return f"https://github.com/{REPO}/actions/runs/{run['id']}"
+        if run["conclusion"] == "failure" and baseline_promoted(rows, "Regressions / "):
+            return f"https://github.com/{REPO}/actions/runs/{run['id']}"
+    return None
+
+
+def snapshot_run(sha: str, run_id: int) -> str | None:
+    """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
+
+    The closure job runs inside qualification. Require exact develop identity,
+    no observed acceptance suite still running, and at least one normal suite
+    completion. Missing/cancelled suites prove nothing; each required selector
+    must still have positive evidence in its declared platform report.
+    """
+    if type(run_id) is not int or run_id <= 0:
+        return None
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    if (not isinstance(run, dict) or run.get("id") != run_id or run.get("head_sha") != sha
+            or run.get("head_branch") != "develop"
+            or not str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            or run.get("event") not in ("push", "schedule", "workflow_dispatch")):
+        return None
+    jobs = gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+    if not isinstance(rows, list) or len(rows) >= 100:
+        return None
+    state = {str(j.get("name")): (j.get("status"), j.get("conclusion")) for j in rows if isinstance(j, dict)}
+    suites = [f"Regressions / Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
+    # Ticket closure can consume one completed platform or the complete browser
+    # aggregate. The evidence reader checks each named selector independently.
+    suites.append(closure_evidence.BROWSER_JOB)
+    if any(state.get(name, (None, None))[0] not in (None, "completed") for name in suites):
+        return None
+    if any(state.get(name) in (("completed", "success"), ("completed", "failure")) for name in suites):
+        return f"https://github.com/{REPO}/actions/runs/{run_id}"
+    return None
+
+
+def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
+    """A run URL survives reruns; recheck the attempt before recording closure."""
+    if type(attempt) is not int or attempt <= 0:
+        return False
+    run = gh(f"repos/{REPO}/actions/runs/{run_id}")
+    return (isinstance(run, dict) and run.get("id") == run_id
+            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
+            and run.get("event") in ("push", "schedule", "workflow_dispatch")
+            and run.get("run_attempt") == attempt)
+
+
+def _gate_run(sha: str) -> str | None:
     payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                  f"?head_sha={sha}&branch=develop&event=push&per_page=50")
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -2186,10 +4416,59 @@ def regression_run(sha: str) -> str | None:
                and run.get("status") == "completed" and run.get("conclusion") == "success"
                and type(run.get("id")) is int for run in runs):
         return None
-    return f"https://github.com/{REPO}/actions/runs/{max(run['id'] for run in runs)}"
+    newest = max(run["id"] for run in runs)
+    # A PATCH-class push gate ends "success" with every suite skipped and no JUnit
+    # (#3551): only a run whose suites really ran and passed is exact-run evidence.
+    return f"https://github.com/{REPO}/actions/runs/{newest}" if _suites_ran(newest) else None
 
 
-def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
+def _suites_ran(run_id: int) -> bool:
+    jobs = gh(f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+    rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+    return isinstance(rows, list) and len(rows) < 100 and results_pass(rows, "")
+
+
+def results_pass(rows: list, prefix: str, *, promote: bool = False) -> bool:
+    """Every portable regression suite job ran and passed, and nothing failed (#3551).
+
+    *prefix* is the reusable-workflow job prefix ("Regressions / " in qualify-test).
+    The optional isolated GTK lane may be skipped (#3313); the advisory closure sweep
+    and browser-journeys evidence lane (#3595) never decide it. *promote* also requires
+    qualify-test's promotion job.
+    """
+    results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+    portable = {f"{prefix}Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()}
+    return ((not promote or results.get(QUALIFY_PROMOTE_JOB) == "success")
+            and all(results.get(name) == "success" for name in portable)
+            and results.get(f"{prefix}Regression suite (isolated GTK)") in (None, "success", "skipped")
+            and not any(result in ("failure", "cancelled", "timed_out")
+                        for name, result in results.items()
+                        if name not in closure_evidence.STAGING_ADVISORIES))
+
+
+def baseline_promoted(rows: list, prefix: str) -> bool:
+    """A run whose red lanes were all baseline-known and which then promoted test (#3697).
+
+    The promote step already proved "no new failing test id"; here only the shape
+    is re-checked: every portable suite finished (success or failure, never
+    cancelled, skipped or timed out), promotion and its marker job succeeded, and
+    nothing was cancelled. Closure still needs the ticket's own named tests to pass
+    in the exact-run JUnit, so a baseline-red test can never close a ticket.
+    """
+    results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+    portable = [f"{prefix}Regression suite ({runner})" for runner in closure_evidence.PLATFORMS.values()]
+    return (results.get(QUALIFY_PROMOTE_JOB) == "success"
+            and results.get(QUALIFY_PROMOTED_JOB) == "success"
+            and all(results.get(name) in ("success", "failure") for name in portable)
+            and not any(result in ("cancelled", "timed_out") for name, result in results.items()
+                        if name not in closure_evidence.STAGING_ADVISORIES)
+            # A red run with no red job is not a baseline promotion: unexplained, so no evidence.
+            and any(result == "failure" for name, result in results.items()
+                    if name not in closure_evidence.STAGING_ADVISORIES))
+
+
+def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
+                   latest_refs: dict[int, str] | None = None):
     issue = load_issue(number)
     if issue.get("state", "open").lower() != "open":
         return None
@@ -2201,7 +4480,11 @@ def _closure_ready(number: int, tested: str, *, own_claim: bool = False):
     live = active_claims(parse_events(comments), utcnow())
     if any(c["issue"] == number and (not own_claim or c["agent"] != agent_id()) for c in live):
         return None
-    if acceptance_digest(issue) != digest or ticket_commits(number)[:1] != [source]:
+    if acceptance_digest(issue) != digest:
+        return None
+    latest = (latest_refs.get(number) if latest_refs is not None and not own_claim
+              else next(iter(ticket_commits(number)), None))
+    if latest != source:
         return None
     if not _ancestor(source, tested) or not _ancestor(tested, "origin/develop"):
         return None
@@ -2213,38 +4496,92 @@ def _ancestor(older: str, newer: str) -> bool:
                           cwd=ROOT, capture_output=True).returncode == 0
 
 
+SNAPSHOT_CLOSURE_LIMIT = 100
+SNAPSHOT_SCAN_LIMIT = 300
+
+
+def deferred_queue(*, snapshot: bool = False) -> list[int]:
+    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling."""
+    numbers: list[int] = []
+    endpoint = (f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
+                "&per_page=100&sort=updated&direction=asc")
+    for page in range(1, (SNAPSHOT_SCAN_LIMIT // 100 if snapshot else 1) + 1):
+        rows = gh(endpoint if page == 1 else f"{endpoint}&page={page}")
+        if not isinstance(rows, list):
+            raise td.DigestError("cannot read deferred closure queue")
+        numbers.extend(row["number"] for row in rows if isinstance(row, dict)
+                       and "pull_request" not in row and type(row.get("number")) is int)
+        if len(rows) < 100:
+            break
+    else:
+        if snapshot:
+            print("::warning::deferred closure queue scan reached page budget; further candidates remain")
+    # Recover recent receipts whose advisory label write failed.
+    recent = {int(m[1]) for c in recent_comments()
+              for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
+              if c.get("author_association") == "OWNER"}
+    return list(dict.fromkeys(numbers + sorted(recent)))
+
+
 def cmd_reconcile(a: argparse.Namespace) -> int:
-    """Bounded lazy review; closing requires a separate explicit test attestation."""
+    """Bounded lazy review; closing requires exact-run JUnit evidence.
+
+    ``--close`` closes one named issue with a human attestation. ``--close-tested``
+    closes every finished candidate in the sweep (a deferred-close receipt whose
+    source, acceptance and lease still hold) whose named tests passed on every
+    platform in the green run; the verification is that JUnit evidence.
+    """
+    close_tested = getattr(a, "close_tested", False)
+    if close_tested and a.close:
+        print("use either --close (one attested issue) or --close-tested (sweep), not both")
+        return 2
     if a.close and (len(a.numbers) != 1 or not a.verification.strip()
                     or any(word in a.verification.lower() for word in ("unverified", "not run", "pending"))):
         print("reconcile --close requires exactly one issue and actual --verification results")
+        return 2
+    run_id = getattr(a, "run_id", 0) or 0
+    hold_text = str(getattr(a, "hold", "") or "").strip()
+    if run_id and not (close_tested and a.tested_sha):
+        print("--run-id judges one qualification snapshot: use it with --close-tested --tested-sha")
+        return 2
+    if hold_text == "all":
+        print("closure held: the qualification evidence could not be scoped; no ticket closed")
+        return 0
+    try:
+        held = {int(n) for n in hold_text.replace(" ", "").split(",") if n}
+    except ValueError:
+        print("--hold takes comma-separated issue numbers or 'all'")
         return 2
     git("fetch", "-q", "origin", "develop")
     tested = a.tested_sha or git("rev-parse", "origin/develop").strip()
     if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
         print("tested SHA must be a full integrated develop commit")
         return 2
+
+    def evidence_run() -> str | None:
+        return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        rows = gh(f"repos/{REPO}/issues?state=open&labels=awaiting-verification"
-                  "&per_page=100&sort=updated&direction=asc")
-        if not isinstance(rows, list):
-            raise td.DigestError("cannot read deferred closure queue")
-        numbers = [row["number"] for row in rows if isinstance(row, dict)
-                   and "pull_request" not in row and type(row.get("number")) is int]
-        # Also recover recent receipts whose advisory label write failed.
-        recent = {int(m[1]) for c in recent_comments()
-                  for m in _AWAIT_TESTS.finditer(str(c.get("body") or ""))
-                  if c.get("author_association") == "OWNER"}
-        numbers = list(dict.fromkeys(numbers + sorted(recent)))
+        numbers = deferred_queue(snapshot=bool(run_id and close_tested))
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
-    run = regression_run(tested)
+    # A lightweight PATCH gate may be green with no JUnit. Prefer the
+    # fully qualified test tip for automated closure, not the newest
+    # identity-only success on a busy develop.
+    run = (snapshot_run(tested, run_id) if run_id else
+           qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested))
     if not run and not a.tested_sha:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that
         # ticket. Never use this as a deployment verdict for a newer head.
+        # test only ever names a fully qualified develop commit: try it first.
+        git("fetch", "-q", "origin", "test", check=False)
+        promoted = git("rev-parse", "--verify", "-q", "origin/test", check=False).strip()
+        if (_SHA40.fullmatch(promoted) and _ancestor(promoted, "origin/develop")
+                and (url := qualification_run(promoted))):
+            tested, run = promoted, url
+    if not run and not a.tested_sha:
         payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                      "?branch=develop&event=push&status=success&per_page=10")
         recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -2257,10 +4594,35 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                 break
     reports = None
     report_error = None
-    for number in numbers[:max(1, min(a.limit, 30))]:
-        ready = _closure_ready(number, tested) if run else None
+    closed: list[int] = []
+    # Qualification already paid for the expensive evidence. Do not spend its
+    # entire closure allowance on held/stale/claimed candidates at the queue head.
+    # Keep an independent hard scan bound and retain the normal interactive limit.
+    snapshot_sweep = bool(run_id and close_tested and run)
+    limit = max(1, min(a.limit, SNAPSHOT_CLOSURE_LIMIT if snapshot_sweep else 30))
+    batch = numbers[:SNAPSHOT_SCAN_LIMIT if snapshot_sweep else limit]
+    latest_refs = None
+    eligible = [number for number in batch if number not in held]
+    if run and not a.close and len(eligible) > 1:
+        snapshot = git("rev-parse", "origin/develop").strip()
+        latest_refs = latest_ticket_commits(eligible, snapshot)
+    scanned = 0
+    for number in batch:
+        if snapshot_sweep and len(closed) >= limit:
+            break
+        scanned += 1
+        if number in held:
+            print(f"#{number}: HOLD — a new failing test in this run touches this ticket's changes")
+            continue
+        ready = (_closure_ready(number, tested, latest_refs=latest_refs)
+                 if run else None)
         if not ready:
-            print(f"#{number}: WAIT — missing green CI, stale receipt, or active claim")
+            if not run:
+                print(f"#{number}: WAIT — no exact-SHA green CI for review")
+            else:
+                print(f"#{number}: REVIEW — stale receipt, changed acceptance, "
+                      "new source, or active claim; inspect before explicit "
+                      f"agent.py start {number}")
             continue
         source, body = ready
         print(f"#{number}: REVIEW required tests at {tested[:12]} ({run})")
@@ -2268,43 +4630,79 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                         if line.startswith("Required tests: "))
         print(f"Required tests: {required}")
         evidence = ""
-        if a.close or getattr(a, "check_tests", False):
+        if a.close or close_tested or getattr(a, "check_tests", False):
             try:
                 if report_error:
                     raise closure_evidence.EvidenceError(report_error)
                 if reports is None:
                     try:
-                        reports = closure_evidence.fetch_reports(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
+                                  else closure_evidence.fetch_reports)
+                        reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
+                closure_evidence.add_browser_report(reports, REPO, tested, int(run.rsplit("/", 1)[-1]), required)
                 evidence = closure_evidence.check(reports, required)
             except closure_evidence.EvidenceError as exc:
                 print(f"#{number}: WAIT — {exc}")
                 continue
             print(f"#{number}: JUnit verified — {evidence}")
-        if not a.close:
+        if not (a.close or close_tested):
             continue
+        acceptance_marker = ""
+        if snapshot_sweep:
+            request = _AWAIT_TESTS.search(body)
+            if request is None or int(request[1]) != number or request[2] != source:
+                print(f"#{number}: WAIT — missing matching deferred acceptance identity")
+                continue
+            try:
+                receipt = selective_receipt.make(repository=REPO, issue=number, source=source, snapshot=tested,
+                                                 acceptance=request[3], run_id=run_id,
+                                                 attempt=getattr(reports, "attempt", None),
+                                                 required=required, reports=reports)
+                acceptance_marker = "\n" + selective_receipt.marker(receipt)
+            except closure_evidence.EvidenceError as exc:
+                print(f"#{number}: WAIT — cannot record acceptance evidence: {exc}")
+                continue
+        verification = (a.verification.strip() if a.close else
+                        f"Finished ticket; required tests passed in the "
+                        f"{'qualification snapshot' if run_id else 'green run'}'s exact-SHA JUnit: {evidence}")
         # Reuse the normal claim protocol before changing an issue. No source
         # files are owned or modified during reconciliation.
         if cmd_claim(argparse.Namespace(number=number, files=",", ttl=30)):
-            return 3
+            if a.close:
+                return 3
+            print(f"#{number}: SKIP — could not claim for closure")
+            continue
         try:
             git("fetch", "-q", "origin", "develop")
-            if _closure_ready(number, tested, own_claim=True) != ready or regression_run(tested) != run:
-                print("closure evidence changed; retry review")
-                return 3
+            if (_closure_ready(number, tested, own_claim=True) != ready or evidence_run() != run
+                    or (snapshot_sweep and not snapshot_attempt_matches(tested, run_id, receipt["attempt"]))):
+                print(f"#{number}: closure evidence changed; retry review")
+                if a.close:
+                    return 3
+                continue
             marker = f"<!-- sc-close v1 issue={number} sha={source} -->"
-            posted = gh("-X", "POST", f"repos/{REPO}/issues/{number}/comments", "-f",
+            posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments", "-f",
                         f"body=Deferred acceptance reviewed at {tested}.\n"
-                        f"Verification: {a.verification.strip()}\n"
-                        f"JUnit: {evidence}\nCI: {run}\n{marker}")
+                        f"Verification: {verification}\n"
+                        f"JUnit: {evidence}\nCI: {run}\n{marker}{acceptance_marker}")
             if not isinstance(posted, dict) or type(posted.get("id")) is not int:
                 raise td.DigestError("GitHub did not confirm closure evidence")
             close_issue(number)
+            closed.append(number)
             print(f"closed #{number} with reviewed exact-SHA test evidence")
         finally:
             release(number, "deferred closure review complete.")
+        if a.close:
+            return 0
+    if close_tested:
+        if snapshot_sweep:
+            print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
+                  f"closed {len(closed)}/{limit} (scan cap {SNAPSHOT_SCAN_LIMIT})")
+        print(f"closed {len(closed)} finished and tested ticket(s)"
+              + (": " + " ".join(f"#{n}" for n in closed) if closed else ""))
         return 0
     return 3 if a.close else 0
 
@@ -2315,20 +4713,21 @@ def _worktree_issue(path: Path) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def cmd_prune(a: argparse.Namespace) -> int:
-    """Remove agent.py worktrees already merged into develop that hold no local work.
+def prune_merged_worktrees(remote: str, *, here: Path, live: set[int],
+                           only_issue: int | None = None,
+                           dry_run: bool = False) -> tuple[list[str], int]:
+    """Remove agent.py's own clean, merged, unleased ticket worktrees.
 
-    Only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and Kilo's own
-    pool are considered, whose HEAD is an ancestor of ``origin/develop`` and whose
-    working tree is clean; unmerged, dirty, currently leased, or the caller's own
-    worktree are always preserved. Kilo/Claude/manual worktrees are never touched.
+    Shared by ``agent.py prune`` and the post-finish reclaim so both obey one
+    rule: only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and
+    Kilo's own pool, whose HEAD is an ancestor of *remote* and whose tree is
+    clean, are removed; unmerged, dirty, currently leased, the caller's own and
+    Kilo/Claude/manual worktrees are always preserved. ``only_issue`` bounds the
+    sweep to one ticket so a finish never touches unrelated work. Returns the
+    removed paths and the preserved count.
     """
-    git("fetch", "-q", "origin", "develop")
-    remote = git("rev-parse", "origin/develop").strip()
-    here = Path.cwd().resolve()
     root = ROOT.resolve()
     kilo_pool = (Path.home() / ".local" / "share" / "kilo").resolve()
-    live = {c["issue"] for c in active_claims(parse_events(recent_comments()), utcnow())}
     removed: list[str] = []
     kept = 0
     for block in git("worktree", "list", "--porcelain").split("\n\n"):
@@ -2349,6 +4748,9 @@ def cmd_prune(a: argparse.Namespace) -> int:
         if issue is None:  # never touch Kilo/Claude/manual worktrees, only agent.py's own
             kept += 1
             continue
+        if only_issue is not None and issue != only_issue:
+            kept += 1
+            continue
         if issue in live:
             kept += 1
             continue
@@ -2365,20 +4767,412 @@ def cmd_prune(a: argparse.Namespace) -> int:
             continue
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
-        if subprocess.run(["git", "worktree", "remove", str(path)], cwd=ROOT,
-                          capture_output=True, text=True).returncode:
-            kept += 1
-            continue
-        if branch.startswith(f"sc/issue-{issue}-"):
-            # The exact branch HEAD was proven reachable from origin/develop
-            # above; remove only this now-worktree-less local ticket ref.
-            subprocess.run(["git", "branch", "-D", "--", branch], cwd=ROOT,
-                           capture_output=True, text=True)
+        if not dry_run:
+            if subprocess.run(["git", "worktree", "remove", str(path)], cwd=ROOT,
+                              capture_output=True, text=True).returncode:
+                kept += 1
+                continue
+            if branch.startswith(f"sc/issue-{issue}-"):
+                # The exact branch HEAD was proven reachable from origin/develop
+                # above; remove only this now-worktree-less local ticket ref.
+                subprocess.run(["git", "branch", "-D", "--", branch], cwd=ROOT,
+                               capture_output=True, text=True)
         removed.append(str(path))
-    subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
-    print(f"pruned {len(removed)} merged clean worktrees; preserved {kept}")
+    return removed, kept
+
+
+def owner_checkout() -> Path | None:
+    """The main (owner) worktree: the first entry of ``git worktree list``."""
+    out = subprocess.run(["git", "worktree", "list", "--porcelain"], cwd=ROOT,
+                         capture_output=True, text=True).stdout
+    first = out.split("\n\n", 1)[0]
+    for line in first.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree "):])
+    return None
+
+
+def sync_owner_checkout(owner: Path, remote_ref: str = "origin/develop") -> str:
+    """Fast-forward the owner's clean ``develop`` to *remote_ref* (#2342).
+
+    Never creates a merge commit, never touches a dirty tree or another branch,
+    and never rewrites local-only commits: those are reported, not moved.
+    Returns a one-line outcome for the handover.
+    """
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(owner), *args], capture_output=True, text=True)
+
+    if run("branch", "--show-current").stdout.strip() != "develop":
+        return "owner checkout not on develop; left alone"
+    if run("status", "--porcelain").stdout.strip():
+        return "owner checkout has local changes; left alone"
+    if run("merge-base", "--is-ancestor", "HEAD", remote_ref).returncode:
+        ahead = run("rev-list", "--count", f"{remote_ref}..HEAD").stdout.strip() or "?"
+        return f"owner develop has {ahead} local-only commit(s); not fast-forwarded"
+    if run("rev-parse", "HEAD").stdout == run("rev-parse", remote_ref).stdout:
+        return "owner develop already current"
+    done = run("merge", "--ff-only", remote_ref)
+    return "owner develop fast-forwarded" if not done.returncode else "owner develop fast-forward failed; left alone"
+
+
+def sync_owner_quietly(*, verbose: bool = False) -> str:
+    """Best-effort ``sync_owner_checkout`` of the owner's develop (#2961).
+
+    Uses the already fetched ``origin/develop`` (callers fetch first) and keeps
+    every guard of ``sync_owner_checkout``. Never raises and never changes a
+    lifecycle result. Set ``SMOOTHCAST_NO_OWNER_SYNC=1`` to disable.
+    """
+    if os.environ.get("SMOOTHCAST_NO_OWNER_SYNC"):
+        return "owner sync disabled"
+    try:
+        owner = owner_checkout()
+        if owner is None:
+            return "no owner checkout found"
+        note = sync_owner_checkout(owner)
+    except (OSError, subprocess.SubprocessError, SystemExit) as exc:
+        return f"owner checkout sync skipped ({type(exc).__name__})"
+    if verbose or note == "owner develop fast-forwarded":
+        print(f"note: {note}")
+    return note
+
+
+def cmd_sync(_a: argparse.Namespace) -> int:
+    """Fetch origin/develop and fast-forward the owner's clean develop."""
+    git("fetch", "-q", "origin", "develop")
+    print(sync_owner_quietly(verbose=True))
+    return 0
+
+
+TIDY_PROTECTED = ("develop", "main", "release/", "backup", "owner-wip")
+
+
+def cmd_tidy(a: argparse.Namespace) -> int:
+    """Dry-run by default: unset origin/develop upstreams and drop merged ticket branches.
+
+    Touches only local ``sc/issue-*`` branches. A branch is deleted only when its
+    tip is an ancestor of ``origin/develop`` and it is checked out in no worktree.
+    """
+    apply = bool(getattr(a, "apply", False))
+    git("fetch", "-q", "origin", "develop", check=False)
+    remote = "origin/develop"
+    if subprocess.run(["git", "rev-parse", "--verify", "-q", remote], cwd=ROOT,
+                      capture_output=True).returncode:
+        print("origin/develop is unavailable; nothing to tidy")
+        return 2
+    checked_out = set()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("branch refs/heads/"):
+                checked_out.add(line.split("refs/heads/", 1)[1])
+    rows = git("for-each-ref", "--format=%(refname:short)\t%(objectname)\t%(upstream:short)",
+               "refs/heads/sc/issue-*").splitlines()
+    unset: list[str] = []
+    delete: list[str] = []
+    for row in rows:
+        name, tip, upstream = (row.split("\t") + ["", ""])[:3]
+        if not name.startswith("sc/issue-") or name.startswith(TIDY_PROTECTED):
+            continue
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                                cwd=ROOT, capture_output=True).returncode == 0
+        if merged and name not in checked_out:
+            delete.append(name)
+        elif upstream == remote:
+            unset.append(name)
+    verb = ("", "") if apply else ("would ", "")
+    for name in delete:
+        if apply:
+            subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT, capture_output=True, text=True)
+        print(f"{verb[0]}delete merged branch {name}")
+    for name in unset:
+        if apply:
+            subprocess.run(["git", "branch", "--unset-upstream", name], cwd=ROOT,
+                           capture_output=True, text=True)
+        print(f"{verb[0]}unset upstream {remote} on {name}")
+    print(f"tidy {'applied' if apply else 'dry-run'}: {len(delete)} merged branch(es) to delete, "
+          f"{len(unset)} upstream(s) to unset" + ("" if apply else "; rerun with --apply"))
+    return 0
+
+
+def reclaim_issue_worktrees(number: int) -> None:
+    """Best-effort reclaim of one ticket's merged duplicate worktrees.
+
+    Called after a recorded finish handover and after the lease is released, so
+    it must never change the finish result and deliberately makes no GitHub
+    call: it is bounded to this finished issue's own worktrees. It stops a
+    single ticket from leaving dozens of stale checkouts and ticket branches
+    behind (observed: one issue with 47 branches), which inflate every later
+    scan, claim check and re-read.
+    """
+    try:
+        remote = git("rev-parse", "origin/develop").strip()
+        removed, _ = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
+                                            live=set(), only_issue=number)
+    except (SystemExit, OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"note: worktree reclamation skipped ({type(exc).__name__})")
+        return
+    if removed:
+        print(f"reclaimed {len(removed)} merged duplicate worktree(s) for #{number}")
+    try:
+        owner = owner_checkout()
+        if owner is not None and owner.resolve() != ROOT.resolve():
+            print(f"note: {sync_owner_checkout(owner)}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"note: owner checkout sync skipped ({type(exc).__name__})")
+
+
+def _fully_applied(remote: str, name: str) -> bool:
+    """True when *name* has no patch missing from *remote*.
+
+    Covers both a merged tip and a duplicate branch whose identical changes
+    already landed under a different commit id (``cherry`` reports every commit
+    as already upstream by patch id). A git failure is treated as "not applied"
+    so an unreadable branch is always preserved rather than dropped.
+    """
+    proc = subprocess.run(["git", "cherry", remote, f"refs/heads/{name}"],
+                          cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode:
+        return False
+    return not any(line.startswith("+") for line in proc.stdout.splitlines())
+
+
+def prune_merged_issue_branches(remote: str, *, dry_run: bool = False) -> list[str]:
+    """Delete local ``sc/issue-*`` branches whose work already landed.
+
+    Hygiene guard for the duplicate-branch sprawl: a ticket branch with no
+    worktree whose tip is reachable from *remote*, or whose every patch is
+    already upstream under a different commit id, is dead weight that inflates
+    every later scan, so it is dropped. Only agent.py's own ticket branches are
+    considered; a branch checked out anywhere, unmerged with unique patches, or
+    not matching that shape is always preserved.
+    """
+    checked_out = set()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        for line in block.splitlines():
+            if line.startswith("branch refs/heads/"):
+                checked_out.add(line.split("refs/heads/", 1)[1])
+    removed: list[str] = []
+    listed = git("for-each-ref", "--format=%(refname:short)", "refs/heads/sc/issue-*")
+    for name in listed.split():
+        if name in checked_out:
+            continue
+        tip = subprocess.run(["git", "rev-parse", "--verify", f"refs/heads/{name}"],
+                             cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if not tip:
+            continue
+        merged = subprocess.run(["git", "merge-base", "--is-ancestor", tip, remote],
+                                cwd=ROOT, capture_output=True).returncode == 0
+        if not merged and not _fully_applied(remote, name):
+            continue
+        if not dry_run:
+            subprocess.run(["git", "branch", "-D", "--", name], cwd=ROOT,
+                           capture_output=True, text=True)
+        removed.append(name)
+    return sorted(removed)
+
+
+STALE_BEAT_GRACE_MIN = 10  # a lease touched this recently may belong to a just-resumed worktree
+
+
+def _git_at(path: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True)
+
+
+def at_released_head(task: dict, head: str, remote: str) -> bool:
+    """True when HEAD is the head ship released the lease at, and it is on develop."""
+    recorded = task.get("released_head")
+    return bool(recorded and recorded == head and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", head, remote], cwd=ROOT, capture_output=True).returncode == 0)
+
+
+def release_after_merge(task: dict) -> bool:
+    """After ship confirmed the PR merged, release THIS agent's own lease (never another's).
+
+    Best effort: a failure leaves the lease to expire/prune and never changes the ship
+    result. The released head is recorded so ``finish`` need not re-claim; a later
+    ship re-claims through ensure_live_task_claim.
+    """
+    if any(k in task for k in ("pending_pr", "pending_push", "pending_handover")):
+        return False
+    try:
+        head = git("rev-parse", "HEAD").strip()
+        remote = git("rev-parse", "origin/develop").strip()
+        if not head or not remote or subprocess.run(
+                ["git", "merge-base", "--is-ancestor", head, remote], cwd=ROOT, capture_output=True).returncode:
+            return False
+        release(task["issue"], f"ticket PR merged at {head[:12]}; lease released by ship.",
+                as_agent=agent_id())
+    except (td.DigestError, SystemExit, OSError, subprocess.SubprocessError) as exc:
+        print(f"note: own lease not released after merge ({exc}); it expires or 'agent.py prune' frees it")
+        return False
+    newer = dict(task, released_head=head)
+    if persist_private_task(newer):
+        task["released_head"] = head
+    print(f"released own lease on #{task['issue']} after merge")
+    return True
+
+
+def stale_lease_reason(path: Path, claim: dict, remote: str) -> str | None:
+    """Why *claim* is a stale lease of worktree *path*, or None when it must be kept.
+
+    Stale only if ALL hold: the claim's agent id is this worktree's own sc-agent-id and
+    its issue is the task's; the tree is clean (untracked included); HEAD is an ancestor
+    of *remote* and differs from the task's source_head (a fresh worktree equals
+    develop); no pending_* receipt; and the lease was not touched in the last
+    STALE_BEAT_GRACE_MIN minutes (a resumed worktree rewrites source_head).
+    """
+    if utcnow() - claim["at"] < timedelta(minutes=STALE_BEAT_GRACE_MIN):
+        return None
+    try:
+        gitdir = Path(_git_at(path, "rev-parse", "--absolute-git-dir").stdout.strip())
+        if (gitdir / "sc-agent-id").read_text(encoding="utf-8").strip() != claim["agent"]:
+            return None
+        task = json.loads((gitdir / "sc-agent-task.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(task, dict) or task.get("issue") != claim["issue"]
+            or any(k.startswith("pending_") for k in task)):
+        return None
+    status, head = _git_at(path, "status", "--porcelain"), _git_at(path, "rev-parse", "HEAD")
+    if status.returncode or status.stdout.strip() or head.returncode:
+        return None
+    sha = head.stdout.strip()
+    if not sha or sha == task.get("source_head"):
+        return None
+    if subprocess.run(["git", "merge-base", "--is-ancestor", sha, remote], cwd=ROOT,
+                      capture_output=True).returncode:
+        return None
+    return f"HEAD {sha[:12]} is merged into develop; clean; nothing pending"
+
+
+def release_stale_leases(claims: list[dict], remote: str, *, here: Path,
+                         dry_run: bool = False) -> list[tuple[int, str, str]]:
+    """Release (or with dry_run only report) stale leases held by this machine's own worktrees.
+
+    Only ``release(n, note, as_agent=<that worktree's id>)``: another agent's claim, even
+    on the same ticket, is never touched. A GitHub failure skips that lease.
+    """
+    freed: list[tuple[int, str, str]] = []
+    root = ROOT.resolve()
+    kilo = (Path.home() / ".local" / "share" / "kilo").resolve()
+    for block in git("worktree", "list", "--porcelain").split("\n\n"):
+        line = next((e for e in block.splitlines() if e.startswith("worktree ")), "")
+        if not line:
+            continue
+        path = Path(line.split(" ", 1)[1])
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        issue = _worktree_issue(path)
+        if (issue is None or resolved in {root, here} or root in resolved.parents
+                or kilo in resolved.parents or not (path / ".git").exists()):
+            continue
+        for claim in claims:
+            if claim["issue"] != issue or not stale_lease_reason(path, claim, remote):
+                continue
+            if not dry_run:
+                try:
+                    release(issue, "stale lease: work merged, worktree clean (released by prune).",
+                            as_agent=claim["agent"])
+                except (td.DigestError, OSError, subprocess.SubprocessError) as exc:
+                    print(f"note: stale lease #{issue} ({claim['agent']}) not released: {exc}")
+                    continue
+            freed.append((issue, claim["agent"], str(path)))
+    return freed
+
+
+def remote_only_commits(remote_sha: str) -> list[dict]:
+    """Commits on the remote ticket branch that HEAD does not contain."""
+    out = subprocess.run(["git", "log", "--format=%H%x00%s%x00%b%x01", f"HEAD..{remote_sha}"],
+                         cwd=ROOT, capture_output=True, text=True).stdout
+    rows = []
+    for rec in out.split("\x01"):
+        parts = rec.strip("\n").split("\x00")
+        if len(parts) == 3 and parts[0]:
+            rows.append({"sha": parts[0], "subject": parts[1], "body": parts[2]})
+    return rows
+
+
+def remote_divergence_report(branch: str, remote_sha: str, extra: list[dict],
+                             issue: int) -> tuple[bool, list[str]]:
+    """Explain a refused overwrite and print the exact safe next step; never push.
+
+    Benign ("rebase race, own branch") only when every remote-only commit is generated
+    (PATCH/changelog) or names this ticket. Force-pushing stays a manual, pinned act.
+    """
+    ref = rf"(?<!\d)#{issue}(?!\d)"
+    benign = bool(extra) and all(
+        "[sc-auto-patch]" in c["subject"] or "[sc-auto-changelog]" in c["subject"]
+        or re.search(ref, c["subject"] + "\n" + c["body"]) for c in extra)
+    lines = [f"  remote {branch} is at {remote_sha[:12]} with {len(extra)} commit(s) this worktree lacks:"]
+    lines += [f"    {c['sha'][:12]} {c['subject'][:90]}" for c in extra[:8]]
+    lines.append("  inspect first: "
+                 f"git log --oneline HEAD..origin/{branch}  and  git diff HEAD...origin/{branch}")
+    if benign:
+        lines.append("  rebase race, own branch: only this ticket's generated version/source commits.")
+        lines.append("  safe next step: rebuild your commits on the latest develop "
+                     "(git fetch origin develop && git rebase origin/develop), confirm the diff, "
+                     "then publish with a pinned lease, never a bare --force:")
+        lines.append(f"    git push --force-with-lease=refs/heads/{branch}:{remote_sha} "
+                     f"origin HEAD:refs/heads/{branch}")
+        lines.append("  then rerun 'agent.py ship' (ship never force-pushes over unknown commits itself).")
+    else:
+        lines.append("  these commits are not provably this ticket's own generated/source work: "
+                     "do not overwrite them.")
+        lines.append(f"  ask the owner or the other agent; if they are yours, rebase onto them "
+                     f"(git rebase origin/{branch}) instead of replacing the branch.")
+    return benign, lines
+
+
+def cmd_tmp_clean(a: argparse.Namespace) -> int:
+    """List (dry run) or remove (--apply) idle repo-owned scratch in the temp dir; see ci/tmp_clean."""
+    return tmp_clean.main(a)
+
+
+def cmd_prune(a: argparse.Namespace) -> int:
+    """Remove agent.py worktrees already merged into develop that hold no local work.
+
+    Only ``smoothcast-issue-<n>-*`` worktrees outside the checkout and Kilo's own
+    pool are considered, whose HEAD is an ancestor of ``origin/develop`` and whose
+    working tree is clean; unmerged, dirty, currently leased, or the caller's own
+    worktree are always preserved. Kilo/Claude/manual worktrees are never touched.
+    """
+    git("fetch", "-q", "origin", "develop")
+    remote = git("rev-parse", "origin/develop").strip()
+    claims = active_claims(parse_events(recent_comments()), utcnow())
+    dry = bool(getattr(a, "dry_run", False))
+    freed = release_stale_leases(claims, remote, here=Path.cwd().resolve(), dry_run=dry)
+    for issue, holder, path in freed:
+        print(f"{'would release' if dry else 'released'} stale lease #{issue} ({holder}) of {path}")
+    common = Path(git("rev-parse", "--git-common-dir").strip())
+    for c in agent_leases.dead_ship_leases(claims, ROOT / common / "sc-ship-pids"):
+        if not dry:
+            try:
+                release(c["issue"], "ship lease owner process is dead (released by prune).", as_agent=c["agent"])
+            except (td.DigestError, OSError, subprocess.SubprocessError) as exc:
+                print(f"note: dead ship lease #{c['issue']} not released: {exc}")
+                continue
+        freed.append((c["issue"], c["agent"], "dead ship process"))
+    if (local := _local_lease_table()) is not None:
+        for issue, holder in local.orphans(local_agent_ids()):
+            if not dry:
+                local.release(issue, holder)
+            print(f"{'would release' if dry else 'released'} orphan host lease #{issue} ({holder}); "
+                  "no worktree records it and its creating process is dead")
+    gone = {(issue, holder) for issue, holder, _ in freed} if not dry else set()
+    live = {c["issue"] for c in claims if (c["issue"], c["agent"]) not in gone}
+    removed, kept = prune_merged_worktrees(remote, here=Path.cwd().resolve(),
+                                           live=live, dry_run=dry)
+    if not dry:
+        subprocess.run(["git", "worktree", "prune"], cwd=ROOT, capture_output=True)
+    dead = prune_merged_issue_branches(remote, dry_run=dry)
+    print(f"{'would prune' if dry else 'pruned'} {len(removed)} merged clean "
+          f"worktrees; preserved {kept}")
     for path in removed:
-        print(f"  removed {path}")
+        print(f"  {'would remove' if dry else 'removed'} {path}")
+    print(f"{'would drop' if dry else 'dropped'} {len(dead)} merged sc/issue branch(es)")
+    for name in dead:
+        print(f"  {'would delete' if dry else 'deleted'} branch {name}")
     return 0
 
 
@@ -2386,11 +5180,28 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("board").set_defaults(fn=cmd_board)
+    scope_check = sub.add_parser("scope-check", help="read-only: are these files under a live lease?")
+    scope_check.add_argument("files", help="comma-separated paths you plan to edit")
+    scope_check.set_defaults(fn=cmd_scope_check)
+    fleet = sub.add_parser("fleet", help="preview all forty advisory dispatch lanes and blockers")
+    fleet.add_argument("--lane", default="")
+    fleet.add_argument("--later", action="store_true")
+    fleet.add_argument("--include-skipped", action="store_true")
+    fleet.set_defaults(fn=cmd_fleet)
     start = sub.add_parser("start", help="claim ticket, prepare private worktree and scoped context")
     start.add_argument("number", nargs="?", type=int, help="explicit issue or pick highest unclaimed")
     start.add_argument("--files", default="", help="comma-separated anticipated source paths")
-    start.add_argument("--ttl", type=int, default=90, help="short-lived lease minutes")
+    start.add_argument("--new", metavar="TITLE", default="",
+                       help="create an issue with this title, then claim it (no auto-pickup of another ticket)")
+    start.add_argument("--new-label", default="P1", help="comma-separated labels for --new")
+    start.add_argument("--ttl", type=int, default=None, help="lease minutes (default 30/45/60 by scope)")
+    start.add_argument("--recover-pending", action="store_true",
+                       help="recover an existing local pending delivery only; never start new coding")
+    start.add_argument("--fresh", action="store_true",
+                       help="fork a new worktree even when an unmerged one can be resumed")
     start.add_argument("--lane", default="", help="limit automatically chosen tickets to a subsystem")
+    start.add_argument("--worker-slot", type=int, choices=range(1, WORKER_SLOTS + 1), default=1,
+                       help=f"prefer an independent ready ticket for worker 1–{WORKER_SLOTS}")
     start.add_argument("--later", action="store_true")
     start.add_argument("--include-skipped", action="store_true")
     start.add_argument("--limit", type=int, default=1)
@@ -2400,11 +5211,15 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--lane", default="", help="only tickets touching this path prefix/substring (e.g. src/portal, mesh)")
     n.add_argument("--later", action="store_true", help="also consider the `later` tier")
     n.add_argument("--include-skipped", action="store_true")
+    n.add_argument("--explain", action="store_true", help="list every skipped ticket with its reason")
+    n.add_argument("--owner-queue", action="store_true", help="list done-but-open, decision and hardware-only tickets")
     n.set_defaults(fn=cmd_next)
     c = sub.add_parser("claim")
     c.add_argument("number", type=int)
     c.add_argument("--files", default="", help="comma-separated files you will edit (default: from the ticket)")
-    c.add_argument("--ttl", type=int, default=90, help="lease minutes (30-180)")
+    c.add_argument("--ttl", type=int, default=None, help="lease minutes (30-180; default by scope)")
+    c.add_argument("--phase", choices=("work", "exclusive"), default="exclusive",
+                   help="work = advisory scope; exclusive = legacy file lock")
     c.set_defaults(fn=cmd_claim)
     scope = sub.add_parser("scope", help="relinquish unused production paths in a private task")
     scope.add_argument("--files", required=True, help="comma-separated subset of current paths")
@@ -2428,14 +5243,19 @@ def build_parser() -> argparse.ArgumentParser:
     r.set_defaults(fn=cmd_release)
     s = sub.add_parser("ship")
     s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--urgent", action="store_true", help="take the next free ship slot ahead of queued ships")
     s.add_argument("--message", default="", help="commit tracked edits in a private worktree with this message")
     s.add_argument("--files", default="", help="explicit named paths to stage, including newly created files")
     s.add_argument("--next", default="", help="durable next action after PR integration")
+    s.add_argument("--queue", action="store_true", help="deprecated compatibility flag; all shipments use the serial coordinator")
     s.add_argument("--assign-patch", action="store_true",
                    help="deprecated compatibility flag; ticket shipping never allocates PATCH")
     s.add_argument("--skip-checks", action="store_true",
                    help="publish the ticket branch without optional checks (UNVERIFIED)")
     s.set_defaults(fn=cmd_ship)
+    rec = sub.add_parser("recover", help="non-force recovery: merge the pushed remote ticket branch into this worktree")
+    rec.add_argument("number", type=int)
+    rec.set_defaults(fn=cmd_recover)
     d = sub.add_parser("done")
     d.add_argument("number", type=int)
     d.add_argument("--why", required=True)
@@ -2453,26 +5273,45 @@ def build_parser() -> argparse.ArgumentParser:
     closure.add_argument("--close", action="store_true", help="close only with full explicit evidence")
     closure.add_argument("--defer-close", action="store_true",
                          help="all implementation done; queue review after automated tests")
+    finish.add_argument("--empty", action="store_true",
+                        help="this slice shipped nothing; two distinct agents doing so stops redispatch")
     finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")
-    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per sweep (1-30)")
+    reconcile.add_argument("--limit", type=int, default=10, help="maximum candidates per review (1-30) or closures per CI snapshot (1-100)")
     reconcile.add_argument("--tested-sha", default="", help="exact tested develop SHA; default current")
     reconcile.add_argument("--check-tests", action="store_true",
                            help="download exact-run JUnit once and check named cases for the sweep")
     reconcile.add_argument("--close", action="store_true", help="close one reviewed candidate after evidence")
     reconcile.add_argument("--verification", default="", help="actual required test results, including skips")
+    reconcile.add_argument("--close-tested", action="store_true",
+                           help="close every finished candidate whose required tests passed in the green run")
+    reconcile.add_argument("--run-id", type=int, default=0,
+                           help="CI only: judge --tested-sha by this still-running qualification's own JUnit")
+    reconcile.add_argument("--hold", default="",
+                           help="CI only: comma-separated tickets a new failing test implicates, or 'all'")
     reconcile.set_defaults(fn=cmd_reconcile)
-    sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones"
-                   ).set_defaults(fn=cmd_prune)
+    sub.add_parser("sync", help="fast-forward the owner's clean develop to origin/develop").set_defaults(fn=cmd_sync)
+    tidy = sub.add_parser("tidy", help="unset origin/develop upstreams on ticket branches; drop merged ones")
+    tidy.add_argument("--apply", action="store_true", help="make the changes (default is a dry run)")
+    tidy.set_defaults(fn=cmd_tidy)
+    prune = sub.add_parser("prune", help="remove merged, clean agent worktrees; keep unmerged, dirty or leased ones")
+    prune.add_argument("--dry-run", action="store_true",
+                       help="report what would be reclaimed without removing anything")
+    prune.set_defaults(fn=cmd_prune)
+    tmpc = sub.add_parser("tmp-clean", help="list idle sc-e2e-*/sc-base-*/pytest-N scratch in the temp dir; --apply removes")
+    tmpc.add_argument("--apply", action="store_true", help="remove the listed dirs (default is a dry run)")
+    tmpc.add_argument("--hours", type=float, default=tmp_clean.DEFAULT_MIN_AGE_HOURS,
+                      help="only dirs idle longer than this (default 2)")
+    tmpc.set_defaults(fn=cmd_tmp_clean)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.fn(args)
+        return ship_telemetry.run(args.cmd, globals(), args.fn, args)
     except td.DigestError as exc:
         print(f"GitHub unavailable: {exc}")
         return 6

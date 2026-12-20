@@ -81,3 +81,48 @@ def test_media_failure_tears_down_profile(tmp_path):
         with demo_runtime.demo_runtime(tmp_path, run=boom):
             pass
     assert list(tmp_path.iterdir()) == []
+
+
+def test_demo_token_marker_is_atomic_owner_only_and_leaves_no_temp(tmp_path):
+    with demo_runtime.demo_runtime(tmp_path, run=fake_run) as demo:
+        marker = demo.session.runtime_dir / ".smoothcast-demo-token"
+        assert marker.read_text(encoding="ascii") == demo.token
+        assert marker.stat().st_mode & 0o077 == 0 or sys.platform == "win32"
+        assert not list(demo.session.runtime_dir.glob(".*.tmp"))
+
+
+def _profile(tmp_path, monkeypatch, raw: bytes):
+    import paths
+    cfg = tmp_path / paths.APP_DIR / "config.json"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_bytes(raw)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("SMOOTHCAST_DEMO_TARGET", "")  # records the undo: demo_target() writes it
+    monkeypatch.delenv("SMOOTHCAST_DEMO_TARGET")
+    return cfg
+
+
+def test_demo_target_reads_a_bom_prefixed_config(tmp_path, monkeypatch):
+    import demo_mode
+    raw = b'\xef\xbb\xbf{"cast_targets": [{"name": "T", "host": "127.0.0.1", "port": 8009}]}'
+    _profile(tmp_path, monkeypatch, raw)
+    assert demo_mode.demo_target() == ("127.0.0.1", 8009, "T")
+
+
+@pytest.mark.parametrize("raw", [b"{not json", b"[]", b'{"a": "' + b"x" * (4 * 1024 * 1024 + 1) + b'"}'])
+def test_demo_target_fails_closed_on_hostile_config(tmp_path, monkeypatch, raw):
+    import demo_mode
+    _profile(tmp_path, monkeypatch, raw)
+    with pytest.raises(demo_mode.DemoModeError):
+        demo_mode.demo_target()
+
+
+def test_register_target_tolerates_bom_and_rejects_malformed(tmp_path):
+    from types import SimpleNamespace
+    cfg = tmp_path / "config.json"
+    cfg.write_bytes(b'\xef\xbb\xbf{"x": 1}')
+    demo_runtime._register_target(SimpleNamespace(config_file=cfg, media_dir=tmp_path), "127.0.0.1", 9)
+    assert json.loads(cfg.read_text())["cast_targets"][0]["port"] == 9
+    cfg.write_bytes(b"{oops")
+    with pytest.raises(OSError):
+        demo_runtime._register_target(SimpleNamespace(config_file=cfg, media_dir=tmp_path), "127.0.0.1", 9)

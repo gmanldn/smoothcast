@@ -1,7 +1,10 @@
+import ast
 from pathlib import Path
 
+from ast_lint import dotted
 import portal
 import recovery_view
+import source_scan
 from stream_watchdog import StreamWatchdog
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -14,8 +17,12 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    source = (SRC / "cast_portal.py").read_text()
-    assert '"recovery": recovery_view.view(' in source and "_stream_watchdog" in source
+    tree = source_scan.function("build", containing="cast_recovery").tree
+    keyed = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
+             for k, v in zip(n.keys, n.values)
+             if isinstance(k, ast.Constant) and k.value == "recovery"]
+    assert any(isinstance(v, ast.Call) and dotted(v.func) == "recovery_view.view" for v in keyed)
+    assert "_stream_watchdog" in [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
 
 
 def test_payload_is_json_safe_and_hidden_when_healthy():
@@ -57,10 +64,6 @@ def test_native_banner_follows_watchdog_without_redundant_redraws():
     assert not w.recovery_banner.visible
 
 
-def test_native_window_builds_the_banner():
-    assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text()
-
-
 def test_defaults_detect_stalls_fast_and_allow_two_restarts():
     w = StreamWatchdog()
     assert (w.encoder_timeout, w.receiver_timeout, w.max_restarts) == (12.0, 20.0, 2)
@@ -84,7 +87,9 @@ def test_recovery_change_pushes_an_event_immediately_not_after_the_resend_interv
     for rec in (None, {"stage": "suspect", "detail": "slow"}, {"stage": "recovering", "detail": "x"}):
         h.server.status_peek = lambda r=rec: (0, {"recovery": r, "queue": []})
         keys.append(portal._Handler._event_key(h))
-    assert len(set(keys)) == 3
+    assert keys[0] != keys[1]
+    assert keys[0] != keys[2]
+    assert keys[1] != keys[2]
 
 
 def test_recovery_changes_reach_the_activity_console():
@@ -114,6 +119,6 @@ def test_recovery_changes_reach_the_activity_console():
 
 def test_web_page_has_activity_log_and_payload_feeds_it():
     import portal
-    html = open(portal.__file__).read()
+    html = open(portal.__file__).read() + open(portal.__file__.replace("portal.py", "portal_page_js.py")).read()
     assert 'id="activityLog"' in html and "s.activity" in html
     assert 'state["activity"] = feed.snapshot()' in html

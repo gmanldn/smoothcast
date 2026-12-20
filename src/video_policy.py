@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
-import json
 import math
 import os
 from pathlib import Path
@@ -232,10 +231,8 @@ def config_path() -> Path:
 
 def load_flags(path: Path | None = None) -> tuple[bool, bool]:
     """(auto_crop, auto_deinterlace) from config.json; only a literal true enables."""
-    try:
-        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RuntimeError):
-        return (False, False)
+    import config_read
+    raw = config_read.read_config(path or config_path())
     if not isinstance(raw, dict):
         return (False, False)
     return (raw.get("auto_crop") is True, raw.get("auto_deinterlace") is True)

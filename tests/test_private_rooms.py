@@ -31,7 +31,8 @@ def test_temporary_share_expires_and_only_owner_can_share():
     assert not pr.share(r, "mum", 3600, 0)[0] and pr.share(r, "sam", 7200, 100)[0]
     assert pr.can_see(r, None, "guest", 7299) and not pr.can_see(r, None, "guest", 7300)
     assert pr.unshare(r, "sam") and not pr.can_see(r, None, "guest", 200) and not pr.unshare(r, "mum")
-    pr.share(r, "sam", 10**9, 0); assert r["share_until"] == pr.SHARE_MAX_S
+    pr.share(r, "sam", 10**9, 0)
+    assert r["share_until"] == pr.SHARE_MAX_S
 
 
 def test_host_stop_is_always_allowed_and_logged():
@@ -56,3 +57,14 @@ def test_direct_api_is_404_for_non_owners_and_unknown_rooms():
     assert pr.api_status(bed, "mum", "resident", 0) == 404 and pr.api_status(bed, None, "guest", 0) == 404
     assert pr.api_status(bed, "sam", "resident", 0) == 200 and pr.api_status(bed, None, "host", 0) == 200
     assert pr.api_status(None, None, "host", 0) == 404 and pr.api_status(rooms()[0], None, "guest", 0) == 200
+
+
+def test_share_window_hostile_durations():
+    for seconds, expected in ((10**400, pr.SHARE_MAX_S), (-10**400, 0), (float("inf"), pr.SHARE_MAX_S),
+                              (float("-inf"), 0), (-5, 0)):
+        r = {"private_to": ["sam"]}
+        assert pr.share(r, "sam", seconds, 100)[0]
+        assert r["share_until"] == 100 + expected
+    r = {"private_to": ["sam"]}
+    pr.share(r, "sam", float("nan"), 100)
+    assert r["share_until"] == 100  # NaN shares for no time

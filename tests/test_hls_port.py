@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import cache_policy
 import config_control
+import config_defaults
 import errors
 import failure_boundary
 import network_routes
@@ -68,7 +69,7 @@ class PortHelperTests(unittest.TestCase):
             self.assertEqual(config_control.sanitise_config({"hls_port": good}, defaults)["hls_port"], good)
         for bad in (0, 1023, 65536, "x", 1.5, True, None):
             self.assertEqual(config_control.sanitise_config({"hls_port": bad}, defaults)["hls_port"], 8767)
-        self.assertIn('"hls_port": 8767', (ROOT / "src" / "cast_widgets.py").read_text("utf-8"))
+        self.assertEqual(config_defaults.DEFAULTS["hls_port"], 8767)
 
     def test_server_accepts_a_valid_port_argument_only(self):
         self.assertEqual(server.listen_port([]), 8767)
@@ -84,6 +85,55 @@ class PortHelperTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 server.main(["--port", "9100", "--bind", "127.0.0.1"])
         self.assertEqual(factory.call_args.args[0], ("127.0.0.1", 9100))
+        fake.shutdown.assert_called_once_with()
+        fake.server_close.assert_called_once_with()
+
+    def test_server_main_owns_and_stops_extra_address_loop(self):
+        first, primary = mock.MagicMock(), mock.MagicMock()
+        started = threading.Event()
+        first.serve_forever.side_effect = started.set
+
+        def stop_primary():
+            if not started.wait(2):
+                raise AssertionError("extra address loop did not start")
+            raise KeyboardInterrupt
+
+        primary.serve_forever.side_effect = stop_primary
+        with tempfile.TemporaryDirectory() as work, \
+             mock.patch.object(server, "ROOT", Path(work)), \
+             mock.patch.object(server, "_listen_addresses",
+                               return_value=["127.0.0.1", "127.0.0.2"]), \
+             mock.patch.object(server, "ThreadingHTTPServer",
+                               side_effect=[first, primary]), \
+             mock.patch.object(server, "log_event"):
+            with self.assertRaises(KeyboardInterrupt):
+                server.main(["--port", "9100"])
+        first.serve_forever.assert_called_once_with()
+        first.shutdown.assert_called_once_with()
+        first.server_close.assert_called_once_with()
+        primary.shutdown.assert_called_once_with()
+        primary.server_close.assert_called_once_with()
+
+    def test_windows_port_probe_uses_exclusive_bind_not_timed_connect(self):
+        for occupied in (False, True):
+            with self.subTest(occupied=occupied), \
+                 mock.patch.object(streamer.socket, "SO_EXCLUSIVEADDRUSE", 4, create=True), \
+                 mock.patch.object(streamer.socket, "socket") as factory:
+                sock = factory.return_value.__enter__.return_value
+                sock.connect_ex.side_effect = AssertionError("closed-port connect stalls Windows")
+                if occupied:
+                    sock.bind.side_effect = OSError("reserved or occupied")
+                self.assertEqual(streamer._port_open(8767), occupied)
+                sock.setsockopt.assert_called_once_with(streamer.socket.SOL_SOCKET, 4, 1)
+                sock.bind.assert_called_once_with(("127.0.0.1", 8767))
+                sock.connect_ex.assert_not_called()
+                factory.return_value.__exit__.assert_called_once()
+
+    def test_port_probe_detects_real_loopback_listener(self):
+        with streamer.socket.socket(streamer.socket.AF_INET, streamer.socket.SOCK_STREAM) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            self.assertTrue(streamer._port_open(listener.getsockname()[1]))
 
     def test_real_probe_identifies_our_server_on_any_port(self):
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.H)
@@ -110,7 +160,38 @@ class PortHelperTests(unittest.TestCase):
             connection.return_value.getresponse.return_value = response
             self.assertEqual(streamer._server_probe(), (True, None, 4242))
             response.read.return_value = server.HEALTH_BODY
+            response.getheader.side_effect = lambda name, default=None: {
+                "X-SmoothCast-Pid": "4242", "X-SmoothCast-Bind": IP,
+                "X-SmoothCast-Root": server.root_fingerprint(streamer.ROOT),
+            }.get(name, default)
             self.assertEqual(streamer._server_probe(), (True, IP, 4242))
+
+    def test_server_kept_by_another_profile_is_never_reported_compatible(self):
+        """Same port, different cache dir: reusing it 404s every playlist (#3256)."""
+        def probe(root_header):
+            response = mock.Mock(status=200)
+            response.read.return_value = server.HEALTH_BODY
+            response.getheader.side_effect = lambda name, default=None: {
+                "X-SmoothCast-Pid": "4242", "X-SmoothCast-Bind": IP,
+                "X-SmoothCast-Root": root_header,
+            }.get(name, default)
+            # The probe is mocked, but its real 0.4 s deadline can still expire on a
+            # starved CI runner and report (False, None, None) (#7498).
+            with mock.patch.object(streamer, "HTTPConnection") as connection, \
+                    mock.patch.object(streamer, "SERVER_PROBE_SECONDS", 60.0):
+                connection.return_value.getresponse.return_value = response
+                return streamer._server_probe()
+        with mock.patch.object(streamer, "_server_probe", return_value=(True, None, 1)):
+            self.assertTrue(streamer._server_healthy(1))
+            self.assertFalse(streamer._server_healthy(1, ours=True))  # lost the bind race
+        with mock.patch.object(streamer, "_server_probe", return_value=(True, IP, 1)):
+            self.assertTrue(streamer._server_healthy(1, ours=True))
+        mine = server.root_fingerprint(streamer.ROOT)
+        self.assertEqual(probe(mine), (True, IP, 4242))
+        self.assertEqual(probe(None), (True, None, 4242))  # predates the root header
+        foreign = probe(server.root_fingerprint(Path("/somewhere/else")))
+        self.assertEqual(foreign, (True, None, None))
+        self.assertNotEqual(mine, server.root_fingerprint(Path("/somewhere/else")))
 
 
 class PortSelectionTests(unittest.TestCase):
@@ -124,7 +205,7 @@ class PortSelectionTests(unittest.TestCase):
              mock.patch.object(streamer, "ROOT", Path(work)), \
              mock.patch.object(streamer, "_port_open", side_effect=lambda p: p in open_ports), \
              mock.patch.object(streamer, "_server_probe",
-                               side_effect=lambda p: (p in healthy, *(healthy.get(p) or (None, None)))), \
+                               side_effect=lambda p, *, deadline=None: (p in healthy, *(healthy.get(p) or (None, None)))), \
              mock.patch.object(streamer, "_server_healthy", return_value=True), \
              mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
             error = None
@@ -195,6 +276,34 @@ class PortSelectionTests(unittest.TestCase):
             session._start_server(IP, "192.168.1.50")
         terminate.assert_called_once_with(4242, "server")
         popen.assert_called_once()
+
+    def test_unverifiable_smoothcast_server_is_left_alone_and_a_free_port_used(self):
+        # Another install/profile serves HLS on the preferred port, bound
+        # elsewhere (or obsolete), and its PID is not provably ours (#215, #1987).
+        for bound in ("10.9.9.9", None):
+            with self.subTest(bound=bound), \
+                 mock.patch.object(streamer, "_pid_is_ours", return_value=False), \
+                 mock.patch.object(streamer, "_terminate_pid") as terminate:
+                session, popen, error = self.start(open_ports={8767},
+                                                   healthy={8767: (bound, 4242)})
+                self.assertIsNone(error)
+                terminate.assert_not_called()
+                self.assertEqual(session.port, 8768)
+                command = popen.call_args.args[0]
+                self.assertEqual(command[command.index("--port") + 1], "8768")
+
+    def test_explicit_foreign_cache_root_never_reaches_pid_replacement(self):
+        # A recognised foreign listener must never reach PID replacement.
+        with (mock.patch.object(streamer, "_pid_is_ours", return_value=True) as owns,
+              mock.patch.object(streamer, "_terminate_pid") as terminate):
+            session, popen, error = self.start(open_ports={8767},
+                                               healthy={8767: (None, None)})
+        self.assertIsNone(error)
+        self.assertEqual(session.port, 8768)
+        owns.assert_not_called()
+        terminate.assert_not_called()
+        popen.assert_called_once()
+
 
     def test_every_port_taken_gives_a_clear_error_and_starts_nothing(self):
         everything = set(range(streamer.PORT, streamer.PORT + streamer.FALLBACK_PORTS))

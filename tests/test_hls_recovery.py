@@ -6,10 +6,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 import playback_state
 import streamer
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 class HlsRecoveryTests(unittest.TestCase):
@@ -68,7 +71,9 @@ class HlsRecoveryTests(unittest.TestCase):
             )
             self.assertTrue(session.recoverable_hls())
             self.assertEqual(session.port, 9107)
-            connect.assert_called_once_with("127.0.0.1", 9107, timeout=0.4)
+            connect.assert_called_once_with("127.0.0.1", 9107, timeout=mock.ANY)
+            self.assertGreater(connect.call_args.kwargs["timeout"], 0)
+            self.assertLessEqual(connect.call_args.kwargs["timeout"], 0.4)
             launch.assert_not_called()
 
     def test_foreign_listener_on_the_advertised_port_is_rejected(self):
@@ -80,7 +85,9 @@ class HlsRecoveryTests(unittest.TestCase):
         with mock.patch.object(streamer, "HTTPConnection") as connect:
             connect.return_value.getresponse.return_value = response
             self.assertFalse(session.recoverable_hls())
-            connect.assert_called_once_with("127.0.0.1", 9107, timeout=0.4)
+            connect.assert_called_once_with("127.0.0.1", 9107, timeout=mock.ANY)
+            self.assertGreater(connect.call_args.kwargs["timeout"], 0)
+            self.assertLessEqual(connect.call_args.kwargs["timeout"], 0.4)
 
     def test_malformed_saved_stream_does_not_probe_a_listener(self):
         self.playlist()

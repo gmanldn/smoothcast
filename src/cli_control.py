@@ -23,24 +23,39 @@ With ``--json`` exactly one JSON object is printed to stdout::
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 from pathlib import Path
 import re
 import sys
 import time
+from typing import TYPE_CHECKING
 
 import castctl
 import diagnose_bundle
+import language_prefs
 import paths
 import playback_state
 import command_trace
 import latency_stats
 import state_labels
-import streamer
+
+
+class _LazyStreamer:
+    """Load the encoder stack on first attribute use: pause/resume/status never need it (#5981)."""
+
+    def __getattr__(self, name: str):
+        return getattr(importlib.import_module("streamer"), name)
+
+
+if TYPE_CHECKING:
+    import streamer
+else:
+    streamer = _LazyStreamer()
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_UNREACHABLE, EXIT_MEDIA = 0, 1, 2, 3, 4
-COMMANDS = ("cast", "pause", "resume", "stop", "seek", "status", "diagnose")
+COMMANDS = ("cast", "pause", "resume", "stop", "seek", "status", "diagnose", "clear-history")
 DEVICE_ENV = "SMOOTHCAST_DEVICE"
 _ERROR_NAMES = {EXIT_FAILED: "failed", EXIT_USAGE: "usage",
                 EXIT_UNREACHABLE: "unreachable", EXIT_MEDIA: "media"}
@@ -166,6 +181,7 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
     session = streamer.Session()
     session.restore(state)
     session.stop(state.device, send_stop=False)
+    started = False
     try:
         session.start_transcode(
             media, target, device=state.device, quality=state.quality,
@@ -176,9 +192,20 @@ def _restart_transcode(state: streamer.SessionState, target: float) -> float:
             embedded_subtitle_index=(None if state.embedded_subtitle_index < 0
                                      else state.embedded_subtitle_index),
             audio_track_index=state.audio_track_index,
+            aspect_mode=state.aspect_mode,
+            subtitle_delay_ms=state.subtitle_delay_ms,
+            audio_delay_ms=state.audio_delay_ms,
+            music_autogain=state.music_autogain,
+            master_strip=streamer.state_master_strip(state),
         )
+        started = True
     except streamer.StreamError as exc:
         raise CliError(EXIT_FAILED, str(exc)) from exc
+    finally:
+        if not started:
+            # A half-started encoder or stream server would outlive this
+            # process (own session) with no saved record: retire it, no receiver STOP.
+            session.stop(state.device, send_stop=False)
     return target
 
 
@@ -222,7 +249,8 @@ def cmd_cast(args: argparse.Namespace) -> dict:
         if not subs.is_file():
             raise CliError(EXIT_USAGE, f"no such subtitle file: {subs}")
     elif not args.no_subs:
-        subs = streamer.find_subtitles(path)
+        # The same stored preference the GUI uses decides the automatic sidecar (#5133).
+        subs = streamer.find_subtitles(path, language_prefs.load(path).subtitles)
     mode = args.mode
     if mode == "auto":
         mode = "direct" if media.direct_ok else "transcode"
@@ -260,8 +288,20 @@ def cmd_diagnose(args: argparse.Namespace) -> dict:
     return {"path": str(written), "message": f"wrote {written} (paths and tokens removed; nothing was sent)"}
 
 
+def cmd_clear_history(args: argparse.Namespace) -> dict:
+    """Delete the local activity history; install identity and metadata are kept."""
+    import install_store
+    try:
+        removed = install_store.clear_activity()
+    except Exception as exc:  # noqa: BLE001 - report a clear diagnostic, never a traceback
+        raise CliError(EXIT_FAILED, f"could not clear local history: {type(exc).__name__}") from exc
+    return {"removed": removed,
+            "message": f"cleared {removed} local activity row(s); install identity kept"}
+
+
 HANDLERS = {"cast": cmd_cast, "pause": cmd_pause, "resume": cmd_resume,
-            "stop": cmd_stop, "seek": cmd_seek, "status": cmd_status, "diagnose": cmd_diagnose}
+            "stop": cmd_stop, "seek": cmd_seek, "status": cmd_status, "diagnose": cmd_diagnose,
+            "clear-history": cmd_clear_history}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -287,6 +327,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_parser(name, parents=[common], help=text)
     diag = sub.add_parser("diagnose", parents=[common], help="write a redacted support bundle (nothing is sent)")
     diag.add_argument("--out", help="file to write (default: ./smoothcast-diagnostics-<time>.json)")
+    sub.add_parser("clear-history", parents=[common],
+                   help="delete the local activity history (never install identity)")
     seek = sub.add_parser("seek", parents=[common], help="seek to a position")
     seek.add_argument("time", help="seconds, MM:SS or HH:MM:SS")
     return parser

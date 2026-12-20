@@ -7,11 +7,11 @@ Every request re-checks ``validate`` so expiry/revocation takes effect immediate
 from __future__ import annotations
 
 import hashlib
-import json
-import os
+import math
 import secrets
-import tempfile
 from pathlib import Path
+
+import store
 
 VERSION = 1
 SCOPES = ("queue", "music", "remote", "full")
@@ -43,17 +43,26 @@ def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _valid_pass(v: object) -> bool:
+    """A persisted pass in exactly the shape create() writes; anything else is dropped, never trusted."""
+    if not isinstance(v, dict):
+        return False
+    expires, uses, max_uses = v.get("expires_at"), v.get("uses"), v.get("max_uses")
+    return ((type(expires) is int or type(expires) is float) and math.isfinite(expires)
+            and type(v.get("id")) is str and type(v.get("label")) is str and v.get("scope") in SCOPES
+            and type(max_uses) is int and 1 <= max_uses <= 100
+            and isinstance(uses, list) and len(uses) <= max_uses and all(type(u) is str for u in uses))
+
+
 class Passes:
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else None
         self.items: dict[str, dict] = {}                # keyed by token hash
-        if self.path:
-            try:
-                d = json.loads(self.path.read_text("utf-8"))
-                if d.get("version") == VERSION:
-                    self.items = {k: v for k, v in d.get("passes", {}).items() if isinstance(v, dict)}
-            except (OSError, ValueError, AttributeError):
-                pass
+        self._store = store.Store(self.path, VERSION) if self.path else None
+        if self._store is not None:
+            d = self._store.read()
+            if d.get("version") == VERSION and isinstance(d.get("passes"), dict):
+                self.items = {k: v for k, v in d["passes"].items() if _valid_pass(v)}
 
     def create(self, label: str, scope: str, ttl_s: float, max_uses: int, now: float, created_by: str = "host") -> tuple[str | None, str]:
         """Returns (token, "") — the only time the token exists in clear — or (None, reason)."""
@@ -107,14 +116,5 @@ class Passes:
         return f"https://{host}/join#pass={token}"        # fragment: never sent to servers or proxy logs
 
     def _save(self) -> None:
-        if not self.path:
-            return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".passes")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"version": VERSION, "passes": self.items}, fh)
-            os.replace(tmp, self.path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        if self._store is not None:
+            self._store.write({"version": VERSION, "passes": self.items})

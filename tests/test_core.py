@@ -160,6 +160,9 @@ class StreamerTests(unittest.TestCase):
         self.assertIn("mcompand=", chain[1])
         self.assertIn("alimiter=", chain[-1])
 
+    def test_pid_alive_tolerates_out_of_range_pid(self):
+        self.assertFalse(streamer.pid_alive(2 ** 70))
+
     def test_atempo_filters_normal_is_identity(self):
         self.assertEqual(streamer.atempo_filters(1.0), [])
         self.assertEqual(streamer.atempo_filters(1.00), [])
@@ -234,6 +237,26 @@ class StreamerTests(unittest.TestCase):
             self.assertEqual(found.suffix, ".srt")
             self.assertEqual(streamer.find_subtitles(Path(tmp) / "nonexistent.mkv"), None)
             self.assertEqual(streamer.find_subtitles(video), found)
+
+    def test_subtitle_discovery_only_stats_matching_names_and_stays_fresh(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            video = directory / "Film.mkv"
+            preferred = directory / "Film.en.srt"
+            preferred.write_bytes(b"subtitles")
+            unrelated = [directory / f"Other{i}.srt" for i in range(2000)]
+            unrelated += [directory / "Film2.srt", directory / "Film.mp4"]
+            original_is_file = Path.is_file
+            with mock.patch.object(Path, "iterdir", return_value=iter(unrelated + [preferred])) as scan, \
+                 mock.patch.object(Path, "is_file", autospec=True,
+                                   side_effect=original_is_file) as stat_file:
+                self.assertEqual(streamer.find_subtitles(video), preferred.resolve())
+                scan.assert_called_once_with()
+                stat_file.assert_called_once_with(preferred)
+
+            exact = directory / "Film.srt"
+            exact.write_bytes(b"new subtitles")
+            self.assertEqual(streamer.find_subtitles(video), exact.resolve())
 
     def test_pid_alive(self):
         self.assertFalse(streamer.pid_alive(None))
@@ -315,6 +338,13 @@ class VersionTests(unittest.TestCase):
 
 class CastctlSubprocessTests(unittest.TestCase):
     """Mocked subprocess tests for the catt command layer."""
+
+    def setUp(self):
+        # #1964: the helper-backoff and failure-note maps are module globals, so a
+        # timed-out read in one test would back off the next read for the same
+        # device. Reset them so each mocked test starts from a clean state.
+        castctl._helper_backoff.clear()
+        castctl._info_failures.clear()
 
     def _patched_run(self, returncode=0, stdout="", stderr="", exc=None):
         def fake_run(cmd, **kwargs):

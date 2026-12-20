@@ -1,5 +1,7 @@
 # SmoothCast vision — one house, one mesh, one queue
 
+**Media, Automatically**
+
 Status: **authoritative product direction** (adopted 21 Nov 2026). Where an
 older document, ticket or design disagrees with this page — especially on
 security and trust — this page wins; reconcile the other document when you
@@ -11,6 +13,10 @@ the deferred (icebox) items and the rules for agents live in the strategy epic
 [#511](https://github.com/gmanldn/smoothcast/issues/511); where the two differ
 on *what to build next*, #511 wins. In short: quality and foundations first,
 then power-user features, then the household features marked below as deferred.
+
+## Owner directives — 9 December 2026
+
+Post-2.7 priorities: durable, resumable uploads across interruption and eligible failover (#1244); a compact Queue add toolbar beneath pane navigation and above the queue (#4347); evidence-qualified multilingual media identity, rich metadata and permitted artwork with persistent cache-first reuse (#4173, #4918); prominent Media **Smart Upload** from selection through verification and mesh catalogue registration (#4930). Preserve original and localised titles, distinguish content identity from catalogue identity, never guess duration or grant transport rights from metadata. Use authorised sources and privacy-preserving reuse, not unauthorised scraping. These are product direction, not completion claims. The owner has lifted the #4787 release freeze; sequence this work through normal prioritization.
 
 ## The goal
 
@@ -37,6 +43,30 @@ equipment they own, and whoever drops round for the evening.
   every failure reaches the user as a sensible, polite message. When a feature
   would add complication without a clear payoff, we defer it rather than ship
   it half-built.
+
+## Optional persistent node (owner ruling, 5 December 2026)
+
+Every supported native installation (Linux, macOS and Windows) must offer an
+explicit choice to make this machine a persistent SmoothCast node (pnode).
+The ordinary application remains fully functional when the choice is declined.
+The persistent option is opt-in, runs at boot without opening a browser or
+requiring an interactive login, joins the trusted home LAN automatically, and
+keeps itself on qualified builds of the chosen update channel. It is not an
+instruction to prevent system sleep or override OS power settings.
+
+The installer explains that the service runs while the machine is awake even
+when its browser is closed; it uses background CPU, disk and network resources,
+makes the configured media and casting controls available on the trusted LAN,
+and can perform safe, idle automatic restarts to install verified updates.
+The user must be told how to disable or uninstall it. Decline is the default;
+noninteractive installs require an explicit opt-in, and upgrades preserve
+existing consent rather than silently enabling the service.
+
+This is a product requirement, not a claim of current platform parity.
+Do not offer the self-updating option on a platform until registration,
+unattended boot, qualified activation, rollback, disable and uninstall are
+verified there. The Linux maintenance-only service (#3728) is not yet a
+self-updating pnode. See #3788 and [update architecture](UPDATE_ARCHITECTURE.md).
 
 ## The house we design for
 
@@ -74,6 +104,15 @@ What this means in practice:
   open to every participant. "Roles" exist only as *courtesy* (kids profiles,
   quiet hours, private bedroom speakers) and *tidiness* (guest uploads expire),
   never as security boundaries.
+- **Guest parity (owner reaffirmed 15 December, #7615).** Every admitted guest
+  can operate shared-room controls, including playback, shared media, Queue
+  Retry/Remove, audio and video adjustments. Participant moderation (kick,
+  revoke or sign out others) and access administration remain host-only.
+  This is not authority over private files, credentials or OS administration;
+  preserve CSRF, confinement, explicit room policies and state safety. Test both
+  guest and host for every shared control, with negative cases for revoked and
+  unauthenticated sessions. Host recognition must not be a precondition for
+  ordinary shared-room use.
 - **Identity is recognition, not authentication.** A per-browser random ID lets
   the mesh remember "this is Sam's phone" for resume points and preferences. It
   is not a credential and nothing depends on it being secret.
@@ -81,10 +120,12 @@ What this means in practice:
 What we still do — **because they are engineering correctness, not distrust of
 residents**, and because each one is invisible to users:
 
-1. **Never reachable from outside the home.** Bind only to private, link-local
-   and loopback interfaces; refuse requests whose source is a public address;
-   never open router ports (no UPnP port mapping). The trust model is "the LAN",
-   so the LAN must be the boundary.
+1. **LAN-only by default.** Existing portal, mesh and media listeners bind only
+   to private, link-local and loopback interfaces and refuse public sources.
+   They never open router ports. Owner-approved 2.9 exception (#8442): an
+   explicitly enabled pnode may use a dedicated authenticated TCP 6666
+   federation gateway, with independent security and reachability gates.
+   See [Federated Rooms](FEDERATED_ROOMS.md); no existing LAN guard is relaxed.
 2. **Defend against hostile web pages, not hostile people.** A guest's browser
    may have a malicious website open in another tab. Such a page can make the
    browser send requests to LAN services (CSRF) or trick DNS into pointing at
@@ -102,7 +143,7 @@ residents**, and because each one is invisible to users:
    or undefined state. Fuzz tests stay.
 
 Out of scope by design: hostile LAN members, shared office or dorm networks,
-internet exposure, multi-tenant use. If you need those, put SmoothCast on its
+unauthenticated internet exposure, multi-tenant use. If you need those, put SmoothCast on its
 own VLAN or don't run it there; we say so in the UI and in
 [SECURITY.md](../SECURITY.md).
 
@@ -122,9 +163,9 @@ revocation-as-tidiness — and drop the gatekeeping):
 
 ## Design principles
 
-1. **One house, many doors.** Every node serves the same UI and the same state.
-   The entry name `smoothcast.local` is held by whichever node is primary and
-   moves automatically when it sleeps.
+1. **One house, many doors.** Clients can enter through any available node
+   and subscribe to the room's committed state. The planned `smoothcast.local`
+   entry name follows an available entry node.
 2. **Media flows to where it plays.** The node nearest the target (or the
    fastest transcoder) does the work; the file's home node streams bytes to it.
    Residents never copy files to make playback possible.
@@ -132,7 +173,12 @@ revocation-as-tidiness — and drop the gatekeeping):
    departure is a *handoff*, not a failure: work drains or migrates, and what is
    playing keeps playing.
 4. **Local-first, partition-tolerant.** If the Wi-Fi splits the house in two,
-   both halves keep working and merge cleanly when they meet again.
+   per-node inventory reconciles on reconnect. For shared room state the
+   [3.0.0 authority design](MESH_DESIGN.md#planned-room-authority-compatibility-matrix-in-smoothcast-300)
+   is separate from inventory ownership: the legacy advisory primary is only an
+   entry/display hint, while room commits require the negotiated authority
+   capability and quorum. A minority can observe shared state and continue
+   playback it still owns where its media route remains available.
 5. **The phone is the remote; any screen is a screen.** No installs. Modern web
    platform features (PWA, Media Session, Wake Lock, Web Share Target, MSE)
    make the browser feel native.
@@ -190,9 +236,9 @@ epic #436 (trust-model changes: #416, #417, #418). Each new item is scoped so it
 
 - **#416 — Open join.** Default room access needs no PIN: display name only,
   remembered per browser. Optional house PIN for people who want it.
-- **#419 — `smoothcast.local` that always works.** The primary node advertises
-  `smoothcast.local` and an `_smoothcast._tcp` mDNS service; on primary loss the
-  next node claims the name within 3 s. Every node also answers on its own
+- **#419 — `smoothcast.local` that always works.** The entry node advertises
+  `smoothcast.local` and an `_smoothcast._tcp` mDNS service. The proposal's
+  handoff target for the name is 3 s. Every node also answers on its own
   address and redirects to the same UI. Fallback page lists live nodes when mDNS
   is blocked (some Android/iOS setups).
 - **#420 — TV-side QR everywhere.** Every screen (Cast idle slate, `/screen`
@@ -201,17 +247,17 @@ epic #436 (trust-model changes: #416, #417, #418). Each new item is scoped so it
 
 ### 2. One mesh, controlled as one
 
-- Live membership, failure detection and primary succession (#352, MESH_DESIGN).
+- Live membership, failure detection and advisory room defaults (#352).
+- Term-based room coordination and fenced receiver execution ([#1227](https://github.com/gmanldn/smoothcast/issues/1227)).
 - Mixed-version compatibility via protocol versions and capabilities (#387).
 - One house library across all nodes (#367) with content fingerprints (#366);
   shared-nothing replicated search is designed in [MESH_SEARCH.md](MESH_SEARCH.md).
 - Rooms instead of device names (#370), group presets (#371, deferred: rooms are independent, with no cross-room sync promise), private rooms
   (#376), quiet hours (#375).
 - House health at a glance (#386).
-- **#421 — Partition healing.** The shared queue and room state become
-  op-based, mergeable records (sequence CRDT for Up Next, last-writer-wins
-  registers for settings) so a split house merges without lost edits. Today's
-  revision fencing stays for live transport commands.
+- **Partition healing.** The 3.0.0 plan supersedes the shared queue CRDT
+  proposal in #421. Rooms recover from a committed snapshot and ordered log;
+  inventory continues to reconcile independently by record owner.
 
 ### 3. Media flows to where it plays
 
@@ -315,7 +361,8 @@ Every feature above ships with:
 
 ## What we will not build
 
-- Cloud accounts, remote access over the internet, or relay servers.
+- Cloud accounts or unapproved relay servers. Authenticated opt-in Federated
+  Rooms are the narrowly scoped exception to LAN-only remote access (#8442).
 - DRM, piracy automation, or scraping of commercial streaming sites.
 - A native mobile app **for now**. The web client must first be good enough
   (budgets above, WCAG 2.2 AA). Native apps may be revisited later if the web

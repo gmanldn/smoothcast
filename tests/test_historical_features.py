@@ -7,6 +7,7 @@ display is used.
 """
 from __future__ import annotations
 
+import inspect
 import pathlib
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import playback_state
 import playlist_control
 import streamer
@@ -45,6 +46,7 @@ class HistoricalFeatureTests(unittest.TestCase):
             self.assertEqual(loaded, [str(first), str(second)])
             self.assertEqual(skipped, 0)
 
+    @requires_gui_modules("cast_queue.py")
     def test_multi_file_open_selects_first_and_queues_the_rest(self):
         namespace = {"playlist_control": playlist_control}
         code = "class M:\n" + textwrap.indent(
@@ -72,13 +74,6 @@ class HistoricalFeatureTests(unittest.TestCase):
         self.assertEqual(fake.enqueued, [["/b.mp4", "/c.mp4"]])
         self.assertEqual(fake.presented, 1)
 
-    def test_queue_search_filters_without_reordering(self):
-        search = main_window_methods()["_on_queue_search"]
-        self.assertIn("queue_search", search)
-        self.assertNotIn("self.queue.sort", search)
-        self.assertNotIn("self.queue =", search)
-        self.assertNotIn("self.queue.remove", search)
-
     def test_theatre_mode_toggles_maximise(self):
         theatre = main_window_methods()["_toggle_theater"]
         self.assertIn("is_maximized()", theatre)
@@ -97,6 +92,7 @@ class HistoricalFeatureTests(unittest.TestCase):
         self.assertFalse(playback_state.timer_expired(200.0, 100.0))
         self.assertFalse(playback_state.timer_expired(0.0, 100.0))
 
+    @requires_gui_modules("remote_url_handoff.py")
     def test_url_cast_validates_and_is_wired(self):
         self.assertEqual(
             url_control.validate_media_url("https://example.com/film.mp4"),
@@ -105,7 +101,14 @@ class HistoricalFeatureTests(unittest.TestCase):
         for bad in ("file:///etc/passwd", "ftp://host/x", "https://u:p@host/x"):
             with self.assertRaises(ValueError):
                 url_control.validate_media_url(bad)
-        self.assertIn("validate_media_url", main_window_methods()["_cast_remote_url"])
+        # The validation moved into the GTK-free url_control layer (#3400).
+        self.assertIn("url_control.checked_media_url(value)", main_window_methods()["_cast_remote_url"])
+        self.assertIn("validate_media_url(value)", inspect.getsource(url_control.checked_media_url))
+        self.assertEqual(url_control.checked_media_url("https://example.com/film.mp4"),
+                         ("https://example.com/film.mp4", ""))
+        url, message = url_control.checked_media_url("file:///etc/passwd")
+        self.assertEqual(url, "")
+        self.assertTrue(message)
 
 
 if __name__ == "__main__":

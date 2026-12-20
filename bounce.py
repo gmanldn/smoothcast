@@ -1,31 +1,35 @@
 #!/usr/bin/env python3
-"""Bring this checkout to the latest develop build without interrupting playback (#626).
+"""Bring this checkout to the latest develop build through a safe handoff (#626).
 
-An explicit, operator-triggered update for a source checkout (installed nodes self-update via
-setup/auto_update.py; see docs/BOUNCE.md). It never runs on ordinary launch, never
-touches ``main``, never overwrites a dirty or diverged checkout and never stops
-a running SmoothCast: a live primary keeps its code and its media, and the new
-build is simply ready for the next start. With no primary running it starts the
-canonical launcher (``sc.py``). Preserving a live stream across a restart is a
-separate, qualified step that this tool does not fake.
+This explicit operator action never runs on ordinary launch, touches ``main``,
+or overwrites a dirty or diverged checkout. If the active stream is a qualified
+direct/HLS cast with independently verified workers, it stages a trusted build,
+asks the primary to quit cooperatively, then restarts the controls. Unknown or
+process-owned playback and transfers defer safely. It never kills a process or
+sends receiver STOP/LOAD/seek commands. Real-stream continuity remains
+unverified; see docs/BOUNCE.md. With no primary running it starts the canonical
+launcher (``sc.py``). Installed nodes use setup/auto_update.py instead.
 
     python3 bounce.py [--dry-run] [--local] [--restart]
 """
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent
-CHANNEL = "develop"
+DEFAULT_CHANNEL = "develop"
 FETCH_TIMEOUT = 30.0
 
 
 def _git(*args: str, timeout: float = 15.0) -> subprocess.CompletedProcess | None:
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
     try:
         return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True,
                               timeout=timeout, env=env, check=False)
@@ -36,6 +40,19 @@ def _git(*args: str, timeout: float = 15.0) -> subprocess.CompletedProcess | Non
 def _out(*args: str) -> str | None:
     done = _git(*args)
     return done.stdout.strip() if done is not None and done.returncode == 0 else None
+
+
+def _configured_channel() -> str:
+    """Read the validated update channel from the user's canonical config."""
+    sys.path.insert(0, str(ROOT / "src"))
+    try:
+        import paths
+        import settings
+
+        config = json.loads((paths.config_dir() / "config.json").read_text(encoding="utf-8"))
+        return settings.UpdateSettings.from_config(config).channel
+    except (OSError, ValueError, TypeError, AttributeError):
+        return DEFAULT_CHANNEL
 
 
 def decide(*, head: str | None, target: str | None, dirty: bool | None,
@@ -113,7 +130,15 @@ def _prepare_install(target: str, *, handoff: bool = False) -> bool:
 def _launch() -> None:
     subprocess.Popen([sys.executable, str(ROOT / "sc.py")], cwd=str(ROOT), start_new_session=True,
                      stdin=subprocess.DEVNULL,
-                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
+                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1", "SMOOTHCAST_NO_BROWSER": "1"})
+
+
+def _session_file() -> Path:
+    """The streamer's session record, resolved by the shared paths layer (#701)."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    import paths
+    return paths.hls_cache_dir() / "session.json"
 
 
 def _saved_playback() -> bool:
@@ -123,7 +148,7 @@ def _saved_playback() -> bool:
     # The normal stop path removes this file; stale or unreadable state is a
     # safe defer, not a reason to kill a stream whose owner is uncertain.
     try:
-        session = Path.home() / ".cache" / "cast-control" / "session.json"
+        session = _session_file()
         session.stat()
     except FileNotFoundError:
         return False
@@ -149,7 +174,7 @@ def qualified_handoff() -> bool:
     """
     try:
         import json
-        state = json.loads((Path.home() / ".cache" / "cast-control" / "session.json").read_text())
+        state = json.loads(_session_file().read_text())
         mode = state.get("mode")
         if mode == "direct":
             return True
@@ -179,8 +204,17 @@ def _handoff_quit(timeout: float = 20.0) -> bool:
         return False
     cache = paths.cache_dir()
     restart_intent.write(cache, pids[0])
-    done = subprocess.run([sys.executable, str(ROOT / "sc.py"), "--action", "quit"], cwd=str(ROOT),
-                          capture_output=True, timeout=30, check=False)
+    try:
+        done = subprocess.run([sys.executable, str(ROOT / "sc.py"), "--action", "quit"], cwd=str(ROOT),
+                              capture_output=True, timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        # The request may have reached the primary before the caller timed out.
+        # Keep its one-use intent and never start a replacement on ambiguity.
+        return False
+    except OSError:
+        # Spawn failed before the authenticated quit request could be delivered.
+        restart_intent.clear(cache)
+        return False
     deadline = time.monotonic() + timeout
     while done.returncode == 0 and time.monotonic() < deadline:
         if not launch.gui_instances(all_installations=True):
@@ -188,6 +222,106 @@ def _handoff_quit(timeout: float = 20.0) -> bool:
         time.sleep(0.2)
     restart_intent.clear(cache)  # the old primary keeps running, untouched
     return False
+
+
+def _trusted_provenance(target: str) -> bool:
+    """Verify the selected immutable commit against the existing source trust policy."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import managed_source
+        return managed_source.signed_provenance(ROOT, target)
+    except Exception:  # noqa: BLE001 - unknown trust state must not update
+        return False
+
+
+def _stage_handoff_target(installed: Path, target: str, runtime: Path) -> bool:
+    """Trust, stage and health-check an immutable generation before handoff."""
+    try:
+        import managed_generations
+        import managed_probe
+        import managed_source
+        stamp = managed_source.commit_display_date(ROOT, target)
+        if stamp is None:
+            print("The requested build timestamp could not be verified; playback is untouched.")
+            return False
+        with tempfile.TemporaryDirectory(prefix="smoothcast-bounce-") as scratch:
+            entries = managed_source.export_manifest(ROOT, target, Path(scratch))
+            managed_source.require_free_space(installed, entries)
+            staged = managed_generations.stage_local_snapshot(
+                installed, Path(scratch) / "tree", target, entries, commit_date=stamp)
+        if staged.name != target:
+            print("The staged generation does not match the requested SHA; playback is untouched.")
+            return False
+        if managed_probe.default_probe(staged, fallback_python=runtime) is not True:
+            print("The staged build failed its GUI-free health probe; playback is untouched.")
+            return False
+        return True
+    except Exception as exc:  # noqa: BLE001 - all uncertainty must defer before handoff
+        print(f"Could not stage a trusted managed build ({type(exc).__name__}); playback is untouched.")
+        return False
+
+
+def _activate_handoff_target(installed: Path, target: str, runtime: Path) -> bool:
+    """Switch one verified generation after the old primary has yielded."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import managed_activation
+        import managed_probe
+
+        managed_activation.activate(
+            installed, target,
+            probe=lambda release: managed_probe.default_probe(
+                release, fallback_python=runtime),
+            runtime=runtime)
+        return True
+    except Exception:  # noqa: BLE001 - activation rolls back or launcher recovery settles it
+        return False
+
+
+def _run_managed_update(target: str, *, handoff: bool) -> tuple[str, Path | None]:
+    """Stage and activate a trusted generation under the per-install update lock."""
+    sys.path.insert(0, str(ROOT / "setup"))
+    try:
+        import install_location
+        import managed_probe
+        import sc
+
+        platform = sc._target()
+        installed = sc._installed_root(platform) if platform else None
+        if installed is None:
+            print("No registered managed install is available for a safe live handoff.")
+            return "preflight_failed", None
+        installed = Path(installed).resolve()
+        with install_location.update_lock(installed):
+            if not handoff and (_running() or _saved_playback()):
+                print("SmoothCast became active; update deferred.")
+                return "busy", installed
+            runtime = managed_probe.install_runtime(installed)
+            if runtime is None:
+                print("No install-owned runtime is available for a safe managed update.")
+                return "preflight_failed", installed
+            if not _stage_handoff_target(installed, target, runtime):
+                return "preflight_failed", installed
+            print(f"Prepared {target[:12]}; the active generation is unchanged.")
+            if handoff:
+                print("Preserving playback…")
+                if not _handoff_quit():
+                    print("The running SmoothCast did not hand off; it and its playback are untouched.")
+                    return "handoff_failed", installed
+            elif _running() or _saved_playback():
+                print("SmoothCast became active during staging; update deferred.")
+                return "busy", installed
+            if not _activate_handoff_target(installed, target, runtime):
+                return "activation_failed", installed
+        return "activated", installed
+    except Exception as exc:  # noqa: BLE001 - lock and install uncertainty fail closed
+        print(f"Could not prepare the managed handoff ({type(exc).__name__}); playback is untouched.")
+        return "preflight_failed", None
+
+
+def _run_handoff(target: str) -> tuple[str, Path | None]:
+    """Compatibility wrapper for the qualified live playback path."""
+    return _run_managed_update(target, handoff=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,14 +332,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     print("Checking latest build…")
+    channel = _configured_channel()
     if not args.local:
-        fetched = _git("fetch", "--quiet", "origin", CHANNEL, timeout=FETCH_TIMEOUT)
+        fetched = _git("fetch", "--quiet", "origin", channel, timeout=FETCH_TIMEOUT)
         if fetched is None or fetched.returncode != 0:
             print("Could not reach the update source; your current SmoothCast is untouched.")
             return 1
     head = _out("rev-parse", "HEAD")
-    target = head if args.local else _out("rev-parse", f"origin/{CHANNEL}")
-    status = _git("status", "--porcelain", "--untracked-files=no")
+    target = head if args.local else _out("rev-parse", f"origin/{channel}")
+    # Refuse ordinary untracked local files too: a fast-forward must not make
+    # them look disposable or overwrite a pathname the user has not committed.
+    status = _git("status", "--porcelain")
     dirty = None if status is None or status.returncode != 0 else bool(status.stdout.strip())
     ancestor = None
     if head and target:
@@ -219,20 +356,18 @@ def main(argv: list[str] | None = None) -> int:
     print(message)
     if args.dry_run or action in ("refuse", "defer", "noop"):
         return 1 if action == "refuse" else 0
+    if action in ("handoff", "update") and not _trusted_provenance(target or ""):
+        print("The requested build has no trusted signed provenance; nothing changed.")
+        return 1
     if action == "handoff":
-        if head != target:
-            merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
-            if merged is None or merged.returncode != 0:
-                print("Could not apply the update cleanly; nothing was changed.")
-                return 1
-            print(f"Prepared {(target or '')[:12]}.")
-        print("Preserving playback…")
-        if not _handoff_quit():
-            print("The running SmoothCast did not hand off; it and its playback are untouched.")
+        state, _installed = _run_handoff(target or "")
+        if state == "preflight_failed" or state == "handoff_failed":
             return 1
         try:
-            if not _prepare_install(target or "", handoff=True):
-                print("Could not verify the new build; restarting the previous one to resume control.")
+            if state == "activation_failed":
+                print("Could not activate the staged build; restarting the current generation.")
+                _launch()
+                return 1
             print("Restarting controls…")
             _launch()
         except (OSError, ValueError) as exc:
@@ -241,13 +376,13 @@ def main(argv: list[str] | None = None) -> int:
         print("SmoothCast is starting; it will re-adopt the playing stream.")
         return 0
     if action == "update":
-        merged = _git("merge", "--ff-only", "--quiet", target or "", timeout=60.0)
-        if merged is None or merged.returncode != 0:
-            print("Could not apply the update cleanly; nothing was changed.")
+        state, _installed = _run_managed_update(target or "", handoff=False)
+        if state != "activated":
+            print("Requested build not activated; existing playback is untouched.")
             return 1
-        print(f"Prepared {(target or '')[:12]}.")
+        print(f"Activated {(target or '')[:12]}; the checkout was not changed.")
     try:
-        if _running() or _saved_playback() or not _prepare_install(target or ""):
+        if action != "update" and (_running() or _saved_playback() or not _prepare_install(target or "")):
             print("Requested build not started; existing playback is untouched.")
             return 1
         print("Restarting controls…")

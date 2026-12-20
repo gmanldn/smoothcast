@@ -6,15 +6,14 @@ are explicit so callers can run disk work in an existing background worker.
 from __future__ import annotations
 
 import paths
+import store
 from collections.abc import Mapping
 from datetime import datetime, timezone
 import json
 import math
-import os
 from pathlib import Path
 import statistics
 import sys
-import tempfile
 import threading
 import time
 
@@ -47,6 +46,7 @@ class SessionMetrics:
         self._rebuffer_count = 0
         self._seen_playing = False
         self._seek_started: float | None = None
+        self._seek_target: float | None = None  # in memory only; never serialized
         self._seek_latency_ms: list[float] = []
 
     def observe_state(self, state: str, *, now: float | None = None) -> None:
@@ -163,16 +163,18 @@ def _safe_summary(value: object) -> dict | None:
 
 
 def recent(path: str | Path | None = None, *, now: float | None = None) -> list[dict]:
-    """Load bounded, allow-listed recent summaries; invalid files return empty."""
+    """Load bounded, allow-listed recent summaries; invalid files return empty.
+
+    Reads go through ``store.Store``: a missing, corrupt or foreign-schema file
+    reads as ``{}`` (never raises), and a corrupt one is quarantined.
+    """
     target = Path(path) if path is not None else default_path()
     try:
         if target.stat().st_size > MAX_FILE_BYTES:
             return []
-        document = json.loads(target.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except OSError:
         return []
-    if not isinstance(document, dict) or document.get("schema") != SCHEMA_VERSION:
-        return []
+    document = store.Store(target, SCHEMA_VERSION).read()
     rows = document.get("sessions")
     if not isinstance(rows, list):
         return []
@@ -195,9 +197,11 @@ def dashboard_summary(path: str | Path | None = None, *, now: float | None = Non
     first_playing = [row["first_playing_ms"] for row in rows
                      if row["first_playing_ms"] is not None]
     stalls = [row["stall_ratio"] for row in rows if row["stall_ratio"] is not None]
+    bad = sum(row["outcome"] in ("failed", "interrupted") for row in rows)
     return {
         "schema": SCHEMA_VERSION,
         "sample_count": len(rows),
+        "success_rate": round((len(rows) - bad) / len(rows), 4) if rows else None,
         "outcomes": {key: sum(row["outcome"] == key for row in rows) for key in sorted(OUTCOMES)},
         "protocols": {key: sum(row["protocol"] == key for row in rows)
                       for key in sorted(PROTOCOLS)},
@@ -226,20 +230,9 @@ def _append_locked(summary: Mapping, path: str | Path | None, *, now: float | No
     encoded = json.dumps(document, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     if len(encoded) > MAX_FILE_BYTES:
         raise ValueError("Reliability summary store exceeds its size limit")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(mode="wb", prefix=".reliability-", suffix=".tmp",
-                                         dir=target.parent, delete=False)
-    temporary = Path(handle.name)
-    try:
-        with handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if os.name != "nt":
-            os.chmod(temporary, 0o600)
-        os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    # Atomic, fsynced, owner-only write with _schema framing (#701).
+    if not store.Store(target, SCHEMA_VERSION).write(document):
+        raise OSError(f"could not write reliability store {target}")
     return target
 
 
@@ -283,17 +276,99 @@ def observe(owner, state: str) -> None:
     metrics = getattr(owner, "_active_metrics", None)
     if metrics is not None:
         metrics.observe_state(state)
+        if state in SEEK_CLEARING_STATES:
+            _clear_seek(metrics)
+
+
+SEEK_TOLERANCE_S = 3.0
+SEEK_TIMEOUT_S = 15.0
+SEEK_CLEARING_STATES = frozenset({"PAUSED", "IDLE"})
+
+
+def _clear_seek(metrics: SessionMetrics) -> None:
+    metrics._seek_started = None
+    metrics._seek_target = None
+
+
+def begin_seek(owner, target: float, *, now: float | None = None) -> None:
+    """Start timing an in-place seek; a later call overwrites an unconfirmed one."""
+    metrics = getattr(owner, "_active_metrics", None)
+    if metrics is None or isinstance(target, bool) or not isinstance(target, (int, float)):
+        return
+    if not math.isfinite(target):
+        return
+    metrics.begin_seek(now=now)
+    metrics._seek_target = float(target)
+
+
+def cancel_seek(owner) -> None:
+    metrics = getattr(owner, "_active_metrics", None)
+    if metrics is not None:
+        _clear_seek(metrics)
+
+
+def confirm_seek(owner, state: str, info, *, now: float | None = None) -> None:
+    """Record latency at the first PLAYING status near the seek target."""
+    metrics = getattr(owner, "_active_metrics", None)
+    if metrics is None or metrics._seek_started is None or metrics._seek_target is None:
+        return
+    now = time.monotonic() if now is None else float(now)
+    elapsed = now - metrics._seek_started
+    if elapsed < 0:
+        return
+    if elapsed > SEEK_TIMEOUT_S:
+        _clear_seek(metrics)
+        return
+    if state != "PLAYING" or info is None or getattr(owner, "external", False):
+        return
+    position = info.get("current_time") if isinstance(info, Mapping) else None
+    if (isinstance(position, bool) or not isinstance(position, (int, float))
+            or not math.isfinite(position)):
+        return
+    if abs(position - (metrics._seek_target + elapsed)) > SEEK_TOLERANCE_S:
+        return
+    metrics.confirm_seek(now=now)
+    metrics._seek_target = None
+
+
+def _legacy_path() -> Path | None:
+    """Pre-#701 macOS location (``~/Library/Application Support``); else None."""
+    if sys_platform() != "darwin":
+        return None
+    return paths.home() / "Library" / "Application Support" / paths.APP_DIR / "reliability.json"
+
+
+def migrate_legacy(target: Path, legacy: Path | None = None) -> bool:
+    """Copy an old-location store to *target* once; never overwrite, keep the source.
+
+    Idempotent: does nothing when *target* exists or *legacy* is absent or
+    unreadable. Returns True only when a copy was made.
+    """
+    legacy = _legacy_path() if legacy is None else legacy
+    if legacy is None or legacy == target or target.exists():
+        return False
+    try:
+        payload = legacy.read_bytes()
+        if len(payload) > MAX_FILE_BYTES:
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        store.replace_bytes(target, payload)
+    except OSError:
+        return False
+    return True
+
+
+_MIGRATED = False
 
 
 def default_path() -> Path:
-    """Return the per-user, local-only reliability store path."""
-    if os.name == "nt":
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
-    elif sys_platform() == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / paths.APP_DIR / "reliability.json"
+    """Return the per-user, local-only reliability store path (paths layer)."""
+    global _MIGRATED
+    target = paths.config_dir() / "reliability.json"
+    if not _MIGRATED:
+        _MIGRATED = True
+        migrate_legacy(target)
+    return target
 
 
 def sys_platform() -> str:

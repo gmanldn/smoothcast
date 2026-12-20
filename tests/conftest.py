@@ -9,26 +9,100 @@ and it supplies its own disposable Xvfb session and credentials.
 """
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
 
 os.environ["SMOOTHCAST_TEST_CONTEXT"] = "1"
 # Never read or write a developer's real home: settings (hls_port, cache_cap_mb),
 # the cache dir (session.json, server.log) and the error log all live under HOME.
 # Set before any test imports modules that compute paths from Path.home().
-_HOME = tempfile.mkdtemp(prefix="smoothcast-test-home-")
+
+
+def _scratch_base() -> str:
+    """The temp dir, or a disk-backed one when /tmp is a nearly full tmpfs (< 2 GiB free)."""
+    base = tempfile.gettempdir()
+    try:
+        if shutil.disk_usage(base).free >= 2 * 1024**3:
+            return base
+        alt = os.path.join(os.path.expanduser("~"), ".cache", "smoothcast-test-scratch")
+        os.makedirs(alt, mode=0o700, exist_ok=True)
+        return alt if shutil.disk_usage(alt).free > shutil.disk_usage(base).free else base
+    except OSError:
+        return base
+
+
+def _prune_stale_scratch(max_age_seconds: int = 3600) -> None:
+    """Delete this user's abandoned test scratch dirs so /tmp (often a small tmpfs) cannot fill.
+
+    Upload tests refuse to run below a free-space floor, so leaked homes turned into
+    spurious 507 failures. Only our own prefixes, our own uid, real directories (never
+    symlinks) and anything idle for an hour, so a concurrent run is left alone.
+    """
+    import time
+    cutoff = time.time() - max_age_seconds
+    for root in {tempfile.gettempdir(), _scratch_base()}:
+        _prune_dir(root, cutoff)
+
+
+def _prune_dir(root: str, cutoff: float) -> None:
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(("smoothcast-test-home-", "smoothcast-test-config-")):
+            continue
+        path = os.path.join(root, name)
+        try:
+            info = os.lstat(path)
+            if (not os.path.isdir(path) or os.path.islink(path) or info.st_mtime > cutoff
+                    or (hasattr(os, "getuid") and info.st_uid != os.getuid())):
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            continue
+
+
+if not os.environ.get("PYTEST_XDIST_WORKER"):
+    _prune_stale_scratch()
+_HOME = tempfile.mkdtemp(prefix="smoothcast-test-home-", dir=_scratch_base())
 # Opt-in browser smoke tests need the developer's installed Playwright browsers,
 # which live under the real HOME; point at them (read-only) before HOME is swapped.
 if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
-    _real_pw = os.path.join(
-        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
-        "ms-playwright")
+    if os.name == "nt":
+        _browser_cache = os.environ.get("LOCALAPPDATA") or os.path.join(
+            os.path.expanduser("~"), "AppData", "Local")
+    else:
+        _browser_cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(
+            os.path.expanduser("~"), ".cache")
+    _real_pw = os.path.join(_browser_cache, "ms-playwright")
     if os.path.isdir(_real_pw):
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = _real_pw
 os.environ["HOME"] = _HOME
+atexit.register(shutil.rmtree, _HOME, ignore_errors=True)  # never leak a home per run
+# Windows Path.home() and paths.py do not use HOME.
+if os.name == "nt":
+    os.environ["USERPROFILE"] = _HOME
+    os.environ["APPDATA"] = os.path.join(_HOME, "AppData", "Roaming")
+    os.environ["LOCALAPPDATA"] = os.path.join(_HOME, "AppData", "Local")
 os.environ["XDG_CONFIG_HOME"] = os.path.join(_HOME, ".config")
 os.environ["XDG_CACHE_HOME"] = os.path.join(_HOME, ".cache")
 os.environ["XDG_DATA_HOME"] = os.path.join(_HOME, ".local", "share")
+os.environ["XDG_STATE_HOME"] = os.path.join(_HOME, ".local", "state")
+# The user's live runtime directory, captured before it is replaced (guarded below, #3593).
+_REAL_XDG_RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "")
+# A short private runtime dir per process (xdist workers included). Popping the variable
+# sent every daemon endpoint to the shared /tmp/smoothcast-<uid> fallback, which is the
+# real daemon's dir on hosts without XDG_RUNTIME_DIR, so parallel tests raced there and
+# could take the real core lock (#3588, #3593). Short: AF_UNIX sockets live under it.
+if os.name == "nt":
+    os.environ.pop("XDG_RUNTIME_DIR", None)
+else:
+    _RUNTIME = tempfile.mkdtemp(prefix="sct-", dir="/tmp")
+    os.environ["XDG_RUNTIME_DIR"] = _RUNTIME
+    atexit.register(shutil.rmtree, _RUNTIME, ignore_errors=True)
 os.environ["GDK_BACKEND"] = "x11"  # No X11 server without DISPLAY.
 for name in (
     "DISPLAY",
@@ -46,8 +120,216 @@ from unittest import mock  # noqa: E402
 
 import pytest  # noqa: E402
 
+from receiver_test_fence import install as _install_receiver_fence, install_child as _install_child_fence  # noqa: E402
+
+_install_receiver_fence()
+_FENCE_DIR = Path(_HOME) / "receiver-fence"
+_install_child_fence(_FENCE_DIR)
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_FENCE_DIR), os.environ.get("PYTHONPATH", ""))))
+
+# Put ``src`` on the path once. The fixtures below used to insert it on every
+# test; that grew ``sys.path`` by an entry per test, and ``test_demo_mode``
+# joins ``sys.path`` into ``PYTHONPATH`` for a child process, which then fails
+# with E2BIG (argument list too long) once the joined value passes MAX_ARG_STRLEN.
+_SRC_DIR = str(Path(__file__).resolve().parents[1] / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+# Test helper servers (fake receivers, HLS/mesh fixtures) are stdlib
+# ``http.server`` classes whose bind does a reverse-DNS ``socket.getfqdn``. On hosted macOS
+# that stalls ~35 s per server and, because CPython serialises gethostbyname/gethostbyaddr
+# behind one process-wide lock on macOS, it also starves every other lookup in the worker
+# (the fake-DLNA e2e setup, background receiver scans). Nothing reads ``server_name``.
+# Product listeners already use ``http_listener`` (#4052); give the test fixtures the same bind.
+import http.server as _stdlib_http_server  # noqa: E402
+
+import http_listener as _http_listener  # noqa: E402
+
+_stdlib_http_server.HTTPServer.server_bind = _http_listener._NoLookupBind.server_bind  # type: ignore[method-assign]
+
+# Every run, not only ``agent.py ship``, yields CPU/I-O to the owner's desktop and
+# live casts (#2396). xdist workers inherit it; opt out with SMOOTHCAST_TEST_PRIORITY=normal.
+if not os.environ.get("PYTEST_XDIST_WORKER") and os.environ.get(
+        "SMOOTHCAST_TEST_PRIORITY", "").strip().lower() != "normal":
+    import process_priority as _process_priority
+    _process_priority.yield_current_process()
+
+# Guard (#3593): no test may touch the real per-user runtime dir: the shared
+# /tmp/smoothcast-<uid> endpoint fallback or the session's real XDG_RUNTIME_DIR/smoothcast.
+# That is where a real daemon's socket, token and core lock live. An in-process access
+# is refused with PermissionError and fails the test even if the code under test
+# swallows the error. Child processes inherit the private XDG_RUNTIME_DIR above.
+_RUNTIME_EVENTS = frozenset({
+    "open", "os.mkdir", "os.rename", "os.replace", "os.remove", "os.rmdir", "os.chmod",
+    "os.chown", "os.link", "os.symlink", "os.truncate", "os.utime", "shutil.rmtree",
+    "socket.bind", "socket.connect",
+})
+_REAL_RUNTIME_ROOTS: tuple[str, ...] = ()
+_real_runtime_hits: list[str] = []
+
+
+def _real_runtime_roots() -> tuple[str, ...]:
+    if os.name == "nt":
+        return ()
+    import ipc_platform
+    # Ask the product where its fallback lives: a path too long for AF_UNIX forces it.
+    fallback = ipc_platform.default_endpoint_path({"XDG_RUNTIME_DIR": "/" + "x" * 200})
+    roots = {str(fallback.parents[1])}
+    if _REAL_XDG_RUNTIME_DIR and os.path.isabs(_REAL_XDG_RUNTIME_DIR):
+        roots.add(os.path.join(_REAL_XDG_RUNTIME_DIR, "smoothcast"))
+    return tuple(sorted(roots))
+
+
+def _touches_real_runtime(value) -> str | None:
+    if isinstance(value, tuple):  # socket address
+        return None
+    try:
+        text = os.path.abspath(os.fsdecode(value))
+    except (TypeError, ValueError):
+        return None
+    for root in _REAL_RUNTIME_ROOTS:
+        if text == root or text.startswith(root + os.sep):
+            return text
+    return None
+
+
+def _real_runtime_audit(event: str, args: tuple) -> None:
+    if event not in _RUNTIME_EVENTS or not _REAL_RUNTIME_ROOTS:
+        return
+    candidates = args[1:2] if event.startswith("socket.") else args[:2]
+    for value in candidates:
+        if isinstance(value, int):
+            continue
+        hit = _touches_real_runtime(value)
+        if hit is not None:
+            _real_runtime_hits.append(f"{event} {hit}")
+            raise PermissionError(13, "test touched the real SmoothCast runtime dir (#3593)", hit)
+
+
+_REAL_RUNTIME_ROOTS = _real_runtime_roots()
+sys.addaudithook(_real_runtime_audit)
+
+
+@pytest.fixture
+def short_ipc_path():
+    """Private short IPC root, independent of the pytest scratch path."""
+    with tempfile.TemporaryDirectory(prefix="sci-", dir="/tmp" if os.name != "nt" else None) as root:
+        yield Path(root)
+
+
+@pytest.fixture(autouse=True)
+def _agent_feed_cache_off(monkeypatch):
+    """The coordination script's shared claim-feed cache lives in the git common dir; a test that
+    wants it points SC_FEED_CACHE at a temporary directory (#5667)."""
+    monkeypatch.setenv("SC_FEED_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _update_admission_not_left_reserved():
+    """A successful bounce keeps the process-wide gate reserved until exit; a test that drives one
+    must not make later tests in the same worker see an update restart (503 draining)."""
+    yield
+    admission = sys.modules.get("update_admission")
+    if admission is not None:
+        admission.shared.release()
+
+
+@pytest.fixture(autouse=True)
+def _agent_viewer_login_forgotten():
+    """The per-process signed-in login memo must not leak between tests (#5804)."""
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+    yield
+    agent = sys.modules.get("agent")
+    if agent is not None:
+        agent._viewer_memo.clear()
+
+
+@pytest.fixture(autouse=True)
+def _never_touch_real_runtime_dir():
+    """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
+    _real_runtime_hits.clear()
+    yield
+    if _real_runtime_hits:
+        hits = sorted(set(_real_runtime_hits))
+        _real_runtime_hits.clear()
+        pytest.fail("touched the real per-user SmoothCast runtime dir; give the test a short "
+                    f"private XDG_RUNTIME_DIR: {hits[:5]}", pytrace=False)
+
+
 # Only this module exercises the real FFmpeg version probe (#242).
-_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard"}
+_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
+
+
+def leak_snapshot() -> tuple[frozenset[str], dict[str, str]]:
+    """Live non-daemon thread names plus the environment, for the opt-in leak check."""
+    import threading
+    return (frozenset(t.name for t in threading.enumerate() if not t.daemon and t.is_alive()),
+            dict(os.environ))
+
+
+def leak_report(before, after) -> list[str]:
+    """Human-readable leaks between two ``leak_snapshot()`` results."""
+    threads = sorted(after[0] - before[0])
+    env = sorted(k for k in set(before[1]) | set(after[1]) if before[1].get(k) != after[1].get(k))
+    return ([f"thread still running: {name}" for name in threads]
+            + [f"environment variable changed: {name}" for name in env])
+
+
+_LEAKS: list[str] = []
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item, nextitem):
+    """Opt in with SMOOTHCAST_LEAK_CHECK=1: name the test that leaks threads or env vars.
+
+    Solo-pass / suite-fail order bugs come from state one test leaves for the next; this
+    measures around the whole test, fixtures' teardown included, so it names the polluter
+    rather than the victim. Off by default (#7692).
+    """
+    if os.environ.get("SMOOTHCAST_LEAK_CHECK") != "1":
+        yield
+        return
+    before = leak_snapshot()
+    yield
+    leaks = leak_report(before, leak_snapshot())
+    if leaks:
+        _LEAKS.append(f"{item.nodeid}: " + "; ".join(leaks))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if _LEAKS:
+        print("\nLEAK CHECK: " + "\n  ".join(["tests leaked state"] + _LEAKS), file=sys.stderr)
+        session.exitstatus = 1
+
+
+@pytest.fixture(autouse=True)
+def _magnet_answer_cache_forgotten():
+    """The ten-minute magnet answer cache is per-process; one test's search must not feed the next (#8137)."""
+    module = sys.modules.get("link_acquisition")
+    if module is not None:
+        module._MAGNET_CACHE.clear()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_owner_checkout_sync(monkeypatch):
+    """Lifecycle tests must never fast-forward the developer's real checkout (#2961)."""
+    monkeypatch.setenv("SMOOTHCAST_NO_OWNER_SYNC", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_local_lease_table(monkeypatch):
+    """Coordination tests mock GitHub; they must not touch the real host-wide lease table (#3269)."""
+    monkeypatch.setenv("SC_LOCAL_LEASES", "0")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ship_lease_wait(monkeypatch):
+    """Ship tests mock GitHub; the bounded ship-lease wait (#3513) must not poll the real
+    claim feed or the host FIFO. Tests of the wait set SC_SHIP_LEASE_WAIT themselves."""
+    monkeypatch.setenv("SC_SHIP_LEASE_WAIT", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +339,6 @@ def _no_real_cast_status_connection():
     ``CattBackend`` falls back to a kept direct status connection (#686);
     tests that want it substitute ``backend._mirror`` with a fake.
     """
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import castctl
     except ImportError:
@@ -69,7 +350,46 @@ def _no_real_cast_status_connection():
 
 
 @pytest.fixture(autouse=True)
-def _stub_ffmpeg_version_probe(request):
+def _forget_media_stream_linger():
+    """A film streamed by one test must not read as "somebody is watching" in the next (#5600)."""
+    yield
+    module = sys.modules.get("media_activity")
+    if module is not None:
+        module.shared.reset()
+
+
+@pytest.fixture(autouse=True)
+def _release_loopback_ingress():
+    """Stop the process-wide growing/range loopback server after every test.
+
+    One shared server serves arriving uploads and browser ranges; if a test
+    starts it and the next test asserts a clean shutdown leaves nothing
+    listening (#465), the leftover listener would fail that test. Stopping it
+    here keeps the server scoped to the test that published a source.
+    """
+    yield
+    try:
+        import growing_http
+    except ImportError:
+        return
+    growing_http.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _agent_start_claim_feed_is_hermetic(monkeypatch):
+    """`agent.py start` reads the live claim feed for the agent cap (#7433).
+
+    Without this, start tests depend on real GitHub state: they fail on hosted
+    runners with no GH_TOKEN and on a host already at the cap (#7469).
+    """
+    agent = sys.modules.get("agent")
+    if agent is not None and hasattr(agent, "live_claims_for_cap"):
+        monkeypatch.setattr(agent, "live_claims_for_cap", lambda: [])
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _stub_ffmpeg_version_probe(request, monkeypatch):
     """Tests that mock subprocesses must not hit the real ``ffmpeg -version`` probe.
 
     ``Session.start_transcode`` now verifies the FFmpeg version first (a
@@ -77,17 +397,31 @@ def _stub_ffmpeg_version_probe(request):
     depend on whether the machine has a compatible ffmpeg and on how Popen is
     mocked, so the probe is stubbed everywhere except its own tests.
     """
-    if request.module.__name__ in _REAL_FFMPEG_PROBE_MODULES:
-        yield
+    if request.path.stem in _REAL_FFMPEG_PROBE_MODULES:
         return
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     try:
         import streamer
     except ImportError:
-        yield
         return
-    with mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)):
-        yield
+    # Share the test's undo stack so nested overrides unwind in reverse order.
+    monkeypatch.setattr(streamer, "require_compatible_ffmpeg", lambda: (7, 0))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    from journey_scheduling import configure_distribution
+
+    # xdist is a dev dependency; serial pytest remains supported without it.
+    if not config.pluginmanager.hasplugin("xdist"):
+        config.addinivalue_line("markers", "xdist_group(name): keep an ordered journey on one worker")
+    configure_distribution(config)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    from journey_scheduling import configure_worker
+
+    configure_worker(node)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -133,9 +467,10 @@ _INTEGRATION_HINTS = ("import socket", "http.server", "subprocess", "ThreadingHT
 
 
 def _apply_tiers(items):
-    """Tag every unmarked test: integration when its file touches sockets/subprocesses, else unit (#699).
+    """Tag unmarked tests from file-level I/O hints; this inferred unit set is broad (#699).
 
-    Explicit unit/contract/integration/e2e markers always win. ``pytest -m unit`` is the fast gate.
+    Explicit unit/contract/integration/e2e markers always win. Ring1's bounded ship set is
+    maintained separately in ``scripts/ci/fast_gate.py``; ``pytest -m unit`` is not that gate.
     """
     import pytest
     explicit = {"unit", "contract", "integration", "e2e"}
@@ -154,27 +489,93 @@ def _apply_tiers(items):
         item.add_marker(getattr(pytest.mark, tier))
 
 
+# Hardware-to-software retry tests script a stalled VAAPI attempt followed by a
+# software one. That only happens when VAAPI counts as usable, which depends on
+# the host (render node present, Linux): hosted macOS/Windows/Linux runners
+# have none, so the scripted sequence never started. Make availability
+# deterministic for exactly these modules.
+_VAAPI_READY_MODULES = frozenset({
+    "test_audio_delay", "test_audio_tracks", "test_encoder_attempt_artifacts",
+    "test_hw_encoder_state", "test_streamer_reliability", "test_volume_cache",
+})
+
+
 @pytest.fixture(autouse=True)
-def _no_public_tcp(monkeypatch):
-    """Hermetic guard: a test may not open a TCP connection to a public address (#699)."""
+def _vaapi_ready_for_fallback_tests(request, monkeypatch):
+    if Path(str(request.node.path)).stem not in _VAAPI_READY_MODULES:
+        return
+    import hw_port
+
+    def available(self):
+        self.node = "/dev/dri/renderD128"
+        return True, f"render node {self.node}"
+
+    monkeypatch.setattr(hw_port.Vaapi, "available", available)
+
+
+def _refusal(family, kind, address):
+    """Return why a real socket call is forbidden in a hermetic test, else None (#699).
+
+    Loopback (and the unspecified address, which means loopback for connect) stays open for
+    fakes. Anything else leaves the machine; AF_UNIX paths to a display server or the session
+    bus would touch the owner's desktop.
+    """
     import ipaddress
     import socket
-    real = socket.socket.connect
+    if family == getattr(socket, "AF_UNIX", None):
+        raw = address.decode("utf-8", "replace") if isinstance(address, bytes) else str(address)
+        low = raw.replace("\0", "@").lower()
+        if (".x11-unix" in low or "wayland-" in low
+                or (low.startswith("/run/user/") and low.endswith("/bus"))):
+            return f"display/desktop-bus socket {raw!r}"
+        return None
+    if family not in (socket.AF_INET, socket.AF_INET6):
+        return None
+    host = address[0] if isinstance(address, tuple) and address else None
+    if not isinstance(host, str) or host in ("", "<broadcast>", "localhost"):
+        return None
+    try:
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        return f"{kind} to unresolved host {host!r}"
+    if ip.is_loopback or ip.is_unspecified:
+        return None
+    if kind == "UDP" and (ip.is_multicast or host == "255.255.255.255"):
+        return None   # SSDP/mDNS discovery tests bind loopback-scoped multicast
+    return f"{kind} to non-loopback address {host}"
 
-    def guarded(self, address):
-        host = address[0] if isinstance(address, tuple) and address else None
-        if (isinstance(host, str) and self.type & socket.SOCK_STREAM
-                and self.family in (socket.AF_INET, socket.AF_INET6)):
-            try:
-                ip = ipaddress.ip_address(host)
-            except ValueError:
-                ip = None
-            if ip is not None and not (ip.is_loopback or ip.is_private or ip.is_unspecified
-                                       or ip.is_link_local or ip.is_multicast):
-                raise OSError(f"hermetic test guard: refused TCP connect to public address {host}")
-        return real(self, address)
 
-    monkeypatch.setattr(socket.socket, "connect", guarded)
+@pytest.fixture(autouse=True)
+def _hermetic_io(request, monkeypatch):
+    """Hermetic guard: no real outbound network or display/desktop-bus socket (#699).
+
+    Opt out per test or module with ``@pytest.mark.real_io`` (hardware or LAN checks, owner
+    opt-in only); opting out never disables the guard for other tests.
+    """
+    if request.node.get_closest_marker("real_io"):
+        return
+    import socket
+    real_connect = socket.socket.connect
+    real_sendto = socket.socket.sendto
+
+    def _check(sock, address):
+        kind = "TCP" if sock.type & socket.SOCK_STREAM else "UDP"
+        if sock.type & (socket.SOCK_STREAM | socket.SOCK_DGRAM):
+            why = _refusal(sock.family, kind, address)
+            if why:
+                raise OSError(f"hermetic test guard (#699): refused {why}; "
+                              "use a loopback fake or mark the test real_io")
+
+    def guarded_connect(self, address):
+        _check(self, address)
+        return real_connect(self, address)
+
+    def guarded_sendto(self, data, *args):
+        _check(self, args[-1])
+        return real_sendto(self, data, *args)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    monkeypatch.setattr(socket.socket, "sendto", guarded_sendto)
 
 
 _TIER_SECONDS: dict = {}
@@ -242,3 +643,111 @@ def pytest_make_collect_report(collector):
            ("No module named 'gi'", "No module named '_gi'", "cannot import name '_gi'")):
         report.outcome = "skipped"
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
+
+
+def _run_node_from_file(real_run, args, *a, **kw):
+    """Windows Node stdin workaround; recognise bare and absolute executables."""
+    import ntpath
+    import subprocess as _sp
+
+    is_node = (isinstance(args, (list, tuple)) and bool(args)
+               and isinstance(args[0], (str, bytes, os.PathLike))
+               and ntpath.basename(os.fsdecode(args[0])).casefold() in {"node", "node.exe"})
+    if not is_node:
+        return real_run(args, *a, **kw)
+    if (kw.get("text") or kw.get("universal_newlines")) and "encoding" not in kw:
+        kw["encoding"] = "utf-8"
+    source = None
+    if len(args) >= 2 and args[1] == "-" and kw.get("input") is not None:
+        source = kw.pop("input")
+    elif len(args) == 3 and args[1] == "-e":
+        source = args[2]
+    if source is None:
+        return real_run(args, *a, **kw)
+    if isinstance(source, bytes):
+        source = source.decode("utf-8")
+    with tempfile.TemporaryDirectory() as directory:
+        script = os.path.join(directory, "script.js")
+        with open(script, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(source)
+        kw["stdin"] = _sp.DEVNULL
+        tail = args[2:] if args[1] == "-" else []
+        return real_run([args[0], script, *tail], *a, **kw)
+
+
+@pytest.fixture(autouse=True)
+def _node_scripts_from_files_on_windows(monkeypatch):
+    """Use file-backed Node programs on Windows, including shutil.which paths."""
+    if sys.platform != "win32":
+        return
+    import subprocess as _sp
+
+    real_run = _sp.run
+
+    def run(args, *a, **kw):
+        return _run_node_from_file(real_run, args, *a, **kw)
+
+    monkeypatch.setattr(_sp, "run", run)
+
+
+@pytest.fixture
+def isolated_headless_runtime(monkeypatch):
+    """Real workers and inline delivery, independent of preceding GTK/lifecycle tests."""
+    import task_runtime
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "_SHARED", runtime)
+    try:
+        yield runtime
+    finally:
+        assert runtime.shutdown(budget=10.0), runtime.last_shutdown_overdue
+
+
+@pytest.fixture
+def linux_receipt_metadata(monkeypatch):
+    """Exercise synthetic Linux /proc receipts on hosts without POSIX chmod.
+
+    Only applied_identity's fstat permission bits are simulated on Windows.
+    File type, size, native I/O, receipt content, and all policy branches
+    remain real. POSIX hosts use actual filesystem permission metadata.
+    This is not a test or claim of native Windows ACL security.
+    """
+    import stat
+    from types import SimpleNamespace
+
+    import applied_identity
+
+    mode = 0o600
+
+    def set_mode(value):
+        nonlocal mode
+        mode = value
+
+    if os.name == "nt":
+        class LinuxReceiptOS:
+            def __getattr__(self, name):
+                return getattr(os, name)
+
+            def fstat(self, fd):
+                native = os.fstat(fd)
+                return SimpleNamespace(st_mode=stat.S_IFMT(native.st_mode) | mode,
+                                       st_size=native.st_size, st_uid=native.st_uid)
+
+        monkeypatch.setattr(applied_identity, "os", LinuxReceiptOS())
+    return set_mode
+
+
+@pytest.fixture(autouse=True)
+def _launcher_tip_never_outlives_its_test():
+    """The launcher publishes the develop tip through os.environ (setup/explicit_launch.py).
+
+    Whichever test drove it must not leak that into the next test on the same xdist worker;
+    which tests share a worker depends on scheduling, so this is cleaned for every test (#7163).
+    """
+    key = "SMOOTHCAST_LATEST_DEVELOP_TIP"
+    before = os.environ.get(key)
+    yield
+    if before is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = before

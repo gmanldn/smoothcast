@@ -19,13 +19,13 @@ _PANEL = r"""
 #meshPanel .mesh-sum{font-weight:650;margin:.2rem 0 .6rem}
 #meshPanel .mesh-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
 #meshPanel .mesh-head h2{margin-bottom:6px}
-#meshPanel .mesh-feed{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:.75rem;color:var(--muted)}
+#meshPanel .mesh-feed{border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:5px 9px;font-size:.75rem;color:var(--muted)}
 #meshPanel .mesh-heartbeat{font-size:.82rem;color:var(--text);margin:.1rem 0 .6rem;overflow-wrap:anywhere}
 #meshPanel .mesh-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px;margin:12px 0}
-#meshPanel .mesh-metric{background:var(--input);border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}
+#meshPanel .mesh-metric{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:10px;min-width:0}
 #meshPanel .mesh-metric strong{display:block;font-size:1.55rem;font-variant-numeric:tabular-nums;line-height:1.2}
 #meshPanel .mesh-metric span{font-size:.76rem;color:var(--muted)}
-#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0}
+#meshPanel .mesh-room{background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:12px;margin:10px 0}
 #meshPanel .mesh-room strong,#meshPanel .mesh-room p{overflow-wrap:anywhere;margin:.3rem 0}
 #meshPanel .mesh-stream{display:grid;gap:4px;padding:9px 0;border-top:1px solid var(--line)}
 #meshPanel .mesh-stream strong{font-size:.88rem}#meshPanel .mesh-stream span{font-size:.76rem}#meshPanel .mesh-stream progress{height:6px;width:100%}
@@ -48,7 +48,7 @@ _PANEL = r"""
 #meshPanel .s{font-size:.8rem;color:var(--muted);grid-column:2}
 #meshPanel .st{font-size:.8rem;grid-column:3;grid-row:1;text-align:right}
 #meshPanel .why{font-size:.78rem;color:var(--danger);grid-column:2 / 4}
-#meshPanel .badge{font-size:.68rem;border:1px solid var(--border);border-radius:999px;padding:1px 7px;margin-left:6px;vertical-align:middle}
+#meshPanel .badge{font-size:.68rem;border:1px solid var(--border);border-radius:var(--sc-radius-pill);padding:1px 7px;margin-left:6px;vertical-align:middle}
 #meshPanel h3{font-size:.9rem;margin:12px 0 2px;color:var(--muted)}
 #meshPanel .conn{font-size:.8rem;color:var(--danger);min-height:1.2em}
 @media(prefers-reduced-motion:no-preference){#meshPanel li.row{animation:meshin .2s ease-out}}
@@ -64,7 +64,7 @@ _PANEL = r"""
 <div class="mesh-metric"><strong id="meshBusyCount">—</strong><span>Reported in use</span></div>
 <div class="mesh-metric"><strong id="meshUnavailableCount">—</strong><span>Stale / unreachable</span></div>
 </div>
-<section id="meshDiagramBox" aria-labelledby="meshDiagramHeading"><h3 id="meshDiagramHeading">Network map</h3><p class="mesh-note">Room participants appear under this host. Client names on other computers stay private.</p><p id="meshDiagramStatus" class="mesh-note" role="status" aria-live="polite">Waiting for device details…</p><img id="meshDiagram" hidden alt="Map of SmoothCast computers, their receivers, clients, and named people in this room" style="width:100%;max-width:640px;height:auto;background:var(--input);border:1px solid var(--line);border-radius:12px"><ul id="meshProfiles" aria-label="Detail for each device"></ul></section>
+<section id="meshDiagramBox" aria-labelledby="meshDiagramHeading"><h3 id="meshDiagramHeading">Network map</h3><p class="mesh-note">Room participants appear under this host. Client names on other computers stay private.</p><p id="meshDiagramStatus" class="mesh-note" role="status" aria-live="polite">Waiting for device details…</p><img id="meshDiagram" hidden alt="Map of SmoothCast computers, their receivers, clients, and named people in this room" style="width:100%;max-width:640px;height:auto;background:var(--input);border:1px solid var(--line);border-radius:var(--sc-radius-sm)"><ul id="meshProfiles" aria-label="Detail for each device"></ul></section>
 <section id="meshReceiverInventory" aria-labelledby="meshTargetsHeading"><h3 id="meshTargetsHeading">Casting targets across the mesh</h3><p class="field-hint">Receiver observations, not a cast command. A ready report does not reserve a receiver.</p><ul id="meshTargets" aria-label="Playback targets"></ul><p id="meshNoTargets" class="muted" hidden>No receivers reported yet. Check whether your TV or speaker is awake.</p></section>
 <div class="mesh-room" aria-labelledby="meshRoomHeading"><h3 id="meshRoomHeading">This host · room control</h3>
 <strong id="meshRoomTitle">Waiting for room state…</strong><p id="meshRoomReceiver" class="muted">Receiver status unavailable</p>
@@ -98,6 +98,7 @@ _PANEL = r"""
   }
   const $=id=>document.getElementById(id);
   const dash=document.getElementById("dashboard");
+  let meshRandom=()=>Math.random();
   let nodes=new Map(),local="",primary="",es=null,backoff=3000,retry=null,lastSay=0,prev=null,started=false,hiddenTimer=null;
   let beatTimer=null,beatRequest=null,meshSession=null;
   let bootRequest=null,bootEpoch=0;
@@ -112,6 +113,21 @@ _PANEL = r"""
   let lastMeshAt=0;
   function markMesh(state){put("meshFeedState",state)}
   function updateFreshness(){if(lastMeshAt)put("meshFreshness","Last mesh change / snapshot received at "+new Date(lastMeshAt).toLocaleTimeString()+". Quiet meshes may have no changes.")}
+function meshRoomPlaybackSummary(state){
+  const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
+  const selected="Selected: "+(text(state.receiver,120)||"No receiver selected")+" · "+(text(state.state_label||state.state,80)||"State unavailable");
+  if(state.active)return [text(state.title,256)||"Media title unavailable",selected];
+  const x=state.external,p=state.external_app_presence;
+  if((x||p)&&Number.isFinite(state.snapshot_age_ms)&&state.snapshot_age_ms>=15000)
+    return ["External observation out of date",selected];
+  if(state.state==="EXTERNAL"&&x&&typeof x==="object"&&!Array.isArray(x)){
+    const status=x.buffering===true?"Buffering":x.paused===true?"Paused":x.paused===false?"Playing":"Playback reported";
+    return [text(x.title,256)||"Media title unavailable",[text(x.receiver,120)||"External receiver",text(x.app,80),"External playback",status].filter(Boolean).join(" · ")];
+  }
+  if(!state.starting&&!state.preparing&&p?.provenance==="receiver_app"&&p.playback_confirmed===false&&text(p.app,80))
+    return [text(p.app,80)+" is open",[text(p.receiver,120)||"External receiver","Playback not confirmed"].join(" · ")];
+  return ["Nothing playing",selected];
+}
   window.scRenderMeshRoom=function(state){
     if(!state||typeof state!=="object")return;
     // The room snapshot carries a host-owned display label independently of the mesh.
@@ -119,8 +135,9 @@ _PANEL = r"""
     put("homeHeading",roomName);
     put("meshRoomHeading",roomName+" · room control");
     put("localLiveHeading",roomName+" · live activity");
-    put("meshRoomTitle",state.active?(state.title||"Media title unavailable"):"Nothing playing");
-    put("meshRoomReceiver","Selected: "+(state.receiver||"No receiver selected")+" · "+(state.state_label||state.state||"State unavailable"));
+    const [playbackTitle,playbackDetail]=meshRoomPlaybackSummary(state);
+    put("meshRoomTitle",playbackTitle);
+    put("meshRoomReceiver",playbackDetail);
     const queued=Array.isArray(state.queue)?state.queue.length:null;
     put("meshRoomQueue",queued===null?"Queue status unavailable":plural(queued,"waiting item")+(state.busy?" · Playback command pending":""));
     const streams=Array.isArray(state.network_activity)?state.network_activity.length:null;
@@ -192,7 +209,7 @@ _PANEL = r"""
       if(streamList.dataset.sig!==signature){
         streamList.dataset.sig=signature;
         live=[];
-        const rows=observed.map(item=>{
+        const rows=observed.map((item,index)=>{
           const row=document.createElement("li");row.className="mesh-stream";
           const title=document.createElement("strong");title.textContent=item.title||"Media title unavailable";
           const detail=document.createElement("span");detail.className="muted";
@@ -203,7 +220,10 @@ _PANEL = r"""
             progress.setAttribute("aria-label","Reported playback position");
             const time=document.createElement("span");time.className="muted";time.textContent=timing(item.position)+" / "+timing(item.duration);
             row.append(progress,time);
-            if(item.state==="PLAYING"){const age=Number(item.observed_age_ms);live.push({progress,time,duration:item.duration,base:item.position+(Number.isFinite(age)&&age>0?Math.min(age,600000)/1000:0),at:Date.now()})}
+            if(item.state==="PLAYING"){
+              const clock={progress,time,duration:item.duration,position:item.position,index,base:Math.min(item.position,item.duration),at:Date.now(),remaining:0};
+              live.push(clock);syncStreamClock(clock,item,clock.at);
+            }
           }else if(Number.isFinite(item.duration)&&item.duration>0){
             const total=document.createElement("span");total.className="muted";total.textContent="Total runtime "+timing(item.duration);
             row.append(total);
@@ -211,13 +231,36 @@ _PANEL = r"""
           return row;
         });
         streamList.replaceChildren(...rows);
+      }else{
+        // A fresh observation can report the same position (e.g. a stalled stream).
+        // Refresh its clock without replacing rows or disturbing focus.
+        const now=Date.now();
+        for(const clock of live)syncStreamClock(clock,observed[clock.index],now);
       }
     }
   };
   let live=[];
+  const STREAM_ESTIMATE_MS=30000; // two normal receiver observation intervals
+  function paintStreamClock(clock,now){
+    const elapsed=Math.max(0,now-clock.at);
+    const value=Math.min(clock.duration,clock.base+Math.min(elapsed,clock.remaining)/1000);
+    const text=timing(value)+" / "+timing(clock.duration)+(elapsed>=clock.remaining?" · Awaiting fresh report":"");
+    if(clock.progress.value!==value)clock.progress.value=value;
+    if(clock.time.textContent!==text)clock.time.textContent=text;
+  }
+  function syncStreamClock(clock,item,now){
+    const age=item?.observed_age_ms;
+    if(Number.isFinite(age)&&age>=0){
+      clock.remaining=Math.max(0,STREAM_ESTIMATE_MS-age);
+      // Already stale observations convey a reported position, not a current estimate.
+      clock.base=Math.min(clock.duration,clock.position+(clock.remaining>0?age/1000:0));
+      clock.at=now;
+    } // absent evidence never renews the existing estimate
+    paintStreamClock(clock,now);
+  }
   const timing=value=>{if(!Number.isFinite(value)||value<0)return "";const s=Math.floor(value),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=String(s%60).padStart(2,"0");return h?h+":"+String(m).padStart(2,"0")+":"+r:m+":"+r};
   // Receivers are polled every 15 s; advance playing streams between polls so the position stays current.
-  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live){const at=Math.min(s.duration,s.base+(now-s.at)/1000);s.progress.value=at;s.time.textContent=timing(at)+" / "+timing(s.duration)}},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
+  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live)paintStreamClock(s,now)},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
   function model(){
     const list=[...nodes.values()].sort((a,b)=>(a.node_id===local?-1:b.node_id===local?1:a.name.localeCompare(b.name)||a.node_id.localeCompare(b.node_id)));
     const versions=list.map(n=>n.version).filter(v=>semver(v));
@@ -349,15 +392,16 @@ _PANEL = r"""
     close();
     const session=csrf,source=new EventSource("/api/mesh/events");
     es=source;
+    let openedAt=0;
     const current=()=>es===source&&meshSession===session&&csrf===session&&dash&&!dash.hidden;
     markMesh("Connecting live feed");
-    source.onopen=()=>{if(current()){markMesh("Live feed connected");conn("")}};
-    source.addEventListener("mesh",e=>{if(!current())return;try{apply(JSON.parse(e.data));conn("");markMesh("Live feed connected");backoff=3000}catch(_){markMesh("Invalid update · last known state")}});
-    source.onerror=()=>{if(!current())return;markMesh("Reconnecting · last known state");conn("Reconnecting to the room…");if(source.readyState===2){close();schedule()}};
+    source.onopen=()=>{if(current()){openedAt=Date.now();markMesh("Synchronising live feed")}};
+    source.addEventListener("mesh",e=>{if(!current())return;try{const message=JSON.parse(e.data);apply(message);if(typeof window.scRenderMeshEvents==="function")window.scRenderMeshEvents(message,e.lastEventId||"");conn("");markMesh("Live feed connected");if(!openedAt)openedAt=Date.now()}catch(_){markMesh("Invalid update · last known state");close();schedule()}});
+    source.onerror=()=>{if(!current())return;if(openedAt&&Date.now()-openedAt>=30000)backoff=3000;markMesh("Mesh feed interrupted · last known state");conn("Refreshing network status…");close();schedule()};
   }
   function close(){if(es){const source=es;es=null;source.close()}}
   function cancelMeshRetry(){if(retry!==null){clearTimeout(retry);retry=null}}
-  function schedule(){cancelMeshRetry();retry=setTimeout(boot,backoff);backoff=Math.min(30000,backoff*2)}
+  function schedule(){cancelMeshRetry();if(document.hidden)return;const jitter=Math.min(1,Math.max(0,Number(meshRandom())||0));retry=setTimeout(()=>{retry=null;boot()},Math.round(backoff*(1+0.4*jitter)));backoff=Math.min(30000,backoff*2)}
   function cancelMeshBoot(){
     bootEpoch++;
     if(bootRequest){bootRequest.abort();bootRequest=null}
@@ -368,19 +412,20 @@ _PANEL = r"""
     cancelMeshRetry();
     const session=csrf,request=new AbortController(),epoch=++bootEpoch;
     bootRequest=request;
+    const deadline=setTimeout(()=>{if(bootRequest===request){request.abort();bootRequest=null;put("meshAvailability","Mesh snapshot timed out · retrying.");schedule()}},10000);
     const current=()=>epoch===bootEpoch&&!request.signal.aborted&&csrf===session&&!document.hidden&&!dash.hidden;
     try{
       const r=await fetch("/api/mesh",{credentials:"same-origin",cache:"no-store",signal:request.signal});
       if(!current())return;
-      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh service unavailable · local room activity remains live.");return schedule()}
+      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh isn't running · local room activity remains live.");return schedule()}
       if(!r.ok){put("meshAvailability","Mesh status unavailable · retrying.");return schedule()}
       const d=await r.json();
       if(!current())return;
       nodes=new Map((d.mesh.nodes||[]).map(n=>[n.node_id,n]));local=d.mesh.local;primary=d.mesh.primary||"";
-      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;backoff=3000;lastMeshAt=Date.now();render();open();
+      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;lastMeshAt=Date.now();render();open();
       put("meshHeartbeat",heartbeatText(d.mesh&&d.mesh.heartbeat));syncHeartbeat();syncProfiles();
     }catch(_){if(current()){put("meshAvailability","Mesh status unavailable · retrying.");schedule()}}
-    finally{if(bootRequest===request)bootRequest=null}
+    finally{clearTimeout(deadline);if(bootRequest===request)bootRequest=null}
   }
   function profilesVisible(){
     return !document.hidden&&started&&!panel.hidden&&dash&&!dash.hidden&&
@@ -435,6 +480,7 @@ _PANEL = r"""
       if(!r.ok||!current())return;
       const d=await r.json();
       if(!current())return;
+      globalThis.scRenderMeshProfiles&&globalThis.scRenderMeshProfiles(d.nodes||[]);
       const keep=new Set();
       for(const n of d.nodes||[]){
         keep.add(n.node_id);

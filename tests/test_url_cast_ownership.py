@@ -13,10 +13,11 @@ from unittest import mock
 
 import pytest
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import castctl
 import idle_slate
 import playback_state
+import settings
 import streamer
 import url_control
 
@@ -35,6 +36,7 @@ def extracted(*names, async_runs):
         "castctl": castctl,
         "idle_slate": idle_slate,
         "url_control": url_control,
+        "settings": settings,
         "time": time,
         "Async": SimpleNamespace(run=lambda work, done=None, failed=None, **_kwargs:
                                  async_runs.append((work, done, failed))),
@@ -97,6 +99,7 @@ def test_url_cast_matches_requires_exact_active_content():
         {"player_state": "PLAYING", "content_id": URL}, "")
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_successful_url_cast_records_ownership_and_stops_local_audio():
     w, jobs = window("_cast_remote_url")
     with mock.patch.object(castctl, "command", return_value=(True, "ok")):
@@ -111,6 +114,7 @@ def test_successful_url_cast_records_ownership_and_stops_local_audio():
     w.local_playback.stop.assert_called_once()
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_failed_url_cast_does_not_claim_ownership():
     w, jobs = window("_cast_remote_url")
     with mock.patch.object(castctl, "command", return_value=(False, "nope")):
@@ -122,6 +126,7 @@ def test_failed_url_cast_does_not_claim_ownership():
     w.local_playback.stop.assert_not_called()
 
 
+@requires_gui_modules("remote_url_handoff.py")
 @pytest.mark.parametrize("order", [("success", "failure"), ("failure", "success")])
 def test_stale_url_callbacks_cannot_override_a_replacement_cast(order):
     w, jobs = window("_cast_remote_url")
@@ -162,6 +167,7 @@ def test_stale_url_callbacks_cannot_override_a_replacement_cast(order):
     previous.stop.assert_called_once_with("Bedroom TV", send_stop=False)
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_url_cast_callbacks_after_close_do_not_write_to_the_window():
     w, jobs = window("_cast_remote_url")
     w._cast_remote_url(URL)
@@ -234,6 +240,7 @@ def _handoff(command_result, info=None):
     return w, previous
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_rejected_handoff_keeps_the_existing_stream_alive():
     w, previous = _handoff((False, "load rejected"))
     assert w.session is previous
@@ -242,6 +249,7 @@ def test_rejected_handoff_keeps_the_existing_stream_alive():
     assert w._url_cast_url is None
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_confirmed_handoff_releases_the_old_session_once_without_remote_stop():
     w, previous = _handoff((True, "ok"))
     previous.stop.assert_called_once_with("TV", send_stop=False)
@@ -249,6 +257,7 @@ def test_confirmed_handoff_releases_the_old_session_once_without_remote_stop():
     assert w._url_cast_url == URL
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_ambiguous_timeout_with_our_url_playing_counts_as_confirmed():
     w, previous = _handoff((False, castctl.COMMAND_TIMEOUT_MESSAGE),
                            info={"player_state": "PLAYING", "content_id": URL})
@@ -256,6 +265,7 @@ def test_ambiguous_timeout_with_our_url_playing_counts_as_confirmed():
     assert w._url_cast_url == URL
 
 
+@requires_gui_modules("remote_url_handoff.py")
 def test_ambiguous_timeout_with_foreign_or_no_content_keeps_the_old_session():
     for info in ({"player_state": "PLAYING", "content_id": OTHER}, None):
         w, previous = _handoff((False, castctl.COMMAND_TIMEOUT_MESSAGE), info=info)

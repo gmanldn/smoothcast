@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import threading
@@ -184,6 +185,14 @@ def test_body_must_be_a_json_object(rig, raw):
     assert status == 400 and body["ok"] is False
 
 
+@pytest.mark.parametrize("raw", [b"[" * 60000, b'{"a":' * 12000])
+def test_deeply_nested_body_is_a_clean_400_not_a_dropped_connection(rig, raw):
+    r = rig()
+    status, body, _ = r.request("POST", "/v1/pause", raw)
+    assert status == 400 and body["ok"] is False
+    assert r.calls == []
+
+
 def test_oversized_body_is_refused_without_reading_it(rig):
     r = rig()
     status, body, _ = r.request("POST", "/v1/pause", b"{" + b" " * (api.MAX_BODY + 10) + b"}")
@@ -191,10 +200,51 @@ def test_oversized_body_is_refused_without_reading_it(rig):
     assert r.calls == []
 
 
+def test_an_overlong_request_line_gets_414_not_a_dropped_connection(rig, capfd):
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n"
+                  b"Authorization: Bearer " + TOKEN.encode() + b"\r\nConnection: close\r\n\r\n")
+        reply = b""
+        while chunk := s.recv(65536):
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+    assert "Traceback" not in capfd.readouterr().err
+
+
+def test_a_refused_request_closes_cleanly_even_if_the_client_keeps_its_end_open(rig):
+    """Lingering close is bounded: FIN reaches the client although it never closes (#7381)."""
+    import time
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as s:
+        s.sendall(b"GET /v1/status?" + b"a=1&" * 20000 + b" HTTP/1.1\r\nHost: x\r\n\r\n")
+        started, reply = time.monotonic(), b""
+        while chunk := s.recv(65536):  # EOF means the server sent FIN; no reset
+            reply += chunk
+        assert time.monotonic() - started < 3
+    assert reply.startswith(b"HTTP/1.1 414"), reply[:80]
+
+
 def test_bad_content_length_is_rejected(rig):
     r = rig()
     status, _, _ = r.request("POST", "/v1/pause", b"{}", headers={"Content-Length": "abc"})
     assert status == 400
+
+
+def test_stalled_body_read_times_out_with_a_clean_408(rig, monkeypatch):
+    import socket
+    monkeypatch.setattr(api._Handler, "timeout", 0.2)
+    r = rig()
+    with socket.create_connection(("127.0.0.1", r.port), timeout=5) as sock:
+        sock.sendall(f"POST /v1/pause HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n"
+                     "Content-Length: 50\r\n\r\n{".encode())  # promised 50 bytes, sent 1
+        raw = b""
+        while chunk := sock.recv(4096):
+            raw += chunk
+    head, _, payload = raw.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 408"), raw
+    assert json.loads(payload)["ok"] is False
+    assert r.calls == []
 
 
 # --- cast and media roots -----------------------------------------------------
@@ -246,6 +296,11 @@ def test_cast_options_are_validated_and_defaulted(rig, tmp_path):
     for field, value in (("mode", "x"), ("quality", "ultra"), ("audio", 3), ("title", "t" * 300), ("offset", "9" * 50)):
         status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), field: value})
         assert status == 400, field
+    for value in ("false", "true", 0, 1, []):
+        status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "no_subs": value})
+        assert status == 400, value
+    assert r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "no_subs": True})[0] == 200
+    assert r.calls[-1][1].no_subs is True
     sub = tmp_path.parent / "elsewhere.srt"
     sub.write_text("1")
     status, _, _ = r.request("POST", "/v1/cast", {"device": "TV", "file": str(movie), "subs": str(sub)})
@@ -384,3 +439,33 @@ def test_unparsable_request_target_is_rejected_cleanly(rig, method):
         status = sock.makefile("rb").readline()
     assert status.split()[1] in (b"404", b"405")
     assert rig.request("GET", "/v1/health")[0] == 200   # server still alive
+
+
+@pytest.mark.parametrize("field", ["file", "subs"])
+def test_lone_surrogate_paths_are_400_not_500(rig, tmp_path, field):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv")}
+    body[field] = body.get(field, "") + "\ud800"
+    status, payload, _ = r.request("POST", "/v1/cast", json.dumps(body, ensure_ascii=True).encode())
+    assert status == 400 and payload["error"] == "bad_request"
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("key,value", [("device", "TV\ud800"), ("device", "T\nV"), ("device", "T\x1bV"),
+                                       ("title", "a\rb"), ("offset", "1\x7f")])
+def test_control_and_surrogate_text_fields_are_refused(rig, tmp_path, key, value):
+    (tmp_path / "a.mkv").write_text("x")
+    r = rig(roots=[tmp_path.resolve()])
+    body = {"device": "TV", "file": str(tmp_path / "a.mkv"), key: value}
+    status, _, _ = r.request("POST", "/v1/cast", json.dumps(body).encode())
+    assert status == 400
+    assert r.calls == []
+
+
+@pytest.mark.parametrize("length", ["+5", "1_0", " -1", "5.0", "0x5"])
+def test_content_length_must_be_plain_ascii_digits(rig, length):
+    r = rig()
+    status, _, _ = r.request("POST", "/v1/pause", b'{"device":"TV"}', headers={"Content-Length": length})
+    assert status == 400
+    assert r.calls == []

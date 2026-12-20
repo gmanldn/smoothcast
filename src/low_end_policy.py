@@ -16,7 +16,6 @@ import os
 from pathlib import Path
 import platform
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Any
@@ -25,6 +24,7 @@ import benchmark
 import process_priority
 import task_runtime
 import media_tools
+from store import Store
 
 SCHEMA = 1
 HEADROOM = 1.3
@@ -96,30 +96,15 @@ def persist(speed: float | None, *, path: Path | None = None,
             identity: str | None = None, now: float | None = None) -> bool:
     """Atomic private-cache write. Never damage an existing valid measurement."""
     dest = path or state_path()
-    directory = dest.parent
     fps = _valid_fps(speed)
     if speed is not None and fps is None:
         return False
-    staged: str | None = None
-    try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd, staged = tempfile.mkstemp(prefix=".low-end-", dir=directory)
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump({"schema": SCHEMA, "machine": identity or machine_key(),
-                       "fps": fps, "at": time.time() if now is None else now},
-                      output, separators=(",", ":"))
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(staged, dest)
-        return True
-    except OSError:
-        return False
-    finally:
-        if staged is not None:
-            try:
-                Path(staged).unlink(missing_ok=True)
-            except OSError:
-                pass
+    return Store(dest, schema=SCHEMA).write({
+        "schema": SCHEMA,
+        "machine": identity or machine_key(),
+        "fps": fps,
+        "at": time.time() if now is None else now,
+    })
 
 
 def choose_tier(speed: float | None, source: Any) -> str:
@@ -148,6 +133,16 @@ def effective_quality(settings: dict, source: Any, *, path: Path | None = None,
     if getattr(source, "is_audio_only", False):
         return manual if manual in {"high", "balanced", "saver"} else "balanced"
     return choose_tier(cached_speed(path, identity=identity), source)
+
+
+def starting_quality(settings: dict, source: Any, *, path: Path | None = None,
+                     identity: str | None = None) -> str:
+    """Tier a headless cast starts at (#5603). Without a measurement the configured tier
+    stays: the policy's answer for "unknown" is the lightest tier, which would pin every
+    daemon install to the data saver on hardware encodes."""
+    if settings.get("quality_auto", True) is True and cached_speed(path, identity=identity) is None:
+        return str(settings.get("quality", "balanced"))
+    return effective_quality(settings, source, path=path, identity=identity)
 
 
 def _priority_runner(args: list[str], *, capture_output: bool, text: bool,
@@ -183,8 +178,11 @@ def schedule_probe(*, enabled: bool, path: Path | None = None,
             return False
         _running = True
 
-    def work() -> None:
+    started = threading.Event()
+
+    def work(_scope: task_runtime.Scope) -> None:
         global _running
+        started.set()
         try:
             try:
                 measured = benchmark.run_probe(
@@ -201,10 +199,21 @@ def schedule_probe(*, enabled: bool, path: Path | None = None,
             with _lock:
                 _running = False
 
-    if task_runtime.shared().submit("cpu", task_runtime.shared().scope(), lambda _scope: work()) is None:
+    runtime = task_runtime.shared()
+    scope = runtime.scope(deadline=50.0)  # benchmark subprocess is bounded to 45s
+    future = runtime.submit("cpu", scope, work)
+    if future is None:
         with _lock:
             _running = False
         return False
+
+    def rejected_before_start(_future) -> None:
+        global _running
+        if not started.is_set():
+            with _lock:
+                _running = False
+
+    future.add_done_callback(rejected_before_start)
     return True
 
 

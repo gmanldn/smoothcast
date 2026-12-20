@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """One-shot GTK smoke test in an isolated Xvfb session; never steals focus.
 
-Optional, manual/CI-only. Ordinary pytest remains pure Python and NEVER runs
-this launcher. Refuses to run if Xvfb/xvfb-run/xauth are unavailable; there is
-no fallback to DISPLAY or WAYLAND_DISPLAY from the developer's desktop.
+Optional, manual/CI-only. ``--queue-controls`` runs only the GTK control smoke;
+``--interaction`` adds the slower 32-poller latency benchmark. Ordinary pytest
+remains pure Python and NEVER runs this launcher. Refuses to run if
+Xvfb/xvfb-run/xauth are unavailable; there is no fallback to DISPLAY or
+WAYLAND_DISPLAY from the developer's desktop.
 """
 from __future__ import annotations
 
@@ -19,6 +21,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+import paths
+
 MAX_SECONDS = 20
 # The interaction benchmark is deliberately heavy (#627): 10 rounds of a
 # 1,000-item queue rebuild and removal with a 32-phone poll burst each. Its
@@ -32,7 +37,8 @@ def isolated_environment(scratch: Path, parent: dict[str, str] | None = None) ->
     env = dict(os.environ if parent is None else parent)
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
                  "XAUTHORITY", "XDG_CURRENT_DESKTOP", "DESKTOP_SESSION",
-                 "SMOOTHCAST_TEST_CONTEXT"):
+                 "SMOOTHCAST_TEST_CONTEXT", "SMOOTHCAST_INTERACTION_SAMPLES",
+                 "SMOOTHCAST_QUEUE_CONTROLS_ONLY"):
         env.pop(name, None)
     for key, subdir in (
         ("HOME", "home"),
@@ -66,7 +72,7 @@ def seed_isolated_state(scratch: Path, env: dict[str, str]) -> dict[str, Path]:
     The window must build without adopting the cast, scanning the LAN or
     consuming the timer; the seeded files must be left byte-identical.
     """
-    config_dir = Path(env["XDG_CONFIG_HOME"]) / "cast-control"
+    config_dir = Path(env["XDG_CONFIG_HOME"]) / paths.APP_DIR
     config_dir.mkdir(parents=True, exist_ok=True)
     config = config_dir / "config.json"
     config.write_text(
@@ -74,7 +80,7 @@ def seed_isolated_state(scratch: Path, env: dict[str, str]) -> dict[str, Path]:
         ' "sleep_timer_deadline": 1.0}\n',
         encoding="utf-8",
     )
-    session_dir = Path(env["HOME"]) / ".cache" / "cast-control"
+    session_dir = paths.hls_cache_dir(Path(env["HOME"]))
     session_dir.mkdir(parents=True, exist_ok=True)
     session = session_dir / "session.json"
     session.write_text(
@@ -107,6 +113,7 @@ def discard_scratch(folder: Path | str) -> None:
 def main() -> int:
     demo = sys.argv[1:] == ["--demo"]
     interaction = sys.argv[1:] == ["--interaction"]
+    queue_controls = sys.argv[1:] == ["--queue-controls"]
     a11y = sys.argv[1:] == ["--a11y"]  # AT-SPI tree walk of the real window (#449)
     if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         print("GUI smoke tests are opt-in and must run outside pytest.",
@@ -129,6 +136,8 @@ def main() -> int:
         samples = scratch / "interaction-samples.json"
         if interaction:
             env["SMOOTHCAST_INTERACTION_SAMPLES"] = str(samples)
+        if queue_controls:
+            env["SMOOTHCAST_QUEUE_CONTROLS_ONLY"] = "1"
         before = {name: path.read_bytes() for name, path in seeded.items()}
         command = [
             shutil.which("xvfb-run"), "-a", "-s",

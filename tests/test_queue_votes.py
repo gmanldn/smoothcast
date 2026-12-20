@@ -17,7 +17,8 @@ def test_replayed_vote_counts_once_and_unvote_removes():
 def test_revoked_or_invalid_voters_are_rejected_and_not_counted():
     v = qv.Votes()
     assert not v.vote("a", "gone", active={"u1"}) and not v.vote("", "u1") and not v.vote("a", "")
-    v.vote("a", "u1"); v.vote("a", "u2")
+    v.vote("a", "u1")
+    v.vote("a", "u2")
     assert v.count("a", active={"u1"}) == 1
 
 
@@ -38,4 +39,25 @@ def test_bounds_and_forget():
         assert v.vote("a", f"u{i}")
     assert not v.vote("a", "extra")
     v.forget(set())
+    assert v.count("a") == 0
+
+
+def test_item_table_is_bounded_but_existing_items_still_take_votes():
+    v = qv.Votes()
+    for i in range(qv.MAX_ITEMS):
+        assert v.vote(f"i{i}", "u1")
+    assert not v.vote("overflow", "u1") and v.count("overflow") == 0
+    assert v.vote("i0", "u2") and v.count("i0") == 2
+
+
+def test_replaying_a_vote_on_a_full_item_is_still_idempotent():
+    v = qv.Votes()
+    for i in range(qv.MAX_VOTERS_PER_ITEM):
+        assert v.vote("a", f"u{i}")
+    assert v.vote("a", "u0") and v.count("a") == qv.MAX_VOTERS_PER_ITEM
+
+
+def test_non_string_ids_are_rejected():
+    v = qv.Votes()
+    assert not v.vote(7, "u1") and not v.vote("a", None) and not v.vote("a", 3)
     assert v.count("a") == 0

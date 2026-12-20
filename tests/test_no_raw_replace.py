@@ -1,5 +1,6 @@
 """Ratchet: no new hand-rolled ``os.replace`` writers (ARCH-13, #701).
 
+File moves go through store.promote_file; directory renames stay listed with a reason.
 Persistent state goes through ``store.Store`` (atomic, fsynced, owner-only,
 schema-versioned). Modules below still hold their own temp+rename code; the
 counts only go down. When you migrate one to ``Store``, lower or delete its entry.
@@ -11,40 +12,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 ALLOWED = {
-    "guest_passes.py": 1,
-    "rooms_zones.py": 1,
-    "cache_privacy.py": 1,
-    "cast_app_lifecycle.py": 1,
-    "config_control.py": 1,
-    "diagnostics.py": 1,
-    "house_fetch.py": 1,
-    "link_provision.py": 1,
-    "low_end_policy.py": 1,
-    "mesh_acquisition_store.py": 2,
-    "mesh_acquisition_transfer.py": 1,
-    "node_trust.py": 1,
-    "participant_panel.py": 1,
-    "presence.py": 1,  # test_presence pins exact bytes (<120) so Store framing cannot be used
-    # 1 = the finished-upload rename (a file move, not state). 1 = the queue-upload
-    # checkpoint writer, which needs O_NOFOLLOW, short-write handling, a compact ASCII
-    # record the recovery reader parses and directory-fsync ordering that Store lacks (#568).
-    "portal_uploads.py": 2,
-    "receiver_memory.py": 2,
-    "reliability_metrics.py": 1,
-    "resident_profiles.py": 1,
-    "server.py": 1,
-    "store.py": 2,
-    "stream_health.py": 1,
+    # 1 = the HLS cache-directory publish: an atomic directory rename (staging
+    #     dir -> cache dir); store.Store/promote_file move files, not directories (#818, #2819).
+    "hls_cache_migration.py": 1,
+    # 1 = _replace, the one Windows sharing-violation retry that every Store
+    # write goes through (#2142); 2 = the quarantine renames in replace_bytes and
+    # Store._load, the audited primitive for exact-byte records (#2163).
+    "store.py": 3,
+    # 1 = the frozen-worker snapshot publish: an atomic directory rename (staging
+    #     dir of copied modules -> generation dir); a directory move, which
+    #     promote_file does not do. Losing the race is harmless (#2819).
     "streamer_generation.py": 1,
-    "subtitle_encoding.py": 1,
 }
 
 
+def _counts() -> dict[str, int]:
+    return {path.name: path.read_text(encoding="utf-8").count("os.replace(")
+            for path in sorted((ROOT / "src").glob("*.py"))}
+
+
 def test_no_new_raw_os_replace_writers():
-    found = {}
-    for path in (ROOT / "src").glob("*.py"):
-        count = path.read_text(encoding="utf-8").count("os.replace(")
-        if count:
-            found[path.name] = count
-    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in found.items() if c > ALLOWED.get(n, 0)}
+    worse = {n: (c, ALLOWED.get(n, 0)) for n, c in _counts().items() if c > ALLOWED.get(n, 0)}
     assert not worse, f"use store.Store instead of a new os.replace writer (found, allowed): {worse}"
+
+
+def test_allowlist_only_shrinks():
+    found = _counts()
+    fixed = {n: a for n, a in ALLOWED.items() if found.get(n, 0) < a}
+    assert not fixed, f"lower or delete these entries; the writers are gone: {fixed}"

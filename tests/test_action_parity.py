@@ -15,13 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import actions
 import portal_commands
-import shortcut_map
+import source_scan
 
 # Identifiers that exist on a surface but are not user playback actions.
 NOT_PLAYBACK = {
     "mpris": {"Raise", "Quit", "OpenUri"},
-    "desktop": {"help", "open", "add-files", "shortcuts", "preferences", "quit"},
-    "cli": {"cast", "status", "diagnose"},  # diagnose writes a support bundle
+    "cli": {"cast", "status", "diagnose", "clear-history"},  # diagnose/clear-history are local diagnostics
 }
 
 KNOWN_GAPS = {
@@ -29,19 +28,28 @@ KNOWN_GAPS = {
     ("volume", "cli"): "no headless volume command yet",
     ("mute", "mpris"): "MPRIS has no mute; mute is a volume of 0",
     ("mute", "cli"): "no headless mute command yet",
+    ("audio_track", "mpris"): "MPRIS has no audio-track selection method",
+    ("audio_track", "cli"): "CLI has no audio-track selection command",
+    ("subtitle_track", "mpris"): "MPRIS has no embedded-subtitle selection method",
+    ("subtitle_track", "cli"): "CLI has no embedded-subtitle selection command",
+    ("picture", "mpris"): "MPRIS has no colour-adjustment method",
+    ("picture", "cli"): "CLI has no colour-adjustment command",
     ("next", "cli"): "the CLI controls a receiver, not the room queue",
     ("previous", "cli"): "the CLI controls a receiver, not the room queue",
-    **{(name, surface): "queue editing exists as widgets on the desktop and in the room API only"
+    **{(name, surface): "queue editing exists in the room API only"
        for name in ("queue_play", "queue_remove", "queue_move", "queue_next", "queue_clear",
-                    "queue_vote", "queue_add_key")
-       for surface in ("desktop", "mpris", "cli")},
-    ("subtitle_delay", "desktop"): "dedicated timing buttons and keyboard actions",
+                    "queue_vote", "queue_add_key", "play_key")
+       for surface in ("mpris", "cli")},
     ("subtitle_delay", "mpris"): "MPRIS has no subtitle timing control",
     ("subtitle_delay", "cli"): "CLI has no subtitle timing control",
-    ("subtitle_toggle", "desktop"): "dedicated CC toggle",
     ("subtitle_toggle", "mpris"): "MPRIS has no subtitle toggle",
     ("subtitle_toggle", "cli"): "CLI has no receiver toggle action",
-    ("music_autogain", "desktop"): "a Preferences switch, not a named action",
+    ("audio_delay", "mpris"): "MPRIS has no lip-sync timing control",
+    ("audio_delay", "cli"): "CLI has no lip-sync timing control",
+    ("ab_repeat", "mpris"): "MPRIS has no loop-marking method",
+    ("ab_repeat", "cli"): "CLI has no A–B loop command",
+    **{("recover", surface): "the room offers it as the failure banner button; not a named action"
+       for surface in ("mpris", "cli")},
     ("music_autogain", "mpris"): "not a transport action",
     ("music_autogain", "cli"): "not a transport action",
 }
@@ -57,14 +65,6 @@ def _set_literal_with(path: Path, *needles: str) -> set[str]:
     raise AssertionError(f"no set literal with {needles} in {path.name}")
 
 
-def _tuple_assignment(path: Path, name: str) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == name for t in node.targets):
-            return {e.value for e in node.value.elts}
-    raise AssertionError(name)
-
-
 def real_identifiers() -> dict[str, set[str]]:
     portal_source = (ROOT / "src/portal.py").read_text(encoding="utf-8")
     assert "action not in actions.WEB_ACTIONS" in portal_source, "portal must use the registry allowlist"
@@ -73,12 +73,10 @@ def real_identifiers() -> dict[str, set[str]]:
     assert buttons <= actions.WEB_ACTIONS, sorted(buttons - actions.WEB_ACTIONS)
     assert set(portal_commands.ACTIONS) <= actions.WEB_ACTIONS
     web = set(actions.WEB_ACTIONS)
-    accels = set(re.findall(r'set_accels_for_action\("app\.([a-z-]+)"',
-                            (ROOT / "src/cast_control.py").read_text(encoding="utf-8")))
-    desktop = {item.action for item in shortcut_map.SHARED} | accels
-    mpris = set(re.findall(r'<method name="([A-Za-z]+)"', (ROOT / "src/mpris.py").read_text(encoding="utf-8")))
-    cli = _tuple_assignment(ROOT / "src/cli_control.py", "COMMANDS")
-    found = {"web": web, "desktop": desktop, "mpris": mpris, "cli": cli}
+    mpris = set(re.findall(r'<method name="([A-Za-z]+)"',
+                         source_scan.module_with_string('<method name="Raise"').source))
+    cli = {e.value for e in source_scan.assignment("COMMANDS", containing="clear-history").node.value.elts}
+    found = {"web": web, "mpris": mpris, "cli": cli}
     return {s: ids - NOT_PLAYBACK.get(s, set()) for s, ids in found.items()}
 
 

@@ -374,6 +374,65 @@ class FakeCastTests(unittest.TestCase):
             self.skipTest(f"unrelated receiver on the LAN: {names}")
         self.assertEqual(names, expected)
 
+    def test_portless_homepage_fetch_follows_real_entry_to_webui(self):
+        # Real HTTP across both hops. Keep the public URL and its ports
+        # literal while mapping the socket connections to unprivileged loopback.
+        import ipaddress
+        import urllib.request
+        import entry_name
+        import entry_redirect
+        import headless_owner
+        import headless_portal
+        import portal
+
+        self.assertEqual(portal.preferred_room_port(0), 666)
+        owner = headless_owner.HeadlessOwner()
+        host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+        served = headless_portal.HostedPortal(host, ("127.0.0.1", 0), "246810")
+        real_resolver = socket.getaddrinfo
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            for web_port in (666, 667):
+                with self.subTest(web_port=web_port), \
+                     mock.patch.object(entry_redirect, "LAN_NETS", (ipaddress.ip_network("127.0.0.1"),)), \
+                     mock.patch.object(entry_redirect, "ENTRY_PORT", 0):
+                    zeroconf = mock.Mock()
+                    make_info = mock.Mock()
+                    lease = entry_name.EntryName(
+                        "127.0.0.1", web_port, zeroconf_factory=lambda _: zeroconf,
+                        info_factory=make_info, redirect_factory=entry_redirect.start,
+                    )
+                    try:
+                        lease.apply(True)
+                        self.assertEqual(lease.url, "http://smoothcast.local/")
+                        self.assertEqual(make_info.call_args.kwargs["server"], "smoothcast.local.")
+                        self.assertEqual(make_info.call_args.kwargs["port"], web_port)
+                        landing = lease._redirect
+                        port80 = landing.listener.getsockname()[1]
+                        requests = []
+
+                        def resolve(name, port, *args, **kwargs):
+                            self.assertEqual(name, "smoothcast.local")
+                            requests.append(port)
+                            mapped = {80: port80, web_port: served.port}[port]
+                            return real_resolver("127.0.0.1", mapped, *args, **kwargs)
+
+                        with mock.patch.object(socket, "getaddrinfo", resolve):
+                            with opener.open("http://smoothcast.local/", timeout=3) as reply:
+                                self.assertEqual(reply.status, 200)
+                                self.assertEqual(reply.url, f"http://smoothcast.local:{web_port}/")
+                                self.assertIn(b"<title>SmoothCast</title>", reply.read())
+                        self.assertEqual(requests, [80, web_port])
+                        lease.apply(False)
+                        self.assertIsNone(lease.url)
+                        self.assertFalse(landing.active)
+                        self.assertEqual(landing.listener.fileno(), -1)
+                        zeroconf.unregister_service.assert_called_once_with(make_info.return_value)
+                    finally:
+                        lease.close()
+        finally:
+            served.close()
+
     def test_control_commands_change_receiver_state_and_report_it(self):
         self.cast.update("Living Room", player_state="PLAYING", current_time=65, duration=600, title="Film")
         info = castctl.info("Living Room")
@@ -486,7 +545,27 @@ class QueueAdvanceAgainstFakeCastTests(unittest.TestCase):
         self.queue = playlist_control.natural_order([str(folder / n) for n in names])
         for item in self.queue:
             Path(item).write_bytes(b"x")
-        for patcher in (mock.patch.object(streamer.time, "sleep"), mock.patch.object(streamer, "_save_session")):
+        # A no-op sleep let _confirm_receiver's three IDLE polls race ahead of a slow
+        # fake ``catt cast`` and raise DirectPlaybackRejected at random. The 0.25s
+        # poll wait stands for "the helper had time to act", so the stubbed sleep
+        # waits for every ``catt cast`` helper started so far instead (#3223).
+        self._cast_helpers: list = []
+        real_popen = streamer.subprocess.Popen
+
+        def recording_popen(*args, **kwargs):
+            proc = real_popen(*args, **kwargs)
+            argv = list(proc.args) if isinstance(proc.args, (list, tuple)) else []
+            if "cast" in argv:
+                self._cast_helpers.append(proc)
+            return proc
+
+        def helper_sleep(_seconds):
+            for proc in self._cast_helpers:
+                proc.wait()  # untimed: a timed wait would call this stubbed sleep
+
+        for patcher in (mock.patch.object(streamer.time, "sleep", helper_sleep),
+                        mock.patch.object(streamer.subprocess, "Popen", recording_popen),
+                        mock.patch.object(streamer, "_save_session")):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.session = None

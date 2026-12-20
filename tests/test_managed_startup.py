@@ -97,6 +97,65 @@ def test_active_launch_falls_back_when_release_is_dirty(root, monkeypatch):
     assert ms.active_launch(root) is None
 
 
+def test_active_launch_prunes_bytecode_an_earlier_launch_wrote_back(root, monkeypatch):
+    """A launched generation is compiled, not dirty (#1878).
+
+    A launcher whose verification predates bytecode tolerance reads the
+    ``__pycache__`` an earlier launch left behind as unexpected files and refuses
+    the generation, so the installation boots the flat checkout forever. Pruning
+    that derived bytecode restores the staged identity and the generation runs.
+    """
+    clock = Clock()
+    activate_a(root, clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    cache = root / "releases" / A / "setup" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "auto_update.cpython-313.pyc").write_bytes(b"\x00compiled")
+    monkeypatch.setattr(ma, "_is_bytecode_cache", lambda _relative: False)
+    assert ms.active_launch(root) == (root / "releases" / A / ".venv" / "bin" / "python",
+                                      root / "releases" / A / "src" / "cast_control.py")
+    assert not cache.exists()
+
+
+def test_active_launch_still_refuses_a_real_modification_after_pruning(root, monkeypatch):
+    clock = Clock()
+    activate_a(root, clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    cache = root / "releases" / A / "setup" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "auto_update.cpython-313.pyc").write_bytes(b"\x00compiled")
+    (root / "releases" / A / "src" / "cast_control.py").write_bytes(b"# tampered\n")
+    monkeypatch.setattr(ma, "_is_bytecode_cache", lambda _relative: False)
+    assert ms.active_launch(root) is None
+    assert not cache.exists()          # derived bytes still cleared, the edit refused
+
+
+def test_prune_derived_bytecode_keeps_every_source_file(root):
+    release = root / "releases" / A
+    cache = release / "src" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "cast_control.cpython-313.pyc").write_bytes(b"a")
+    (cache / "keep.txt").write_bytes(b"b")
+    assert ms.prune_derived_bytecode(release) is True
+    assert not (cache / "cast_control.cpython-313.pyc").exists()
+    assert (cache / "keep.txt").read_bytes() == b"b"      # not bytecode, preserved
+    assert (release / "src" / "cast_control.py").is_file()
+    assert ms.prune_derived_bytecode(release) is False    # nothing left to prune
+
+
+def test_active_launch_boots_the_generation_it_replaced(root, monkeypatch):
+    """Graceful degradation: run the newest usable build, never the stale flat."""
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.acknowledge(root, txn, B, clock=clock)
+    assert ma.read_active(root) == {"current": B, "previous": A, "seq": 2, "runtime": None}
+    monkeypatch.setattr(ms.managed_probe, "default_probe",
+                        lambda path, **_kwargs: Path(path).name != B)
+    assert ms.active_launch(root) == (root / "releases" / A / ".venv" / "bin" / "python",
+                                      root / "releases" / A / "src" / "cast_control.py")
+
+
 def test_pending_tracks_switched_then_clears_on_ack(root):
     clock = Clock()
     activate_a(root, clock)
@@ -323,3 +382,176 @@ def test_activation_without_a_recorded_runtime_stays_flat(shared_root, monkeypat
     ma.acknowledge(shared_root, txn, A, clock=clock)
     monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
     assert ms.active_launch(shared_root) is None  # never falls back to a guessed runtime
+
+
+def test_runtime_probe_then_launch_reuses_own_pending_lease(root, monkeypatch):
+    import launch
+
+    activate_a(root, Clock())
+    txn = ma.activate(root, B, probe=ok)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert launch.runtime_ready()
+    lease = ma._validated_lease(root)
+    assert lease["txn"] == txn
+    # sc.py calls runtime_ready before launch.main selects the same generation.
+    assert launch.managed_target() == (
+        root / "releases" / B / ".venv" / "bin" / "python",
+        root / "releases" / B / "src" / "cast_control.py",
+    )
+    assert ma._validated_lease(root) == lease  # no renewal
+    ma.acknowledge(root, txn, B)
+    assert ma.read_active(root)["current"] == B
+
+
+def test_adoption_does_not_reuse_another_launchers_lease(root, monkeypatch):
+    activate_a(root, Clock())
+    txn = ma.activate(root, B, probe=ok)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert ms.adopt_pending(root, txn, B)
+    lease = ma._validated_lease(root)
+    # Simulate a different process (also covers inherited state after fork).
+    pid = os.getpid()
+    monkeypatch.setattr(ms.os, "getpid", lambda: pid + 1)
+    with pytest.raises(ma.ActivationError, match="Another activation"):
+        ms.adopt_pending(root, txn, B)
+    assert ma._validated_lease(root) == lease
+
+
+def test_confirmed_acknowledgement_starts_background_retirement(root, tmp_path, monkeypatch):
+    import managed_retire
+    calls = []
+    monkeypatch.setattr(managed_retire, "retire_generations", lambda r: calls.append(r))
+    monkeypatch.setattr(ms.threading, "Thread", lambda target, **kw: type("T", (), {"start": staticmethod(target)})())
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ready = tmp_path / "ready"
+    ready.write_text(B)
+    assert ms.await_acknowledgement(root, txn, B, ready, clock=clock) is True
+    assert calls == [root]
+
+
+def test_timed_out_acknowledgement_never_retires(root, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ms, "retire_in_background", lambda r: calls.append(r))
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    assert ms.await_acknowledgement(root, txn, B, tmp_path / "none", timeout=0, clock=clock,
+                                    sleep=lambda s: None) is False
+    assert calls == []
+
+
+def test_daemon_only_generation_is_selected_without_native_entry(tmp_path, monkeypatch):
+    install = tmp_path / "daemon-install"
+    install.mkdir(mode=0o700)
+    stage(install, A, tmp_path, {"src/sc_core_daemon.py": b"# headless\n",
+                                ".venv/bin/python": b"#!/bin/sh\n"})
+    activate_a(install, Clock())
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(install) is None
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY) == (
+        install / "releases" / A / ".venv/bin/python",
+        install / "releases" / A / "src/sc_core_daemon.py")
+
+
+def test_daemon_selection_falls_back_to_verified_previous_daemon(tmp_path, monkeypatch):
+    install = tmp_path / "daemon-install"
+    install.mkdir(mode=0o700)
+    stage(install, A, tmp_path, {"src/sc_core_daemon.py": b"# previous\n",
+                                ".venv/bin/python": b"#!/bin/sh\n"})
+    stage(install, B, tmp_path, launcher_files(B))
+    clock = Clock()
+    activate_a(install, clock)
+    txn = ma.activate(install, B, probe=ok, clock=clock)
+    ma.acknowledge(install, txn, B, clock=clock)
+    monkeypatch.setattr(ms.managed_probe, "default_probe", ok)
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY)[1] == (
+        install / "releases" / A / "src/sc_core_daemon.py")
+    (install / "releases" / A / "src/sc_core_daemon.py").write_bytes(b"tampered")
+    assert ms.active_launch(install, entry=ms.managed_probe.DAEMON_ENTRY) is None
+
+
+def test_failed_launch_can_rollback_only_its_unchanged_adopted_lease(root, monkeypatch):
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    assert not ms.rollback_adopted(root, txn, B)
+    assert ms.adopt_pending(root, txn, B)
+    original = ma._validated_lease(root)
+    with monkeypatch.context() as patch:
+        patch.setattr(ma, "_validated_lease", lambda _: {**original, "expires": original["expires"] + 1})
+        assert not ms.rollback_adopted(root, txn, B)
+    with monkeypatch.context() as patch:
+        patch.setattr(ms.time, "time", lambda: original["expires"] + 1)
+        assert not ms.rollback_adopted(root, txn, B)
+    assert not ms.rollback_adopted(root, txn, A)
+    assert ma.read_active(root)["current"] == B
+    assert ms.rollback_adopted(root, txn, B)
+    assert ma.read_active(root)["current"] == A
+    assert ms.pending(root) is None
+    assert not ms.rollback_adopted(root, txn, B)
+
+
+def _prespawn_launch(root, monkeypatch, *, core_running):
+    """launch_daemon where the candidate B fails verification and A is the fallback."""
+    import daemon_launch
+    import launch
+
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms, "active_launch", lambda *_a, **_k: (
+        root / "py", root / "releases" / A / "src" / "sc_core_daemon.py"))
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: core_running)
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("pre-spawn rollback must not signal or spawn any process")
+
+    for name in ("kill", "killpg"):
+        monkeypatch.setattr(os, name, forbidden, raising=False)
+    monkeypatch.setattr(launch.subprocess, "Popen", forbidden)
+    monkeypatch.setattr(launch.daemon_default, "run", forbidden)
+    with pytest.raises(RuntimeError, match="no verified matching daemon"):
+        launch.launch_daemon(["--boot"])
+    return txn
+
+
+def test_prespawn_verification_failure_rolls_back_candidate_without_signals(root, monkeypatch):
+    _prespawn_launch(root, monkeypatch, core_running=False)
+    assert ma.read_active(root)["current"] == A
+    assert ms.pending(root) is None  # the next launch is not wedged on the journal
+
+
+def test_prespawn_verification_failure_leaves_a_running_daemon_and_journal_alone(root, monkeypatch):
+    txn = _prespawn_launch(root, monkeypatch, core_running=True)
+    assert ma.read_active(root)["current"] == B
+    assert ms.pending(root) == (txn, B)
+
+
+def test_prespawn_rollback_ignores_a_lease_adopted_by_another_launcher(root, monkeypatch):
+    import launch
+
+    clock = Clock()
+    activate_a(root, clock)
+    txn = ma.activate(root, B, probe=ok, clock=clock)
+    ma.defer_for_launch(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)
+    ms.adopt_pending(root, txn, B)
+    monkeypatch.setattr(ms, "_adopted", None)  # as if another process holds this lease
+    monkeypatch.setattr(launch, "ROOT", root)
+    monkeypatch.setattr(ms, "active_launch", lambda *_a, **_k: None)
+    import daemon_launch
+    monkeypatch.setattr(daemon_launch, "core_running", lambda: False)
+    with pytest.raises(RuntimeError, match="no verified matching daemon"):
+        launch.launch_daemon(["--boot"])
+    assert ma.read_active(root)["current"] == B and ms.pending(root) == (txn, B)

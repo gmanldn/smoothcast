@@ -1,6 +1,10 @@
 # SmoothCast
 
-A modern GTK4/libadwaita Chromecast companion with live compressor metering, dialogue auto-fix, and zero flicker.
+**Media, Automatically**
+
+A headless media service for Chromecast, DLNA and browser screens, with one responsive web UI. The canonical launcher `sc.py` starts or attaches to the windowless daemon and opens the browser; GTK is not a runtime prerequisite, and there is no native-window fallback (#2007). Linux MPRIS uses dbus-fast. Tray, desktop notifications, global shortcuts and native drag/drop were retired. See [architecture](docs/MESH2_LIFECYCLE.md), [manual](docs/SmoothCast_Manual.md) and [release flow](docs/RELEASE_FLOW.md).
+
+**Release status (9 December 2026):** the 2.7.0 release is in qualification preparation, not published. The latest confirmed promoted baseline at this review was 2.6.820; inspect [live qualification runs](https://github.com/gmanldn/smoothcast/actions/workflows/qualify-test.yml) for subsequent evidence. The installed updater follows official `develop`, not `test`. [Platform evidence](docs/PLATFORM_STATUS.md).
 
 ## Why SmoothCast
 
@@ -26,18 +30,15 @@ See [what makes SmoothCast different](docs/PRODUCT.md) for the roles and guarant
 - **Shared room with optional House PIN** — everyone on the local network can join with their name, see who is present, add videos to the shared queue, vote, reorder/remove/play titles, and control play/pause, skip, seek and volume from a phone
 - **Responsive window** — sizes itself to the monitor, stacks cards as the window narrows, wraps playback buttons, and scrolls the full page vertically rather than clipping
 - **Refined media-console interface** — purpose-built Now Playing slate, primary Open video action, readable transport controls, compact queue and activity empty states, live device badges, grouped sound/video/subtitles settings and structured technical diagnostics
-- **Desktop notifications** — posts a Gio notification when a cast finishes, fails or the receiver disappears, but never while the window is focused; Preferences > Playback > Notifications turns it off and the choice is stored as `"notifications"` in `config.json`
-- **Fullscreen idle chrome** — hides the header bar after ~2.5 s without input while fullscreen and focused, then restores it on pointer motion, key presses, focus or accessibility changes; leaving fullscreen always restores the chrome
 - **Audio-only queue and casting** — MP3, AAC/M4A, FLAC, Ogg/Opus, WAV and AIFF files are probed and queued with duration and codec details; Google Cast uses an AAC-only HLS transcode path with no placeholder video
 - **HLS transcoding** — Linux VAAPI H.264 encoding with a bounded software fallback for video; macOS/Windows start with software libx264; audio-only sources skip video planning and encoding; selects the LAN source IP routed to the Chromecast
 - **Direct play** — untouched passthrough for compatible files; playback speed/rotation automatically switch to the transcode path
-- **Remote URL casting** — Open URL validates HTTP(S) addresses and calls catt asynchronously; known site pages (YouTube, Vimeo and similar) are rejected with an actionable "paste a direct media URL" message instead of being claimed as supported, and invalid URLs or device errors are reported instead of treating the URL as a local file
+- **Remote media and acquisition** — direct HTTP(S) media and explicitly supported YouTube/magnet workflows use separate validated routes; external acquisition requires applicable policy and worker qualification. See [LAN portal](docs/LAN_PORTAL.md#youtube-and-bittorrent-link-acquisition-587). Only acquire media you are entitled to.
 - **Subtitle support** — load an explicit .srt/.vtt/.ttml file, auto-match sidecars, choose an embedded MKV text track, or burn captions into H.264 video
 - **Loudness normalisation (optional)** — EBU R128 programme (-16 LUFS) or album (-18 LUFS) targets with true-peak limiting (-1.5 dBFS) for transcoded audio; off by default, configurable in the Playback settings card, and never changes system volume
 - **Searchable queue** — Ctrl+F filters filenames and folder paths. Drag a row by its handle or use the arrow buttons to change playback order. Save the queue as an M3U playlist to keep that order for later.
 - **Queue / Up Next and repeat-one** — advance or loop when the TV reports completion; old stream cleanup finishes before restarting
 - **Reliable M3U playlists and resume** — atomic save/load, deduplication and missing-file handling; remembered positions never override an explicit rewind
-- **Keyboard shortcuts and capture** — GTK4-compatible fullscreen, working Clear recent files action, and non-blocking, collision-safe FFmpeg screenshots (always-on-top is compositor-controlled)
 
 ## Release packages — PyInstaller
 
@@ -58,18 +59,18 @@ python3 sc.py
 
 On Windows, use `py -3 sc.py` if Python is installed through the Windows launcher. Git is not required for an extracted ZIP. The first run prepares the isolated runtime and registered application directory; native dependencies require network access and may require OS package-manager approval. Subsequent runs activate the registered installation. Archive sources cannot prove Git ancestry, so an existing registered installation is retained rather than silently overwritten.
 
-The web room URL is printed in the terminal when available. If the desktop process crashes after launch, a local recovery web URL is printed instead. That page reports the failure and is not a functioning casting room. Ctrl+C stops recovery.
+The web room URL is printed in the terminal when available. If the service fails during startup, a local recovery web URL is printed instead. That page reports the failure and is not a functioning casting room. Ctrl+C stops recovery.
 
 Platform-specific setup scripts under `setup/` remain available for explicit installation, dependency repair and Python provisioning. See [setup/README.md](setup/README.md). Native shortcuts open the installed `sc.py`. Version lookup remains side-effect free: `python3 sc.py --version` (Unix), `py -3 sc.py --version` (Windows).
 
-**Cross-platform status:** Linux is the existing working implementation. The Windows and macOS native setup/bootstrap paths are now implemented and covered by portable tests, but have **not** yet passed end-to-end GUI and Chromecast tests on those machines. Windows uses MSYS2 UCRT64, whose Python extension packaging differs from official CPython; the `catt` installation may require follow-up dependency work. Both systems initially use software libx264 rather than Linux VAAPI. See the dated [platform status matrix](docs/PLATFORM_STATUS.md) for the current CI evidence and unverified native checks.
+**Cross-platform status:** Linux, macOS and Windows have automated setup and installed-wheel contracts. Native Linux/Windows regression evidence and the temporary macOS advisory exception are documented in [platform status](docs/PLATFORM_STATUS.md). Physical receiver and packaged-install acceptance remain separate.
 
 ### FFmpeg compatibility
 
 SmoothCast requires **FFmpeg 5.0 or newer** for its HLS encoding and
 MKV decoder pipeline: it uses `-readrate` and the scale filter's
 `force_divisible_by` option. A fast, bounded `ffmpeg -version` check runs
-off the GTK thread **before any existing receiver is stopped** for a new
+off the interactive control path **before any existing receiver is stopped** for a new
 cast or HLS restart. An outdated, missing, hung or unrecognised FFmpeg build
 produces an actionable error rather than a partially started stream.
 The normal platform setup scripts provision FFmpeg; if your distribution
@@ -77,7 +78,7 @@ ships an older release, upgrade the FFmpeg package before casting.
 
 ### Development installs with pip
 
-For an environment where GTK4/libadwaita and FFmpeg are already available, the Python package can be installed with `python -m pip install -e .`. Plain `pip install` cannot provide the required native GTK stack; the platform setup scripts are the recommended first-install path.
+For development, install with `python -m pip install -e '.[dev]'` in an isolated Python environment. Native media tools are provisioned separately; the canonical source launcher or platform setup scripts remain the recommended first-install path. GTK is not required.
 
 ## Try it in 30 seconds (no TV needed)
 
@@ -88,8 +89,9 @@ python3 sc.py --demo
 Demo mode starts the real app in a throwaway profile with generated sample
 media (FFmpeg) and an in-process fake Chromecast. It is **loopback-only**: it
 never discovers or contacts real receivers, never touches your settings or a
-running SmoothCast, and deletes everything when you quit. It needs FFmpeg and an
-X11/XWayland display. A DEMO badge marks the window.
+running SmoothCast, and deletes everything when you quit. It uses FFmpeg and a browser; no native window or display-server dependency is required by the daemon.
+
+> **Reference history:** the detailed feature and command notes below include pre-cutover GTK-era descriptions. Native window/menu instructions and obsolete setup/testing commands are historical, not current operating instructions. Use the web UI, [setup guide](setup/README.md), [manual source](docs/SmoothCast_Manual.md) and [testing guide](docs/TESTING.md) for current entry points. Physical device claims require separate evidence.
 
 ## Cast targets, MKV codecs and subtitle files
 
@@ -127,8 +129,9 @@ be available). The application checks local free space, refuses a conversion
 larger than the scratch cap (`cache_cap_mb` in `~/.config/cast-control/config.json`,
 default 8192 MB, `0` = unlimited) before FFmpeg starts, sweeps scratch left by a
 crash (`smoothcast-dlna-*` in the system temp directory, once older than 10
-minutes) at the next startup, and reports conversion errors. FFmpeg runs at below-normal priority (nice 10 on Linux/macOS, `BELOW_NORMAL_PRIORITY_CLASS` on Windows) so the desktop stays responsive during software encodes; set `"lower_ffmpeg_priority": false` in the same config file to opt out. The DLNA target path currently uses normal playback speed, no video
-rotation and the original sound profile; Chromecast still supports its own
+minutes) at the next startup, and reports conversion errors. FFmpeg runs at below-normal priority (nice 10 on Linux/macOS, `BELOW_NORMAL_PRIORITY_CLASS` on Windows) so the desktop stays responsive during software encodes; set `"lower_ffmpeg_priority": false` in the same config file to opt out. The DLNA target path currently uses normal playback speed and no video
+rotation; it applies the selected sound profile's surround downmix and the
+per-film audio delay, without the Dialogue/Night compressor chain; Chromecast still supports its own
 transcode and audio processing. SRT/ASS burn-in on DLNA depends on libass
 support in your FFmpeg build.
 
@@ -501,11 +504,13 @@ smoothcast --version
 
 The **window title** always shows the version of the **running** SmoothCast process; **About** uses exactly the same value. If an external installation or checkout operation changes the on-disk release while SmoothCast remains open, reactivating or focusing the window displays an explicit **installed versus running** notice. Python modules are never hot-reloaded; finish playback, quit and relaunch before relying on the new code.
 
-**Every pushed commit** also has a stable display identity shown in the desktop header and next to the brand in the web room, screen and nodes headers: `vX.Y.Z - YYYY-MM-DD HHMM - Codename` (for example `v2.1.5 - 2026-11-26 0726 - Maul-Halberd`). The date and zero-padded 24-hour time are the commit's **committer date and time** in the timezone recorded in the commit; the codename is a disposable two-weapon mnemonic drawn from a weapon list by SHA-256 of the full commit SHA, so consecutive commits are almost always distinct and a changed codename signals a new commit. The identity is bound to that commit—same commit, same date and codename—whether it is a patch release or an ordinary development commit. Rebasing or amending creates a new commit and therefore a new identity. Installed source copies record the date and time with their revision marker (legacy date-only markers remain valid without inventing a time); frozen releases without embedded provenance show `Unknown` for unavailable identity fields. If provenance cannot be read the badge never guesses: a missing commit reports `Unknown` datetime and codename, while a missing datetime with a valid commit retains its deterministic codename. The Git SHA remains the authoritative build identity (`smoothcast --build-id`); the codename is only a memorable cue, so it is disposable and may change between releases.
+**Every integrated develop build** has a stable identity shown in the desktop header and web room, screen and nodes headers: `vX.Y.Z - YYYY-MM-DD HHMMSS - Codename`. The **committer date** is normalized to UTC with second precision. The mnemonic combines a SHA-derived adjective with a weapon indexed by PATCH, so consecutive PATCH releases always change their name. A same-second timestamp can legitimately tie; the strict version and full SHA distinguish the builds. Installed source copies record the timestamp alongside the exact revision marker. Legacy minute/date-only markers are never given invented precision. Missing provenance is marked Unknown. Running identity remains frozen until restart; the full SHA is authoritative (`smoothcast --build-id`).
 
 CI includes `tests/test_version_integrity.py` to check the canonical source, CLI output, UI wiring and documentation; do not maintain a second hardcoded "Current: X.Y.Z" version elsewhere.
 
 ## Safe, opt-in update checks
+
+**Installed copies update from the web only.** An installed SmoothCast pulls its next build from the official GitHub `develop` branch (pinned HTTPS archive of an exact, regression-qualified commit) and never reads your development checkout or its `develop` folder (#1695). A running window is never restarted automatically; press Update. Automatic installation is currently Linux-only; Windows and macOS activation is not yet proven. The paragraphs below describe the older opt-in discovery check for source checkouts. Details: [update architecture](docs/UPDATE_ARCHITECTURE.md).
 
 By default **SmoothCast makes no Git update request at startup**. Under **Preferences → Appearance → Updates**, select **Develop** (default) or **Main** for read-only candidate discovery and optionally enable **Check for releases on startup**, effective on the next launch. It performs a bounded Git metadata fetch **after** the first window appears, only from an eligible clean source checkout. Dirty worktrees, frozen apps and installed non-Git releases are never changed. No automatic installer, switch or restart is enabled yet. If an eligible newer semantic release is found, the application displays its candidate version and the running version **without installing it**. It never modifies loaded application files, calls `git pull`, or restarts a cast.
 

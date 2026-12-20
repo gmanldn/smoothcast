@@ -11,13 +11,15 @@ import paths
 import datetime as _dt
 import os
 import pathlib
+import re
 import sys
 import threading
 import traceback
 from types import TracebackType
-from typing import Optional
+from typing import Optional, cast
 
 import command_trace
+import store
 import log_jsonl
 
 ExceptionDetails = tuple[type[BaseException], BaseException, TracebackType | None]
@@ -91,16 +93,9 @@ class ErrorLog:
 
     def _persist(self) -> None:
         """Atomically compact the recent tail (also used for clear)."""
-        tmp = self._path.with_name(self._path.name + ".tmp")
-        try:
-            with tmp.open("w", encoding="utf-8", newline="\n") as fh:
-                for line in self._lines:
-                    fh.write(line + "\n")
-            tmp.replace(self._path)
-            self._disk_size = self._retained_bytes
-        finally:
-            # Atomic replacement never leaves a stale partial temporary file.
-            tmp.unlink(missing_ok=True)
+        payload = "".join(line + "\n" for line in self._lines).encode("utf-8")
+        store.replace_bytes(self._path, payload, durable=False)
+        self._disk_size = self._retained_bytes
 
     def _append(self, entry: str) -> None:
         """One append per error; only compact after exceeding the byte limit."""
@@ -110,7 +105,10 @@ class ErrorLog:
         if self._disk_size > MAX_LOG_BYTES:
             self._persist()
 
-    def add(self, message: str, *, exc_info: bool | ExceptionDetails = False) -> None:
+    def add(self, message: str, *, exc_info: bool | ExceptionDetails = False,
+            code: str | None = None) -> None:
+        if code:
+            message = f"[code:{code}] {message}"
         stamp = _dt.datetime.now().isoformat(timespec="seconds")
         trace_id = command_trace.current_id()
         if trace_id is not None:
@@ -121,6 +119,8 @@ class ErrorLog:
             details = exc_info if isinstance(exc_info, tuple) else sys.exc_info()
             detail = "".join(traceback.format_exception(*details))
             message = f"{message}\n{detail}"
+        # Non-UTF-8 filenames arrive as lone surrogates; never let logging raise.
+        message = message.encode("utf-8", "backslashreplace").decode("utf-8")
         if os.environ.get(FORMAT_ENV, "").strip().lower() == "jsonl":
             entry = log_jsonl.entry(stamp, message, trace_id, bool(exc_info), MAX_ENTRY_BYTES)
         else:
@@ -138,7 +138,10 @@ class ErrorLog:
             if not self._loaded:
                 self._load()
             self._retain(entry)
-            self._append(entry)
+            try:
+                self._append(entry)
+            except OSError:
+                pass  # full or read-only disk: keep the in-memory entry; never break the failing caller
 
     def read(self) -> list[str]:
         with self._lock:
@@ -157,8 +160,87 @@ class ErrorLog:
 LOG = ErrorLog()
 
 
-def log(message: str, *, exc_info: bool | ExceptionDetails = False) -> None:
-    LOG.add(message, exc_info=exc_info)
+def log(message: str, *, exc_info: bool | ExceptionDetails = False,
+        code: str | None = None) -> None:
+    LOG.add(message, exc_info=exc_info, code=code)
+
+
+_THROTTLE: dict[str, float] = {}
+
+
+def log_throttled(key: str, message: str, *, code: str, interval: float = 60.0) -> None:
+    """Log a swallowed failure from a hot loop at most once per ``interval`` s per key.
+
+    Call from inside the ``except`` block (``exc_info`` reads the active
+    exception). Never raises: a failing logger must not break the caller.
+    """
+    try:
+        import time
+        now = time.monotonic()
+        last = _THROTTLE.get(key)
+        if last is not None and now - last < interval:
+            return
+        _THROTTLE[key] = now
+        log(message, exc_info=True, code=code)
+    except Exception:  # noqa: BLE001 - logging must never raise into the caller
+        return  # the logger itself failed; there is nowhere left to report it
+
+
+_CODE_RE = re.compile(r"\[code:([A-Za-z0-9_.-]{1,64})\]")
+UNCODED = "uncoded"
+
+# #5558: ``runtime.background_job_failed`` is emitted by many unrelated jobs. Each emit
+# site tags its entry with one label from this closed set so a rising count can be
+# attributed. The tag rides in the message, so the per-code aggregate is unchanged.
+SITE_OTHER = "other"
+SITE_UNLABELLED = "unlabelled"
+BACKGROUND_SITES = frozenset({
+    SITE_OTHER, "ui_async", "scrub_preview", "house_pin_republish", "library_start",
+    "library_stop", "library_repoint_abandoned", "library_repoint", "queue_crawl_sync",
+    "external_watch", "link_delivery", "link_download", "local_verify", "rendition_cleanup",
+    "rendition_prepare", "update_admission", "host_subscriber", "queue_crawl_observer",
+    "queue_crawl_prepare", "prefetch_step",
+})
+_SITE_RE = re.compile(r"\[site:([a-z0-9_]{1,32})\]")
+BACKGROUND_CODE = "runtime.background_job_failed"
+
+
+def site_tag(site: object) -> str:
+    """Message prefix naming the failing job; anything outside the closed set is ``other``."""
+    label = site if isinstance(site, str) and site in BACKGROUND_SITES else SITE_OTHER
+    return f"[site:{label}] "
+
+
+def group_by_site(entries: list[str]) -> dict[str, int]:
+    """Count background-job failures per job label (most frequent first).
+
+    Only entries coded ``runtime.background_job_failed`` count. A missing tag is
+    ``unlabelled`` and a tag outside the closed set is ``other``.
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        code = _CODE_RE.search(entry)
+        if code is None or code.group(1) != BACKGROUND_CODE:
+            continue
+        match = _SITE_RE.search(entry)
+        key = SITE_UNLABELLED if match is None else (
+            match.group(1) if match.group(1) in BACKGROUND_SITES else SITE_OTHER)
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def group_by_code(entries: list[str]) -> dict[str, int]:
+    """Count log entries per stable error code (most frequent first).
+
+    Entries logged without ``code=`` fall under ``UNCODED`` so the gap stays
+    visible instead of being grouped by traceback text.
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        match = _CODE_RE.search(entry)
+        key = match.group(1) if match else UNCODED
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def install_excepthook() -> None:
@@ -188,7 +270,7 @@ def install_excepthook() -> None:
             return
         try:
             log("uncaught thread exception",
-                exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+                exc_info=(args.exc_type, cast(BaseException, args.exc_value), args.exc_traceback))
         except Exception:  # noqa: BLE001 - logging is best-effort; the previous hook still runs
             pass
         finally:

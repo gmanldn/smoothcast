@@ -79,6 +79,32 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(api.calls[0], api.calls[-1])
         self.assertEqual(len(api.calls), 4)
 
+    def test_patch_administration_failure_is_not_a_software_regression(self):
+        for status, conclusion, expected in (
+            ("completed", "failure", "failed"),
+            ("queued", None, "pending"),
+            ("completed", "success", "passed"),
+        ):
+            with self.subTest(status=status, conclusion=conclusion):
+                result = verdict.inspect(api=_api(runs=[
+                    _gate(), _external(verdict.PATCH_WORKFLOW,
+                                       status=status, conclusion=conclusion),
+                ]))
+                self.assertEqual(result["software"], "passed")
+                self.assertEqual(result["release"], expected)
+                self.assertEqual(result["verdict"],
+                                 "green" if expected == "passed" else expected)
+                self.assertEqual(result["software_qualified"], expected == "passed")
+
+    def test_patch_success_never_masks_security_failure(self):
+        result = verdict.inspect(api=_api(runs=[
+            _gate(), _external(verdict.PATCH_WORKFLOW),
+            _external("CodeQL", conclusion="failure"),
+        ]))
+        self.assertEqual(result["software"], "failed")
+        self.assertEqual(result["release"], "passed")
+        self.assertFalse(result["software_qualified"])
+
     def test_verdict_job_failure_blocks_verification(self):
         jobs = _jobs()
         jobs[0]["conclusion"] = "failure"
@@ -208,3 +234,69 @@ class VerdictTests(unittest.TestCase):
         with patch.object(verdict, "inspect", return_value=data):
             with redirect_stdout(StringIO()):
                 self.assertEqual(verdict.main([]), 1)
+
+
+class MalformedCountTests(unittest.TestCase):
+    """Garbage counts/ids/urls from GitHub must fail closed, never raise TypeError."""
+
+    def test_null_or_string_total_count_is_ignored_not_fatal(self):
+        for bad in (None, "50", True, -1, 1.5, [], {}):
+            def read(path, bad=bad):
+                base = _api()(path)
+                if "/actions/runs?" in path or "/jobs?" in path:
+                    base["total_count"] = bad
+                return base
+            self.assertEqual(verdict.inspect(api=read)["verdict"], "green", bad)
+
+    def test_oversized_integer_total_count_still_refuses(self):
+        def read(path):
+            base = _api()(path)
+            if "/jobs?" in path:
+                base["total_count"] = 101
+            return base
+        with self.assertRaises(verdict.VerdictError):
+            verdict.inspect(api=read)
+
+    def test_boolean_none_or_huge_run_id_is_a_verdict_error(self):
+        for bad in (True, None, [], "x", float("inf")):
+            gate = _gate()
+            gate["id"] = bad
+            with self.assertRaises(verdict.VerdictError, msg=repr(bad)):
+                verdict.inspect(api=_api(runs=[gate]))
+
+    def test_non_string_html_url_falls_back_to_canonical(self):
+        gate = _gate()
+        gate["html_url"] = {"x": 1}
+        result = verdict.inspect(api=_api(runs=[gate, _external("CodeQL"),
+                                                _external("Portal Security Regressions")]))
+        self.assertTrue(result["url"].endswith("/actions/runs/123"))
+
+    def test_non_dict_run_entries_and_null_status_never_pass(self):
+        runs = [None, 7, "x", _gate(status=None, conclusion=None)]
+        result = verdict.inspect(api=_api(runs=runs))
+        self.assertNotEqual(result["verdict"], "green")
+
+    def test_patch_policy_pass_with_no_suites_run_is_untested_not_qualified(self):
+        """#3555: a PATCH-class gate passes by policy (29 Nov 2026) with every suite skipped."""
+        jobs = [_job("Classify release bump"), _job("Regression suite (${{ matrix.os }})", "skipped"),
+                _job("Regression suite (isolated GTK)", "skipped"),
+                _job("Windows artifact qualification (native and Wine)", "skipped"),
+                _job(verdict.PATCH_VERDICT_JOB)]
+        result = verdict.inspect(api=_api(jobs=jobs))
+        self.assertEqual(result["verdict"], "green")  # the policy pass itself is unchanged
+        self.assertEqual(result["suites"], "not_run")
+        self.assertFalse(result["software_qualified"])
+        with patch.object(verdict, "inspect", return_value=result):
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(verdict.main(["--software-only"]), 2)  # untested, not failed
+            self.assertIn("not qualified (no suites run)", out.getvalue())
+        full = verdict.inspect(api=_api())
+        self.assertEqual(full["suites"], "ran")
+        self.assertTrue(full["software_qualified"])
+
+    def test_gate_workflow_labels_the_patch_free_pass_honestly(self):
+        text = (ROOT / ".github" / "workflows" / "develop-regressions.yml").read_text("utf-8")
+        self.assertIn(verdict.PATCH_VERDICT_JOB, text)
+        self.assertIn("this run is not test evidence", text)
+        self.assertIn("'Exact-SHA regression verdict'", text)  # full runs keep the name auto_update reads

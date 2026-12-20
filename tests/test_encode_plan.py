@@ -1,4 +1,4 @@
-from encode_plan import Capabilities, Media, choose, plan_encode, plan_sequence
+from encode_plan import Capabilities, Media, choose, diagnostics, plan_encode, plan_sequence
 
 HEVC10_SUBS = Media(codec="hevc", bit_depth=10, burn_subtitles=True)
 HW = Capabilities(hw_encoder="h264_vaapi", hw_decodes=frozenset({"h264", "hevc"}))
@@ -89,3 +89,12 @@ def test_hardware_failure_sequence_falls_back_to_software_with_rotation_kept():
     seq = plan_sequence(Media(rotation=90), HW)
     assert [p.profile for p in seq][:2] == ["hardware", "software"]
     assert seq[1].argv[-1] == "transpose=1"
+
+
+def test_diagnostics_exposes_reason_and_degrade_notice():
+    plan, degraded = choose(HEVC10_SUBS, Capabilities(speed={"software": 0.52, "software-720p": 1.4}))
+    info = diagnostics(plan, degraded)
+    assert info["profile"] == "software-720p" and info["degraded"] is True
+    assert info["reason"] == plan.reason and "720p" in info["notice"] and "argv" not in info
+    plain = diagnostics(*choose(HEVC10_SUBS, Capabilities()))
+    assert plain["degraded"] is False and plain["notice"] == "" and plain["reason"]

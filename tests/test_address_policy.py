@@ -25,3 +25,11 @@ def test_interface_scoring_and_vpn_warning():
     assert a.score_interface("enp3s0") > a.score_interface("wg0") > a.score_interface("docker0")
     assert a.score_interface("tun0", is_route_to_receiver=True) == 100
     assert "VPN" in a.route_warning("tailscale0") and a.route_warning("eth0") is None
+
+
+def test_bool_port_and_broadcast_host_refused():
+    # True is an int subclass; it must not render as "http://host:True/".
+    assert a.url("http", "192.168.1.5", True) is None
+    # The limited broadcast address is never a usable receiver source.
+    assert a.host_for_url("255.255.255.255") is None
+    assert a.rank_source("255.255.255.255") == 99

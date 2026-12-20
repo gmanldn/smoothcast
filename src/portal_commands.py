@@ -27,7 +27,14 @@ from typing import Callable
 
 import action_state
 import actions
+import ab_repeat_marks
+import audio_delay
+import portal_track_choices
+import command_receipt
 import command_trace
+import portal_command_ack
+import picture_adjustments
+import settings
 
 ACTIONS = actions.ENVELOPE_ACTIONS
 CLIENT_ID_MAX = 64
@@ -129,21 +136,57 @@ def _payload(action: str, value: object) -> dict:
         if not 0 <= position <= 24 * 60 * 60:
             raise CommandError(400, guest_messages.SEEK_OUT_OF_RANGE)
         return {"value": float(position)}
+    if action == "recover":
+        token = value.get("token")
+        if type(token) is not int or not 0 < token < 2**31:
+            raise CommandError(400, "Recovery token is invalid")
+        return {"token": token}
     if action == "volume":
         level = value.get("value")
         if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 100:
             raise CommandError(400, "Volume must be from 0 to 100")
         return {"value": level}
     if action == "audio_track":
-        track = value.get("value")
-        if type(track) is not int or not -1 <= track <= 4096:
+        track_id = value.get("track_id")
+        if not isinstance(track_id, str) or not (
+                track_id == "off" or re.fullmatch(r"t[0-9a-f]{12}", track_id)):
             raise CommandError(400, "Audio track selection is invalid")
-        return {"value": track}
+        return {"track_id": track_id}
+    if action == "subtitle_track":
+        track_id = value.get("track_id")
+        if not isinstance(track_id, str) or not (
+                track_id == "off" or re.fullmatch(r"t[0-9a-f]{12}", track_id)):
+            raise CommandError(400, "Subtitle track selection is invalid")
+        return {"track_id": track_id}
+    if action == "picture":
+        if value.get("reset") is True:
+            return {"reset": True}
+        key = value.get("key")
+        setting = value.get("value")
+        if not isinstance(key, str) or key not in picture_adjustments.DEFAULTS:
+            raise CommandError(400, "Unknown picture setting")
+        if isinstance(setting, bool) or not isinstance(setting, (int, float)):
+            raise CommandError(400, "Picture value must be a number")
+        low, high = picture_adjustments.BOUNDS[key]
+        # Compare before float(): an oversized JSON integer overflows float().
+        if not low <= setting <= high:
+            raise CommandError(400, "Picture value is out of range")
+        return {"key": key, "value": float(setting)}
     if action == "subtitle_delay":
         direction = value.get("value")
         if type(direction) is not int or direction not in (-1, 0, 1):
             raise CommandError(400, "Subtitle timing requires earlier, later or reset")
         return {"value": direction}
+    if action == "audio_delay":
+        direction = value.get("value")
+        if type(direction) is not int or direction not in (-1, 0, 1):
+            raise CommandError(400, "Audio timing requires earlier, later or reset")
+        return {"value": direction}
+    if action == "ab_repeat":
+        operation = value.get("op")
+        if operation not in ab_repeat_marks.OPS or set(value) != {"op"}:
+            raise CommandError(400, "A–B loop requires mark_a, mark_b or clear")
+        return {"op": operation}
     if action == "music_autogain":
         if type(value.get("value")) is not bool:
             raise CommandError(400, "Music autogain must be on or off")
@@ -321,8 +364,10 @@ class CommandDispatcher:
                  capacity: int = COMMAND_CACHE_CAPACITY,
                  queue_capacity: int = COMMAND_QUEUE_CAPACITY,
                  wait_seconds: float = COMMAND_WAIT_SECONDS,
-                 per_client_cap: int = 2) -> None:
+                 per_client_cap: int = 2,
+                 ack: portal_command_ack.PortalCommandAck | None = None) -> None:
         self._apply = apply
+        self._ack = ack
         self.fence = fence
         self._clock = clock
         self._ttl = ttl
@@ -397,9 +442,7 @@ class CommandDispatcher:
             raise error
         try:
             with self._execute_lock:
-                receipt = self._apply(envelope)
-            if not isinstance(receipt, CommandReceipt):
-                raise CommandError(500, "Command did not return a receipt")
+                receipt = self._journaled_apply(envelope, participant_key, fingerprint)
         except CommandError as exc:
             with self._lock:
                 entry.error = exc
@@ -426,6 +469,41 @@ class CommandDispatcher:
                 self._client_pending[owner] -= 1
                 if not self._client_pending[owner]:
                     self._client_pending.pop(owner, None)
+
+    def _journaled_apply(self, envelope: MutationEnvelope, participant_key: str | None,
+                         fingerprint: str) -> CommandReceipt:
+        """Run ``apply``; with a journal, record before and ack only after it committed."""
+        ack = self._ack
+        if ack is None:
+            receipt = self._apply(envelope)
+            if not isinstance(receipt, CommandReceipt):
+                raise CommandError(500, "Command did not return a receipt")
+            return receipt
+        ids = (participant_key, envelope.client_id, envelope.command_id)
+        state, row = ack.begin(*ids, envelope.action, fingerprint)
+        revision = self.fence.snapshot()[1]
+        if state == portal_command_ack.CONFLICT:
+            raise CommandError(409, "Command ID was already used with different data", revision=revision)
+        if state == portal_command_ack.IN_FLIGHT:
+            raise CommandError(503, "Command is still running", revision=revision)
+        if state == portal_command_ack.REPLAY:
+            session_id, original, message = portal_command_ack.receipt_parts(row)
+            if row["status"] == command_receipt.CONFIRMED:
+                return CommandReceipt(envelope.command_id, session_id or envelope.expected_session_id,
+                                      revision if original is None else original, message)
+            raise CommandError(409, message or "Command did not complete; send it again with a new ID",
+                               revision=revision, code="command.not_confirmed")
+        committed = False
+        try:
+            receipt = self._apply(envelope)
+            if not isinstance(receipt, CommandReceipt):
+                raise CommandError(500, "Command did not return a receipt")
+            committed = ack.commit(*ids, receipt.message, session_id=receipt.session_id,
+                                   revision=receipt.revision)
+            return receipt
+        finally:
+            if not committed:  # any raise path: the effect is not confirmed
+                ack.fail(*ids, "command failed")
 
     def close(self) -> None:
         """Stop accepting work and release any waiting duplicate."""
@@ -488,6 +566,25 @@ def subtitle_capabilities(controller) -> tuple[bool, bool]:
     return can_delay, can_toggle
 
 
+def audio_delay_target(controller) -> str:
+    """The film a lip-sync nudge belongs to: the live session, else the selected media."""
+    state = getattr(getattr(controller, "session", None), "state", None)
+    candidates = (getattr(state, "file", ""),
+                  getattr(getattr(controller, "media", None), "path", ""),
+                  getattr(controller, "_preview_path", ""))
+    return next((str(item) for item in candidates if item), "")
+
+
+def audio_sync_capabilities(controller) -> tuple[bool, int]:
+    """(can nudge lip-sync now, per-film delay in ms for the film in hand)."""
+    path = audio_delay_target(controller)
+    can = action_state.can_adjust_audio_delay(
+        controller.session, controller.external, controller.busy,
+        getattr(controller, "media", None))
+    default = settings.AudioSettings.from_config(controller.cfg).audio_sync_ms
+    return bool(can and path), (audio_delay.get(controller.cfg, path, default) if path else 0)
+
+
 def run_mutation(controller: object, fence: CommandFence,
                  envelope: MutationEnvelope) -> CommandReceipt:
     """Check the fence and apply one action on the controller's own thread."""
@@ -497,13 +594,14 @@ def run_mutation(controller: object, fence: CommandFence,
                 owner=controller._device())
     command_trace.stage("fenced")
     revision = fence.snapshot()[1]
-    # A cancellable cast preparation is the one busy operation Stop may interrupt.
+    action = envelope.action
+    dlna_cancel = getattr(controller, "_dlna_cancel", None)
+    restart_pending = getattr(controller, "_restart_token", None) is not None
     if getattr(controller, "busy", False) and not (
-            envelope.action == "stop" and getattr(controller, "_dlna_cancel", None) is not None):
+            action == "stop" and (dlna_cancel is not None or restart_pending)):
         raise CommandError(409, "SmoothCast is finishing another command",
                            revision=revision, code="cast.command_in_progress")
     command_trace.stage("dispatched")
-    action = envelope.action
     # Preconditions come from controller state, never from the desktop's GTK
     # widget sensitivity: a stale control must not reject a remote command.
     preview_path = getattr(controller, "_preview_path", None)
@@ -512,43 +610,85 @@ def run_mutation(controller: object, fence: CommandFence,
                                            controller.external, preview_path, controller.busy):
             raise CommandError(409, "Playback is not available right now", revision=revision)
         controller.toggle_play()
-        message = "Playback command sent; the dashboard will refresh with receiver state."
+        message = "Playback command sent; the dashboard will refresh with the TV or speaker's state."
     elif action == "stop":
         if not action_state.can_stop(controller.device_state, controller.session,
                                      controller.external, preview_path, controller.busy,
-                                     getattr(controller, "_dlna_cancel", None)):
+                                     dlna_cancel, restart_pending=restart_pending):
             raise CommandError(409, "Nothing SmoothCast can stop right now", revision=revision)
         controller.stop_stream()
-        message = "Stop requested; the dashboard will refresh with receiver state."
+        message = "Stop requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "seek":
         if not action_state.can_seek(controller.session, controller.external,
                                      controller.tracker.known, controller.busy,
                                      controller.tracker.duration):
             raise CommandError(409, "Seeking is not available for this stream", revision=revision)
         controller.seek_to(envelope.payload["value"])
-        message = "Seek requested; the dashboard will refresh with receiver state."
+        message = "Seek requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "volume":
         if not action_state.can_volume(controller.device_state,
                                        controller._volume_control_available()):
-            raise CommandError(409, "Receiver volume is unavailable", revision=revision)
+            raise CommandError(409, "This TV or speaker's volume is unavailable", revision=revision)
         controller.volume_scale.set_value(envelope.payload["value"])
-        message = "Volume change requested; the dashboard will refresh with receiver state."
+        message = "Volume change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "mute":
         if not action_state.can_volume(controller.device_state,
                                        controller._volume_control_available()):
-            raise CommandError(409, "Receiver mute is unavailable", revision=revision)
+            raise CommandError(409, "This TV or speaker's mute is unavailable", revision=revision)
         controller.toggle_mute()
-        message = "Mute change requested; the dashboard will refresh with receiver state."
+        message = "Mute change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "audio_track":
         media = getattr(controller, "media", None)
-        if not action_state.can_select_audio_track(
+        can_change = action_state.can_select_audio_track(
+            controller.session, controller.external, controller.busy, media)
+        state = getattr(getattr(controller, "session", None), "state", None)
+        media_matches = bool(media is not None and state is not None
+                             and str(getattr(media, "path", "")) == state.file)
+        index, reason = portal_track_choices.resolve_choice(
+            media, media_matches, media_key=str(getattr(media, "path", "")),
+            generation=envelope.expected_session_id, kind="audio",
+            requested=envelope.payload["track_id"], can_change=can_change)
+        if index == -1:
+            raise CommandError(409, reason or "Audio-track selection is unavailable for this playback",
+                               revision=revision)
+        if not controller._apply_audio_track_choice(-1 if index is None else index):
+            raise CommandError(409, "Audio-track selection is unavailable for this playback",
+                               revision=revision)
+        message = "Soundtrack change requested; the dashboard will refresh with the TV or speaker's state."
+    elif action == "subtitle_track":
+        media = getattr(controller, "media", None)
+        can_change = action_state.can_select_subtitle_track(
+            controller.session, controller.external, controller.busy, media)
+        state = getattr(getattr(controller, "session", None), "state", None)
+        media_matches = bool(media is not None and state is not None
+                             and str(getattr(media, "path", "")) == state.file)
+        index, reason = portal_track_choices.resolve_choice(
+            media, media_matches, media_key=str(getattr(media, "path", "")),
+            generation=envelope.expected_session_id, kind="subtitle",
+            requested=envelope.payload["track_id"], can_change=can_change)
+        if index == -1:
+            raise CommandError(409, reason or "Subtitle-track selection is unavailable for this playback",
+                               revision=revision)
+        if not controller._apply_subtitle_track_choice(-1 if index is None else index):
+            raise CommandError(409, "Subtitle-track selection is unavailable for this playback",
+                               revision=revision)
+        message = "Subtitle-track change requested; the dashboard will refresh with the TV or speaker's state."
+    elif action == "picture":
+        media = getattr(controller, "media", None)
+        if not action_state.can_adjust_picture(
                 controller.session, controller.external, controller.busy, media):
-            raise CommandError(409, "Audio-track selection is unavailable for this playback",
+            raise CommandError(409, "Picture adjustment is unavailable for this playback",
                                revision=revision)
-        if not controller._apply_audio_track_choice(envelope.payload["value"]):
-            raise CommandError(409, "Audio-track selection is unavailable for this playback",
+        if envelope.payload.get("reset"):
+            import av_picture_choice
+            applied = av_picture_choice.reset_picture(controller)
+        else:
+            applied = controller._apply_picture_choice(
+                envelope.payload["key"], envelope.payload["value"])
+        if not applied:
+            raise CommandError(409, "Picture adjustment is unavailable for this playback",
                                revision=revision)
-        message = "Soundtrack change requested; the dashboard will refresh with receiver state."
+        message = "Picture change requested; the dashboard will refresh with the TV or speaker's state."
     elif action in ("subtitle_delay", "subtitle_toggle"):
         can_delay, can_toggle = subtitle_capabilities(controller)
         if action == "subtitle_delay" and can_delay:
@@ -560,6 +700,33 @@ def run_mutation(controller: object, fence: CommandFence,
             message = "Caption change requested."
         else:
             raise CommandError(409, "Subtitle control is unavailable for this stream", revision=revision)
+    elif action == "audio_delay":
+        if not action_state.can_adjust_audio_delay(
+                controller.session, controller.external, controller.busy,
+                getattr(controller, "media", None)):
+            raise CommandError(409, "Audio timing is unavailable for this playback",
+                               revision=revision)
+        path = audio_delay_target(controller)
+        controller._adjust_audio_delay(envelope.payload["value"])
+        default = settings.AudioSettings.from_config(controller.cfg).audio_sync_ms
+        saved = audio_delay.get(controller.cfg, path, default) if path else 0
+        # Direct play cannot be shifted, so the effective value waits for the
+        # next cast; a live transcode is already restarting at the current position.
+        if getattr(getattr(controller, "session", None), "mode", None) in (None, "direct"):
+            message = f"Audio timing {audio_delay.label(saved)}; it applies the next time you cast."
+        else:
+            message = (f"Audio timing {audio_delay.label(saved)} requested; the dashboard "
+                       "will refresh with the TV or speaker's state.")
+    elif action == "ab_repeat":
+        outcome = controller._portal_ab_repeat(envelope.payload["op"])
+        if not outcome.ok:
+            raise CommandError(409, outcome.message, revision=revision)
+        message = outcome.message
+    elif action == "recover":
+        refused = controller._retry.web_recover(envelope.payload["token"])
+        if refused:
+            raise CommandError(409, refused, revision=revision)
+        message = "Recovery started; the dashboard will refresh with the TV or speaker's state."
     elif action == "music_autogain":
         message = controller._portal_apply_music_autogain(envelope.payload["value"])
     else:

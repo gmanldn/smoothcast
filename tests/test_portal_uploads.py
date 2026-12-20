@@ -108,14 +108,15 @@ def test_reserves_space_caps_concurrency_and_cancels_partial(tmp_path):
     uploads.close()
 
 
-def test_close_discards_partials_but_keeps_completed_sources(tmp_path):
+def test_close_retains_partials_and_completed_sources(tmp_path):
     uploads = manager(tmp_path)
     partial = uploads.create("owner", "partial.mp4", 1, queue_only=True)
     complete = uploads.create("owner", "complete.mp4", 1)
     uploads.append("owner", complete["id"], "bytes 0-0/1", 1, BytesIO(b"x"))
     final, _, _ = uploads.finalize("owner", complete["id"])
     uploads.close()
-    assert not (uploads.root / f"{partial['id']}.partial").exists()
+    assert (uploads.root / f"{partial['id']}.partial").exists()
+    assert (uploads.root / f"{partial['id']}.upload.json").exists()
     assert final.read_bytes() == b"x"
 
 
@@ -136,19 +137,205 @@ def test_symlink_partial_is_rejected_without_reading_target(tmp_path):
     uploads.close()
 
 
-def test_busy_host_rearms_early_cast_on_the_next_chunk_then_gives_up(tmp_path):
-    uploads = manager(tmp_path, early_cast_min_bytes=1)
+def test_busy_host_retries_by_time_not_chunk_count(tmp_path):
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3),
+        early_cast_min_bytes=1,
+    )
     created = uploads.create("owner", "film.mkv", 80, "192.168.1.5")
     uid = created["id"]
-    for n in range(portal_uploads.EARLY_CAST_MAX_RETRIES):
-        got = uploads.append("owner", uid, f"bytes {n}-{n}/80", 1, BytesIO(b"x"))
+    try:
+        for n in range(0, 20, 2):
+            got = uploads.append("owner", uid, f"bytes {n}-{n}/80", 1, BytesIO(b"x"))
+            assert got["ready_to_cast"] is True
+            uploads.mark_early_cast(uid, accepted=False, transient=True)
+            # Fast chunks must continue without retrying the busy receiver.
+            got = uploads.append("owner", uid, f"bytes {n+1}-{n+1}/80", 1, BytesIO(b"x"))
+            assert got["ready_to_cast"] is False
+            now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        got = uploads.append("owner", uid, "bytes 20-20/80", 1, BytesIO(b"x"))
         assert got["ready_to_cast"] is True
-        uploads.mark_early_cast(uid, accepted=False, transient=True)
-    got = uploads.append("owner", uid, "bytes 6-6/80", 1, BytesIO(b"x"))
-    assert got["ready_to_cast"] is True
-    uploads.mark_early_cast(uid, accepted=False, transient=True)
-    assert uploads.append("owner", uid, "bytes 7-7/80", 1, BytesIO(b"x"))["ready_to_cast"] is False
-    uploads.close()
+        uploads.mark_early_cast(uid, accepted=True)
+        now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        assert uploads.append("owner", uid, "bytes 21-21/80", 1, BytesIO(b"x"))["ready_to_cast"] is False
+    finally:
+        uploads.close()
+
+
+def test_transient_early_cast_retry_keeps_published_reader(tmp_path):
+    import growing_http
+
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 12)["id"]
+    try:
+        first = uploads.append("owner", uid, "bytes 0-2/12", 3, BytesIO(b"abc"))
+        assert first["ready_to_cast"]
+        path = first["cast_path"]
+        reader = growing_http._ARRIVING[path]
+        # Model a decoder that opened the source before a transient refusal.
+        with patch.dict(growing_http._INPUT_URLS, {path: "http://127.0.0.1/source"}):
+            uploads.mark_early_cast(uid, accepted=False, transient=True)
+            now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+            second = uploads.append("owner", uid, "bytes 3-5/12", 3, BytesIO(b"def"))
+            assert second["ready_to_cast"]
+            assert growing_http._ARRIVING[path] is reader
+    finally:
+        uploads.close()
+
+
+def test_early_cast_retries_when_reader_capacity_becomes_available(tmp_path):
+    import growing_http
+
+    now = [1000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 12)["id"]
+    try:
+        with patch.object(growing_http, "register", return_value=False) as register:
+            first = uploads.append("owner", uid, "bytes 0-2/12", 3, BytesIO(b"abc"))
+            assert not first["ready_to_cast"]
+            second = uploads.append("owner", uid, "bytes 3-5/12", 3, BytesIO(b"def"))
+            assert not second["ready_to_cast"]
+            assert register.call_count == 1
+        now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        third = uploads.append("owner", uid, "bytes 6-8/12", 3, BytesIO(b"ghi"))
+        assert third["ready_to_cast"]
+    finally:
+        uploads.close()
+
+
+def test_startup_sweep_preserves_checkpoint_media_until_queue_removal(tmp_path):
+    import room_checkpoint
+
+    root = tmp_path / "uploads"
+    root.mkdir()
+    checkpoint = tmp_path / "room.json"
+    completed = root / ("a" * 32 + ".mkv")
+    partial = root / ("b" * 32 + ".partial")
+    alias = partial.with_suffix(".mkv")
+    orphan = root / ("c" * 32 + ".mkv")
+    for path in (completed, partial, orphan):
+        path.write_bytes(b"media")
+        os.utime(path, (1, 1))
+    os.link(partial, alias)
+    room_checkpoint.write_checkpoint(
+        checkpoint, [str(completed), str(partial)],
+        display_names={str(partial): "film.mkv"})
+    uploads = portal_uploads.UploadManager(
+        root, checkpoint=checkpoint, clock=lambda: 2_000_000.0)
+    try:
+        assert completed.exists()
+        assert alias.samefile(partial)
+        assert not orphan.exists()
+        assert room_checkpoint.load_checkpoint(checkpoint).items == (
+            str(completed), str(alias))
+        room_checkpoint.write_checkpoint(checkpoint, [])
+        uploads.sweep_stale(force=True)
+        assert not completed.exists()
+        assert not partial.exists()
+        assert not alias.exists()
+    finally:
+        uploads.close()
+
+
+def test_unreadable_checkpoint_defers_disk_reclamation(tmp_path):
+    import room_checkpoint
+
+    root = tmp_path / "uploads"
+    root.mkdir()
+    media = root / ("a" * 32 + ".mp4")
+    media.write_bytes(b"media")
+    os.utime(media, (1, 1))
+    checkpoint = tmp_path / "room.json"
+    checkpoint.write_text("{broken")
+    uploads = portal_uploads.UploadManager(
+        root, checkpoint=checkpoint, clock=lambda: 2_000_000.0)
+    try:
+        assert media.exists()
+        room_checkpoint.write_checkpoint(checkpoint, [])
+        uploads.sweep_stale(force=True)
+        assert not media.exists()
+    finally:
+        uploads.close()
+
+
+def test_live_queue_pin_closes_sweep_handoff_until_checkpoint(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    uploads = portal_uploads.UploadManager(root, clock=lambda: 2_000_000.0)
+    media = root / ("d" * 32 + ".mkv")
+    media.write_bytes(b"media")
+    os.utime(media, (1, 1))
+    try:
+        assert uploads.pin_queue_paths([str(media)])
+        uploads.sweep_stale(force=True)
+        assert media.exists()
+        uploads.confirm_queue_checkpoint()
+        uploads.sweep_stale(force=True)
+        assert not media.exists()
+    finally:
+        uploads.close()
+
+
+def test_periodic_sweep_preserves_live_progressive_source_and_completed_alias(tmp_path):
+    now = [2_000_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        receipt = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        path = Path(receipt["cast_path"])
+        os.utime(path, (1, 1))
+        now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+        uploads.sweep_stale(force=True)
+        assert path.read_bytes() == b"abc"
+        assert uploads.status("owner", uid)["received"] == 3
+        uploads.mark_early_cast(uid, accepted=True)
+        uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+        final, _, dispatch = uploads.finalize("owner", uid)
+        assert dispatch and final == path
+        uploads.finish_dispatch("owner", uid, accepted=True)
+        alias = path.with_suffix(".mkv")
+        os.utime(path, (1, 1))
+        uploads.sweep_stale(force=True)
+        assert alias.samefile(path)
+        assert path.read_bytes() == b"abcdef"
+    finally:
+        uploads.close()
+
+
+def test_periodic_sweep_skips_locked_transfer_but_removes_abandoned_files(tmp_path):
+    now = [2_000_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        upload = uploads._get("owner", uid)
+        os.utime(upload.partial_path, (1, 1))
+        orphan_partial = uploads.root / ("a" * 32 + ".partial")
+        orphan_complete = uploads.root / ("b" * 32 + ".mkv")
+        for path in (orphan_partial, orphan_complete):
+            path.write_bytes(b"old")
+            os.utime(path, (1, 1))
+        now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+        with upload.lock:
+            uploads.sweep_stale(force=True)
+            assert upload.partial_path.exists()
+        assert not orphan_partial.exists()
+        assert not orphan_complete.exists()
+        uploads.sweep_stale(force=True)
+        assert not upload.partial_path.exists()
+    finally:
+        uploads.close()
 
 
 def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tmp_path):
@@ -169,7 +356,41 @@ def test_early_cast_starts_once_for_a_streamable_container_and_keeps_the_path(tm
     # A cast may still be reading the growing file, so the path stays stable.
     assert path == uploads.root / f"{created['id']}.partial"
     assert path.read_bytes() == b"abcdef"
+    # The active path stays stable; restart restores the completed alias.
+    import room_checkpoint
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(checkpoint, [str(path)],
+                                     display_names={str(path): name})
     uploads.close()
+    recovered = room_checkpoint.load_checkpoint(checkpoint)
+    final = path.with_suffix(".mkv")
+    assert final.samefile(path)
+    assert recovered.items == (str(final),)
+    assert recovered.display_names == ((str(final), name),)
+    assert recovered.unavailable == 0
+    # The completed file survives even after the obsolete partial is removed.
+    path.unlink()
+    assert room_checkpoint.load_checkpoint(checkpoint).items == (str(final),)
+    assert final.read_bytes() == b"abcdef"
+
+
+def test_interrupted_progressive_upload_is_not_restored_as_complete(tmp_path):
+    import room_checkpoint
+    uploads = manager(tmp_path, early_cast_min_bytes=1)
+    created = uploads.create("owner", "film.mkv", 6)
+    first = uploads.append("owner", created["id"], "bytes 0-2/6", 3, BytesIO(b"abc"))
+    path = Path(first["cast_path"])
+    checkpoint = tmp_path / "room.json"
+    room_checkpoint.write_checkpoint(checkpoint, [str(path)],
+                                     display_names={str(path): "film.mkv"})
+    uploads.close()
+    assert path.exists()
+    assert not path.with_suffix(".mkv").exists()
+    assert room_checkpoint.load_checkpoint(checkpoint).unavailable == 1
+    # A conflicting unrelated final file is not a completion alias.
+    path.with_suffix(".mkv").write_bytes(b"unrelated")
+    recovered = room_checkpoint.load_checkpoint(checkpoint)
+    assert recovered.items == () and recovered.unavailable == 1
 
 
 def test_queue_only_upload_never_starts_an_early_cast(tmp_path):
@@ -198,6 +419,25 @@ def test_queue_only_rejects_unreadable_media_without_a_completed_source(tmp_path
     with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
         uploads.status("owner", created["id"])
     assert not (uploads.root / f"{created['id']}.mkv").exists()
+    uploads.close()
+
+
+def test_rejected_queue_finalize_releases_declined_early_cast_reader(tmp_path):
+    """A discarded upload must not keep one of growing_http's bounded slots."""
+    import growing_http
+
+    uploads = manager(tmp_path, early_cast_min_bytes=1)
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    first = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    assert first["ready_to_cast"]
+    path = first["cast_path"]
+    assert path in growing_http._ARRIVING
+    uploads.mark_early_cast(uid, accepted=False)  # receiver declined: state "declined"
+    uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+    with patch("streamer.ffprobe", side_effect=RuntimeError("invalid media")):
+        with pytest.raises(portal_uploads.UploadError, match="not readable media"):
+            uploads.finalize("owner", uid, queue_only=True)
+    assert path not in growing_http._ARRIVING
     uploads.close()
 
 
@@ -371,9 +611,10 @@ def test_large_chunk_is_streamed_in_bounded_reads_and_synced_once(tmp_path):
         assert result["received"] == size
         assert len(source.reads) == size // portal_uploads.READ_SIZE
         assert synced.call_count == 0  # below 16 MiB checkpoint threshold
-        # Finalization syncs trailing data, checkpoint metadata and both directory updates.
+        # Finalization also bootstraps and durably links the private media catalogue.
         uploads.finalize("owner", created["id"])
-        assert synced.call_count == 4
+        # POSIX also fsyncs the directories; Windows has no directory fsync (hosted CI: 2).
+        assert synced.call_count == (5 if os.name != "nt" else 2)
     uploads.close()
 
 
@@ -493,6 +734,46 @@ def test_overlapping_cast_uploads_reserve_one_lane_and_queue_the_rest(tmp_path):
     uploads.close()
 
 
+def test_confirmed_new_cast_supersedes_only_unsubmitted_same_target(tmp_path):
+    uploads = manager(tmp_path, early_cast_min_bytes=2)
+    try:
+        old = uploads.create("old", "old.mkv", 12, cast_target="target")
+        uploads.append("old", old["id"], "bytes 0-0/12", 1, BytesIO(b"a"))
+        new = uploads.create("new", "new.mkv", 12, cast_target="target",
+                             supersede_pending=True)
+        assert not new["queue_only"]
+        status = uploads.status("old", old["id"])
+        assert status["queue_only"]
+        assert status["queue_reason"] == "superseded_cast"
+        assert uploads.cast_target("old", old["id"]) is None
+        receipt = uploads.append("old", old["id"], "bytes 1-2/12", 2, BytesIO(b"bc"))
+        assert receipt["queue_only"] and not receipt["ready_to_cast"]
+        assert receipt["received"] == 3
+        receipt = uploads.append("new", new["id"], "bytes 0-2/12", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        newer = uploads.create("newer", "newer.mkv", 12, cast_target="target",
+                               supersede_pending=True)
+        assert newer["queue_only"] and newer["queue_reason"] == "cast_lane_busy"
+    finally:
+        uploads.close()
+
+
+def test_confirmed_cast_cannot_supersede_different_target_or_locked_upload(tmp_path):
+    uploads = manager(tmp_path)
+    try:
+        old = uploads.create("old", "old.mkv", 12, cast_target="target")
+        other = uploads.create("other", "other.mkv", 12, cast_target="different",
+                               supersede_pending=True)
+        assert other["queue_only"]
+        with uploads._get("old", old["id"]).lock:
+            newer = uploads.create("new", "new.mkv", 12, cast_target="target",
+                                   supersede_pending=True)
+            assert newer["queue_only"]
+        assert not uploads.status("old", old["id"])["queue_only"]
+    finally:
+        uploads.close()
+
+
 def test_cancelled_cast_reservation_releases_lane(tmp_path):
     uploads = manager(tmp_path)
     first = uploads.create("a", "first.mkv", 6)
@@ -581,7 +862,7 @@ def test_expiry_preserves_progressive_cast_until_declined(tmp_path, accepted):
 
 
 @pytest.mark.parametrize("accepted", [None, True, False])
-def test_close_preserves_only_live_progressive_source(tmp_path, accepted):
+def test_close_preserves_progressive_source_even_if_cast_declined(tmp_path, accepted):
     uploads = manager(tmp_path, early_cast_min_bytes=1)
     upload_id = uploads.create("owner", "movie.mkv", 6)["id"]
     receipt = uploads.append("owner", upload_id, "bytes 0-2/6", 3, BytesIO(b"abc"))
@@ -590,10 +871,7 @@ def test_close_preserves_only_live_progressive_source(tmp_path, accepted):
         uploads.mark_early_cast(upload_id, accepted=accepted)
     path = Path(receipt["cast_path"])
     uploads.close()
-    if accepted is False:
-        assert not path.exists()
-    else:
-        assert path.read_bytes() == b"abc"
+    assert path.read_bytes() == b"abc"
 
 @pytest.mark.parametrize("accepted", [None, True])
 def test_progressive_upload_cannot_switch_to_queue_during_finalize(tmp_path, accepted):
@@ -620,7 +898,7 @@ def test_progressive_upload_cannot_switch_to_queue_during_finalize(tmp_path, acc
     uploads.close()
 
 
-def test_close_continues_after_inaccessible_partial(tmp_path):
+def test_close_never_unlinks_resumable_partials(tmp_path):
     uploads = manager(tmp_path)
     first = uploads.create("owner", "locked.mp4", 1, queue_only=True)
     second = uploads.create("owner", "other.mp4", 1, queue_only=True)
@@ -636,7 +914,7 @@ def test_close_continues_after_inaccessible_partial(tmp_path):
     with patch.object(Path, "unlink", selective_unlink):
         uploads.close()
     assert blocked.exists()
-    assert not other.exists()
+    assert other.exists()
     assert uploads.snapshot() == []
 
 
@@ -681,6 +959,70 @@ def test_stale_pending_final_dispatch_keeps_cast_lane(tmp_path):
     uploads.close()
 
 
+def _recovered_queue_upload(tmp_path, clock=lambda: 100.0, *, monkeypatch=None):
+    if monkeypatch is not None:
+        monkeypatch.setattr(portal_uploads, "CHECKPOINT_BYTES", 3)
+    previous = "p" * 43
+    created = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=clock,
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    upload_id = created.create(previous, "resume.mkv", 6, queue_only=True)["id"]
+    created.append(previous, upload_id, "bytes 0-2/6", 3, BytesIO(b"abc"))
+    # Simulate process loss: close() deliberately cleans up queue-only files.
+    del created
+    recovered = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=clock,
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    return recovered, upload_id, previous
+
+
+def test_rebind_metadata_failure_keeps_recovered_upload_with_previous_owner(tmp_path, monkeypatch):
+    uploads, upload_id, previous = _recovered_queue_upload(tmp_path, monkeypatch=monkeypatch)
+    replacement = "n" * 43
+
+    def fail_metadata(_upload):
+        raise OSError("metadata storage unavailable")
+
+    with patch.object(uploads, "_write_metadata", fail_metadata):
+        assert uploads.rebind_recovered_owner(previous, replacement) == 0
+
+    assert uploads.status(previous, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status(replacement, upload_id)
+    assert uploads._uploads[upload_id].recovered is True
+    uploads.close()
+
+
+def test_concurrent_rebind_has_single_winner_and_preserves_upload_access(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    uploads, upload_id, previous = _recovered_queue_upload(tmp_path, monkeypatch=monkeypatch)
+    replacement = "n" * 43
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(
+            lambda _: uploads.rebind_recovered_owner(previous, replacement), range(2)))
+
+    assert sorted(results) == [0, 1]
+    assert uploads.status(replacement, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status(previous, upload_id)
+    uploads.close()
+
+
+def test_expired_recovered_upload_is_not_rebound(tmp_path, monkeypatch):
+    now = [100.0]
+    uploads, upload_id, previous = _recovered_queue_upload(
+        tmp_path, clock=lambda: now[0], monkeypatch=monkeypatch)
+    now[0] += portal_uploads.PARTIAL_TTL_SECONDS + 1
+
+    assert uploads.rebind_recovered_owner(previous, "n" * 43) == 0
+    assert uploads.status(previous, upload_id)["received"] == 3
+    with pytest.raises(portal_uploads.UploadError, match="Upload not found"):
+        uploads.status("n" * 43, upload_id)
+    assert uploads._uploads[upload_id].recovered is True
+    uploads.close()
+
+
 def test_announced_batch_is_visible_then_consumed(tmp_path):
     manager = portal_uploads.UploadManager(tmp_path)
     assert manager.announce("tok", [{"name": "a.mp4", "size": 5}, {"name": "b.mp3", "size": 6},
@@ -694,3 +1036,187 @@ def test_announced_batch_is_visible_then_consumed(tmp_path):
     assert manager.announce("tok", []) == 0
     assert [r["title"] for r in manager.room_transfers()] == ["a.mp4"]
     manager.close()
+
+
+def test_early_cast_rate_excludes_browser_preparation(tmp_path):
+    now = [100.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _: SimpleNamespace(free=10 * 1024**3))
+    total = 256 * 1024**2
+    size = portal_uploads.EARLY_CAST_MIN_BYTES
+    created = uploads.create("owner", "film.mkv", total)
+    now[0] += 120  # browser fingerprinting / setup before transfer
+
+    class TimedSource(BytesIO):
+        def read(self, length=-1):
+            data = super().read(length)
+            now[0] += len(data) / (20 * 1024**2)
+            return data
+
+    try:
+        # The floor spans several browser-sized chunks (#2303); readiness comes on the last.
+        step = portal_uploads.CHUNK_SIZE
+        for start in range(0, size, step):
+            length = min(step, size - start)
+            receipt = uploads.append(
+                "owner", created["id"], f"bytes {start}-{start + length - 1}/{total}",
+                length, TimedSource(b"x" * length))
+            assert receipt["ready_to_cast"] == (start + length == size)
+        assert receipt["received"] == size < total
+    finally:
+        uploads.close()
+
+
+def test_configured_storage_folder_routes_new_upload_managers(tmp_path, monkeypatch):
+    import storage_folder
+
+    chosen = tmp_path / "big"
+    chosen.mkdir()
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: chosen)
+    first = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert first.root == chosen / "portal-uploads"
+
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: other)
+    # An already-created manager keeps the root it started with.
+    assert first.root == chosen / "portal-uploads"
+    second = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert second.root == other / "portal-uploads"
+
+
+def test_unset_storage_folder_uses_the_cache_default(tmp_path, monkeypatch):
+    import paths
+    import storage_folder
+
+    monkeypatch.setattr(storage_folder, "configured",
+                        lambda app_root, config_file=None: None)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    uploads = portal_uploads.UploadManager(
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    assert uploads.root == tmp_path / "cache" / paths.APP_DIR / "portal-uploads"
+
+
+def test_room_transfer_correlation_is_stable_and_never_exposes_upload_handle(tmp_path):
+    manager = portal_uploads.UploadManager(tmp_path)
+    try:
+        first = manager.create("first", "same.mp4", 5)
+        second = manager.create("second", "same.mp4", 5)
+        public_ids = {row["id"] for row in manager.room_transfers()}
+        assert public_ids == {first["room_transfer_id"], second["room_transfer_id"]}
+        assert len(public_ids) == 2
+        assert first["id"] not in public_ids and second["id"] not in public_ids
+        assert manager.status("first", first["id"])["room_transfer_id"] == first["room_transfer_id"]
+        with pytest.raises(portal_uploads.UploadError):
+            manager.status("second", first["id"])
+    finally:
+        manager.close()
+
+
+def test_early_cast_finalizes_without_hard_link_support(tmp_path):
+    # exFAT/FAT32/SMB upload roots refuse os.link; finalize must still finish (#2406).
+    import errno
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", 6)["id"]
+    try:
+        receipt = uploads.append("owner", uid, "bytes 0-2/6", 3, BytesIO(b"abc"))
+        assert receipt["ready_to_cast"]
+        uploads.mark_early_cast(uid, accepted=True)
+        uploads.append("owner", uid, "bytes 3-5/6", 3, BytesIO(b"def"))
+        with patch.object(os, "link", side_effect=OSError(errno.EPERM, "no links")):
+            final, _, _ = uploads.finalize("owner", uid)
+        assert final == Path(receipt["cast_path"]) and final.read_bytes() == b"abcdef"
+    finally:
+        uploads.close()
+
+
+def test_early_cast_stops_retrying_after_bounded_refusals(tmp_path):
+    # A lasting Cast Now preflight failure must not replay on every chunk (#2407).
+    now = [1000.0]
+    size = portal_uploads.EARLY_CAST_MAX_TRANSIENT_RETRIES + 3
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0], early_cast_min_bytes=1,
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    uid = uploads.create("owner", "film.mkv", size)["id"]
+    requests = 0
+    try:
+        for offset in range(size - 1):
+            receipt = uploads.append("owner", uid, f"bytes {offset}-{offset}/{size}", 1, BytesIO(b"x"))
+            if receipt["ready_to_cast"]:
+                requests += 1
+                uploads.mark_early_cast(uid, accepted=False, transient=True)
+            now[0] += portal_uploads.EARLY_CAST_RETRY_INTERVAL
+        assert requests == portal_uploads.EARLY_CAST_MAX_TRANSIENT_RETRIES + 1
+        assert uploads.status("owner", uid)["early_cast_state"] == "declined"
+    finally:
+        uploads.close()
+
+
+def test_concurrent_recovery_never_drops_a_sidecar_written_after_it_was_read(tmp_path):
+    """A recovering manager must not delete a newer sidecar from a live peer (#4118)."""
+    import json
+    live = manager(tmp_path)
+    created = live.create("session-one", "clip.mp4", 6)
+    live.append("session-one", created["id"], "bytes 0-2/6", 3, BytesIO(b"abc"))
+    sidecar = live.root / f"{created['id']}{portal_uploads._UPLOAD_META_SUFFIX}"
+    assert sidecar.is_file()
+    stale = json.loads(sidecar.read_text(encoding="utf-8"))
+    advanced = dict(stale, committed=6)
+    fired = []
+
+    def peer_advances_after_read(text, *args, **kwargs):
+        parsed = json.loads(text, *args, **kwargs)
+        if not fired and parsed.get("id") == created["id"]:
+            fired.append(True)
+            # The live peer finishes the upload: new sidecar, partial promoted.
+            portal_uploads.store.replace_bytes(
+                sidecar, json.dumps(advanced, separators=(",", ":")).encode("ascii"))
+            os.replace(live.root / f"{created['id']}.partial",
+                       live.root / f"{created['id']}.mp4")
+        return parsed
+
+    hooked = SimpleNamespace(loads=peer_advances_after_read, dumps=json.dumps)
+    with patch.object(portal_uploads, "json", hooked):
+        second = manager(tmp_path)
+    assert fired
+    assert sidecar.is_file(), "recovery deleted the peer's newer sidecar"
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["committed"] == 6
+    second.close()
+    live.close()
+
+
+def test_recovery_still_discards_an_unchanged_invalid_sidecar(tmp_path):
+    root = tmp_path / "uploads"
+    root.mkdir()
+    sidecar = root / f"{'a' * 32}{portal_uploads._UPLOAD_META_SUFFIX}"
+    sidecar.write_text("{not json", encoding="utf-8")
+    uploads = manager(tmp_path)
+    assert not sidecar.exists()
+    assert not [p for p in root.iterdir() if ".claim-" in p.name]
+    uploads.close()
+
+
+def test_idle_upload_releases_the_play_now_lane_after_two_minutes(tmp_path):
+    now = [1_000.0]
+    uploads = portal_uploads.UploadManager(
+        tmp_path / "uploads", clock=lambda: now[0],
+        disk_usage=lambda _path: SimpleNamespace(free=10 * 1024**3))
+    try:
+        stale = uploads.create("old", "old.mp4", 12, cast_target="target")
+        now[0] += portal_uploads.CAST_LANE_IDLE_SECONDS - 1
+        busy = uploads.create("busy", "busy.mp4", 12, cast_target="target")
+        assert busy["queue_only"] and busy["queue_reason"] == "cast_lane_busy"
+        now[0] += 2
+        fresh = uploads.create("new", "new.mp4", 12, cast_target="target")
+        assert not fresh["queue_only"]
+        # The idle partial keeps its bytes for resume; only the lane is released.
+        assert uploads.status("old", stale["id"])["received"] == 0
+    finally:
+        uploads.close()

@@ -1,0 +1,282 @@
+"""Real headless-Chromium checks of the recent web controls (#2423, #2354, #2076).
+
+Reuses the loopback room harness in ``browser_journeys``; no receiver, no GTK, no
+desktop display, loopback only. Skips cleanly when Playwright or Chromium is missing.
+Run: ``SMOOTHCAST_BROWSER_SMOKE=1 python3 -m pytest tests/test_web_controls_browser.py``.
+Screenshots go to ``SMOOTHCAST_SHOT_DIR`` when set.
+"""
+from __future__ import annotations
+
+import os
+import pathlib
+import re
+
+import pytest
+expect = pytest.importorskip("playwright.sync_api").expect
+
+import ab_repeat
+import browser_journeys
+import ab_repeat_marks
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, RoomHost, chromium, wait_until
+from portal_errors import PortalRequestError
+
+SETTLED = "() => document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))"  # fonts loaded + two frames: layout and transitions-start have run
+
+pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
+              pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
+
+TRACKS = ["/private/web-controls/a-rather-long-track-title-that-must-not-overflow-the-card.mp3"]
+SHOTS = os.environ.get("SMOOTHCAST_SHOT_DIR")
+TOKEN = 4242
+
+
+class ControlsHost(RoomHost):
+    """RoomHost plus the A-B loop, the one-click recovery offer and the update install block."""
+
+    def __init__(self, paths):
+        super().__init__(paths)
+        self.repeat = ab_repeat.ABRepeat()
+        self.offer = None
+        self.recovered: list[int] = []
+
+    def dispatch(self, action, payload):
+        if action == "ab_repeat":
+            with self._lock:
+                self.actions.append(action)
+                outcome = ab_repeat_marks.apply(self.repeat, payload["op"], self.position, 600.0)
+                if not outcome.ok:
+                    raise PortalRequestError(409, outcome.message)
+                self._changed()
+                return outcome.message
+        if action == "recover":
+            with self._lock:
+                self.actions.append(action)
+                if payload.get("token") != (self.offer or {}).get("token"):
+                    raise PortalRequestError(409, "That recovery option is no longer available")
+                self.recovered.append(payload["token"])
+                self.offer = None
+                self._changed()
+                return "Recovering"
+        return super().dispatch(action, payload)
+
+    def status(self):
+        out = super().status()
+        out["ab_repeat"] = ab_repeat_marks.view(self.repeat)
+        out["cast_recovery"] = self.offer
+        return out
+
+
+class _Runner:
+    """Just enough of UpdateRunner for GET /api/update."""
+
+    def snapshot(self):
+        return {"state": "current", "message": "", "restart_scope": "none"}
+
+    def check(self):
+        return None
+
+
+@pytest.fixture
+def room(monkeypatch):
+    monkeypatch.setattr(browser_journeys, "RoomHost", ControlsHost)
+    r = Room(TRACKS)
+    host = r.app
+    host.now_playing, host.state, host.position = TRACKS[0], "PLAYING", 100.0
+    yield r
+    r.close()
+
+
+def _shot(page, name):
+    if SHOTS:
+        pathlib.Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(pathlib.Path(SHOTS) / f"{name}.png"), full_page=True)
+
+
+def test_skip_30_buttons_send_the_fenced_seek(room):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        g.page.locator("#npFine > summary").click()  # the 30 s buttons live under Playback options
+        back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
+        wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
+        expect(g.page.locator("#seek")).to_have_value(re.compile(r"^(9[7-9]|10[0-2])(\.|$)"), timeout=15000)
+        fwd.click()
+        wait_until(lambda: room.app.actions.count("seek") == 1, "a seek command on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 130.0) < 2.0, f"+30 s moved host to {room.app.position}"
+        back.click()
+        wait_until(lambda: room.app.actions.count("seek") == 2, "second seek command on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 100.0) < 2.0, f"-30 s moved host to {room.app.position}"
+        assert room.app.actions.count("seek") == 2
+        g.assert_clean()
+
+
+def test_ab_loop_buttons_mark_and_clear(room):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        g.page.locator("#npFine > summary").click()  # the A-B loop lives under Playback options
+        mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
+        wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
+        mark_a.click()
+        wait_until(lambda: room.app.repeat.start == 100.0, "A marked on host", pump=g.page)
+        room.app.position = 160.0
+        wait_until(mark_b.is_enabled, "Mark B enabled", pump=g.page)
+        mark_b.click()
+        wait_until(lambda: room.app.repeat.end == 160.0, "B marked on host", pump=g.page)
+        g.page.locator("#abMarkA").filter(has_text="A · ").wait_for(timeout=8000)
+        g.page.locator("#abMarkB").filter(has_text="B · ").wait_for(timeout=8000)
+        clear.click()
+        wait_until(lambda: room.app.repeat.start is None and room.app.repeat.end is None,
+                   "A-B cleared on host", pump=g.page)
+        g.page.locator("#abMarkA").filter(has_text="Mark A").wait_for(timeout=8000)
+        g.assert_clean()
+
+
+def test_recovery_offer_renders_one_click_button_that_sends_the_token(room):
+    room.app.offer = {"token": TOKEN, "kind": "retry", "label": "Try again", "reason": "",
+                      "device": room.app.receiver}
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        button = g.page.locator("#recoverCast")
+        button.wait_for(state="visible", timeout=8000)
+        assert button.inner_text() == "Try again"
+        assert g.page.locator("#castRecoverBtn").count() == 0, "exactly one recovery button"
+        button.click()
+        wait_until(lambda: room.app.recovered == [TOKEN], "recovery token on host", pump=g.page)
+        button.wait_for(state="hidden", timeout=8000)
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("name,size", [("phone", (390, 844)), ("desktop", (1440, 900))])
+def test_now_playing_card_and_timeline_fit_the_viewport(room, name, size):
+    room.app.position = 123.456
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", size)
+        g.open("homePanel")
+        g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
+        g.page.evaluate(SETTLED)
+        _shot(g.page, f"now-playing-{name}")
+        over = g.page.evaluate("""() => {
+          const w = document.documentElement.clientWidth, bad = [];
+          if (document.documentElement.scrollWidth > w) bad.push('page ' + document.documentElement.scrollWidth + '>' + w);
+          for (const id of ['title', 'seek', 'playback', 'seekBackThirty', 'seekForwardThirty', 'state']) {
+            const el = document.getElementById(id); if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width && (r.right > w + 1 || r.left < -1)) bad.push(id + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+          } return bad; }""")
+        assert not over, over
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_update_details_are_on_demand_and_never_move_the_room(room, width):
+    class PendingRunner(_Runner):
+        def snapshot(self):
+            return {"state": "deferred", "message": "Waiting for playback.",
+                    "target_version": "3.0.1", "auto_restart": True,
+                    "needs_restart": True, "casting": True}
+
+    room.server.update_runner = PendingRunner()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (width, 900))
+        g.open("homePanel")
+        page = g.page
+        button = page.locator("#updateBtn")
+        tooltip = page.locator("#updateDetails")
+        expect(button).to_have_attribute("aria-describedby", "updateDetails")
+        assert tooltip.is_hidden()
+        assert page.locator("#updateStatus").is_hidden()
+        before = page.locator("#homePanel").bounding_box()
+        button.hover(force=True)
+        tooltip.wait_for(state="visible")
+        assert tooltip.get_attribute("role") == "tooltip"
+        assert "3.0.1" in tooltip.inner_text()
+        assert "Waiting for playback" in tooltip.inner_text()
+        assert "Installs and restarts by itself" in tooltip.inner_text()
+        assert page.locator("#homePanel").bounding_box() == before
+        bounds = tooltip.bounding_box()
+        assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= width + 1
+        _shot(page, "update-tooltip")
+        page.keyboard.press("Escape")
+        assert tooltip.is_hidden()
+        assert page.locator("#homePanel").bounding_box() == before
+
+
+
+def test_first_run_card_lists_found_receivers_and_health_line(room):
+    """Fresh room: the Get started card shows what discovery found and a health line (#709, #211).
+
+    Rows follow the daemon contract (``receivers`` / ``receivers_scanning`` in status,
+    ReceiverDirectory.view()); a fake host supplies them, no receiver is touched.
+    """
+    host = room.app
+    host.now_playing, host.state, host.position = None, "IDLE", 0.0
+    original = host.status
+
+    def status():
+        out = original()
+        out.update({"receiver": "", "active": False, "queue": [], "queue_total": 0,
+                    "receivers": [{"id": "k", "name": "Kitchen speaker", "selectable": True}],
+                    "receivers_scanning": False})
+        return out
+
+    host.status = status
+    host._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        target = g.page.locator("#getStartedTarget")
+        target.filter(has_text="Kitchen speaker").wait_for(state="visible", timeout=15000)
+        assert target.locator("a", has_text="Add one by its IP address").count() == 1
+        # Keyboard reachable: the link is a real focusable anchor.
+        target.locator("a", has_text="Add one by its IP address").focus()
+        assert g.page.evaluate("document.activeElement.textContent").startswith("Add one")
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)])
+def test_queue_has_visible_order_and_compact_header(room, size):
+    room.app.queue.extend(["/private/web-controls/second.mp3",
+                           "/private/web-controls/third.mp3"])
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", size)
+        g.open("queuePanel")
+        rows = g.page.locator("#queue > [data-queue-id]")
+        rows.nth(2).wait_for(timeout=8000)
+        assert rows.locator(".queue-position").all_text_contents() == ["01", "02", "03"]
+        assert rows.nth(0).get_attribute("aria-posinset") == "1"
+        assert rows.nth(1).get_attribute("aria-posinset") == "2"
+        assert g.page.locator("#queueHeading").text_content() == "Queue"
+        assert g.page.locator("#queueHeading").evaluate(
+            "(el) => el.classList.contains('pane-title') && el.offsetHeight > 14 && "
+            "getComputedStyle(el).visibility === 'visible'"
+        )
+        assert g.page.locator("#queueAddToolbar #queueCount").count() == 1
+        assert g.page.locator("#queue").evaluate(
+            "(e) => !!(e.compareDocumentPosition(document.getElementById('selectVisibleQueue')) & 4)"
+        )
+        assert rows.nth(1).evaluate("(e) => parseFloat(getComputedStyle(e).borderTopWidth) > 0")
+        assert rows.nth(1).locator(".queue-position").get_attribute("draggable") == "true"
+        assert rows.nth(1).locator(".queue-position").get_attribute("data-queue-drag") == "1"
+        assert rows.nth(1).locator(".chip").is_visible()
+        for action, caption in (("move-earlier", "Move up"), ("move-later", "Move down"),
+                                ("remove", "Remove")):
+            button = rows.nth(1).locator(f'[data-queue-action="{action}"]')
+            assert caption in button.inner_text()
+            assert button.is_visible() and len(button.get_attribute("title")) > 25
+        assert rows.first.locator('[data-queue-action="move-earlier"]').is_disabled()
+        assert rows.last.locator('[data-queue-action="move-later"]').is_disabled()
+        for ident in ("selectVisibleQueue", "clearQueue", "openUploadEntry", "openLinkAcquisition",
+                      "openFindEntry", "uploadQueue", "cancelUpload"):
+            assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
+        assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
+        assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
+        assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
+        assert rows.nth(1).locator(".queue-select").is_visible()
+        assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        g.assert_clean()

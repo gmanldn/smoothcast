@@ -41,6 +41,7 @@ def test_public_addresses_pass(address):
     "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:169.254.169.254",
     "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "2002:7f00:1::", "2002:a9fe:a9fe::",
     "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+    "fec0::1", "feff:ffff::1",  # deprecated site-local: internal, yet Python reports is_global
     "not-an-ip", "", "1.2.3", "8.8.8.8/32", None, 5, "8.8.8.8 ", "0x7f.1", "2130706433"])
 def test_everything_else_is_denied(address):
     assert not eg.is_public_address(address)
@@ -241,3 +242,12 @@ def test_socket_is_private_and_removed_on_close(sock):
     assert stat.S_IMODE(os.stat(p.path).st_mode) == 0o600
     p.close()
     assert not os.path.exists(p.path)
+
+
+@pytest.mark.parametrize("host", ["a..test", "x" * 70 + ".test", "a\x00b.test"])
+def test_real_resolver_value_errors_become_denials(host):
+    def resolver(*a, **k):
+        raise UnicodeError("label empty or too long")
+
+    with pytest.raises(eg.EgressDenied):
+        eg.resolve_public(host, 443, resolver)

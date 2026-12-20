@@ -3,25 +3,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import doctor
+from doctor_contract import FAIL, PASS, WARN, Result
 import storage_folder
 
 
-def storage(config_file: Path | None = None, app_root: Path | None = None) -> doctor.Result:
+def storage(config_file: Path | None = None, app_root: Path | None = None) -> Result:
     app_root = app_root or Path(__file__).resolve().parent.parent
-    import json
+    import config_read
     import paths
     cfg = config_file or paths.config_dir() / "config.json"
-    try:
-        raw = json.loads(Path(cfg).read_text(encoding="utf-8")).get(storage_folder.CONFIG_KEY)
-    except (OSError, ValueError, AttributeError):
-        raw = None
+    data = config_read.read_config(cfg)
+    raw = data.get(storage_folder.CONFIG_KEY) if isinstance(data, dict) else None
     if not isinstance(raw, str) or not raw.strip():
-        return doctor.Result("storage", doctor.PASS, "Using the default storage folder")
+        return Result("storage", PASS, "Using the default storage folder")
     choice = storage_folder.choose(raw, app_root=app_root)
     if not choice.ok:
-        return doctor.Result("storage", doctor.FAIL, f"Chosen storage folder unusable: {choice.reason}",
+        return Result("storage", FAIL, f"Chosen storage folder unusable: {choice.reason}",
                              "Pick another folder in Preferences or reset it to the default.")
     if choice.warning:
-        return doctor.Result("storage", doctor.WARN, choice.warning, "Free up space or choose a larger drive.")
-    return doctor.Result("storage", doctor.PASS, f"Storage folder ok: {choice.folder}")
+        return Result("storage", WARN, choice.warning, "Free up space or choose a larger drive.")
+    return Result("storage", PASS, f"Storage folder ok: {choice.folder}")

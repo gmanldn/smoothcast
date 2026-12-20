@@ -21,6 +21,7 @@ import sys
 from typing import Literal
 
 from async_jobs import UserFacingError
+import ffmpeg_version
 import frozen_runtime
 
 MediaTool = Literal["ffmpeg", "ffprobe", "ffplay"]
@@ -103,7 +104,6 @@ def report(*, run=subprocess.run) -> dict:
     Runs only ``<tool> -version`` with a short timeout: no media, display or
     receiver. Paths are omitted so the output is safe in a support bundle.
     """
-    import ffmpeg_compat
     tools: dict[str, dict] = {}
     for name in TOOLS:
         entry: dict = {"found": False, "version": "", "ok": False}
@@ -115,16 +115,16 @@ def report(*, run=subprocess.run) -> dict:
                 continue
             entry["found"] = True
             result = run([path, "-version"], stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, timeout=5, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
+                         text=True, encoding="utf-8", errors="replace", timeout=5, check=False)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             entry["problem"] = type(exc).__name__
             continue
         lines = (result.stdout or "").strip().splitlines()
         entry["version"] = lines[0].strip()[:120] if lines else ""
         entry["ok"] = result.returncode == 0 and bool(entry["version"])
         if name == "ffmpeg" and entry["ok"]:
-            parsed = ffmpeg_compat.parse_version(entry["version"])
-            entry["ok"] = parsed is not None and parsed >= ffmpeg_compat.MINIMUM
+            parsed = ffmpeg_version.parse_version(entry["version"])
+            entry["ok"] = parsed is not None and parsed >= ffmpeg_version.MINIMUM
             if not entry["ok"]:
                 entry["problem"] = "needs FFmpeg 5.0 or newer"
     return {"strict": _strict(), "tools": tools, "ok": all(e["ok"] for e in tools.values())}

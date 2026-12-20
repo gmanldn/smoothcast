@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+import paths
 import re
 import threading
 import time
@@ -26,14 +27,16 @@ MAX_MESSAGE = 220
 MAX_DETAIL = 400
 MAX_KEYS = 64
 
-_POSIX_PATH = re.compile(r"(?<![\w.])/(?:[^\s:'\"<>|]+/)*([^\s:'\"<>|/]+)")
-_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:\\(?:[^\s:'\"<>|\\]+\\)*([^\s:'\"<>|\\]+)")
+# Segments must not match their own separator: ``[^...]+/`` repeated over a run
+# of "/" backtracked exponentially inside the last-resort failure boundary.
+_POSIX_PATH = re.compile(r"(?<![\w./])/(?:[^\s:'\"<>|/]*/)*([^\s:'\"<>|/]+)")
+_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:\\(?:[^\s:'\"<>|\\]*\\)*([^\s:'\"<>|\\]+)")
 
 
 def redact(text: str) -> str:
     """Replace absolute paths with ``.../name`` and the home directory with ``~``."""
     try:
-        home = os.path.expanduser("~")
+        home = str(paths.home())
         if home and home not in ("~", "/"):
             text = text.replace(home, "~")
         text = _WINDOWS_PATH.sub(lambda m: f".../{m.group(1)}", text)
@@ -64,6 +67,21 @@ class UserFailure:
         return f"{self.title}|{self.detail.split(':', 1)[0]}"
 
 
+def _site(exc: object) -> str:
+    """Innermost raising frame as ``module.py:line function``; basename only, never a path."""
+    try:
+        tb = getattr(exc, "__traceback__", None)
+        last = None
+        while tb is not None:
+            last, tb = tb, tb.tb_next
+        if last is None:
+            return ""
+        code = last.tb_frame.f_code
+        return f"{os.path.basename(code.co_filename)}:{last.tb_lineno} {code.co_name}"
+    except Exception:  # noqa: BLE001 - locating the fault must never raise
+        return ""
+
+
 def _detail(exc: object) -> str:
     parts: list[str] = []
     seen: set[int] = set()
@@ -75,7 +93,8 @@ def _detail(exc: object) -> str:
         except Exception:  # noqa: BLE001 - str() of a hostile exception may raise
             text = ""
         name = type(current).__name__
-        parts.append(f"{name}: {redact(text)}" if text else name)
+        site = _site(current)
+        parts.append((f"{name}: {redact(text)}" if text else name) + (f" @ {site}" if site else ""))
         current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
     return " <- ".join(parts)[:MAX_DETAIL]
 

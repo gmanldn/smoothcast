@@ -59,6 +59,6 @@ def test_choose_by_platform_and_falls_back_to_noop():
 
 def test_works_inside_the_bounded_inhibitor_and_the_fake_satisfies_the_contract():
     fake = pp.Fake()
-    with sleep_inhibit.Inhibitor(backend=fake) as inhibitor:
+    with sleep_inhibit.Inhibitor(backend=fake):
         assert fake.held
     assert len(fake.released) == 1

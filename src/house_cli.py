@@ -9,6 +9,7 @@ import argparse
 from http.client import HTTPConnection
 import json
 import os
+import secrets
 import sys
 
 TIMEOUT = 10.0
@@ -109,7 +110,15 @@ def run(client: Client, args: argparse.Namespace, out=None) -> int:
             for item in found[:10]:
                 print("  " + _line(item), file=sys.stderr)
             return 1
-        reply = client.action({"action": "queue_add_key", "key": found[0]["id"]})
+        state = client.get("/api/status").get("state", {})
+        revision = state.get("queue_revision")
+        body = {"action": "queue_add_key", "key": found[0]["id"]}
+        if type(revision) is int and revision >= 0:
+            # Fence the add against the queue revision just read, so a stale
+            # client cannot append to an Up Next the user has already changed (#414).
+            body["queue_revision"] = revision
+            body["queue_command_id"] = "house-" + secrets.token_hex(8)
+        reply = client.action(body)
         print(reply.get("message", "Added to Up Next."), file=out)
         return 0
     if args.command == "mesh":

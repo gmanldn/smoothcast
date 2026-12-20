@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from html.parser import HTMLParser
+import re
 from types import SimpleNamespace
 
 import portal
@@ -65,7 +66,10 @@ def test_room_actions_have_touch_help_and_keep_existing_js_contract():
     assert 'id="uploadQueue" type="checkbox" checked' in text
     assert 'id="seek" type="range"' in text
     assert 'id="volume" type="range"' in text
-    assert 'set(button,"title",labels[i])' in text
+    assert 'attr(button,"aria-label",labels[i])' in text
+    assert 'set(button,"title",tips[i])' in text
+    assert "Move this item one position later in the shared queue." in text
+    assert "this is not the upload cancellation control." in text
     actions = {a["data-action"] for tag, a in page.elements if "data-action" in a}
     assert {"play_pause", "stop", "previous", "next"} == actions
     for required in ("people", "peers", "networkActivityRows", "activity", "findChips",
@@ -144,7 +148,7 @@ const el={
  videoFile:{files:[],disabled:false,multiple:true},
  uploadQueue:{checked:true,disabled:false},
  uploadButton:{disabled:false,textContent:""},
- cancelUpload:{hidden:true,disabled:false}
+ cancelUpload:{hidden:true,disabled:false},pauseUpload:{hidden:true,disabled:false}
 };
 const $=id=>el[id];
 """
@@ -192,9 +196,32 @@ assert.equal(el.transferDestination.textContent,"Living room TV (requested)");
 uploading=true;
 updateUploadControls();
 assert.equal(el.uploadButton.disabled,true,"in-flight upload cannot be started twice");
+pendingUpload={name:"movie.MKV",received:40,size:100,queueOnly:false};
+updateUploadControls();
+assert.equal(el.pauseUpload.hidden,false,"pause is reachable during an active transfer");
+assert.equal(el.cancelUpload.hidden,false);
+assert.equal(el.uploadQueue.disabled,true,"do not change active upload intent");
+uploading=false;
+updateUploadControls();
+assert.equal(el.pauseUpload.hidden,true);
+assert.equal(el.cancelUpload.hidden,false,"paused upload can still be cancelled");
+assert.equal(el.uploadButton.disabled,false);
+assert.equal(el.uploadButton.textContent,"Resume movie.MKV (40%)");
+assert.equal(el.videoFile.multiple,false,"resume selects the original file only");
+pendingUpload.received=100;
+updateUploadControls();
+assert.equal(el.uploadButton.textContent,"Retry queue / playback request");
+cancelUpload=true;
+updateUploadControls();
+assert.equal(el.cancelUpload.disabled,true,"a cancellation cannot be submitted twice");
+pendingUpload=null;cancelUpload=false;el.videoFile.files=[];
+updateUploadControls();
+assert.equal(el.cancelUpload.hidden,true);
+assert.equal(el.videoFile.multiple,true);
+assert.equal(el.uploadButton.disabled,true);
 """
     subprocess.run(["node", "-"], input=harness + controls + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_open_room_login_hides_pin_before_session_request():
@@ -233,7 +260,7 @@ assert.equal(locked.pin.required,true);
 assert.equal(locked.loginButton.textContent,"Join");
 """
     subprocess.run(["node", "-"], input=harness + setup + finish,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_room_share_link_never_copies_a_pin_and_recovers_without_clipboard():
@@ -270,6 +297,9 @@ const $=id=>fields[id];
   await clicked();
   assert.deepEqual(copied,["http://192.168.1.10:4105/"]);
   assert.match(fields.roomLinkStatus.textContent,/copied/i);
+  fields.roomLinkText.value="http://smoothcast.local/";
+  await clicked();
+  assert.equal(copied.at(-1),"http://smoothcast.local/");
   navigator.clipboard=null;
   await clicked();
   assert.equal(fields.roomLinkText.focused,true);
@@ -278,7 +308,7 @@ const $=id=>fields[id];
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + share + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_joined_room_and_open_expiry_return_focus_to_visible_content():
@@ -301,9 +331,19 @@ def test_joined_room_and_open_expiry_return_focus_to_visible_content():
 
     joined = _fn("showJoinedRoom")
     expired = _fn("expireSession")
+    close_dialog = _fn("closeQueueAddDialog")
     profile_reset = _fn("resetProfileEdit")
     room_reset = _fn("resetRoomNameEdit")
-    assert 'id="queueHeading" tabindex="-1"' in portal._HTML
+    recovery = _fn("renderRecoveryStrip") + _fn("cancelRecoveryNotice")
+    smart_reset = _fn("resetSmartUpload") + _fn("syncSmartUpload")
+    assert 'id="queuePanel" aria-labelledby="queueHeading"' in portal._HTML
+    assert 'class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="' in portal._HTML
+    assert 'id="queueHeading" tabindex="-1" class="sr-only"' not in portal._HTML
+    assert portal._HTML.index('id="queueHeading"') < portal._HTML.index('id="queueAddToolbar"')
+    assert portal._HTML.index('id="queueAddToolbar"') < portal._HTML.index('id="queueCount"') < portal._HTML.index('id="queueContribution"')
+    assert '">Queue</h2>' in portal._HTML
+    assert portal._HTML.index('id="queue"') < portal._HTML.index('id="selectVisibleQueue"')
+    assert 'id="homeHeading" class="pane-title" tabindex="-1"' in portal._HTML
     if not shutil.which("node"):
         pytest.skip("Node.js required to test focus transitions")
     harness = r"""
@@ -315,16 +355,26 @@ const elements={dashboard:{hidden:true},uploadCard:{hidden:true},saveRoomName:{d
  login:{hidden:true},loginButton:{disabled:false},
  pin:{focusCount:0,focus(){this.focusCount++}},
  name:{focusCount:0,focus(){this.focusCount++}},
- errorDash:{textContent:""},error:{textContent:""}};
+ errorDash:{textContent:""},error:{textContent:""},recoveryStrip:{hidden:false},
+ queueAddDialog:{open:true,closes:0,close(){this.open=false;this.closes++}}};
 const $=id=>elements[id];
+const location={hash:""};
+const window={};
 const loginButton=elements.loginButton;
 let csrf="paired",shortcutState={},statusFailures=3,uploading=false,activeUploadController=null,roomRenameEdit={session:"paired"};
-let playhead=null,playheadTimer=null;
+let playhead=null,playheadTimer=null,transportRollback={},forgotLive=0;
+let recoveryNoticeTimer=setTimeout(()=>{throw Error("expired recovery callback")},1000),
+    recoveryNoticeEpoch=0,recoveryNoticeReason="busy",recoveryNoticeError="retrying";
 function stopPlayhead(){}
+function forgetLiveSnapshot(){forgotLive++}
 const pendingControls={clear(){}};const roomEvents={stop(){}};
 function syncRemoteWakeLock(){}
 function resetUploadBatch(){}
 function showError(id,msg){$(id).textContent=msg}
+let smartTransfer={id:"previous-upload"},smartPaused=false,smartShareMode=false,smartRunning=false;
+Object.assign(elements,{smartUploadFiles:{value:"file",files:[]},smartUploadProgress:{value:60},
+ smartUploadStatus:{textContent:"Uploading"},smartUploadStart:{disabled:false,textContent:"Resume"},
+ smartUploadPause:{hidden:false},smartUploadForget:{hidden:false}});
 """
     scenario = r"""
 showJoinedRoom();
@@ -334,15 +384,155 @@ showJoinedRoom();
 assert.equal(elements.homeHeading.focusCount,1,"polls must not steal focus");
 const PIN_REQUIRED=false;
 expireSession();
+assert.equal(elements.queueAddDialog.open,false);
+assert.equal(elements.queueAddDialog.closes,1);
 assert.equal(elements.name.focusCount,1);
 assert.equal(elements.pin.focusCount,0);
 assert.match(elements.error.textContent,/name to rejoin/);
 assert.equal(elements.login.hidden,false);
 assert.equal(elements.dashboard.hidden,true);
+assert.equal(forgotLive,1,"an expired session forgets the cached Live card");
+assert.equal(transportRollback,null);
+assert.equal(elements.recoveryStrip.hidden,true);
+assert.equal(recoveryNoticeTimer,null);
+assert.equal(recoveryNoticeEpoch,1);
+assert.equal(recoveryNoticeReason,"");
+assert.equal(recoveryNoticeError,"");
+assert.equal(smartTransfer,null);
+assert.equal(smartPaused,true);
+assert.equal(elements.smartUploadFiles.value,"");
+assert.equal(elements.smartUploadProgress.value,0);
+assert.equal(elements.smartUploadStart.disabled,true);
+assert.equal(elements.smartUploadForget.hidden,true);
 """
-    subprocess.run(["node", "-"], input=harness + joined + expired + profile_reset + room_reset + scenario,
-                   check=True, text=True, timeout=10)
+    subprocess.run(["node", "-"], input=harness + joined + expired + close_dialog + profile_reset + room_reset + recovery + smart_reset + scenario,
+                   check=True, text=True, timeout=30)
 
+
+def test_stale_tab_rejoins_silently_after_a_server_restart_but_not_after_an_expiry():
+    """An update restarts the portal and drops sessions; a joined tab must not ask again (#2279)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+
+    def _fn(name, prefix="function"):
+        start = script.index(f"{prefix} {name}(")
+        depth, i = 0, script.index("{", start)
+        while True:
+            depth += script[i] == "{"
+            depth -= script[i] == "}"
+            i += 1
+            if depth == 0:
+                return script[start:i]
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    harness = r"""
+const assert=require("node:assert/strict");
+let projectSessionEnded=0;const window={scProjectSessionEnded(){projectSessionEnded++}};
+let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false,storage={sc_name:"Gill"};
+const localStorage={getItem:k=>storage[k]??null,setItem:(k,v)=>{storage[k]=v}};
+const elements={};const $=id=>elements[id]||(elements[id]={hidden:true,value:"",textContent:""});
+const entered=[];let probeEpoch="bbbb",probeOk=false,loginBody=null,probeStatus=401,probeFailure=false;
+function enterRoom(d){csrf=d.csrf;entered.push(d.participant.name)}
+function matchingBuild(){return true}
+async function post(path,body){loginBody=[path,body];return {csrf:"new",participant:{name:body.name}}}
+function reloadForChangedBuild(){return false}
+async function fetchSession(){
+  if(probeFailure)throw Error("offline");
+  return {response:{ok:probeOk,status:probeOk?200:probeStatus},data:probeOk?
+    {ok:true,csrf:"retained",participant:{name:"Gill"},stream_epoch:probeEpoch}:{stream_epoch:probeEpoch}};
+}
+"""
+    scenario = r"""
+(async()=>{
+  assert.equal(rejoinName(),"Gill");
+  assert.equal(await rejoinAfterRestart("Gill"),true,"a new server epoch is a restart");
+  assert.equal(projectSessionEnded,1,"a room session ending clears the saved project state");
+  assert.deepEqual(entered,["Gill"]);
+  assert.deepEqual(loginBody,["/api/login",{pin:"",name:"Gill"}]);
+  assert.equal(csrf,"new");
+  csrf="old";probeEpoch="aaaa";entered.length=0;
+  assert.equal(await rejoinAfterRestart("Gill"),false,"same epoch is an expiry or revoke: ask again");
+  assert.equal(csrf,"old");assert.deepEqual(entered,[]);
+  probeEpoch="bbbb";PIN_REQUIRED=true;
+  assert.equal(rejoinName(),"","a PIN room never rejoins silently");
+  loginBody=null;entered.length=0;probeOk=true;
+  assert.equal(await rejoinAfterRestart(""),true,"PIN room can resume an existing valid cookie");
+  assert.equal(csrf,"retained");assert.deepEqual(entered,["Gill"]);assert.equal(loginBody,null);
+  probeOk=false;csrf="old";entered.length=0;
+  assert.equal(await rejoinAfterRestart("Gill"),false,"PIN room never silently logs in again");
+  assert.equal(loginBody,null);assert.equal(csrf,"old");
+  probeStatus=503;
+  assert.equal(await rejoinAfterRestart(""),null,"transient server failure is not an expiry");
+  assert.equal(csrf,"old");
+  probeFailure=true;
+  assert.equal(await rejoinAfterRestart(""),null,"transport failure is not an expiry");
+  assert.equal(csrf,"old");assert.equal(rejoining,false);
+  probeFailure=false;probeStatus=401;
+  PIN_REQUIRED=false;probeEpoch="";
+  assert.equal(await rejoinAfterRestart("Gill"),null,"missing epoch is not proof of restart");
+  probeEpoch="bbbb";storage.sc_name="";
+  assert.equal(rejoinName(),"","no saved name: nothing to rejoin with");
+  assert.equal(await rejoinAfterRestart(""),false);
+  assert.equal(loginBody,null);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + scenario,
+                   check=True, text=True, timeout=30)
+
+
+
+def test_fresh_load_retries_a_restarting_server_behind_the_splash_then_gives_up():
+    """A transient outage must not be interpreted as expired membership (#3155)."""
+    import re
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("async function restoreSession(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    restore = script[start:i]
+    delays = re.search(r"const SESSION_RESTORE_RETRY_MS=(\[[^\]]*\]);", script).group(1)
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    harness = "const SESSION_RESTORE_RETRY_MS=" + delays + ";\n" + r"""
+const assert=require("node:assert/strict");
+let replies=[],calls=0,lastRestoreEpoch="";const waited=[],entered=[];
+function setTimeout(fn,ms){waited.push(ms);fn()}
+function reloadForChangedBuild(){return false}
+function matchingBuild(){return true}
+function enterRoom(d){entered.push(d.participant)}
+async function fetchSession(){calls++;const r=replies.shift();if(r==="down")throw new TypeError("Failed to fetch");return {response:r,data:await r.json()}}
+const reply=(status,body)=>({status,ok:status>=200&&status<300,json:async()=>body});
+"""
+    scenario = r"""
+(async()=>{
+  replies=["down",reply(502,null),reply(200,{ok:true,csrf:"c",participant:"Gill"})];
+  assert.equal(await restoreSession(),true,"the session survives a restart that ends within the budget");
+  assert.deepEqual(entered,["Gill"]);assert.deepEqual(waited,[500,1000]);
+  calls=0;waited.length=0;replies=[reply(401,{ok:false})];
+  assert.equal(await restoreSession(),false,"a real 401 shows the panel at once");
+  assert.equal(calls,1);assert.deepEqual(waited,[]);
+  calls=0;replies=Array(20).fill("down");
+  assert.equal(await restoreSession(),null,"a server that stays down is not a membership denial");
+  assert.equal(calls,5,"bounded: no request storm");
+  assert.ok(waited.reduce((a,b)=>a+b,0)<8000,"bounded backoff per retry cycle");
+  calls=0;replies=Array(5).fill({status:200,ok:true,json:async()=>{throw new SyntaxError("bad")}});
+  assert.equal(await restoreSession(),null,"malformed answers never prove loss of room access");
+  assert.equal(calls,5);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + restore + scenario, check=True, text=True, timeout=30)
 
 def test_update_notice_focuses_recovery_action():
     """A stale remote must offer a reachable reload button to keyboard users."""
@@ -376,7 +566,7 @@ def test_screen_panel_is_reachable_and_uses_guest_safe_explanations():
     page = room_html()
     assert "screensPanel" in page.ids
     assert "screensPanel" in page.anchors
-    assert '#dashboard>#screensPanel' in portal._HTML
+    assert '#dashboard>#screensPanel' not in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
     assert '#dashboard>#castEntry' in portal._HTML
 
@@ -431,7 +621,7 @@ assert.match(button.ariaLabel,/Toggle playback/);
 assert.equal(labels.length,3,"buffering and playing share the same label; do not rewrite it");
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_clear_up_next_requires_confirmation_before_shared_mutation():
@@ -474,7 +664,7 @@ click();
 assert.deepEqual(calls,["queue_clear"]);
 """
     subprocess.run(["node", "-"], input=harness + actions + scenarios,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_browser_screen_help_and_available_controls_for_touch_guests():
@@ -516,7 +706,7 @@ pick.value="";
 updateScreenPlayButton(play,pick,true);
 assert.equal(play.disabled,true,"cleared selection cannot play");
 """
-    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=10)
+    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=30)
 
 
 def test_mesh_network_help_defines_target_states_without_cast_permissions():
@@ -544,7 +734,14 @@ def test_network_navigation_is_available_even_without_remote_mesh():
     page = room_html()
     assert "meshNavLink" in page.ids and "meshPanel" in page.ids
     assert "meshPanel" in page.anchors
-    assert '<a id="meshNavLink" href="#meshPanel">Mesh</a>' in portal._HTML
+    from test_portal_pane_contract import room_nav_links
+
+    mesh = [(attrs, label) for attrs, label, _ in room_nav_links(portal._HTML)
+            if attrs.get("href") == "#meshPanel"]
+    assert len(mesh) == 1
+    assert mesh[0][0].get("id") == "meshNavLink"
+    assert mesh[0][1] == "Mesh"
+    assert "hidden" not in mesh[0][0]
     panel = panel_html()
     assert 'panel.hidden=false;showNetworkNavigation(true)' in panel
     assert 'panel.hidden=true;showNetworkNavigation(false)' in panel
@@ -568,7 +765,7 @@ assert.equal(queueLink.hidden,true);
 navLink=null;
 assert.doesNotThrow(()=>showNetworkNavigation(true));
 """
-    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=10)
+    subprocess.run(["node", "-"], input=fn + harness, check=True, text=True, timeout=30)
 
 
 def test_optional_panels_are_dashboard_children_and_not_login_siblings():
@@ -600,14 +797,23 @@ def test_optional_panels_are_dashboard_children_and_not_login_siblings():
 
     document = Parents()
     document.feed(portal._page().decode("utf-8"))
-    assert document.parents["screensPanel"] == "dashboard"
+    assert document.parents["screensPanel"] == "meshPanel"
     assert document.parents["meshPanel"] == "dashboard"
     assert document.parents["meshDetails"] == "meshPanel"
     assert document.parents["localLivePanel"] == "meshPanel"
     assert document.parents["shortcutsHelp"] is None
-    assert document.parents["uploadCard"] == "queuePanel"
+    # The contribution workspace is a visual grouping, never a separate room pane.
+    assert document.parents["queuePanel"] == "dashboard"
+    assert document.parents["queueManagement"] == "queuePanel"
+    assert document.parents["queueContribution"] == "queuePanel"
+    assert document.parents["uploadCard"] == "queueContribution"
+    assert document.parents["linkAcquisition"] == "queueContribution"
+    assert document.parents["videoFile"] == "uploadCard"
+    assert document.parents["queueTransferDiagnostics"] == "uploadCard"
+    assert document.parents["transferJourney"] == "queueTransferDiagnostics"
+    assert document.parents["linkForm"] == "linkAcquisition"
     assert document.parents["login"] is None  # main has no id; login is outside dashboard
-    assert '#dashboard>#screensPanel' in portal._HTML
+    assert '#dashboard>#screensPanel' not in portal._HTML
     assert '#dashboard>#meshPanel' in portal._HTML
 
 
@@ -630,6 +836,8 @@ def test_mesh_retry_timer_is_cancelled_on_room_exit_and_tab_resume():
     harness = r"""
 const assert = require("node:assert/strict");
 let retry = null,backoff=3000,tid=0;
+const meshRandom=()=>0;
+const document={hidden:false};
 const scheduled=new Map(),cancellations=[];
 function setTimeout(callback,ms){const id=++tid;scheduled.set(id,{callback,ms});return id}
 function clearTimeout(id){cancellations.push(id);scheduled.delete(id)}
@@ -650,9 +858,13 @@ assert.equal(scheduled.size,0,"cancelling twice must be harmless");
 backoff=3000;
 schedule();
 assert.equal(scheduled.get(retry).ms,3000,"rejoining starts with short retry delay");
+document.hidden=true;
+schedule();
+assert.equal(retry,null,"a hidden tab never keeps a retry timer");
+assert.equal(scheduled.size,0);
 """
     subprocess.run(["node", "-"], input=functions + harness,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_open_join_shows_authoritative_identity_and_change_name_link():
@@ -666,8 +878,9 @@ def test_open_join_shows_authoritative_identity_and_change_name_link():
     assert "nameForm" in page.ids and "nameForm" in page.anchors
     assert '<a href="#nameForm">Change my display name</a>' in portal._HTML
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    # Login, session resume and the post-restart rejoin all enter through enterRoom (#2279).
     assert 'showJoinedName(d.participant.name);' in script
-    assert 'showJoinedName(data.participant.name);' in script
+    assert script.count("enterRoom(") >= 4
     assert 'feedback.textContent="Display name updated."' in script
     start = script.index("function showJoinedName(value){")
     end = script.index("function configureOpenJoin(){", start)
@@ -690,7 +903,7 @@ showJoinedName("<img src=x onerror=alert(1)>");
 assert.equal(joinedAs.textContent,"Joined as <img src=x onerror=alert(1)>");
 """
     subprocess.run(["node", "-"], input=harness + helper + scenarios,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_invite_and_home_logo_are_outside_login_and_dashboard():
@@ -726,6 +939,8 @@ def test_invite_and_home_logo_are_outside_login_and_dashboard():
         assert "login" not in page.ancestors[element]
         assert "dashboard" not in page.ancestors[element]
     assert "roomInvite" in page.ancestors["roomLinkText"]
+    assert "homePanel" in page.ancestors["homeInviteSlot"]
+    assert html.index('id="homeHeading"') < html.index('id="homeInviteSlot"')
     logo = page.attrs["homeLogo"]
     assert logo["href"] == "#roomTop" and logo["aria-label"] == "SmoothCast home"
     assert 'id="roomTop" tabindex="-1"' in html
@@ -746,20 +961,41 @@ def test_invite_qr_registers_handlers_before_loading_and_falls_back_to_the_link(
     block = script[start:script.index("})();", start) + 5]
     harness = r"""
 const assert=require("node:assert/strict");
-function make(){const log=[];const el={hidden:true,handlers:{},log,
-  addEventListener(n,f){log.push("on:"+n);this.handlers[n]=f},
-  removeAttribute(n){log.push("rm:"+n);delete this._src},
-  set src(v){log.push("src");this._src=v},get src(){return this._src}};return el}
-for(const outcome of ["load","error"]){
-  const img=make(),fallback={hidden:true};
-  const $=id=>({inviteQr:img,inviteQrFallback:fallback})[id];
+const log=[],handlers={};
+const img={hidden:true,addEventListener(n,f){log.push("on:"+n);handlers[n]=f},
+  removeAttribute(n){delete this._src},
+  set src(v){log.push("src");this._src=v},get src(){return this._src}};
+const fallback={hidden:true},link={value:""},copy={},hint={};
+const $=id=>({inviteQr:img,inviteQrFallback:fallback,roomLinkText:link,roomLinkCopy:copy,roomLinkHint:hint})[id];
+let poll,requests=0,reply={url:"http://smoothcast.local/",direct_url:"http://192.168.1.5:8080/"};
+const document={hidden:false,addEventListener(){}},window={addEventListener(){}};
+const setInterval=f=>{poll=f};
+const fetch=async(path,opts)=>{requests++;assert.equal(path,"/join-info.json");assert.equal(opts.cache,"no-store");
+  return {ok:!!reply,json:async()=>reply}};
+(async()=>{
   eval(BLOCK);
-  assert.deepEqual(img.log.slice(0,3),["on:load","on:error","src"]);
-  assert.equal(img._src,"/join-qr.png");
-  img.handlers[outcome]();
-  if(outcome==="load"){assert.equal(img.hidden,false);assert.equal(fallback.hidden,true)}
-  else{assert.equal(img.hidden,true);assert.equal(fallback.hidden,false);assert.equal(img._src,undefined)}
-}
+  await new Promise(setImmediate);
+  assert.deepEqual(log.slice(0,3),["on:load","on:error","src"]);
+  assert.equal(link.value,reply.url);assert.equal(copy.disabled,false);
+  assert.equal(img.src,"/join-qr.png?url="+encodeURIComponent(reply.url));
+  assert.match(hint.textContent,/192\.168\.1\.5:8080/);
+  handlers.load();assert.equal(img.hidden,false);
+  await poll();assert.equal(log.filter(x=>x==="src").length,1);
+  reply={url:"http://192.168.1.5:8081/",direct_url:"http://192.168.1.5:8081/"};
+  await poll();assert.equal(link.value,reply.url);assert.equal(img.hidden,true);
+  assert.equal(img.src,"/join-qr.png?url="+encodeURIComponent(reply.url));
+  handlers.error();assert.equal(fallback.hidden,false);assert.equal(img.src,undefined);
+  await poll();handlers.load();assert.equal(img.hidden,false);
+  document.hidden=true;const before=requests;await poll();assert.equal(requests,before);
+  document.hidden=false;const confirmed=link.value,qr=img.src;
+  reply=null;await poll();
+  assert.equal(link.value,confirmed);assert.equal(copy.disabled,true);assert.equal(img.hidden,false);
+  assert.equal(img.src,qr);assert.match(hint.textContent,/Last confirmed/);
+  reply={url:confirmed,direct_url:confirmed};await poll();
+  assert.equal(copy.disabled,false);assert.equal(img.src,qr);assert.equal(img.hidden,false);
+  reply={url:null,direct_url:null};await poll();assert.match(hint.textContent,/No LAN/);
+  assert.equal(link.value,"");assert.equal(copy.disabled,true);assert.equal(img.hidden,true);
+})().catch(error=>{console.error(error);process.exitCode=1});
 """
     run = subprocess.run(["node", "-"], input=harness.replace("BLOCK", repr(block)),
                          capture_output=True, text=True, timeout=30)
@@ -773,7 +1009,7 @@ def test_guest_visible_text_uses_plain_words():
     import re
     from html.parser import HTMLParser
 
-    exempt = {"transferTech", "advancedPanel", "meshPanel", "networkActivity", "shortcutsHelp"}
+    exempt = {"transferTech", "advancedPanel", "meshPanel", "audioPanel", "networkActivity", "shortcutsHelp"}
 
     class Visible(HTMLParser):
         void = {"meta", "input", "img", "br", "link", "source", "path", "hr"}
@@ -806,8 +1042,14 @@ def test_guest_visible_text_uses_plain_words():
     offenders = [text for text in page.text if jargon.search(text)]
     assert offenders == []
     html = portal._page().decode("utf-8")
-    assert '<details class="tech-details" id="transferTech"><summary>Technical details</summary>' in html
-    assert 'id="transferTech" open' not in html  # collapsed by default
+    # Assert the disclosure semantics, not the order or exact set of attributes.
+    details = [attrs for tag, attrs in room_html().elements
+               if tag == "details" and attrs.get("id") == "transferTech"]
+    assert len(details) == 1
+    assert "tech-details" in details[0].get("class", "").split()
+    assert "open" not in details[0]  # collapsed by default, regardless of attribute order
+    assert re.search(r'<details\b[^>]*\bid="transferTech"[^>]*>\s*'
+                     r'<summary(?:\s[^>]*)?>\s*Technical details\s*</summary>', html)
 
 
 def test_mesh_stream_rows_show_total_runtime_even_without_a_position():
@@ -833,10 +1075,18 @@ def test_select_controls_meet_the_touch_target_size_used_by_buttons_and_inputs()
     assert 'id="activityFilter"' in html and html.count("<select") == html.count("</select>")
 
 
+def test_tiny_buttons_keep_a_44px_touch_target():
+    """#709/#319: queue toolbar, find and library buttons were 32px on phones."""
+    assert ".tiny{min-height:44px;" in portal._HTML
+    assert ".tiny{min-height:32px" not in portal._HTML
+
+
 def test_front_page_contribution_links_reuse_existing_controls():
     page = room_html()
     by_id = {a["id"]: (tag, a) for tag, a in page.elements if "id" in a}
-    for entry, target in (("openUploadEntry", "uploadCard"),
+    assert by_id["openUploadEntry"][0] == "button"
+    assert by_id["openUploadEntry"][1]["aria-controls"] == "queueAddDialog"
+    for entry, target in (("queueAddNext", "uploadCard"),
                           ("openLinkAcquisition", "linkAcquisition"),
                           ("openFindEntry", "findPanel")):
         assert by_id[entry][0] == "a"
@@ -854,7 +1104,7 @@ def test_incoming_transfer_updates_reuse_rows_and_remove_only_finished_items():
     if not shutil.which("node"):
         pytest.skip("Node is needed for the browser contract")
     source = portal._HTML
-    start = source.index("let roomTransferSignature=null")
+    start = source.index("let queueLinkJobs=[]")
     end = source.index("function playbackFeedback", start)
     harness = r"""
 const assert=require("node:assert/strict");
@@ -863,15 +1113,32 @@ class Node{
   constructor(){this.children=[];this.dataset={};this.textContent="";this.hidden=false;this.max=1;this.value=0;this.className=""}
   get firstChild(){return this.children[0]||null}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n)}}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes)}
   setAttribute(){}
+  addEventListener(){}
+  getAttribute(){return null}
+  hasAttribute(name){return name==="value"&&this.value!==undefined}
+  removeAttribute(name){if(name==="value")this.value=undefined}
   querySelectorAll(){return this.children.filter(n=>n.className.includes("pinned"))}
   querySelector(){return null}
   insertBefore(n,b){moves++;if(n.parent)n.remove();n.parent=this;this.children.splice(b?this.children.indexOf(b):this.children.length,0,n)}
   remove(){const p=this.parent;if(p){p.children.splice(p.children.indexOf(this),1);this.parent=null}}
 }
 const queueElement=new Node(),document={createElement(){made++;return new Node()}};
+// Model the new persistent header as well as the existing queue DOM.
+// The badge counts attribute writes: an unchanged repaint must write nothing (MutationObserver loop class, #4041).
+let badgeWrites=0;
+class Badge extends Node{
+  get hidden(){return this._hidden}set hidden(v){badgeWrites++;this._hidden=v}
+  get title(){return this._title||""}set title(v){badgeWrites++;this._title=v}
+}
+const header=new Map(["barTransfers","barTransferCount","barTransferProgress"].map(id=>[id,id==="barTransfers"?new Badge():new Node()]));
+const $=id=>header.get(id)||null;
+const monitorText=(id,text)=>{const node=$(id);if(node)node.textContent=String(text)};
 const requestAnimationFrame=f=>{f();return 0};
-const mediaKindLabel=x=>x,fileUnits=x=>String(x);
+const mediaKindLabel=x=>x||"",fileUnits=x=>String(x);
+const meterTransfer=()=>({rate:null,elapsed:0}),transferLine=()=>"",clock=x=>String(x),performance={now:()=>0};
+let cancelUpload=false,batchTotal=0;
 """
     scenario = r"""
 const a={id:"a",title:"Film",intent:"cast",stage:"receiving",received:0,size:100};
@@ -879,28 +1146,44 @@ const b={...a,id:"b",title:"Second",intent:"queue"};
 const q=queueElement;
 renderRoomTransfers({room_transfers:[a,b]});
 const first=q.children[0],second=q.children[1],count=made,initialMoves=moves;
+const facts=first.children[3].children[0],progressCell=facts.children[1];
 assert.equal(first.children[1].firstChild.textContent,"Uploading 0%");
+assert.equal($("barTransfers").hidden,false);
+assert.equal($("barTransferCount").textContent,"2 ↑");
+assert.equal($("barTransferProgress").textContent,"0%");
+const writes=badgeWrites;
+renderRoomTransfers({room_transfers:[a,b]});
+assert.equal(badgeWrites,writes,"an unchanged repaint must not rewrite the header badge");
 renderRoomTransfers({room_transfers:[{...a,received:60,stage:"receiving"},b]});
 assert.equal(made,count);assert.equal(moves,initialMoves);
 assert.equal(q.children[0],first);assert.equal(first.children[2].value,60);
+assert.equal(first.children[3].children[0],facts);
+assert.equal(facts.children[1],progressCell);
+assert.match(progressCell.children[1].textContent,/60%/);
 assert.equal(first.children[1].firstChild.textContent,"Uploading 60%");
+assert.equal($("barTransferProgress").textContent,"30%");
 renderRoomTransfers({room_transfers:[b]});
 assert.equal(q.children[0],second);assert.equal(q.children.length,1);assert.equal(made,count);
-// An optimistic local row shows at once and is replaced by the server row of the same name.
+// An optimistic local row shows at once and is replaced by the server row with the same public transfer id (#1812).
+const cid="c".repeat(24);
 setLocalUploads([{name:"Local.mp4",size:50}]);
 assert.equal(q.children.length,2);assert.equal(q.children[1].children[1].firstChild.textContent,"Waiting");
-localUploadProgress("transfer",25,50,"");
+localUploadProgress("transfer",25,50,"",cid);
 assert.equal(q.children[1].children[1].firstChild.textContent,"Uploading 50%");
-renderRoomTransfers({room_transfers:[b,{...a,id:"c",title:"Local.mp4",size:50,received:30}]});
+renderRoomTransfers({room_transfers:[b,{...a,id:cid,title:"Local.mp4",size:50,received:30}]});
 assert.equal(q.children.length,2);
+// A same-named server row with a different id is another upload: both rows stay.
+renderRoomTransfers({room_transfers:[b,{...a,id:"d".repeat(24),title:"Local.mp4",size:50,received:30}]});
+assert.equal(q.children.length,3);
 // Now-playing row is pinned first with its own chip.
 renderRoomTransfers({room_transfers:[],active:true,title:"Playing film",state:"BUFFERING",receiver:"TV"});
 assert.equal(q.children[0].children[1].firstChild.textContent,"Buffering");
 renderRoomTransfers({room_transfers:[]});localUploadProgress("choose",0,0,"");
 assert.equal(q.children.length,0);
+assert.equal($("barTransfers").hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_upload_sender_progress_is_throttled_but_final_progress_is_immediate():
@@ -935,7 +1218,7 @@ class XMLHttpRequest{
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_home_is_media_first_without_duplicate_receiver_card():
@@ -943,7 +1226,13 @@ def test_home_is_media_first_without_duplicate_receiver_card():
     page = room_html()
     assert "homeTarget" not in page.ids
     assert "homeNowPlaying" not in page.ids
-    for name in ("homePanel", "playback", "uploadCastNow", "quickQueueUpload",
+    assert "quickQueueUpload" not in page.ids
+    assert "Add to Up Next" in page.text
+    assert ("button", {"id": "homeAddToggle", "aria-controls": "homeActions"}) in [
+        (tag, {k: v for k, v in attrs.items() if k in ("id", "aria-controls")})
+        for tag, attrs in page.elements if attrs.get("id") == "homeAddToggle"
+    ]
+    for name in ("homePanel", "playback", "uploadCastNow", "homeAddToggle", "identifyExternal",
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
@@ -967,7 +1256,13 @@ def test_web_fine_transport_buttons_use_authoritative_fences():
         assert any(tag == "button" and attrs.get("id") == ident and "disabled" in attrs
                    for tag, attrs in page.elements)
     text = portal._HTML
-    assert "shortcutState=s;renderExtraTransport(s)" in text
+    # The fine transport renders from the same authoritative status the render just stored:
+    # nothing between storing it and rendering may replace either (other renders may sit there).
+    stored = text.split("shortcutState=s;", 1)
+    assert len(stored) == 2 and "renderExtraTransport(s)" in stored[1]
+    between = stored[1].split("renderExtraTransport(s)", 1)[0]
+    assert len(between) < 200, between
+    assert not re.search(r"(?<![=!<>])\b(?:s|shortcutState)\s*=(?!=)", between), between
     assert "expected_session_id:state.session_id,expected_revision:state.revision" in text
     assert "void act(transportAction,undefined,envelope)" in text
 
@@ -1025,14 +1320,32 @@ assert.equal(extraTransportEnvelope("mute",{...state,volume:null},0,0),null);
 assert.equal(extraTransportEnvelope("seek_back",{...state,busy:true},10,40),null);
 assert.equal(extraTransportEnvelope("seek_back",{...state,session_id:"bad"},10,40),null);
 assert.equal(extraTransportEnvelope("seek_back",state,NaN,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",state,50,40).payload.value,20);
+assert.equal(extraTransportEnvelope("seek_back30",state,10,40).payload.value,0);
+assert.equal(extraTransportEnvelope("seek_forward30",state,50,40).payload.value,80);
+assert.equal(extraTransportEnvelope("seek_forward30",state,100,40).payload.value,120);
+assert.equal(extraTransportEnvelope("seek_forward30",state,50,40).action,"seek");
+assert.equal(extraTransportEnvelope("seek_forward30",{...state,can_seek:false},10,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",{...state,busy:true},50,40),null);
+assert.equal(extraTransportEnvelope("seek_back30",{...state,session_id:"bad"},50,40),null);
 """
     result = subprocess.run(["node", "-e", source + checks], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
 
+def test_web_skip_thirty_buttons_are_wired_to_fenced_seek():
+    text = portal._HTML
+    for ident, action in (("seekBackThirty", "seek_back30"), ("seekForwardThirty", "seek_forward30")):
+        assert f'["{ident}","{action}"]' in text
+        assert f'make("{ident}"' in text
+    assert "Seek back 30 seconds" in text and "Seek forward 30 seconds" in text
+    from actions import BY_ID
+    assert BY_ID["seek"].web == ("seek",)  # buttons reuse the fenced seek command
+
+
 def test_empty_states_tell_new_guests_what_to_do_next():
     source = portal._page().decode("utf-8")
-    up_next = "Up Next is empty. Find something to play and add it; everyone in the room will see it."
+    up_next = "Queue is empty. Add media above."
     # The static markup and the JS renderer must agree so the text never flickers.
     assert source.count(up_next) == 2
     assert "Nothing in Up Next yet" not in source
@@ -1051,7 +1364,7 @@ def test_home_workspace_preserves_all_media_actions_and_queue():
     page = room_html()
     classes = {attrs.get("class") for _, attrs in page.elements}
     assert {"home-workspace", "home-player-column"} <= classes
-    assert {"uploadCastNow", "homeChooseScreen", "quickQueueUpload", "subtitlesOpen",
+    assert {"uploadCastNow", "homeChooseScreen", "homeAddToggle", "identifyExternal", "subtitlesOpen",
             "homeUpload", "homeYoutube", "homeMagnet", "homeFind", "queuePanel",
             "linkAcquisition", "uploadCard", "queueIncomingPanel", "playback"} <= set(page.ids)
     assert len(page.ids) == len(set(page.ids))
@@ -1067,7 +1380,12 @@ def test_glance_queue_uses_authoritative_total_and_skips_unchanged_writes():
         pytest.skip("Node.js required for glance regression")
     script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
     start = script.index("function renderGlanceQueue(")
-    end = script.index("let hostSettingsLoaded", start)
+    depth, end = 0, script.index("{", start)
+    for end in range(end, len(script)):  # slice exactly the function, whatever follows it
+        depth += (script[end] == "{") - (script[end] == "}")
+        if depth == 0:
+            end += 1
+            break
     harness = r"""
 const assert=require("node:assert/strict");
 let text="",label="",writes=0;
@@ -1092,7 +1410,7 @@ renderGlanceQueue([],0);
 assert.equal(text,"Nothing waiting");assert.equal(writes,6);
 """
     subprocess.run(["node", "-"], input=harness + script[start:end] + checks,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_network_activity_updates_only_changed_visible_fields():
@@ -1151,7 +1469,7 @@ assert.equal(list.children[0].children[0].textContent,"Film 0");
 assert.equal(summary.textContent,"1 active stream on reachable receivers");
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_room_activity_does_not_rewrite_unchanged_timestamps():
@@ -1182,7 +1500,7 @@ class Node {
 const nodes={people:new Node(),activity:new Node(),activityFilter:{value:"all"},activityEmpty:{}};
 const $=id=>nodes[id];
 const document={createElement:()=>new Node()};
-const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{};
+const renderRoomIdentity=()=>{},renderGlance=()=>{},renderHomePeople=()=>{},renderRoomPanel=()=>{};
 const activityMatches=()=>true,describe=()=>"Guest joined",ago=()=>relative;
 """
     scenario = r"""
@@ -1199,7 +1517,7 @@ assert.equal(writes,1);assert.equal(time.textContent,"1 min ago");
 assert.equal(nodes.activity.children[0],line);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
 
 
 def test_focused_chapter_picker_rejects_stale_session_choices():
@@ -1224,7 +1542,9 @@ const pick={dataset:{},options:[],disabled:true,selectedIndex:-1,
   append(o){this.options.push(o)},
   get value(){return this.options[this.selectedIndex]?.value??""},
   addEventListener(type,fn){handler=fn}};
-const $=id=>id==="chapterRow"?row:pick;
+// Only chapter controls exist in this fixture. Audio-track registration must
+// not replace the chapter change listener on the simulated select element.
+const $=id=>id==="chapterRow"?row:id==="chapterJump"?pick:null;
 const clock=String,shortcutCommand=(action,state)=>state.active&&state.can_seek&&!state.busy;
 """
     scenario = r"""
@@ -1248,4 +1568,214 @@ shortcutState={...b,active:false};renderChapters(shortcutState);
 assert.equal(row.hidden,true);assert.equal(pick.options.length,0);handler();assert.equal(calls.length,2);
 """
     subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
-                   check=True, text=True, timeout=10)
+                   check=True, text=True, timeout=30)
+
+
+def test_peer_discovery_ignores_heartbeat_only_changes():
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required for peer discovery regression")
+    source = portal._HTML
+    start = source.index("let peerRenderKey=null;")
+    end = source.index("function activityMatches(", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+let writes=0,reads=0,allocations=0;
+const document={activeElement:null,createElement:tag=>new Node(tag),
+  createTextNode:text=>({textContent:text,tagName:"#text"})};
+class Node {
+  constructor(tag){this.tagName=tag;this._children=[];this._text="";this.parent=null;this.href="";
+    this.dataset=new Proxy({}, {set(target,k,v){writes++;target[k]=v;return true}});allocations++}
+  get children(){reads++;return this._children.filter(n=>n.tagName!=="#text")}
+  get firstElementChild(){return this.children[0]||null}
+  get textContent(){return this._text+this._children.map(n=>n.textContent).join("")}
+  set textContent(v){writes++;this._text=v;this._children=[]}
+  getAttribute(k){return this[k]||null}
+  replaceChildren(...nodes){writes++;this._text="";this._children=nodes;for(const n of nodes)n.parent=this}
+  insertBefore(node,before){writes++;if(node.parent)node.remove();const i=before?this._children.indexOf(before):this._children.length;this._children.splice(i,0,node);node.parent=this}
+  remove(){writes++;this.parent._children.splice(this.parent._children.indexOf(this),1);this.parent=null}
+  contains(node){return this===node||this._children.some(n=>n===node||n.contains?.(node))}
+  focus(){document.activeElement=this}
+}
+const list=new Node("ul"),$=()=>list;
+"""
+    scenario = r"""
+const peers=Array.from({length:32},(_,i)=>({id:"peer-"+String(i).padStart(3,"0"),name:"Node "+i,
+  compatible:true,url:"http://node"+i+".local/",age:0}));
+renderPeers(peers,true);
+assert.equal(list.children.length,32);
+const link=list.children[3].firstElementChild;document.activeElement=link;
+reads=writes=allocations=0;
+for(let i=1;i<=20;i++)renderPeers(peers.map(p=>({...p,age:i})),true);
+assert.equal(reads,0);assert.equal(writes,0);assert.equal(allocations,0);
+assert.equal(document.activeElement,link);
+const changed=peers.map((p,i)=>i===3?{...p,url:"http://new.local/"}:p);
+renderPeers(changed,true);
+assert.equal(list.children[3].firstElementChild,link);assert.equal(link.href,"http://new.local/");
+renderPeers(changed.map((p,i)=>i===3?{...p,compatible:false}:p),true);
+assert.equal(list.children[3].firstElementChild,null);
+assert.match(list.children[3].textContent,/incompatible version/);
+renderPeers(changed,true);
+assert.equal(list.children[3].firstElementChild.href,"http://new.local/");
+renderPeers([changed[1],{...changed[0],name:changed[1].name}],true);
+assert.equal(list.children.length,2);
+assert.match(list.children[0].firstElementChild.textContent,/Node 1 · /);
+renderPeers([],false);
+assert.match(list.firstElementChild.textContent,/discovery is unavailable/);
+renderPeers([],true);
+assert.match(list.firstElementChild.textContent,/No other SmoothCast computers/);
+"""
+    subprocess.run(["node", "-"], input=harness + source[start:end] + scenario,
+                   check=True, text=True, timeout=30)
+
+
+def test_invite_moves_below_room_title_without_recreating_qr_or_link():
+    """Joined and pre-join screens share one invitation element."""
+    import shutil
+    import subprocess
+
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("node required")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("// Move, never clone, the invite")
+    block = script[start:script.index("})();", start) + 5]
+    harness = r"""
+const assert = require("node:assert/strict");
+let observer, moves = 0;
+const original = {copyHandler:()=>{}, qr:{src:"/join-qr.png"}};
+const dash = {hidden:true,before(node){
+  moves++;node.parentNode=null;node.nextElementSibling=this;
+}};
+const slot = {appendChild(node){
+  moves++;node.parentNode=this;node.nextElementSibling=null;
+}};
+original.nextElementSibling=dash;
+const $=id=>({dashboard:dash,roomInvite:original,homeInviteSlot:slot})[id];
+class MutationObserver {
+  constructor(callback){observer=callback}
+  observe(node,options){assert.equal(node,dash);assert.deepEqual(options.attributeFilter,["hidden"])}
+}
+"""
+    checks = r"""
+assert.equal(moves,0);
+dash.hidden=false;observer();
+assert.equal(original.parentNode,slot);
+assert.equal(original.qr.src,"/join-qr.png");
+observer();assert.equal(moves,1);
+dash.hidden=true;observer();
+assert.equal(original.nextElementSibling,dash);
+assert.equal(moves,2);
+dash.hidden=false;observer();
+assert.equal(original.parentNode,slot);
+assert.equal(moves,3);
+"""
+    subprocess.run(["node", "-"], input=harness + block + checks,
+                   check=True, text=True, timeout=30)
+
+
+def test_home_shows_update_status_and_reloads_only_after_the_portal_returns():
+    """The update status is always visible; the page waits for the restart, not a guess (#2285)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert 'id="updateStatus"' in portal._HTML
+    assert "setTimeout(()=>location.reload(),15000)" not in script
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    import portal_update_reload
+    fn = portal_update_reload.SCRIPT
+    harness = r"""
+const assert=require("node:assert/strict");
+let busy=true,loads=0,reloads=0,calls=0,script=[];
+const load=()=>{loads++};
+const location={reload:()=>{reloads++}};
+const realSetTimeout=setTimeout;
+global.setTimeout=(f)=>realSetTimeout(f,0);
+async function fetch(){const step=script[calls++];if(step==="down")throw new Error("refused");return {ok:true}}
+"""
+    scenario = r"""
+(async()=>{
+  script=["up","up","down","down","up"];
+  await scReloadWhenBack(()=>{busy=false;load()});
+  assert.equal(reloads,1,"reloads once the portal answers again after being down");
+  assert.equal(loads,0);
+  calls=0;reloads=0;script=Array(30).fill("up");
+  await scReloadWhenBack(()=>{busy=false;load()});
+  assert.equal(reloads,0,"a portal that never went down is not reloaded");
+  assert.equal(busy,false);assert.equal(loads,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)
+
+
+def test_rejoin_probe_defers_to_a_changed_build_and_never_enters_a_mismatched_login():
+    """A page from an older build must reload, not enter a room or log in on its own (#5088)."""
+    import shutil
+    import subprocess
+    import pytest
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js required to run the page script")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("async function rejoinAfterRestart(")
+    depth, i = 0, script.index("{", start)
+    while True:
+        depth += script[i] == "{"
+        depth -= script[i] == "}"
+        i += 1
+        if depth == 0:
+            break
+    harness = r"""
+const assert=require("node:assert/strict");
+const window={scProjectSessionEnded(){}};
+let csrf="old",rejoining=false,roomSnapshotEpoch="aaaa",PIN_REQUIRED=false;
+let changedBuild=false,loginBuildMatches=true,logins=0;const entered=[];
+function enterRoom(d){entered.push(d.participant.name)}
+function matchingBuild(){return loginBuildMatches}
+async function post(){logins++;return {csrf:"new",participant:{name:"Gill"}}}
+function reloadForChangedBuild(){return changedBuild}
+async function fetchSession(){
+  return {response:{ok:true,status:200},data:{ok:true,csrf:"retained",participant:{name:"Gill"},stream_epoch:"bbbb"}};
+}
+"""
+    scenario = r"""
+(async()=>{
+  // The session probe reports a different build: the page reloads, it does not enter the room.
+  changedBuild=true;
+  assert.equal(await rejoinAfterRestart("Gill"),true);
+  assert.deepEqual(entered,[]);assert.equal(logins,0);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    login_scenario = r"""
+(async()=>{
+  loginBuildMatches=false;
+  assert.equal(await rejoinAfterRestart("Gill"),true);
+  assert.equal(logins,1);assert.deepEqual(entered,[]);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    fn = script[start:i]
+    subprocess.run(["node", "-"], input=harness + fn + scenario, check=True, text=True, timeout=30)
+    # Restart detected on a 401, then the login reply comes from a mismatched build.
+    harness401 = harness.replace(
+        "return {response:{ok:true,status:200},data:{ok:true,csrf:\"retained\",participant:{name:\"Gill\"},stream_epoch:\"bbbb\"}};",
+        "return {response:{ok:false,status:401},data:{stream_epoch:\"bbbb\"}};")
+    subprocess.run(["node", "-"], input=harness401 + fn + login_scenario, check=True, text=True, timeout=30)
+
+
+def test_guest_visible_script_copy_avoids_receiver_jargon():
+    """#599: copy built by the page script (not just the static HTML) is plain too."""
+    import portal_page_js
+
+    script = portal_page_js.JS
+    for literal in ('feedback.textContent=d.message||"Playback requested; waiting for the ',
+                    'chip.title=upload?'):
+        line = next(line for line in script.splitlines() if literal in line)
+        shown = line[line.index(literal):]
+        assert "receiver" not in shown.replace('"Current transfer stage', ""), literal

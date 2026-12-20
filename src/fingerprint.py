@@ -12,7 +12,8 @@ from pathlib import Path
 import re
 import threading
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+
+import task_runtime
 
 CHUNK = 4 * 1024 * 1024
 PREFIX = "qh:"
@@ -53,10 +54,10 @@ class KeyCache:
     def __init__(self, hasher=quick_hash, limit: int = 512) -> None:
         self._hasher, self._limit = hasher, limit
         self._cache: OrderedDict[str, tuple[tuple[int, int], str]] = OrderedDict()
-        self._pending: set[str] = set()
+        self._pending: dict[str, task_runtime.Scope] = {}
         self._lock = threading.Lock()
         self._closed = False
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="content-key")
+        self._runtime = task_runtime.shared()
 
     @staticmethod
     def _identity(path: str) -> tuple[int, int] | None:
@@ -78,19 +79,31 @@ class KeyCache:
                 return hit[1]
             if name in self._pending or self._closed:
                 return None
-            self._pending.add(name)
-        try:
-            self._pool.submit(self._compute, name, ident)
-        except RuntimeError:                      # pool shut down during exit
+            scope = self._runtime.scope(deadline=120.0)
+            self._pending[name] = scope
+            future = self._runtime.submit(
+                "disk", scope, lambda _scope: self._compute(name, ident))
+            if future is None:
+                self._pending.pop(name, None)
+                scope.cancel()
+                return None
+
+        def finished(_future):
             with self._lock:
-                self._pending.discard(name)
+                pending_scope = self._pending.pop(name, None)
+            if pending_scope is not None:
+                pending_scope.cancel()
+
+        future.add_done_callback(finished)
         return None
 
     def close(self) -> None:
         """Stop the background hasher (application exit); later ``get`` calls just miss."""
         with self._lock:
             self._closed = True
-        self._pool.shutdown(wait=False, cancel_futures=True)
+            scopes = tuple(self._pending.values())
+        for scope in scopes:
+            scope.cancel()
 
     def _compute(self, name: str, ident: tuple[int, int]) -> None:
         try:
@@ -98,8 +111,7 @@ class KeyCache:
         except OSError:
             key = None
         with self._lock:
-            self._pending.discard(name)
-            if key is not None and self._identity(name) == ident:
+            if key is not None and not self._closed and self._identity(name) == ident:
                 self._cache[name] = (ident, key)
                 self._cache.move_to_end(name)
                 while len(self._cache) > self._limit:
@@ -107,7 +119,15 @@ class KeyCache:
 
     def wait(self) -> None:
         """Block until queued hashing is done (tests and shutdown only)."""
-        self._pool.submit(lambda: None).result()
+        with self._lock:
+            scopes = tuple(self._pending.values())
+        # Tests only use this after get() has scheduled work; wait for its owner
+        # bookkeeping to drain without blocking an unrelated shared runtime pool.
+        while scopes:
+            with self._lock:
+                scopes = tuple(self._pending.values())
+            if scopes:
+                scopes[0].wait(0.01)
 
 
 KEYS = KeyCache()

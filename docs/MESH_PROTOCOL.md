@@ -7,6 +7,10 @@ description ([api/openapi.json](api/openapi.json), also served at
 `/api/openapi.json`). Trust model: the home LAN ([VISION.md](VISION.md)); every
 node refuses clients outside private, link-local and loopback ranges.
 
+The planned 3.0.0 room control lane has its own negotiated
+[authority contract](MESH_AUTHORITY.md). Library replication and file streaming
+remain separate data-plane operations.
+
 ## Library replication (`search.v1`)
 
 Each node owns its index; peers hold read-only replicas
@@ -49,6 +53,17 @@ Add fields, never repurpose them; unknown fields must be ignored and preserved
 when re-serving. Gate new behaviour on a capability name (e.g. `search.v1`) in
 `/mesh/library/generation`, and bump the epoch rather than changing the meaning
 of an existing row. Version negotiation across the wider mesh is tracked in #387.
+
+Inventory and shared-room authority are separate capabilities. `mesh.records.v1`
+advertises base inventory exchange; it grants no room rights. Legacy peers that
+omit the handshake retain the compatible v1 inventory exchange. `mesh.room.authority.v1`
+must be explicitly negotiated by compatible full-node peers before they can
+participate in room voting or commits; discovery, membership and the legacy
+advisory primary grant no room rights. Legacy nodes remain discoverable and
+cannot vote, commit room state or execute delegated receiver actions. Browser
+clients submit intent through their host and are not voting peers. Negotiated
+peers still require the term, configuration, quorum and executor fences in
+[MESH_AUTHORITY.md](MESH_AUTHORITY.md).
 
 
 ## Acquisition observations (mesh.acquisition.telemetry.v1)
@@ -168,6 +183,16 @@ only then, `AssignmentLedger.enqueue_once` admits one queue add and the verified
 local copy is delivered. Wrong token, unknown job, expiry, swapped file,
 oversize stream and non-LAN endpoints all fail closed; a failed transfer leaves
 nothing queued and can be retried. A worker never sends a path, URL or address.
+
+The ticket reply may also carry an optional `name`: the verified file's stem,
+sanitised by the worker and again by the host (`display_name`: control, bidi
+and zero-width characters and path separators removed, at most 100 characters
+and 200 bytes, never a dot or Windows device name). It is display-only: the
+host fetches to its own `<job><ext>` path and only then renames its private
+copy to `<name><ext>` inside the job directory, so the queue row keeps the real
+title instead of `remote.<ext>`. No capability or version bump is needed: an
+old worker omits it (host keeps `remote<ext>`) and an old host ignores the
+extra key. Artist and duration are not carried by acquisition today.
 
 ### Using mesh workers from the room (#589, opt-in)
 

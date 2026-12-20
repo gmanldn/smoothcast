@@ -10,7 +10,6 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import ast
 import config_control
 import streamer
 import subtitle_style
@@ -52,12 +51,8 @@ class PresetPolicyTests(unittest.TestCase):
             self.assertRegex(body, r"^[A-Za-z]+=[&H0-9A-Fa-f.]+(,[A-Za-z]+=[&H0-9A-Fa-f.]+)*$")
 
     def test_config_is_validated_and_defaulted(self):
-        # cast_widgets imports GTK, so read its DEFAULTS literal from source.
-        source = (Path(__file__).resolve().parents[1] / "src/cast_widgets.py").read_text()
-        node = next(n for n in ast.parse(source).body
-                    if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", "") == "DEFAULTS")
-        defaults = ast.literal_eval(
-            ast.get_source_segment(source, node.value).replace("castctl.DEFAULT_DEVICE", "'TV'"))
+        from config_defaults import DEFAULTS
+        defaults = DEFAULTS
         self.assertEqual(defaults["subtitle_style"], "default")
         for good in subtitle_style.PRESETS:
             cfg = config_control.sanitise_config({"subtitle_style": good}, defaults)
@@ -196,3 +191,16 @@ class RealRenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_appearance_style_placement_size_background():
+    from src import subtitle_style as s
+    out = s.appearance_style("top", "large", "shaded", codec="subrip")
+    assert out == ":force_style='Alignment=8,FontSize=22,BorderStyle=3,Outline=1,Shadow=0,BackColour=&H99000000'"
+
+
+def test_appearance_style_original_unknown_and_authored_untouched():
+    from src import subtitle_style as s
+    assert s.appearance_style(codec="subrip") is None
+    assert s.appearance_style("top", codec="ass") is None
+    assert s.appearance_style("bad", "bad", "bad", codec="srt") is None

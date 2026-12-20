@@ -4,10 +4,14 @@ from __future__ import annotations
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src" / "portal.py").read_text("utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import portal
+
+SOURCE = portal._page().decode("utf-8")  # the composed page a browser receives (#5370 split the script across modules)
 
 
 def _js() -> str:
@@ -20,7 +24,9 @@ def _js() -> str:
 
 def test_new_fingerprints_are_bounded_and_old_records_remain_supported():
     js = _js()
-    assert "hashVersion:3,hash:await firstChunkHash(file,chunkSize)" in SOURCE
+    # The v3 sample is started once while the target is checked (#7956), sent to the host (#4014), then stored for resume.
+    assert "const fingerprint=firstChunkHash(file,MAX_UPLOAD_CHUNK_BYTES);" in SOURCE
+    assert "hashVersion:3,hash:fingerprint" in SOURCE
     assert "upload.hashVersion||1" in js
     assert "new Set(offsets)" in js
     assert "offset+=16*1024" in js

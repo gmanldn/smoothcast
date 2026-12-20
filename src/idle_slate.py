@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+import settings
+
 DELAY_SECONDS = 30.0      # wait after playback ends before showing the slate
 GIVE_UP_SECONDS = 600.0   # stop waiting for a free receiver after this long
 UNSEEN_SECONDS = 60.0     # forget a cast the receiver never reported back
@@ -93,7 +95,7 @@ def arm(win) -> None:
     """Call when our own playback has ended or was stopped by the user."""
     state = _state(win)
     clear(win)
-    if win.cfg.get("idle_join_slate", False) and win._dlna_renderer(win._device()) is None:
+    if settings.RoomSettings.from_config(win.cfg).idle_join_slate and win._dlna_renderer(win._device()) is None:
         import time
         state.armed_at, state.device = time.monotonic(), win._device()
 
@@ -118,7 +120,7 @@ def tick(win, run) -> None:
     device = win._device()
     portal = getattr(win, "_portal", None)
     action = decide(
-        state, now=time.monotonic(), enabled=bool(win.cfg.get("idle_join_slate", False)),
+        state, now=time.monotonic(), enabled=settings.RoomSettings.from_config(win.cfg).idle_join_slate,
         device=device, is_cast=win._dlna_renderer(device) is None,
         portal_url=getattr(portal, "url", None), busy=bool(win.busy),
         session_active=win.session is not None, info=win.device_info,

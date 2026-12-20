@@ -33,6 +33,8 @@ def alive(pid: int | None) -> bool:
     if not pid or pid <= 0:
         return False
     if os.name == "nt":
+        if pid > 0xFFFFFFFF:  # Win32 process ids are DWORDs: no process has this id
+            return False
         return _alive_windows(pid)
     try:
         os.kill(pid, 0)
@@ -41,5 +43,5 @@ def alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError, ValueError):
         return False

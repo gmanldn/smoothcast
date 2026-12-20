@@ -6,20 +6,23 @@ import volume_ceiling as vc
 
 
 def test_guest_request_for_100_is_clamped_and_stepped():
-    g = vc.Guard(); g.set_ceiling("tv", 0.5)
+    g = vc.Guard()
+    g.set_ceiling("tv", 0.5)
     vol, why = g.decide("tv", "u", "viewer", 1.0, 0.4, 0)
     assert vol == 0.4 + vc.DEFAULT_STEP and why
     assert g.decide("tv", "u2", "viewer", 1.0, 0.5, 0)[0] == 0.5
 
 
 def test_host_is_not_clamped_and_other_receivers_unaffected():
-    g = vc.Guard(); g.set_ceiling("tv", 0.2)
+    g = vc.Guard()
+    g.set_ceiling("tv", 0.2)
     assert g.decide("tv", "h", "host", 1.0, 0.1, 0) == (1.0, "")
     assert g.decide("kitchen", "u", "viewer", 1.0, 0.55, 0)[0] == 0.6
 
 
 def test_rate_limit_blocks_twenty_rapid_requests_and_recovers():
-    g = vc.Guard(); sent = 0
+    g = vc.Guard()
+    sent = 0
     for i in range(20):
         sent += g.decide("tv", "u", "viewer", 0.3, 0.3, i * 0.01)[0] is not None
     assert sent == vc.RATE_N

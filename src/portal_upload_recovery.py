@@ -4,16 +4,10 @@ from __future__ import annotations
 import time
 import pathlib
 
-import portal
+from portal_errors import PortalRequestError
 import portal_uploads
 
 PORTAL_CAST_GRACE_SECONDS = 5.0
-
-
-def _glib():
-    from gi.repository import GLib
-
-    return GLib
 
 
 class PortalUploadRecoveryController:
@@ -61,7 +55,7 @@ class PortalUploadRecoveryController:
             return False
         try:
             current = w._portal_upload_target()["target_id"]
-        except portal.PortalRequestError:
+        except PortalRequestError:
             current = None
         if current != target:
             w.toast("Upload saved; playback retry cancelled because the confirmed receiver changed or is unavailable.")

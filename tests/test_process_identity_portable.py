@@ -122,6 +122,14 @@ def test_snapshot_requires_same_user_command_and_birth_timestamp(monkeypatch):
     assert identity.snapshot(0) is None
 
 
+def test_self_birth_read_does_not_make_self_an_orphan_candidate(monkeypatch):
+    monkeypatch.setattr(identity, "psutil", fake_psutil())
+    assert identity.start_time(os.getpid()) == 1234.5
+    assert identity.snapshot(os.getpid()) is None
+    monkeypatch.setattr(identity, "psutil", None)
+    assert identity.start_time(os.getpid()) == 0.0
+
+
 def test_exact_birthday_prevents_pid_reuse_even_with_identical_command(monkeypatch):
     old = ffmpeg()
     monkeypatch.setattr(identity, "psutil", fake_psutil(old))

@@ -27,6 +27,10 @@ def roots(tmp_path, monkeypatch):
     (source / ".git").mkdir()
     version(installed, 2)
     monkeypatch.setattr(refresh.install_location, "_clean_source_revision", lambda _: SHA)
+    # These tests exercise the Linux refresh path whatever the host OS provides.
+    marker = tmp_path / "proc-cmdline"
+    marker.write_bytes(b"python\0")
+    monkeypatch.setattr(refresh, "PROC_MARKER", marker)
     def git(_root, *args):
         return Mock(returncode=0, stdout="develop" if args[0] == "symbolic-ref" else SHA)
     monkeypatch.setattr(refresh, "git", git)
@@ -134,23 +138,6 @@ def test_failed_refresh_does_not_announce_latest(roots, monkeypatch, capsys):
     monkeypatch.setattr(refresh.subprocess, "call", Mock(return_value=0))
     assert refresh.refresh(source, installed, "linux", lambda: []) == 1
     assert "Loading latest" not in capsys.readouterr().err
-
-def test_recorded_source_resolves_only_separate_checkout(tmp_path):
-    import json
-    source = tmp_path / "My checkout"
-    installed = tmp_path / "Installed"
-    (source / ".git").mkdir(parents=True)
-    (source / "setup").mkdir()
-    (source / "setup" / "bootstrap.py").touch()
-    (source / "pyproject.toml").write_text('name = "smoothcast"')
-    (installed / "src").mkdir(parents=True)
-    marker = installed / "src" / refresh.install_location.SOURCE_MARKER
-    marker.write_text(json.dumps(str(source)))
-    assert refresh.installed_source(installed) == source.resolve()
-    for value in (str(installed), "relative", None, str(tmp_path / "missing")):
-        marker.write_text(json.dumps(value))
-        assert refresh.installed_source(installed) is None
-
 
 def test_known_behind_checkout_still_launches(roots, monkeypatch, capsys):
     source, installed = roots

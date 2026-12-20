@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import secrets
+from copy import deepcopy
+from dataclasses import dataclass
 import threading
 import time
 from typing import Any
@@ -28,6 +30,20 @@ MAX_ACTIVITIES = 4
 _MAX_TEXT = 64
 
 
+@dataclass(frozen=True)
+class CorePorts:
+    """Process-neutral coordinator boundary; callbacks own their transport.
+
+    The legacy window adapter remains the only production mesh owner until
+    the supervised process migration is qualified.
+    """
+
+    closing: Callable[[], bool]
+    ensure_mesh: Callable[[str], None]
+    mesh_summary: Callable[[], dict[str, Any]]
+    cast_summary: Callable[[], dict[str, Any]]
+
+
 class ScCore:
     """Coordinate the mesh from one small, robust daemon thread.
 
@@ -36,12 +52,21 @@ class ScCore:
     for tests. Reads only detached values, so it can never block or disturb GTK.
     """
 
-    def __init__(self, window: object, *, interval_s: float = INTERVAL_S,
+    def __init__(self, window: object | None = None, *, ports: CorePorts | None = None,
+                 interval_s: float = INTERVAL_S,
                  clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
                  resolve: Callable[[], str | None] | None = None,
                  mesh_start: Callable[[object, str], None] | None = None) -> None:
+        if (window is None) == (ports is None):
+            raise ValueError("provide exactly one window or coordinator ports")
         self._window = window
+        self._ports = ports if ports is not None else CorePorts(
+            closing=lambda: bool(getattr(window, "_closing", False)),
+            ensure_mesh=self._ensure_mesh,
+            mesh_summary=lambda: _mesh_summary(getattr(window, "_mesh", None)),
+            cast_summary=lambda: _cast_summary(window),
+        )
         self._interval = max(0.5, float(interval_s))
         self._clock = clock
         self._wall = wall
@@ -60,8 +85,14 @@ class ScCore:
     # -- lifecycle ------------------------------------------------------------
     def start(self) -> "ScCore":
         if self._thread is not None and self._thread.is_alive():
+            # A retained generation keeps its beat: after a timed-out stop the
+            # core is still executing, so it must still look alive (#1993).
+            self._start_core_beat()
             return self
-        self._started_mono = self._clock()
+        try:
+            self._started_mono = self._clock()
+        except Exception as exc:  # noqa: BLE001 - a bad clock must not stop startup
+            self._record_error(exc)
         try:
             self.tick()                   # first snapshot is available immediately
         except Exception as exc:          # a bad first tick must not stop startup  # noqa: BLE001 - a bad first tick must not stop startup; recorded
@@ -70,16 +101,46 @@ class ScCore:
         self._scope = runtime.scope()
         self._thread = runtime.spawn_daemon("sc-core", self._scope, self._loop,
                                             thread_name="smoothcast-sc-core")
+        self._start_core_beat()
         return self
 
+    def _start_core_beat(self) -> None:
+        """Attach the GTK-free liveness beat (#1993); never raises.
+
+        The beat has its own thread and clock, so neither this coordinator's
+        mesh loop nor a wedged GTK loop can age it. sc-core owns the core
+        lifecycle, so it starts the beat here.
+        """
+        try:
+            import core_liveness
+
+            core_liveness.start()
+        except Exception:  # noqa: BLE001 - the heartbeat must never keep the core from starting
+            pass
+
     def stop(self) -> None:
+        started = self._scope is not None or self._thread is not None
         if self._scope is not None:
             self._scope.cancel()
-        thread, self._thread = self._thread, None
+        thread = self._thread
         if thread is not None and thread is not threading.current_thread():
             try:
                 thread.join(JOIN_TIMEOUT_S)
             except (RuntimeError, ValueError):
+                pass
+        # Keep the retiring generation attached while it can still execute.
+        # A timed-out join must not be mistaken for a completed stop.
+        if thread is not None and not thread.is_alive():
+            self._thread = None
+        # Retire the core beat (#1993) only once the generation is really gone:
+        # a retained coordinator is still executing, so it is still alive, and
+        # a supervisor must never see a beat from a dead generation.
+        if started and self._thread is None:
+            try:
+                import core_liveness
+
+                core_liveness.stop()
+            except Exception:  # noqa: BLE001 - a failed heartbeat stop must not block shutdown
                 pass
 
     @property
@@ -91,7 +152,7 @@ class ScCore:
     def snapshot(self) -> dict[str, Any]:
         """Detached house snapshot with a monotonic age since the last tick."""
         with self._lock:
-            beat = dict(self._snapshot)
+            beat = deepcopy(self._snapshot)
         at = beat.pop("_at", None)
         beat["age_ms"] = (max(0, int((self._clock() - at) * 1000))
                           if isinstance(at, (int, float)) else 0)
@@ -107,9 +168,10 @@ class ScCore:
             address = resolved if isinstance(resolved, str) and resolved else None
         except Exception as exc:  # noqa: BLE001 - resolve failure is recorded and the tick continues
             self._record_error(exc)
-        if address is not None and not getattr(self._window, "_closing", False):
+        if address is not None:
             try:
-                self._ensure_mesh(address)
+                if not self._ports.closing():
+                    self._ports.ensure_mesh(address)
             except Exception as exc:  # noqa: BLE001 - mesh start failure is recorded
                 self._record_error(exc)
         beat = self._sample(address, now)
@@ -144,8 +206,8 @@ class ScCore:
             "uptime_s": max(0, int(now - self._started_mono)),
             "errors": self.errors,
             "address": address,
-            "mesh": _mesh_summary(getattr(self._window, "_mesh", None)),
-            "cast": _cast_summary(self._window),
+            "mesh": deepcopy(self._ports.mesh_summary()),
+            "cast": deepcopy(self._ports.cast_summary()),
         }
 
     def _loop(self, scope: task_runtime.Scope) -> None:
@@ -162,23 +224,33 @@ class ScCore:
         self.last_error = f"{type(exc).__name__}: {exc}"[:200]
 
 
+# Serialize attachment changes, not snapshot reads or heartbeat work.
+_ATTACHMENT_LOCK = threading.Lock()
+
+
 def start(window: object) -> ScCore:
-    """Start the always-on coordinator for *window* (restarting any previous one)."""
-    stop(window)
-    core = ScCore(window)
-    window._sc_core = core                  # type: ignore[attr-defined]
-    return core.start()
+    """Attach one coordinator; repeated starts retain the current live owner."""
+    with _ATTACHMENT_LOCK:
+        current = getattr(window, "_sc_core", None)
+        if current is not None and current.running:
+            return current
+        core = ScCore(window)
+        window._sc_core = core              # type: ignore[attr-defined]
+        return core.start()
 
 
 def stop(window: object) -> None:
-    """Stop the coordinator for *window*; never raises."""
-    core = getattr(window, "_sc_core", None)
-    window._sc_core = None                  # type: ignore[attr-defined]
-    if core is not None:
-        try:
-            core.stop()
-        except Exception:  # noqa: BLE001 - best-effort stop
-            pass
+    """Stop the coordinator for *window*; retain it on uncertain retirement."""
+    with _ATTACHMENT_LOCK:
+        core = getattr(window, "_sc_core", None)
+        if core is not None:
+            try:
+                core.stop()
+            except Exception:  # noqa: BLE001 - retain owner on uncertain stop
+                return
+            if core.running:
+                return
+        window._sc_core = None              # type: ignore[attr-defined]
 
 
 def snapshot(window: object) -> dict[str, Any] | None:
@@ -244,7 +316,7 @@ def _cast_summary(window: object) -> dict[str, Any]:
 def _count(value: Any) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(number, 1_000_000))
 
@@ -255,4 +327,4 @@ def _activities(value: Any) -> list[str]:
     return [item[:80] for item in value if isinstance(item, str) and item][:MAX_ACTIVITIES]
 
 
-__all__ = ["ScCore", "start", "stop", "snapshot"]
+__all__ = ["CorePorts", "ScCore", "start", "stop", "snapshot"]

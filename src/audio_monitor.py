@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import array
 import bisect
+import math
+import os
 import pathlib
 import re
 import shutil
@@ -26,25 +28,32 @@ import subprocess
 import tempfile
 import threading
 from dataclasses import dataclass
+from typing import TextIO
 import media_tools
+import process_identity
+import task_runtime
 
 FLOOR_DB = -60.0
 # 4096 samples per window ~= 93 ms at 44.1 kHz: responsive without exploding the
 # window count on multi-hour sources.
 _WINDOW = 4096
+_STDERR_TAIL_BYTES = 4096
+_STDERR_TAIL_LINES = 20
 # ``ametadata`` files can accumulate a multi-hour stream's records between
 # polls. Consume them in bounded chunks so a burst (or a slow reader) cannot
 # read an unbounded amount of text into memory at once. Normal astats records
 # are tiny, so these limits never split a real record in practice.
 _MAX_READ_BYTES = 64 * 1024
 _MAX_PENDING_BYTES = 256 * 1024
-_FRAME = re.compile(r"^frame:\d+\s+pts:\d+\s+pts_time:([0-9.]+)")
+_FRAME = re.compile(r"^frame:\d+\s+pts:-?\d+\s+pts_time:(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)")
 # astats metadata keys we care about (per-channel index 1=Left, 2=Right).
 _KEYS = {
     "lavfi.astats.Overall.RMS_level": "rms",
     "lavfi.astats.Overall.Peak_level": "peak",
     "lavfi.astats.1.RMS_level": "l",
     "lavfi.astats.2.RMS_level": "r",
+    "lavfi.astats.1.Peak_level": "pl",
+    "lavfi.astats.2.Peak_level": "pr",
 }
 
 
@@ -73,6 +82,9 @@ class LevelSample:
     in_r: float
     out_l: float
     out_r: float
+    # Per-channel output sample peaks (dBFS); None when astats did not report them.
+    out_peak_l: float | None = None
+    out_peak_r: float | None = None
 
     @property
     def gain_db(self) -> float:
@@ -90,20 +102,21 @@ class _Reader:
 
     def __init__(self, path: pathlib.Path) -> None:
         self.path = path
-        self._fh = None
+        self._fh: TextIO | None = None
         self._pending = ""
         self.records: list[dict] = []
         self._current: dict | None = None
 
-    def poll(self) -> None:
+    def poll(self) -> bool:
+        """Read one bounded chunk; report whether any data was consumed."""
         if self._fh is None:
             try:
                 self._fh = open(self.path, "r")
             except OSError:
-                return
+                return False
         chunk = self._fh.read(_MAX_READ_BYTES)
         if not chunk:
-            return
+            return False
         self._pending += chunk
         lines = self._pending.split("\n")
         self._pending = lines.pop()  # trailing fragment may be incomplete
@@ -114,6 +127,7 @@ class _Reader:
             self._pending = self._pending[-_MAX_PENDING_BYTES:]
         for line in lines:
             self._consume(line)
+        return True
 
     def finish(self) -> None:
         if self._pending:
@@ -131,7 +145,7 @@ class _Reader:
             if self._current is not None:
                 self.records.append(self._current)
             match = _FRAME.match(line)
-            self._current = {"pts": float(match.group(1)) if match else 0.0}
+            self._current = {"pts": float(match.group(1)) if match else 0.0}  # %g may print 1e-05
             return
         key, sep, raw = line.partition("=")
         field = _KEYS.get(key) if sep else None
@@ -147,6 +161,22 @@ class _Reader:
         self._fh = None
 
 
+def _filter_path(path) -> str:
+    """A file path as a filtergraph option value that ffmpeg parses back verbatim.
+
+    A Windows path such as ``C:\\Users\\x\\in.txt`` has a drive colon (the option
+    separator) and backslashes (the escape character). Backslashes become ``/``, then
+    the value is escaped for the option parser and again for the graph parser (ffmpeg
+    filtering syntax, "Notes on filtergraph escaping"). A plain POSIX path is unchanged.
+    """
+    text = str(path).replace("\\", "/")
+    for special in ("\\", "'", ":"):
+        text = text.replace(special, "\\" + special)
+    for special in ("\\", "'", "[", "]", ",", ";"):
+        text = text.replace(special, "\\" + special)
+    return text
+
+
 class AudioMonitor:
     """Measure source vs processed loudness for the live meters.
 
@@ -159,12 +189,14 @@ class AudioMonitor:
     def __init__(self) -> None:
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
-        self._stop = threading.Event()
+        self._scope: task_runtime.Scope | None = None
         self._rin: _Reader | None = None
         self._rout: _Reader | None = None
         self._dir: pathlib.Path | None = None
         self._lock = threading.Lock()
         self._offset = 0.0
+        self._stderr_file: pathlib.Path | None = None
+        self._stderr_tail = ""
         # Parallel arrays indexed by window; absolute time in ``_times``.
         self._times: array.array = array.array("d")
         self._in_l: array.array = array.array("f")
@@ -175,73 +207,88 @@ class AudioMonitor:
         self._out_rms: array.array = array.array("f")
         self._in_peak: array.array = array.array("f")
         self._out_peak: array.array = array.array("f")
+        self._out_pl: array.array = array.array("f")
+        self._out_pr: array.array = array.array("f")
 
     # ---- lifecycle ----
 
     def start(self, media_path, chain, *, offset: float = 0.0, audio_track_index: int = 0) -> None:
         self.stop()
-        self._stop.clear()
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
-                    self._in_rms, self._out_rms, self._in_peak, self._out_peak):
+                    self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr):
             del seq[:]
         directory = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
         self._dir = directory
         in_path = directory / "in.txt"
         out_path = directory / "out.txt"
-        chain_str = ",".join(chain) if chain else "anull"
-        # Split the decoded stereo stream: [a] measures the untouched source,
-        # [b] measures the same audio after the dialogue/night chain. asetnsamples
-        # gives both branches identical windowing so their records align 1:1.
-        track = audio_track_index if type(audio_track_index) is int and audio_track_index >= 0 else 0
-        filter_complex = (
-            f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
-            f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={in_path}:direct=1[o1];"
-            f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
-            f"ametadata=mode=print:file={out_path}:direct=1[o2]"
-        )
-        args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
-        if self._offset > 0:
-            args += ["-ss", f"{self._offset:.3f}"]
-        args += [
-            "-i", str(media_path),
-            "-filter_complex", filter_complex,
-            "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
-        ]
         try:
-            self._proc = subprocess.Popen(
-                args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            chain_str = ",".join(chain) if chain else "anull"
+            # Split the decoded stereo stream: [a] measures the untouched source,
+            # [b] measures the same audio after the dialogue/night chain. asetnsamples
+            # gives both branches identical windowing so their records align 1:1.
+            track = audio_track_index if type(audio_track_index) is int and audio_track_index >= 0 else 0
+            filter_complex = (
+                f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
+                f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
+                f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
             )
-        except OSError:
+            args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
+            if self._offset > 0:
+                args += ["-ss", f"{self._offset:.3f}"]
+            args += [
+                "-i", str(media_path),
+                "-filter_complex", filter_complex,
+                "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
+            ]
+            self._stderr_tail = ""
+            self._stderr_file = directory / "err.txt"
+            try:
+                with open(self._stderr_file, "wb") as err:
+                    self._proc = subprocess.Popen(
+                        args, stdout=subprocess.DEVNULL, stderr=err,
+                        env=process_identity.tagged_environment("monitor"),
+                    )
+            except (OSError, ValueError):  # ValueError: a path Popen refuses (embedded NUL)
+                self._cleanup()
+                return
+        except BaseException:  # noqa: BLE001 - release the partial monitor then re-raise
             self._cleanup()
-            return
+            raise
         self._rin = _Reader(in_path)
         self._rout = _Reader(out_path)
-        self._thread = threading.Thread(target=self._pump, daemon=True)
-        self._thread.start()
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._scope = scope
+        self._thread = runtime.spawn_daemon(
+            "audio-monitor", scope, self._pump, thread_name="audio-monitor",
+        )
+        if self._thread is None:
+            self.stop()
 
-    def _pump(self) -> None:
+    def _pump(self, scope: task_runtime.Scope) -> None:
         try:
-            while not self._stop.is_set():
+            while not scope.cancelled:
                 proc = self._proc
                 done = proc is not None and proc.poll() is not None
-                if self._rin is not None:
-                    self._rin.poll()
-                if self._rout is not None:
-                    self._rout.poll()
+                read_in = self._rin.poll() if self._rin is not None else False
+                read_out = self._rout.poll() if self._rout is not None else False
                 self._pair()
                 if done:
-                    # Drain anything buffered at the very end, then finish.
+                    # A fast decoder can exit with many chunks still unread.
+                    # Pair each bounded batch and check cancellation on every
+                    # iteration; only finalise records after both reach EOF.
+                    if read_in or read_out:
+                        continue
                     if self._rin is not None:
-                        self._rin.poll()
                         self._rin.finish()
                     if self._rout is not None:
-                        self._rout.poll()
                         self._rout.finish()
                     self._pair()
                     return
-                self._stop.wait(0.05)
+                scope.wait(0.05)
         except Exception:  # noqa: BLE001 - the meter is best-effort and must never break playback
             return
 
@@ -264,6 +311,9 @@ class AudioMonitor:
                 self._out_r.append(dst.get("r", FLOOR_DB))
                 self._out_rms.append(dst.get("rms", FLOOR_DB))
                 self._out_peak.append(dst.get("peak", FLOOR_DB))
+                # NaN marks "not reported" so the compact array stays typed.
+                self._out_pl.append(dst.get("pl", math.nan))
+                self._out_pr.append(dst.get("pr", math.nan))
             # Each record is now represented by compact arrays. Keeping both
             # branches' original dictionaries for an entire film wastes RAM.
             # Leave only unmatched frames for the next incremental pass.
@@ -302,7 +352,14 @@ class AudioMonitor:
                 in_peak=self._in_peak[idx], out_peak=self._out_peak[idx],
                 in_l=self._in_l[idx], in_r=self._in_r[idx],
                 out_l=self._out_l[idx], out_r=self._out_r[idx],
+                out_peak_l=self._channel_peak(self._out_pl, idx),
+                out_peak_r=self._channel_peak(self._out_pr, idx),
             )
+
+    @staticmethod
+    def _channel_peak(values: array.array, idx: int) -> float | None:
+        """The per-channel peak at ``idx``, or None when astats did not report it."""
+        return values[idx] if idx < len(values) and not math.isnan(values[idx]) else None
 
     @property
     def analyzed_until(self) -> float:
@@ -314,7 +371,9 @@ class AudioMonitor:
         return self._proc is not None or self._thread is not None
 
     def stop(self) -> None:
-        self._stop.set()
+        if self._scope is not None:
+            self._scope.cancel()
+            self._scope = None
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.terminate()
@@ -334,7 +393,28 @@ class AudioMonitor:
             self._rout = None
         self._cleanup()
 
+    def stderr_tail(self) -> str:
+        """Last few lines of the analyser's stderr (diagnostics only; kept after stop)."""
+        self._capture_stderr()
+        return self._stderr_tail
+
+    def _capture_stderr(self) -> None:
+        path = self._stderr_file
+        if path is None:
+            return
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                fh.seek(max(0, fh.tell() - _STDERR_TAIL_BYTES))
+                raw = fh.read()
+        except OSError:
+            return
+        lines = raw.decode("utf-8", "replace").splitlines()[-_STDERR_TAIL_LINES:]
+        self._stderr_tail = "\n".join(lines)
+
     def _cleanup(self) -> None:
+        self._capture_stderr()
+        self._stderr_file = None
         if self._dir is not None:
             shutil.rmtree(self._dir, ignore_errors=True)
             self._dir = None

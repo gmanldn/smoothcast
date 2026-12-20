@@ -66,6 +66,7 @@ def test_a_pair_that_failed_twice_is_never_offered_again():
     ("cast.no_supported_format", ["alternate_target"]),
     ("cast.settings_unsupported", ["alternate_target"]),
     ("cast.command_in_progress", ["retry"]),
+    ("cast.playback_unconfirmed", ["retry"]),
     ("ffmpeg.decoder_timeout", ["retry", "alternate_encoding"]),
     ("ffmpeg.decoder_failed", []),
     ("media.unavailable", []),
@@ -88,10 +89,32 @@ def test_unknown_code_is_treated_as_unexpected_with_everything_offered():
     assert kinds(plan) == ["retry", "alternate_encoding", "alternate_target"]
 
 
+def test_receiver_command_timeout_uses_receiver_recovery_not_encoding_retry():
+    code = cr.classify_message("The receiver did not respond in time.")
+    assert code == "cast.receiver_offline"
+    plan = plan_recovery(FailureContext("TV", error_code=code, targets=("Den",)))
+    assert kinds(plan) == ["retry", "alternate_target"]
+
+
+def test_timeout_rejection_and_uncertain_acknowledgement_are_distinguished():
+    targets = ("Den",)
+    timeout = plan_recovery(FailureContext("TV", error_code="cast.receiver_offline", targets=targets))
+    rejection = plan_recovery(FailureContext("TV", error_code="cast.no_supported_format", targets=targets))
+    uncertain = plan_recovery(FailureContext("TV", error_code="cast.playback_unconfirmed", targets=targets))
+    # No response: retry (bounded) and offer another receiver.
+    assert kinds(timeout) == ["retry", "alternate_target"]
+    # Explicit rejection: never retry this receiver; move the cast instead.
+    assert kinds(rejection) == ["alternate_target"]
+    # Uncertain acknowledgement: verify on the TV and retry; do not convert or move.
+    assert kinds(uncertain) == ["retry"]
+    assert uncertain.steps == errors.CATALOGUE["cast.playback_unconfirmed"].steps
+
+
 @pytest.mark.parametrize("position,duration,expected", [
     (None, None, 0.0), (-5, None, 0.0), (float("nan"), 100, 0.0), (float("inf"), 100, 0.0),
     ("12", 100, 0.0), (True, 100, 0.0), (50, 100, 50.0), (500, 100, 100.0), (500, None, 500.0),
     (500, float("nan"), 500.0), (500, -1, 500.0), (0, 100, 0.0),
+    (10**400, 100, 0.0), (-10**400, 100, 0.0), (500, 10**400, 500.0), (500, float("inf"), 500.0),
 ])
 def test_position_is_always_safe(position, duration, expected):
     assert cr.safe_position(position, duration) == expected
@@ -122,7 +145,7 @@ def test_hostile_tried_history_is_bounded():
 def test_plan_is_pure_and_deterministic():
     ctx = FailureContext("TV", position=5, targets=("Den",))
     assert plan_recovery(ctx) == plan_recovery(ctx)
-    with pytest.raises(Exception):
+    with pytest.raises(AttributeError):
         ctx.device = "other"  # frozen
 
 
@@ -143,6 +166,10 @@ def test_legacy_free_text_is_classified_conservatively(message, code):
 
 # -- live-window observation (#13) -------------------------------------------
 from types import SimpleNamespace  # noqa: E402
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def _window(**over):
@@ -186,8 +213,10 @@ def test_cast_failed_observes_before_the_tracker_is_cleared():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from gui_source import main_window_methods
 
-    body = main_window_methods()["_cast_failed"]
-    observe = body.index("cast_recovery.plan_for_window(self, message)")
-    assert observe < body.index("self.tracker.clear()") and observe < body.index("self._stop_monitor()")
-    assert "cast_recovery.summary_line(self._recovery_plan)" in body
-    assert body.count("toast(") == 1  # observation only: still exactly the original toast
+    from ast_lint import calls, first_line, parse_method
+
+    tree = parse_method(main_window_methods()["_cast_failed"])
+    observe = first_line(tree, "cast_recovery.plan_for_window")
+    assert observe < first_line(tree, "self.tracker.clear") and observe < first_line(tree, "self._stop_monitor")
+    assert calls(tree, "cast_recovery.summary_line")
+    assert len(calls(tree, "toast")) == 1  # observation only: still exactly the original toast

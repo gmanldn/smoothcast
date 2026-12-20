@@ -1,12 +1,17 @@
 name: Develop regression gate
 
-# Lazy scheduling: do not block a coherent push; qualify only tested SHAs.
-# Owner policy (29 Nov 2026): only MINOR/MAJOR bumps run the full cross-platform
-# gate; PATCH-class pushes qualify instantly through the same verdict check.
+# Qualification owns automatic regression scheduling and exact-SHA evidence.
+# Do not also enqueue this workflow on develop pushes: qualify-test calls it
+# with full=true for each admitted snapshot. Manual diagnostics remain available.
 on:
-  push:
-    branches: [develop]
   workflow_dispatch:
+  # Reused by qualify-test.yml: promotion to test needs every lane to really run.
+  workflow_call:
+    inputs:
+      full:
+        description: Run the full gate whatever the release class
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,42 +21,33 @@ env:
   SMOOTHCAST_TEST_CONTEXT: '1'
   PIP_DISABLE_PIP_VERSION_CHECK: '1'
 
-# Preserve a running full qualification; superseded pending builds remain unqualified.
+# One running regression workflow per ref; later full and manual runs queue here.
 concurrency:
   group: smoothcast-develop-regression-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  # Cheap every-push job: keeps the version-history guard always on and decides
-  # whether this push is a MINOR/MAJOR release that needs the full gate.
+  # Classify the pinned snapshot and retain cumulative version-history checks.
   classify:
     name: Classify release bump
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       class: ${{ steps.classify.outputs.class }}
+      macos_advisory: ${{ steps.classify.outputs.macos_advisory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.sha }}
-      - name: Classify MINOR/MAJOR versus PATCH-class push
+      - name: Check and classify cumulative unqualified release history
         id: classify
         shell: bash
         env:
           BASE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-      - name: Check version history across coalesced shipments
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
+          FORCE_FULL: ${{ inputs.full }}
         run: |
           set -euo pipefail
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
@@ -65,10 +61,20 @@ jobs:
             anchor=67bb787939004f1151d7da46d6e7e13e4f68cb0b
             git merge-base --is-ancestor "$anchor" "$GITHUB_SHA"
             checked="$anchor"
+            # The protected test ref is the exact fully qualified develop
+            # snapshot. It can discharge an earlier MINOR/MAJOR transition
+            # for subsequent PATCHes without repeating the full matrix.
+            promoted="$(git rev-parse --verify refs/remotes/origin/test 2>/dev/null || true)"
+            if [[ "$promoted" =~ ^[0-9a-f]{40}$ ]] &&
+               git merge-base --is-ancestor "$anchor" "$promoted" &&
+               git merge-base --is-ancestor "$promoted" "$GITHUB_SHA"; then
+              checked="$promoted"
+            fi
             candidates="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/develop-regressions.yml/runs?branch=develop&event=push&status=success&per_page=20" --jq '.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push" and .head_branch == "develop") | .head_sha' || true)"
             while IFS= read -r candidate; do
               if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] && [ "$candidate" != "$GITHUB_SHA" ] &&
                  git merge-base --is-ancestor "$anchor" "$candidate" &&
+                 git merge-base --is-ancestor "$checked" "$candidate" &&
                  git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
                 checked="$candidate"
                 break
@@ -82,14 +88,38 @@ jobs:
             fi
           fi
           echo "Version history checked from $BASE" >> "$GITHUB_STEP_SUMMARY"
-          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
+          python scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA" --integrated-tip
+          # Use the same cumulative range for the release class. A skipped or
+          # failed MINOR/MAJOR cannot become qualified by a later PATCH.
+          python3 scripts/ci/release_class.py --before "$BASE" --after "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # Owner #4754, widened 11 Dec 2026: native macOS suite is advisory for every release.
+          python3 -c 'from scripts.ci.release_qualification import canonical_version, macos_native_advisory; print("macos_advisory=" + str(macos_native_advisory(canonical_version())).lower())' >> "$GITHUB_OUTPUT"
+          # Qualification for test never takes the PATCH free pass (last value wins).
+          if [ "$FORCE_FULL" = true ]; then
+            echo "class=minor_major" >> "$GITHUB_OUTPUT"
+            echo "Full gate forced by the caller." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Mandatory splash and tab recovery regression (all releases)
+        run: |
+          node --version
+          python3 tests/test_portal_refresh_splash.py
+
+      - name: Early architectural ratchets (feedback only)
+        if: inputs.full != true
+        run: python3 scripts/ci/fast_ratchets.py
 
   portable:
-    name: Regression suite (${{ matrix.os }})
+    name: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' && 'Native macOS advisory (2.7.0)' || format('Regression suite ({0})', matrix.os) }}
     needs: classify
-    if: needs.classify.outputs.class == 'minor_major'
+    # Retain actual logs, artifacts and exit receipts; do not claim a Mac pass.
+    continue-on-error: ${{ matrix.os == 'macos-15' && needs.classify.outputs.macos_advisory == 'true' }}
+    if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
       matrix:
@@ -101,122 +131,97 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: runner.os != 'Linux'
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Provision real GTK bindings for the Linux regression interpreter
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Ubuntu's python3-gi is built for its system Python, not the
-          # actions/setup-python 3.13 ABI. Use a private venv with system
-          # packages rather than copying gi or skipping failing imports.
-          /usr/bin/python3 scripts/ci/install_gtk_import_deps.py
-          sudo apt-get install -y -qq --no-install-recommends python3-venv
-          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk-regressions"
-          "$RUNNER_TEMP/gtk-regressions/bin/python" -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
-          echo "$RUNNER_TEMP/gtk-regressions/bin" >> "$GITHUB_PATH"
-          echo "Linux native regression interpreter: $(/usr/bin/python3 --version)" >> "$GITHUB_STEP_SUMMARY"
       - name: Sanity-check exact checkout and complete running identity
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
+          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
           echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
       - name: Install the application and declared test dependencies
         # Use the same dependency contract as the portal security job.
         # Explicit setuptools is needed by isolated setup.py metadata tests.
-        run: python -m pip install 'setuptools>=77' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: Verify the portable interpreter has no PyGObject
+        run: python -c "import importlib.util; import sys; sys.exit('PyGObject must be absent from the portable regression lane' if importlib.util.find_spec('gi') else 0)"
       - name: Compile application and launchers
         run: |
           python -m compileall -q src scripts setup tests
           python -m py_compile sc.py smoothcast
+      - name: Provision and verify native FFmpeg and ffprobe
+        # Every portable lane exercises real media tools. No missing-tool
+        # false failures from uploads, and no skipped headless acceptance.
+        run: python scripts/ci/ensure_ffmpeg.py
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
       - name: Run full portable regression suite
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n auto --junitxml=regression-results.xml
+        # -n logical, not auto: psutil is a core dependency, and with psutil
+        # xdist's "auto" counts physical cores, half of a hosted runner (#5701).
+        # Keep time for evidence publication; an interrupted suite never has a
+        # normal exit receipt and cannot certify its partial JUnit.
+        timeout-minutes: 28
+        shell: bash
+        run: |
+          rm -f regression-exit.txt regression-results.xml regression-identity.txt regression-case-receipt.json regression-case-receipt.sha256
+          code=0
+          coverage_args=()
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then
+            coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)
+            # Per-case evidence for the promotion shield (#7458), Linux leg only; the plugin is
+            # inert unless the variable is set and a failed receipt never changes the verdict.
+            export SMOOTHCAST_CASE_RECEIPT="$PWD/regression-case-receipt.json" PYTHONPATH="$PWD/scripts/ci/receipt_plugin${PYTHONPATH:+:$PYTHONPATH}"
+            coverage_args+=(-p case_receipt_plugin)
+          fi
+          python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          if [ -f regression-case-receipt.json ]; then python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" regression-case-receipt.json > regression-case-receipt.sha256; fi
+          printf '%s %s %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
+          exit "$code"
+      - name: Per-module coverage ratchet for the Settings catalogue
+        if: matrix.os == 'ubuntu-24.04'
+        run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
+      - name: Summarise regression cost from existing JUnit
+        if: always() && hashFiles('regression-results.xml') != ''
+        shell: bash
+        run: |
+          python scripts/ci/junit_profile.py regression-results.xml >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::JUnit cost profile unavailable; qualification evidence unchanged"
       - name: Preserve per-platform test evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: regressions-${{ github.sha }}-${{ matrix.os }}
-          path: regression-results.xml
-          if-no-files-found: error
-          retention-days: 30
-
-  # Optional extra native coverage on a dedicated isolated public-CI worker.
-  # Never register a private development runner or reuse its service account,
-  # credentials, home or caches here. Event filters are not an isolation boundary.
-  # Hosted Linux already provisions GTK; this lane is off unless explicitly enabled.
-  selfhosted:
-    name: Regression suite (isolated GTK)
-    needs: classify
-    if: >-
-      needs.classify.outputs.class == 'minor_major' &&
-      vars.SELFHOSTED_GTK == '1' && github.repository == 'gmanldn/smoothcast' &&
-      github.ref == 'refs/heads/develop' &&
-      github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
-    runs-on: [self-hosted, linux, x64, smoothcast-public-isolated]
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-      - name: Prove this lane really has GTK (its whole reason to exist)
-        run: |
-          python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; print('GTK import preflight passed')"
-      - name: Sanity-check exact checkout and complete running identity
-        shell: bash
-        run: |
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["GITHUB_SHA"]; stamp=subprocess.check_output(["git","show","-s","--format=%cI",sha],text=True).strip(); date=stamp[:10]+" "+stamp[11:13]+stamp[14:16]; assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.codename(sha)}"; assert commit_identity.codename(sha)'
-          echo "Tested commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-      - name: Check every version transition in the shipment
-        shell: bash
-        env:
-          BASE: ${{ github.event.before }}
-        run: |
-          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            BASE="$(git rev-parse HEAD^)"
-          fi
-          python3 scripts/ci/check_version_history.py --before "$BASE" --after "$GITHUB_SHA"
-      - name: Create an isolated interpreter that still sees the system GTK
-        # Ubuntu's python3-gi is built for the system Python, so a venv with system
-        # packages keeps the real Gtk/Adw typelibs without touching system site-packages.
-        run: |
-          python3 -m venv --system-site-packages "$RUNNER_TEMP/gtk"
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet --upgrade pip
-          "$RUNNER_TEMP/gtk/bin/python" -m pip install --quiet 'setuptools>=77' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' -e '.[dev]'
-          echo "$RUNNER_TEMP/gtk/bin" >> "$GITHUB_PATH"
-      - name: Compile application and launchers
-        run: |
-          python -m compileall -q src scripts setup tests
-          python -m py_compile sc.py smoothcast
-      - name: Run the complete regression suite on real GTK
-        run: nice -n 15 python -m pytest -q tests -p no:cacheprovider --tb=short --durations=25 -n 2 --junitxml=regression-results.xml
-      - name: Preserve runner test evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: regressions-${{ github.sha }}-isolated-gtk
-          path: regression-results.xml
+          path: |
+            regression-results.xml
+            regression-exit.txt
+            regression-identity.txt
+            regression-case-receipt.json
+            regression-case-receipt.sha256
+          overwrite: true
           if-no-files-found: error
           retention-days: 30
 
   windows-artifact:
-    name: Windows artifact qualification (native and Wine)
+    name: Native artifact qualification (Linux, macOS, Windows and Wine)
     needs: classify
-    if: needs.classify.outputs.class == 'minor_major'
+    if: inputs.full == true && needs.classify.outputs.class == 'minor_major'
     uses: ./.github/workflows/package.yml
     with:
-      windows_only: true
+      windows_only: false
+      qualification: true
 
   verdict:
-    name: Exact-SHA regression verdict
-    needs: [classify, portable, selfhosted, windows-artifact]
+    # A PATCH-class push passes by owner policy (29 Nov 2026) without running any
+    # suite; its name says so, and head_verdict/reconcile treat it as untested (#3555).
+    name: >-
+      ${{ needs.classify.result == 'success' && needs.classify.outputs.class == 'patch'
+      && inputs.full != true && 'PATCH: not qualified (no suites run)'
+      || 'Exact-SHA regression verdict' }}
+    needs: [classify, portable, windows-artifact]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -225,8 +230,9 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           CLASS: ${{ needs.classify.outputs.class }}
+          FORCE_FULL: ${{ inputs.full }}
           PORTABLE: ${{ needs.portable.result }}
-          SELFHOSTED: ${{ needs.selfhosted.result }}
+          MACOS_ADVISORY: ${{ needs.classify.outputs.macos_advisory }}
           WINDOWS_ARTIFACT: ${{ needs.windows-artifact.result }}
         run: |
           echo "Commit: $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
@@ -234,16 +240,23 @@ jobs:
           test "$CLASSIFY" = success
           echo "Release class: $CLASS" >> "$GITHUB_STEP_SUMMARY"
           if [ "$CLASS" != "minor_major" ]; then
-            echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "## PATCH: not qualified (no suites run)"
+              echo "PATCH-class push: full regression gate not required (owner policy 29 Nov 2026)."
+              echo "No regression suite ran and no JUnit exists: this run is not test evidence."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Optional isolated GTK lane: $SELFHOSTED" >> "$GITHUB_STEP_SUMMARY"
-          echo "Windows artifact (native + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$FORCE_FULL" != true ]; then
+            echo "::notice::MINOR/MAJOR deployment deferred to scheduled exact-SHA qualification."
+            echo "Await the half-hourly full qualification; no deployment approval." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$MACOS_ADVISORY" = true ]; then
+            echo "Hosted Linux/Windows required; native macOS advisory, not a qualification claim (#4754)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Hosted Linux/macOS/Windows: $PORTABLE" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Native packages (Linux, macOS, Windows + Wine): $WINDOWS_ARTIFACT" >> "$GITHUB_STEP_SUMMARY"
           test "$PORTABLE" = success
           test "$WINDOWS_ARTIFACT" = success
-          case "$SELFHOSTED" in
-            success) ;;
-            skipped) echo "GTK lane skipped: optional isolated public-CI worker not enabled." >> "$GITHUB_STEP_SUMMARY" ;;
-            *) exit 1 ;;
-          esac

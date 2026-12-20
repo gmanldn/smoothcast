@@ -48,3 +48,11 @@ def test_trust_survives_restart_but_pending_and_nonces_do_not(tmp_path):
     assert not r.approve("other", "x", ["media_read"])[0]
     assert {p.name for p in f.parent.iterdir()
             if not p.name.endswith(".lock")} == {"trust.json"}
+
+
+def test_corrupt_trust_file_is_quarantined_and_starts_unpaired(tmp_path):
+    f = tmp_path / "trust.json"
+    f.write_text("{nope", encoding="utf-8")
+    t = nt.Trust("me", f)
+    assert t.peers == {}
+    assert (tmp_path / "trust.json.corrupt").read_text(encoding="utf-8") == "{nope"

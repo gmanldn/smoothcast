@@ -59,6 +59,10 @@ def test_manual_override_wins_even_if_benchmark_disagrees(tmp_path):
 def test_cache_round_trip_expiry_corruption_and_identity(tmp_path):
     cache = tmp_path / "state.json"
     assert low.persist(41.0, path=cache, identity="machine-A", now=5000)
+    framed = json.loads(cache.read_text(encoding="utf-8"))
+    assert framed["_schema"] == low.SCHEMA
+    framed.pop("_schema")
+    cache.write_text(json.dumps(framed), encoding="utf-8")
     assert low.cached_speed(cache, identity="machine-A", now=5100) == 41.0
     assert low.cached_speed(cache, identity="machine-B", now=5100) is None
     assert low.cached_speed(cache, identity="machine-A", now=5000 + low.GOOD_TTL + 1) is None
@@ -66,6 +70,15 @@ def test_cache_round_trip_expiry_corruption_and_identity(tmp_path):
     assert low.cached_speed(cache, identity="machine-A", now=5100) is None
     assert low.persist(math.nan, path=cache, identity="machine-A", now=5000) is False
     assert cache.read_text(encoding="utf-8") == "{not JSON"
+
+
+def test_store_write_failure_preserves_previous_measurement(tmp_path, monkeypatch):
+    cache = tmp_path / "state.json"
+    assert low.persist(41.0, path=cache, identity="machine-A", now=5000)
+    original = cache.read_bytes()
+    monkeypatch.setattr(low.Store, "write", lambda _self, _data: False)
+    assert low.persist(42.0, path=cache, identity="machine-A", now=5100) is False
+    assert cache.read_bytes() == original
 
 
 def test_failed_probe_cached_briefly_not_forever(tmp_path):
@@ -106,6 +119,32 @@ def test_background_probe_does_not_block_ui_and_is_singleflight(tmp_path):
                               identity="M", runner=runner) is False
 
 
+def test_deadline_scope_cancelled_before_start_releases_singleflight(monkeypatch, tmp_path):
+    from concurrent.futures import Future
+    import task_runtime
+
+    class Scope:
+        def cancel(self):
+            pass
+
+    class Runtime:
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            return Scope()
+
+        def submit(self, work_class, _scope, _work):
+            assert work_class == "cpu"
+            self.future = Future()
+            return self.future
+
+    runtime = Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    assert low.schedule_probe(enabled=True, path=tmp_path / "queued.json", identity="M")
+    assert runtime.deadline == 50.0 and low._running
+    runtime.future.cancel()
+    assert not low._running
+
+
 def test_worker_failure_records_conservative_retry_without_crashing(tmp_path):
     cache = tmp_path / "state.json"
     with mock.patch.object(low.benchmark, "run_probe", return_value=None):
@@ -127,7 +166,8 @@ def test_machine_identity_is_hashed_and_state_has_no_host_or_path(tmp_path):
     assert "Private" not in identity
     assert low.persist(39.0, path=cache, identity=identity)
     data = json.loads(cache.read_text(encoding="utf-8"))
-    assert set(data) == {"schema", "machine", "fps", "at"}
+    assert set(data) == {"_schema", "schema", "machine", "fps", "at"}
+    assert data["_schema"] == low.SCHEMA
     assert data["machine"] == identity
     if sys.platform != "win32":
         assert cache.stat().st_mode & 0o077 == 0

@@ -7,13 +7,14 @@ Honest limit: a phone in a pocket with the browser closed may read as away. No s
 from __future__ import annotations
 
 import json
-import os
+import math
 import re
-import tempfile
+import store
 from pathlib import Path
 
 SETTING = "Count me as home when my phone is on the Wi-Fi"
 MIN_PING_S, HOME_TTL_S, MAX_RESIDENTS = 600.0, 1500.0, 50
+MAX_FILE_BYTES = 64 * 1024
 _RID = re.compile(r"[A-Za-z0-9_\-]{1,40}\Z")
 
 
@@ -23,13 +24,33 @@ class Presence:
         self.path, self.clock = (Path(path) if path else None), clock or time.time
         self.d: dict[str, dict] = {}                      # rid -> {opt_in, last_seen}
         if self.path:
-            try:
-                raw = json.loads(self.path.read_text("utf-8"))
-                for k, v in (raw.get("residents") or {}).items():
-                    if _RID.match(k) and isinstance(v, dict):
-                        self.d[k] = {"opt_in": v.get("opt_in") is True, "last_seen": v.get("last_seen") if isinstance(v.get("last_seen"), (int, float)) else None}
-            except (OSError, ValueError, AttributeError):
-                pass
+            self._load()
+
+    def _load(self) -> None:
+        """Load defensively: a bad file is ignored, never fatal and never unbounded."""
+        if self.path is None:
+            return
+        try:
+            with self.path.open("rb") as fh:
+                payload = fh.read(MAX_FILE_BYTES + 1)
+            if len(payload) > MAX_FILE_BYTES:
+                return
+            residents = json.loads(payload).get("residents")
+            if not isinstance(residents, dict):
+                return
+            for k, v in residents.items():
+                if len(self.d) >= MAX_RESIDENTS:
+                    break
+                if isinstance(k, str) and _RID.match(k) and isinstance(v, dict):
+                    self.d[k] = {"opt_in": v.get("opt_in") is True, "last_seen": self._seen(v.get("last_seen"))}
+        except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+            return
+
+    def _seen(self, value):
+        """A usable sighting time: finite, non-negative, not in the future (else None)."""
+        if type(value) is bool or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+            return None
+        return float(value) if value <= self.clock() else None
 
     def set_opt_in(self, rid: str, on: bool) -> bool:
         if not isinstance(rid, str) or not _RID.match(rid) or (rid not in self.d and len(self.d) >= MAX_RESIDENTS):
@@ -39,18 +60,18 @@ class Presence:
         return True
 
     def ping(self, rid: str) -> dict:
-        e = self.d.get(rid)
+        e = self.d.get(rid) if isinstance(rid, str) else None
         if not e or not e["opt_in"]:
             return {"ok": False, "error": "Presence is off for this person."}
         now = self.clock()
-        if e["last_seen"] is not None and now - e["last_seen"] < MIN_PING_S / 2:
+        if e["last_seen"] is not None and 0 <= now - e["last_seen"] < MIN_PING_S / 2:
             return {"ok": True, "throttled": True}
         e["last_seen"] = now
         self._save()
         return {"ok": True, "next_ping_s": MIN_PING_S}
 
     def home(self, rid: str) -> bool:
-        e = self.d.get(rid)
+        e = self.d.get(rid) if isinstance(rid, str) else None
         return bool(e and e["opt_in"] and e["last_seen"] is not None and 0 <= self.clock() - e["last_seen"] < HOME_TTL_S)
 
     def listing(self, viewer_rid: str | None, residents: list[str]) -> list[dict] | None:
@@ -71,11 +92,4 @@ class Presence:
         if not self.path:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".pr")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump({"version": 1, "residents": self.d}, fh)
-            os.replace(tmp, self.path)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        store.replace_bytes(self.path, json.dumps({"version": 1, "residents": self.d}).encode("utf-8"))

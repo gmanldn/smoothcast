@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 
+from language_prefs import normalize as _normalize_language
+
 CAPTIONS = ("always", "auto", "off")
 SIZES = ("small", "medium", "large", "xlarge")
 STYLES = ("default", "outline", "box", "yellow")
@@ -41,19 +43,33 @@ def is_ad(t: dict) -> bool:
     return bool(t.get("ad")) or bool(_AD.search(t.get("title") or ""))
 
 
+def _code(language) -> str:
+    """ISO 639-2/T code for a track tag or preference ('' when undetermined).
+
+    Tracks usually carry three-letter tags ("spa", "ger") while preferences are
+    often two-letter ("es", "de"); comparing prefixes never matched those (#3241).
+    """
+    return _normalize_language(language)
+
+
 def _lang(t: dict) -> str:
-    return (t.get("language") or "").lower()[:2]
+    return _code(t.get("language"))
+
+
+def _wanted(langs) -> list[str]:
+    """Preferred codes in order; undetermined entries never count as a match."""
+    return [code for code in (_code(lang) for lang in langs or []) if code]
 
 
 def choose(audio: list[dict], subs: list[dict], a11y: dict, langs: list[str], content_key: str = "",
            ad_overrides: dict | None = None, toasted: set | None = None) -> dict:
     """-> {audio, subtitle, toast}: indexes (or None). Pure over the layout."""
     a = clean(a11y)
-    langs = [l.lower()[:2] for l in langs or []]
+    langs = _wanted(langs)
     ov = (ad_overrides or {}).get(content_key)             # manual per-film choice beats a wrong AD flag
     real = [t for t in audio if (not is_ad(t) if ov is None else t["index"] != ov)]
     pool = real or audio
-    pick = next((t for l in langs for t in pool if _lang(t) == l), pool[0] if pool else None)
+    pick = next((t for lang in langs for t in pool if _lang(t) == lang), pool[0] if pool else None)
     ad = None
     if a["ad_track"]:
         cands = [t for t in audio if (t["index"] == ov if ov is not None else is_ad(t))]
@@ -65,7 +81,7 @@ def choose(audio: list[dict], subs: list[dict], a11y: dict, langs: list[str], co
         usable = [s for s in subs if not s.get("forced")] or []
         hi = [s for s in usable if s.get("hearing_impaired")]
         order = (hi + [s for s in usable if s not in hi]) if a["captions"] == "always" else usable
-        sub = next((s for l in langs for s in order if _lang(s) == l), order[0] if order else None)
+        sub = next((s for lang in langs for s in order if _lang(s) == lang), order[0] if order else None)
         if sub is None and a["captions"] == "always" and (toasted is None or content_key not in toasted):
             toast = NO_CAPTIONS_MSG
             if toasted is not None:
@@ -76,7 +92,7 @@ def choose(audio: list[dict], subs: list[dict], a11y: dict, langs: list[str], co
 def add_my_captions(current: dict, subs: list[dict], langs: list[str]) -> dict:
     """Second resident: captions on, audio selection untouched."""
     usable = [s for s in subs if not s.get("forced")]
-    sub = next((s for l in langs or [] for s in usable if _lang(s) == l.lower()[:2]), usable[0] if usable else None)
+    sub = next((s for lang in _wanted(langs) for s in usable if _lang(s) == lang), usable[0] if usable else None)
     return {**current, "subtitle": sub["index"] if sub else current.get("subtitle"), "toast": None if sub else NO_CAPTIONS_MSG}
 
 

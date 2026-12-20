@@ -15,7 +15,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 def test_no_router_port_mapping_code_exists():
     pattern = re.compile(r"AddPortMapping|AddAnyPortMapping|WANIPConnection|WANPPPConnection|natpmp|nat-pmp|miniupnp|upnpclient", re.I)
-    hits = [p.name for p in SRC.glob("*.py") if pattern.search(p.read_text(encoding="utf-8"))]
+    hits = [p.name for p in sorted(SRC.glob("*.py")) if pattern.search(p.read_text(encoding="utf-8"))]
     assert hits == [], f"the home LAN is the boundary; no router mapping allowed: {hits}"
 
 

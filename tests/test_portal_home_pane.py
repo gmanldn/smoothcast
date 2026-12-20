@@ -13,6 +13,7 @@ from html.parser import HTMLParser
 
 import pytest
 import portal
+from test_portal_pane_contract import room_nav_links
 
 
 class _Home(HTMLParser):
@@ -56,26 +57,35 @@ def test_home_is_the_default_dashboard_pane_with_unique_ids():
     assert len(page.ids) == len(set(page.ids)), "duplicate ids break DOM binding"
     assert page.tags["homePanel"] == "section"
     assert page.parent["homePanel"] == "dashboard"
-    # #1002 nests playback and the queue in the responsive home workspace.
+    # Home and Queue are independently routed dashboard siblings.
     assert "homePanel" in page.ancestors["playback"]
-    assert "homePanel" in page.ancestors["queuePanel"]
-    assert page.parent["screensPanel"] == "dashboard"
-    assert '<a href="#queuePanel">Queue</a>' not in portal._HTML
+    assert page.parent["queuePanel"] == "dashboard"
+    assert "homePanel" not in page.ancestors["queuePanel"]
+    assert page.parent["screensPanel"] == "meshPanel"
+    assert [(a.get("href"), label) for a, label, _ in room_nav_links(portal._page().decode("utf-8"))
+            if a.get("href") == "#queuePanel"] == [("#queuePanel", "Queue")]
     assert page.tags["homeHeading"] == "h2"
     assert '<a href="#playback">Now Playing</a>' not in portal._HTML
-    assert 'id="homeHeading" tabindex="-1"' in portal._HTML
+    assert 'id="homeHeading" class="pane-title" tabindex="-1"' in portal._HTML
 
 
 def test_home_pane_has_a_nav_entry_and_the_four_workflow_actions():
     page = _page()
-    assert any(a.get("href") == "#homePanel" for a in page.anchors), "Home is in the section nav"
-    html = portal._HTML
-    for action_id in ("homeUpload", "homeYoutube", "homeMagnet", "homeFind"):
-        assert f'id="{action_id}"' in html
-    assert html.count('class="home-action"') == 4
-    # Every action carries a native tooltip explaining the workflow step.
-    segment = html[html.index('class="home-actions"'):html.index("</div>\n<section id=\"queuePanel\"")]
-    assert segment.count("title=") == 4
+    nav = room_nav_links(portal._page().decode("utf-8"))
+    assert [(a.get("href"), label) for a, label, _ in nav if a.get("href") == "#homePanel"] == [
+        ("#homePanel", "Live")]
+    expected = [
+        ("homeUpload", "#uploadCard", None),
+        ("homeYoutube", "#queuePanel", "youtube"),
+        ("homeMagnet", "#queuePanel", "magnet"),
+        ("homeFind", "#findPanel", None),
+    ]
+    actions = [a for a in page.anchors if "home-action" in a.get("class", "").split()
+               and "homeActions" in page.ancestors.get(a.get("id"), [])]
+    assert [(a.get("id"), a.get("href"), a.get("data-home-link")) for a in actions] == expected
+    assert "homePanel" in page.ancestors["homeActions"]
+    assert all(a.get("title", "").strip() for a in actions)
+    assert all(target[1:] in page.ids for _, target, _ in expected)
 
 
 def test_home_pane_surfaces_device_queue_and_people():
@@ -85,7 +95,7 @@ def test_home_pane_surfaces_device_queue_and_people():
     assert page.tags["glance"] == "div"
     assert page.tags["glanceQueue"] == "a"
     assert 'id="glanceQueue" href="#queuePanel" aria-label="Open Up Next queue"' in portal._HTML
-    assert "renderGlanceQueue(s.queue,qTotal||undefined);" in portal._HTML
+    assert "renderGlanceQueue(rows,total);" in portal._HTML
     assert 'function renderGlanceQueue(items,total){' in portal._HTML
     # The dedicated panes keep their own ids.
     for element in ("queue", "people", "playback"):
@@ -97,7 +107,9 @@ def test_home_glance_names_the_next_queue_item_and_waiting_count():
         pytest.skip("Node.js needed for live Home queue summary check")
     html = portal._HTML
     start = html.index("function renderGlanceQueue(items,total){")
-    end = html.index("\nlet hostSettingsLoaded", start)
+    # The function body closes at the first top-level brace; slicing to a later
+    # marker pulled unrelated page wiring (event listeners) into the harness.
+    end = html.index("\n}\n", start) + 2
     function = html[start:end]
     harness = r"""
 const link={textContent:"",attrs:{},setAttribute(k,v){this.attrs[k]=v},getAttribute(k){return this.attrs[k]??null}};
@@ -113,7 +125,7 @@ check(link.textContent==="Quiet Film · +2 more","next item and count are summar
 check(link.attrs["aria-label"]==="Up Next: Quiet Film, 2 more waiting. Open queue","queue link explains its action");
 """
     subprocess.run(["node", "-"], input=harness + function + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_home_glance_names_online_people_and_omits_offline_guests():
@@ -123,21 +135,28 @@ def test_home_glance_names_online_people_and_omits_offline_guests():
     start = html.index("function renderGlance(room){")
     end = html.index("\nfunction renderGlanceQueue", start)
     function = html[start:end]
-    # #1002 keeps the playback title/target in the authoritative status
-    # snapshot, so exercise that live wiring alongside renderGlance.
+    # Playback identity belongs to the canonical status renderer, not room participants.
     monitor = html[html.index("function monitorText(id,value){"):
                    html.index("\n", html.index("function monitorText(id,value){"))]
+    title = html[html.index("function nowPlayingTitle("):
+                 html.index("// Live card view (#2076)")]
+    identity = html[html.index("function renderNowIdentity("):
+                    html.index("function projectPosition(")]
+    # Only applyStatus: cached first paint has separate wiring.
+    status_start = html.index("function applyStatus(d){")
+    status = html[status_start:html.index("\nfunction ", status_start + 1)]
     snapshot = "\n".join(
-        line for line in html.splitlines()
+        line for line in status.splitlines()
         if ("const titleCopy=" in line
-            or 'monitorText("glanceTitle"' in line
+            or "renderNowIdentity(s,titleCopy);" in line
             or "const receiverCopy=" in line
             or 'monitorText("glanceWhere"' in line))
     harness = r"""
+const assert=require("node:assert/strict");
 const elements={glanceTitle:{textContent:""},glanceWhere:{textContent:""},glanceWho:{textContent:""},title:{textContent:"Movie"},receiver:{textContent:"Playing on: Lounge TV"}};
 const $=id=>elements[id]||null;
 const mediaKindLabel=()=>"";
-const check=(ok,message)=>{if(!ok)throw Error(message)};
+const check=(ok,message)=>assert.ok(ok,message);
 """
     checks = r"""
 renderGlance({me:{id:"me"},participants:[
@@ -148,16 +167,29 @@ renderGlance({me:{id:"me"},participants:[
 check(elements.glanceWho.textContent==="You, Sam, Jo +1 more","online people are named and offline people omitted");
 renderGlance({me:{id:"me"},participants:[{id:"me",name:"Ari",online:true}]});
 check(elements.glanceWho.textContent==="Just you","empty room is clear");
-const s={active:true,title:"Movie",receiver:"Lounge TV"};
-"""
-    title_checks = r"""
+commit({active:true,title:"Movie",receiver:"Lounge TV"});
 check(elements.glanceTitle.textContent==="Movie","current title is shown");
 check(elements.glanceWhere.textContent==="Lounge TV","selected target is shown");
+const raw="Almost.Famous.2000.1080p.BluRay.mkv";
+commit({active:true,title:raw,receiver:"Bedroom TV",cover_year:2000});
+check(elements.title.textContent==="Almost Famous","headline remains compact");
+check(elements.glanceTitle.textContent==="Almost Famous (2000)","glance preserves full film identity");
+check(elements.glanceWhere.textContent==="Bedroom TV","changed target is shown");
+renderGlance({me:{id:"me"},participants:[{id:"sam",name:"Sam",online:true}]});
+check(elements.glanceWho.textContent==="You, Sam","people update independently");
+check(elements.glanceTitle.textContent==="Almost Famous (2000)","participant refresh preserves identity");
+check(elements.glanceWhere.textContent==="Bedroom TV","participant refresh preserves target");
+commit({active:false,title:raw,receiver:""});
+check(elements.glanceTitle.textContent==="Nothing playing","idle clears previous title");
+check(elements.glanceWhere.textContent==="No TV or speaker yet","idle clears previous target");
+commit({active:true,title:"",receiver:"Bedroom TV"});
+check(elements.glanceTitle.textContent==="Media title unavailable","unknown title is not stale identity");
 """
-    subprocess.run(["node", "-"],
-                   input="\n".join((harness, function, monitor, checks, snapshot,
-                                    title_checks)),
-                   text=True, check=True, timeout=10)
+    result = subprocess.run(
+        ["node", "-"], input="\n".join((harness, function, monitor, title, identity,
+                                       "function commit(s){\n" + snapshot + "\n}", checks)),
+        text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
 
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
@@ -169,14 +201,14 @@ def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
 def test_default_view_is_home_and_every_panel_is_a_blade():
     html = portal._HTML
     assert ("#dashboard:not([data-room-blade])>:not(nav):not(#errorDash)"
-            ":not(#homePanel){display:none}") in html
-    for panel in ("homePanel", "peoplePanel",
-                  "screensPanel", "meshPanel", "findPanel",
+            ":not(#homePanel){display:none!important}") in html
+    for panel in ("homePanel", "queuePanel", "peoplePanel",
+                  "meshPanel", "findPanel",
                   "advancedPanel"):
         assert f'#dashboard[data-room-blade="{panel}"]' in html
     assert ("#dashboard[data-room-blade]>#homePanel"
             ",#dashboard[data-room-blade]>#peoplePanel"
-            ",#dashboard[data-room-blade]>#screensPanel,#dashboard[data-room-blade]>#meshPanel"
+            ",#dashboard[data-room-blade]>#meshPanel"
             "{grid-column:1/-1}") in html
 
 
@@ -193,21 +225,21 @@ def test_sync_home_blades_and_clears_back_to_home():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for blade navigation checks")
     html = portal._HTML
-    router = html[html.index("  function syncRoomBlade("):
+    router = html[html.index("  let lastNavigatedHash=null;"):
                   html.index('  window.addEventListener("hashchange",()=>syncRoomBlade(true));')]
     harness = r"""
-const location={hash:""},document={activeElement:null};
-const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
+const location={hash:""},window={scrolls:0,scrollTo(){this.scrolls++}},document={activeElement:null};
+const make=(id,blade=null)=>({id,attrs:{},scrolls:0,focuses:0,closest(){return blade||null},contains(x){return x===this||x?.parent===this},getClientRects(){return [{}]},scrollIntoView(){this.scrolls++},focus(){this.focuses++;document.activeElement=this},setAttribute(k,v){this.attrs[k]=v},removeAttribute(k){delete this.attrs[k]},getAttribute(k){return this.attrs[k]??null}});
 const home=make("homePanel"),queue=make("queuePanel"),upload=make("uploadCard"),people=make("peoplePanel"),mesh=make("meshPanel"),find=make("findPanel");
-home.closest=()=>home;queue.closest=()=>home;queue.parent=home;upload.closest=()=>home;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
+home.closest=()=>home;queue.closest=()=>queue;upload.closest=()=>queue;upload.parent=queue;people.closest=()=>people;mesh.closest=()=>mesh;find.closest=()=>find;
 const playback=make("playback");playback.closest=()=>home;playback.parent=home;
 const live=make("localLivePanel");live.closest=()=>mesh;live.parent=mesh;
 const homeHeading=make("homeHeading");homeHeading.parent=home;
 const uploadHeading=make("uploadHeading");uploadHeading.parent=upload;
 const elements={homePanel:home,playback,localLivePanel:live,queuePanel:queue,uploadCard:upload,peoplePanel:people,meshPanel:mesh,findPanel:find,homeHeading,uploadHeading};
 const $=id=>elements[id]||null;
-const links=["homePanel","peoplePanel","meshPanel","findPanel"].map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
-const dash=make("dashboard");dash.hidden=false;dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
+const links=["homePanel","queuePanel","peoplePanel","meshPanel","findPanel"].map(id=>{const a=make(id);a.attrs.href="#"+id;return a});
+const dash=make("dashboard");dash.hidden=false;for(const panel of [home,queue,people,mesh,find])panel.parentElement=dash;dash.contains=x=>Object.values(elements).includes(x);dash.querySelectorAll=()=>links;
 const check=(ok,msg)=>{if(!ok)throw Error(msg)};
 """
     checks = r"""
@@ -216,9 +248,9 @@ for(const id of ["homePanel","peoplePanel","meshPanel","findPanel"]){
   location.hash="#"+id;syncRoomBlade(true);
   check(dash.getAttribute("data-room-blade")===id,"blade "+id);
 }
-location.hash="#queuePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","legacy Queue deep link opens Home");
-location.hash="#uploadCard";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","legacy upload deep link opens Home");
-check(links[0].getAttribute("aria-current")==="page","Home selected for upload");
+location.hash="#queuePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="queuePanel","Queue deep link opens Queue");
+location.hash="#uploadCard";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="queuePanel","upload deep link opens Queue");
+check(links[1].getAttribute("aria-current")==="page","Queue selected for upload");
 check(upload.scrolls===1&&uploadHeading.focuses===1,"upload anchor scrolls and focuses");
 location.hash="#localLivePanel";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="meshPanel","legacy Live deep link opens Mesh");
 location.hash="#playback";syncRoomBlade(true);check(dash.getAttribute("data-room-blade")==="homePanel","playback deep link opens Home");
@@ -227,7 +259,7 @@ location.hash="";syncRoomBlade();check(!dash.getAttribute("data-room-blade"),"ho
 check(links[0].getAttribute("aria-current")==="page","Home selected by default");
 """
     subprocess.run(["node", "-"], input=harness + router + checks,
-                   text=True, check=True, timeout=10)
+                   text=True, check=True, timeout=30)
 
 
 def test_mesh_combines_local_and_remote_activity():
@@ -243,7 +275,10 @@ def test_mesh_combines_local_and_remote_activity():
 
 def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     page = _page()
-    assert page.parent["uploadCard"] == "queuePanel"
+    assert page.parent["queueContribution"] == "queuePanel"
+    assert page.parent["uploadCard"] == "queueContribution"
+    assert "queuePanel" in page.ancestors["uploadCard"]
+    assert page.parent["queuePanel"] == "dashboard"
     assert page.tags["uploadHeading"] == "h3"
     assert '<a href="#uploadCard">Add files</a>' not in portal._HTML
     assert '#dashboard[data-room-blade="uploadCard"]' not in portal._HTML

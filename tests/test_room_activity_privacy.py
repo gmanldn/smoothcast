@@ -36,15 +36,20 @@ def test_the_room_feed_is_not_part_of_the_default_diagnostics_bundle():
     assert not {"room_feed", "room_activity", "timeline"} & set(bundle)
 
 
-def test_only_the_users_explicit_export_menu_action_collects_diagnostics():
-    callers = []
-    for path in (ROOT / "src").glob("*.py"):
-        if path.name != "diagnostics.py" and "diagnostics.export(" in path.read_text("utf-8"):
-            callers.append(path.name)
-    assert callers == ["cast_lifecycle.py"]  # a menu action; nothing sends it anywhere
-    from gui_source import legacy_self
-    body = legacy_self((ROOT / "src" / "cast_lifecycle.py").read_text("utf-8"))
-    assert 'self.toast("Collecting diagnostics…")' in body
+def test_diagnostics_export_writes_one_local_file_and_opens_no_connection(tmp_path, monkeypatch):
+    import socket
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("diagnostics export must never touch the network")
+
+    monkeypatch.setattr(socket, "socket", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    written = diagnostics.export(
+        destination=tmp_path / "bundle.json", error_log=tmp_path / "errors.log",
+        server_log=tmp_path / "server.log", home=tmp_path)
+    assert Path(written).parent == tmp_path
+    assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == [Path(written).name]
 
 
 @pytest.mark.parametrize("status", list(range(-5, 700)) + [None, "403", 4.5, True])

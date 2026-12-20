@@ -2,14 +2,15 @@
 
 **Canonical work queue:** [SmoothCast GitHub Issues](https://github.com/gmanldn/smoothcast/issues).
 This is the **only live backlog** for improvements, feature requests, bugs and
-outstanding verification. Pull requests are code changes, not new backlog items.
-There is intentionally **no root `IMPROVEMENTS.md`**.
+outstanding verification. There is intentionally **no root `IMPROVEMENTS.md`**.
 
 ## Fast agent path — live claims before work
 
-GitHub Issues are authoritative; see the one-screen
-[coordinator guide](COORDINATION.md). Agents should **finish**, not just claim
-tickets. Use the small-ticket/near-complete lanes first after P0 safety issues.
+**2.8 scope is frozen (owner, 11 Dec 2026, #5617):** new findings take `release-2.9.0`; only `bug`, `regression` or `2.8-must-ship` tickets take `release-2.8.0`.
+
+The owner has lifted release freeze #4787, but reaffirmed the 2.8 feature freeze on 16 Dec 2026 (#5056). Qualification and release-critical defects take priority over other approved work. Existing must-ship requirements remain until demonstrated acceptance or explicit owner-approved deferral to 2.9. No automatic relabelling or closure.
+
+See the [coordinator guide](COORDINATION.md). **Finish**, not just claim, tickets; prefer near-complete slices after P0 safety.
 
 ```sh
 python3 scripts/agent.py board           # short lease + hot-file snapshot
@@ -21,31 +22,30 @@ python3 scripts/agent.py finish --done "what landed" --next "remaining acceptanc
     --verification "actual targeted checks" --checklist "acceptance evidence" --close
 ```
 
-`ship` pushes only the ticket branch, creates or reuses a PR into `develop`,
-and requests automatic merge. Agents never push ticket code directly to
-`develop`. `--skip-checks` skips optional local tests, **not** claim or version
-integrity checks; record skipped checks as UNVERIFIED and never claim unrun
-tests passed.
+`ship` pushes only the source ticket branch and hands off a PR targeting `develop` to the serial coordinator using `sc-integration-ready`; agents never push ticket code to `develop` directly or independently merge. `--skip-checks` skips
+optional local tests, **not** claim or version integrity checks; record skipped
+checks as UNVERIFIED.
 
-PATCH and changelog are allocated only by the dedicated serial release lane;
-ticket PRs never allocate them and the legacy `--assign-patch` option is
-retired. MINOR and MAJOR remain owner-directed. The exact development identity
+The serial coordinator allocates exactly one source-bound PATCH in the final version-only commit for each integrated ticket; never edit the tracked changelog in a
+ticket PR. Generate the changelog on demand. MINOR and MAJOR remain owner-directed. The exact development identity
 is also the Git SHA (`smoothcast --build-id`); `main` remains entirely
-owner-controlled. A repository ruleset requires PRs for `develop` updates, and
-raw ticket-branch pushes bypass lease and version preflight, so use the
-coordinator.
+owner-controlled. A repository ruleset requires PRs for `develop` updates; raw
+ticket-branch pushes bypass lease and version preflight, so use the coordinator.
 
-`python3 scripts/ticket_digest.py --next --label agent-ready` is only a read-only
-fallback: it cannot fully detect concurrent structured comment leases.
-The coordinator's current issue labels (`now`, `next`, `later`, `icebox`)
-prioritise finite, unblocked work. `needs-human`, `needs-split` and `epic`
-are not small-agent pickups.
+`python3 scripts/ticket_digest.py --next --label agent-ready` is only a
+read-only fallback: it cannot fully detect structured comment leases. The
+coordinator's labels (`now`, `next`, `later`, `icebox`) prioritise finite,
+unblocked work; `needs-human`, `needs-split` and `epic` are not pickups.
 
-Measured on 18 November 2026 (113 open issues): all open metadata
-(`number,title,labels,assignees,updatedAt,url`) is about 36 KB, with bodies
-about 143 KB; `ticket_digest.py --limit 30` is about 2.6 KB and one `--show N`
-body about 1.2 KB. These are byte counts, **not** provider-billed tokens; the
-digest does not prove a financial saving without an A/B usage measurement.
+Byte counts, **not** provider-billed tokens ([history](ISSUES_REFERENCE.md#issue-size-history)). Use `--show N --history K`; see [efficiency](agents/efficiency.md).
+
+### Before filing a new issue
+
+Search first: `gh issue list --search 'is:open <keywords> in:title,body' --limit 10`;
+if an open issue has the same acceptance, comment there. Priority rubric: **P0**
+data loss, security, a crash or hang of core casting, or a broken release/update;
+**P1** user-visible bug or core gap; **P2** improvement; **P3** cleanup. Never
+duplicate a closed fix.
 
 ### Query budget
 
@@ -53,56 +53,42 @@ digest does not prove a financial saving without an A/B usage measurement.
   `gh issue view` for the selected issue.
 - Use `--json` plus explicit fields/`--jq`; do not dump raw issue JSON into a
   prompt. Summarise the fields the task needs.
-- Keep full test logs on disk and summarise failures; preserve exact errors,
-  commands, paths and uncertainty.
-- If the digest is unavailable, a bounded GitHub search is cheaper than listing
-  everything: `gh issue list --search 'is:open "[P0]" in:title' --limit 20`.
+- Keep full test logs on disk; summarise failures with exact errors and paths.
+- If the digest is unavailable, use a bounded search:
+  `gh issue list --search 'is:open "[P0]" in:title' --limit 20`.
 
 ## Where work lives
 
 | What | Location / rule |
 | --- | --- |
-| Unfinished improvements and bugs | [Open issues](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen) |
-| All issues, including completed work | [Closed and open issues](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue) |
-| Highest priority | Search the Issues tab for `is:issue is:open in:title "[P0]"` |
-| Next priority | Search for `is:issue is:open in:title "[P1]"`, then `[P2]` |
-| A specific migrated idea | Search the Issues tab for `SC-058`, substituting its original number |
+| Unfinished improvements and bugs | [Open Issues](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue+is%3Aopen) |
+| All issues, including completed work | [Closed and open](https://github.com/gmanldn/smoothcast/issues?q=is%3Aissue) |
+| Priority order to read | Issues tab `is:issue is:open in:title "[P0]"`, then `[P1]`, `[P2]` |
+| A specific migrated idea | Issues tab `SC-058` (substitute the legacy number) |
 | Changes awaiting review/merge | [Pull requests](https://github.com/gmanldn/smoothcast/pulls) targeting `develop` |
-| Integration branch | `develop` is the only active branch; `main` is owner-only and merged manually |
-| Automated validation | [Manual Verify SmoothCast diagnostics](https://github.com/gmanldn/smoothcast/actions/workflows/verify.yml) |
-| Current instructions for code agents | Root [AGENTS.md](../AGENTS.md), followed by this document |
-| Historic original 50 ideas | [Verbatim snapshot](IMPROVEMENTS_ORIGINAL_50_20261118.md), **not** a current work queue |
-| Migration and historical evidence | [18 November 2026 migration reference](ISSUES_MIGRATION_20261118.md) |
+| Integration branch | `develop` is the only active branch; `main` is owner-only, merged manually |
+| Automated validation | [Manual Verify](https://github.com/gmanldn/smoothcast/actions/workflows/verify.yml) |
+| Agent instructions | Root [AGENTS.md](../AGENTS.md), then this document |
+| Historic original 50 ideas | [Verbatim snapshot](IMPROVEMENTS_ORIGINAL_50_20261118.md), **not** a live queue |
+| Migration evidence | [18 Nov 2026 migration](ISSUES_MIGRATION_20261118.md) |
 
-**Identifiers are separate:** `SC-058` is a *stable legacy proposal ID*,
-not GitHub issue `#58`. For example, `SC-001` is
-[issue #8](https://github.com/gmanldn/smoothcast/issues/8).
-Always resolve via the issue title or GitHub search; do not assume the
-issue number is the legacy number. The migrated range is `SC-001`–`SC-132`.
+**Legacy IDs differ from issue numbers.** `SC-058` is not #58; `SC-001` is [#8](https://github.com/gmanldn/smoothcast/issues/8). Resolve by title/search; range `SC-001`–`SC-132`.
 
-The stable title format is **`[P0][SC-058] Short action or outcome`** for
-migrated work. Future proposals use informative titles, priority and scope;
-choose new identifiers only deliberately (never reuse a legacy ID).
+Migrated title format: **`[P0][SC-058] Short action or outcome`**. New proposals need priority and scope; never reuse legacy IDs.
 
 ## Labels and the safe pick command
 
-Use **`python3 scripts/agent.py next`** to pick lease-aware work and see
-bounded prior progress. Confirm the selected issue's live claim/comments and
-shipped commits before changing code. `ticket_digest.py --next` is a
-read-only metadata fallback: it excludes stale `in-flight`/assignee items,
-so it must **not** be used as the final ownership check. See
-[coordination](COORDINATION.md) and the **Agent brief** (#511).
+Use **`python3 scripts/agent.py next`** for lease-aware work; verify claims and shipped commits before editing. `ticket_digest.py --next` excludes stale `in-flight`/assignee items; never use it as the final ownership check. See [coordination](COORDINATION.md), Agent brief #511.
 
 ### Model lane (advisory)
 
 `agent.py next`/`start` print a `lane:` recommendation (`low`, `standard`,
 `high`, `blocked`) from priority, named files, risk vocabulary, lease state and
-recorded failures; it selects no model automatically. Escalate to `high` for
-updater/trust/concurrency/security/release work, plan-first or multi-module
-changes, repeated failures at one acceptance (two by default) or unclear scope;
-unknown risk always escalates. `blocked` means a live lease or open dependency —
-wait or coordinate. Low cost never justifies skipping claims, tests, security or
-release qualification, and no token/cost saving may be claimed before matched
+recorded failures; it selects no model automatically. `high` covers
+updater/trust/concurrency/security/release work and plan-first, multi-module or
+unclear-scope changes; unknown risk escalates; `blocked` means a live lease or
+open dependency. Low cost never justifies skipping claims, tests, security or
+release qualification, and no saving may be claimed before matched
 verified-ticket metrics exist (AGENT-EFF-01).
 
 ## Priorities, classification and status
@@ -115,9 +101,8 @@ verified-ticket metrics exist (AGENT-EFF-01).
 - **P2:** refinements and optional capabilities with lower immediate impact.
 - The migrated issues use `bug` for the 51–100 bug-audit group and
   `enhancement` for feature proposals and the recovered ideas.
-  **Priority is encoded in the issue title**, because priority labels are
-  not a prerequisite for the workflow. Do not infer priority from the
-  GitHub issue number or the order issues were created.
+  **Priority is encoded in the issue title**; labels are optional. Do not
+  infer priority from the issue number or creation order.
 - **Open** means software work or tests remain. **Closed (completed)**
   requires automated evidence that the stated criteria are satisfied;
   real-device checks are tracked in #208, not required to close.
@@ -128,96 +113,90 @@ verified-ticket metrics exist (AGENT-EFF-01).
   nearly finished item, finish the missing runtime checks instead of
   rewriting functioning code.
 
+## 3.0.0 release triage (dated 30 November 2026)
+
+Owner-approved direction: [strategy #511](https://github.com/gmanldn/smoothcast/issues/511)
+and [3.0.0 architecture #1227](https://github.com/gmanldn/smoothcast/issues/1227).
+The full scheduling rules, allocation shares, dependency order, release targets
+and burn-down guidance are archived in [ISSUES_REFERENCE.md](ISSUES_REFERENCE.md);
+read it there when triaging.
+
+Scheduling labels (`now`, `next`, `later`, `icebox`) say *when* work is useful;
+the title's priority says *how severe* it is. Use exactly one scheduling label,
+preserve unrelated labels (needs-human, needs-split, verification, live claims),
+never pick an epic as an implementation ticket, and never let a `now` label
+override a dependency, a live lease or required native/hardware evidence.
+
+A merged PR or incremented PATCH is **not** a completed ticket: verify against the SHA first.
+
 ## Required issue content
 
 Each improvement issue should contain:
 
 1. **Outcome and scope:** what problem is solved, for which user, source,
-   file, receiver or platform. Avoid a vague suggestion with no acceptance test.
-2. **Reproduction / existing behaviour:** for bugs, a deterministic reproducer
-   and observed vs expected behaviour; for features, relevant constraints and
-   existing code that must not be duplicated.
-3. **Acceptance checklist:** measurable normal, failure, boundary and
-   security paths, including ownership during asynchronous playback.
-4. **Verification class:** distinguish portable unit/integration CI,
-   isolated GTK/Xvfb smoke, and optional physical receiver or OS testing
-   (deferred device checks are tracked in #208).
-5. **Provenance and links:** legacy `SC-nnn` when relevant; reference
-   tests, dependent issues, PRs, logs, source commits and known limitations.
-6. **Work-unit sizing:** use `Normalized units: 1` for one independently
+   file, receiver or platform; not a vague suggestion with no acceptance test.
+2. **Reproduction / existing behaviour:** a deterministic reproducer and
+   observed vs expected behaviour for bugs; for features, relevant constraints
+   and existing code that must not be duplicated.
+3. **Acceptance checklist:** measurable normal, failure, boundary and security
+   paths, including ownership during asynchronous playback.
+4. **Verification class:** portable unit/integration CI vs isolated GTK/Xvfb
+   smoke vs optional physical receiver/OS testing (device checks are tracked in
+   #208).
+5. **Provenance and links:** legacy `SC-nnn` when relevant; tests, dependent
+   issues, PRs, logs, source commits and known limitations.
+6. **Work-unit sizing:** `Normalized units: 1` for one independently
    implementable, reviewable and validatable slice. Split before implementation
    when parts have separate owners, failure domains, rollback boundaries or
-   validation environments. Dependencies do not justify bundling; use explicit
+   validation environments; dependencies do not justify bundling — use explicit
    `Depends on:` links. Coordination/epic issues are not implementation units.
 
-New requests go straight to
-[New issue](https://github.com/gmanldn/smoothcast/issues/new/choose),
-using the provided template. Do not add a parallel Markdown feature list. If a
-new request duplicates an issue, update/comment there and preserve any
-additional requirements rather than creating competing tasks.
+New requests use
+[New issue](https://github.com/gmanldn/smoothcast/issues/new/choose) and the
+provided template; never a parallel Markdown feature list. If a request
+duplicates an issue, comment there and preserve its extra requirements instead
+of creating a competing task.
 
 ## Agent workflow: claim → implement → validate → close
 
-1. Read `AGENTS.md`, this file and the specific issue **before editing**.
-   Search for another owner, branch or open PR. Prefer P0 safety and high-value
-   tasks, but don't collide with work someone else has claimed. Start with
-   `scripts/agent.py board` and `next`, not a full-backlog download.
-2. **Claim a bounded slice** with `scripts/agent.py claim N --files src/x.py`.
-   The 90-minute default lease is a structured issue comment; GitHub assignees
-   and `in-flight` labels are advisory and may be stale. Exit 3 means another
-   live claim won. Use `heartbeat N` only when real work is ongoing. Read
-   earlier handover comments and `develop` before restarting unfinished work.
-3. Use the **isolated ticket branch worktree** created by `agent.py start`
-   (see [workflow](agents/workflow.md)). Never work directly on or push to
-   `develop`. Do not force-reset a colleague's checkout; preserve stashes and
-   uncommitted user work. Keep commits small and push them through the PR.
-4. Implement the **smallest complete change**: production code, callers,
-   error handling, cleanup, tests and docs. Avoid feature claims without a real
-   protocol adapter. Refuse shortcuts that lose subtitle, track, seek, session
-   or network-safety invariants.
-5. Validate with headless, focus-safe commands. Patch work uses the fast lane
-   (`compileall`, `ruff`, `mypy`); `python3 -m pytest -q tests` is required
-   only for MINOR/MAJOR bumps. Ordinary CI must never
-   launch the user's actual GTK window or send commands to their TV. GTK tests
-   require the **explicit** isolated Xvfb runner
-   `python3 scripts/test_gui_isolated.py`. Optional device checks use a
-   separately authorised, controlled environment and are tracked in #208.
-6. Publish through the ticket PR targeting `develop` and record a durable
-   `agent.py progress N --done "..." --next "..."
-   --commit SHA --verification "..." --release` comment. Identify actual
-   passed/unrun checks, outstanding acceptance criteria, blockers and touched
-   files so a successor can continue without duplicating code. Keep the issue
-   open for remaining work. PR bodies use `Refs #N` so GitHub does not
-   auto-close the issue before acceptance evidence is recorded. If CI later
-   goes red, prioritise a fix or safe revert.
-7. Comment final evidence and close as **completed** once the specified
-   software and CI criteria pass; record device checks in #208. Use a compact, parseable close comment:
-   `Implementation: <SHA>`, `Why: <outcome>`, `Files: <paths>`,
-   `Checklist: <pass/fail/pending per item>`,
-   `Verification: portable=…; isolated GTK=…; device=…`.
-   If superseded, close as duplicate/not planned with a link, not by deleting
-   history. Reopen regressions rather than reintroducing a second backlog.
+The full seven-step procedure is archived verbatim in
+[ISSUES_REFERENCE.md](ISSUES_REFERENCE.md); the compact contract is:
+
+1. **Read before editing:** `AGENTS.md`, this file and the specific issue; check
+   for another owner, branch or open PR. Prefer P0 safety and high-value work
+   without colliding with a live claim.
+2. **Claim a bounded slice:** `scripts/agent.py claim N --files src/x.py`.
+   The 90-minute lease is a structured issue comment; assignees and `in-flight`
+   labels are advisory and may be stale (exit 3 means another claim won).
+3. **Isolate:** work only in the ticket worktree from `agent.py start`; never
+   work on or push `develop`; never force-reset another agent's checkout.
+4. **Implement the smallest complete change**, including callers, error handling,
+   cleanup, tests and docs; refuse shortcuts that lose subtitle, track, seek,
+   session or network-safety invariants.
+5. **Validate headlessly.** Patch work uses the fast lane (`compileall`, `ruff`,
+   `mypy`); `python3 -m pytest -q tests` is only required for MINOR/MAJOR bumps.
+   Never launch the user's GTK window or command their TV; GTK tests require
+   `python3 scripts/test_gui_isolated.py`, and device checks are tracked in #208.
+6. **Publish through the ticket PR** (`Refs #N` so it does not auto-close) and
+   record durable evidence with `agent.py ship`/`finish`: actual passed/unrun
+   checks, outstanding acceptance, blockers and touched files.
+7. **Close only with evidence:** record the checklist and verification, reopen
+   regressions rather than starting a second backlog, and never delete history.
 
 ## Backlog maintenance and audit
 
-- Sort/filter the live GitHub Issues list by priority and recent updates.
-  Check claims and open PRs before planning a new batch.
-- Periodically reconcile **issues, source code and CI**: merged code with
-  green automated evidence is the completion signal; pending device checks
-  belong in #208.
-- Every proposal must remain discoverable in a GitHub issue or an explicitly
-  linked, closed duplicate. Preserve paid research, original acceptance
-  statements and provenance when splitting/merging tasks.
-- The former source file is available in Git history, but **must not be
-  recreated as a second canonical backlog**.
-- For migration verification use the canonical IDs `SC-001` through
-  `SC-132`; each must resolve to exactly one *open or completed* primary
-  issue. See the [migration reference](ISSUES_MIGRATION_20261118.md) for the
-  excluded duplicates and source revision.
-- Tests such as `tests/test_backlog_regressions.py` protect playback safety
-  and issue-workflow documentation instead of requiring a deleted Markdown
-  backlog.
+- Reconcile **issues, source code and CI** regularly: merged code with green
+  automated evidence is the completion signal, and pending device checks belong
+  in #208. Check claims and open PRs before planning a batch.
+- Keep every proposal discoverable in a GitHub issue or an explicitly linked
+  closed duplicate; preserve research, acceptance statements and provenance
+  when splitting or merging.
+- Migration IDs are `SC-001`–`SC-132`; each resolves to exactly one *open or
+  completed* primary issue. See the
+  [migration reference](ISSUES_MIGRATION_20261118.md) for excluded duplicates
+  and the source revision. The former source file stays only in Git history and
+  **must not** be recreated as a second canonical backlog.
+- `tests/test_backlog_regressions.py` protects playback safety and this workflow.
 
-If GitHub Issues is temporarily unavailable, commit a repair or document the
-blocker on a branch and reconcile it with the original issue when access
-returns. Do not silently start a second permanent issue store.
+If GitHub Issues is unavailable, document the blocker on a branch and reconcile
+it with the original issue later; never start a second permanent issue store.

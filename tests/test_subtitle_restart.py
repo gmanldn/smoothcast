@@ -11,11 +11,14 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 
 import castctl
 import streamer
 import subtitle_restart
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def state(*, subs="", burn=False, embedded=-1):
@@ -139,7 +142,7 @@ def test_conflicting_or_corrupt_selection_is_rejected(tmp_path):
         subtitle_restart.validate_restart(s, media())
 
 
-def restart_window(session):
+def restart_window(session, **kwargs):
     jobs = []
     method = main_window_methods()["_restart_at"]
     code = "class Extracted:\n" + textwrap.indent(textwrap.dedent(method), "    ")
@@ -182,7 +185,7 @@ def restart_window(session):
             return "192.168.1.20"
 
     window = Window()
-    window._restart_at(session, 54.0)
+    window._restart_at(session, 54.0, **kwargs)
     assert len(jobs) == 1
     return window, jobs[0]
 
@@ -204,6 +207,8 @@ def test_invalid_saved_choice_keeps_original_cast_running(kind, tmp_path):
     session.start_transcode.assert_not_called()
     assert window.session is session
     assert window.tracker.playing is True
+    window._refresh_controls.assert_called_once()
+    window._refresh_controls.reset_mock()
     window.busy = True
     failed(str(problem.value))
     assert window.busy is False
@@ -252,10 +257,62 @@ def test_restarted_cast_gets_exact_saved_sidecar_and_embedded_index(tmp_path):
 def test_handler_validation_precedes_destructive_stop_and_keeps_gui_under_budget():
     """INV-004: Subtitle validation must precede existing cast cleanup."""
     text = main_window_methods()["_restart_at"]
-    assert text.index("subtitle_restart.validate_restart(state, media, delay)") < (
+    assert text.index("subtitle_restart.validate_restart(") < (
         text.index("session.stop(device, send_stop=False)")
     )
     assert "subs_file=captions.external" in text
     assert "embedded_subtitle_index=captions.embedded_index" in text
     source = Path(__file__).resolve().parents[1] / "src/cast_session.py"
     assert len(source.read_bytes().replace(b"\r\n", b"\n")) < 56000
+
+
+def test_uploaded_sidecar_replaces_embedded_choice_only_after_validation(tmp_path):
+    import subtitle_encoding
+
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    upload = subtitle_encoding.stage_uploaded_sidecar(raw, ".srt", tmp_path)
+    previous = state(embedded=3, burn=True)
+    selected = subtitle_restart.validate_restart(previous, media(track()), uploaded_override=upload)
+    assert selected.external == upload and selected.embedded_index is None
+    assert previous.embedded_subtitle_index == 3
+    with pytest.raises(streamer.StreamError):
+        subtitle_restart.validate_restart(previous, media(track()), embedded_override=3,
+                                          uploaded_override=upload)
+    with pytest.raises(streamer.StreamError):
+        subtitle_restart.validate_restart(None, media(), uploaded_override=upload)
+    upload.write_bytes(b"corrupted")
+    with pytest.raises(streamer.StreamError, match="original playback was preserved"):
+        subtitle_restart.validate_restart(previous, media(track()), uploaded_override=upload)
+
+
+def test_uploaded_restart_preserves_new_sidecar_and_rejects_invalid_before_stop(tmp_path):
+    import subtitle_encoding
+
+    sidecars = subtitle_encoding.CastSidecars(tmp_path / "uploads")
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    old = sidecars.stage(raw, ".srt")
+    sidecars.retain(old)
+    session = mock.Mock(mode="transcode", state=state(subs=old))
+    session.uploaded_sidecars = sidecars
+
+    def stop(device, *, send_stop=False, preserve_uploaded_subtitle=None):
+        sidecars.retain(preserve_uploaded_subtitle)
+        session.state = None
+
+    session.stop.side_effect = stop
+    source_media = media()
+    source_media.vcodec = "h264"
+    with mock.patch.object(streamer, "ffprobe", return_value=source_media), \
+         mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)):
+        _, (work, _, _) = restart_window(session, uploaded_subtitle=(b"broken", ".srt"))
+        with pytest.raises(subtitle_encoding.SubtitleEncodingError):
+            work()
+        session.stop.assert_not_called()
+        assert old.exists()
+        _, (work, _, _) = restart_window(session, uploaded_subtitle=(raw, ".srt"))
+        work()
+    path = session.start_transcode.call_args.kwargs["subs_file"]
+    session.stop.assert_called_once_with("TV", send_stop=False, preserve_uploaded_subtitle=path)
+    assert path != old and not old.exists() and path.exists() and sidecars.owns(path)
+    sidecars.retain()
+    assert not path.exists()

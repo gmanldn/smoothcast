@@ -55,9 +55,13 @@ def test_mutating_routes_always_require_csrf_unless_public():
 # "none"; "debt" ones accept JSON or bytes today but the spec does not describe it yet.
 NO_BODY_DECLARED = {
     "POST /api/update": "none",
+    "POST /api/external/forget": "none",
+    "POST /api/uploads/target": "none",
     "PUT /api/uploads/{id}": "none",            # raw chunk bytes, Content-Range header
     "DELETE /api/uploads/{id}": "none",
+    "PUT /api/browser-source/{id}/{request}": "none",  # exact binary range, no JSON body
     "POST /api/uploads/{id}/complete": "none",
+    "POST /api/share/pull/{id}/pause": "none",
     "DELETE /api/screens/{id}": "none",
     "POST /api/screens": "debt",
     "POST /api/screens/{id}/report": "debt",
@@ -76,3 +80,30 @@ def test_mutating_operations_declare_a_body_or_are_listed_here():
     assert undeclared == set(NO_BODY_DECLARED), {
         "declare a requestBody for": sorted(undeclared - set(NO_BODY_DECLARED)),
         "now documented, drop from NO_BODY_DECLARED": sorted(set(NO_BODY_DECLARED) - undeclared)}
+
+
+def test_every_mutating_route_declares_its_body_contract():
+    """The route contract must name its schema or explicitly record body debt."""
+    problems = {}
+    for route in pr.ROUTES:
+        if route.method not in {"POST", "PUT", "DELETE", "PATCH"}:
+            continue
+        if route.body_schema is None:
+            problems[f"{route.method} {route.path}"] = "missing body schema"
+            continue
+        for path, ops in api_spec.PATHS.items():
+            if pr.match(route.method, _probe(path)) is not route:
+                continue
+            op = ops.get(route.method.lower())
+            if op is None:
+                continue
+            ref = (op.get("requestBody", {}).get("content", {})
+                   .get("application/json", {}).get("schema", {}).get("$ref"))
+            expected = ref.rsplit("/", 1)[-1] if ref else "none"
+            # The screen API still accepts legacy JSON whose exact schema is not
+            # documented. Keep that debt visible until the contract is written.
+            if route.body_schema != expected and not (
+                    route.body_schema == "debt" and path.startswith("/api/screens")):
+                problems[f"{route.method} {path}"] = (
+                    f"route={route.body_schema!r}, OpenAPI={expected!r}")
+    assert not problems, problems

@@ -54,6 +54,21 @@ def test_stages_immutable_generation_without_touching_active_install(tmp_path):
     assert (root / "current").read_text() == "old-verified-generation"
 
 
+@pytest.mark.parametrize(("limit", "message"), [
+    ("MAX_MANIFEST_BYTES", "manifest exceeds"),
+    ("MAX_FILES", "oversized generation manifest"),
+    ("MAX_TOTAL_BYTES", "staging byte budget"),
+])
+def test_checks_complete_manifest_before_publication(tmp_path, monkeypatch, limit, message):
+    source, root, files = sample(tmp_path)
+    source_bytes = files["src/entry.py"]["size"]
+    monkeypatch.setattr(mg, limit, source_bytes if limit == "MAX_TOTAL_BYTES" else 1)
+    with pytest.raises(mg.StageError, match=message):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases").exists()
+    assert (root / "current").read_text() == "old-verified-generation"
+
+
 def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
         tmp_path, monkeypatch):
     source, root, files = sample(tmp_path)
@@ -85,6 +100,22 @@ def test_concurrent_staging_of_same_commit_publishes_only_one_generation(
     assert (root / "current").read_text() == "old-verified-generation"
     assert (root / "previous").read_text() == "previous-verified-generation"
     assert list((root / "releases").iterdir()) == [published[0]]
+
+
+@pytest.mark.parametrize("separator", [b"\n", b"\r\n"])
+def test_archive_build_marker_line_endings_canonicalised(tmp_path, separator):
+    source, root, files = sample(tmp_path)
+    date = "2026-12-03 090000"
+    canonical = f"{COMMIT}\n{date}\n".encode("ascii")
+    supplied = canonical.replace(b"\n", separator)
+    (source / "src" / ".smoothcast-build").write_bytes(supplied)
+    files = {**files, "src/.smoothcast-build": {
+        "size": len(supplied), "sha256": hashlib.sha256(supplied).hexdigest()}}
+    released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=date)
+    assert (released / "src" / ".smoothcast-build").read_bytes() == canonical
+    manifest = json.loads((released / "stage-manifest.json").read_text())
+    assert manifest["files"]["src/.smoothcast-build"] == {
+        "size": len(canonical), "sha256": hashlib.sha256(canonical).hexdigest()}
 
 
 def test_rejects_candidate_supplied_build_marker(tmp_path):
@@ -170,6 +201,27 @@ def test_staging_refuses_hard_link_without_copying_private_target(tmp_path):
     assert not list((root / "releases").glob(".staging-*"))
 
 
+def test_windows_reparse_component_guard_is_exercised_off_windows(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    source = tmp_path / "source" / "src" / "entry.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("private content")
+    reparse_directory = source.parent
+    monkeypatch.setattr(mg, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(type(source), "is_symlink", lambda _path: False)
+
+    def fake_lstat(path):
+        if path == reparse_directory:
+            return SimpleNamespace(st_file_attributes=0x400)
+        return SimpleNamespace(st_file_attributes=0)
+
+    monkeypatch.setattr(type(source), "lstat", fake_lstat)
+    with pytest.raises(mg.StageError, match="symbolic-link component"):
+        mg._copy_one(source, tmp_path / "out" / "entry.py",
+                     len(b"private content"), hashlib.sha256(b"private content").hexdigest())
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction regression")
 def test_staging_refuses_windows_reparse_directory(tmp_path):
     source, root, files = sample(tmp_path)
@@ -192,6 +244,25 @@ def test_staging_refuses_windows_reparse_directory(tmp_path):
         assert not (root / "releases" / COMMIT).exists()
     finally:
         source_dir.rmdir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows file reparse regression")
+def test_staging_refuses_windows_reparse_file(tmp_path):
+    source, root, files = sample(tmp_path)
+    candidate = source / "src" / "entry.py"
+    candidate.unlink()
+    victim = tmp_path / "private-entry.py"
+    victim.write_text("private content")
+    try:
+        os.symlink(victim, candidate)
+    except (OSError, NotImplementedError):
+        pytest.skip("Windows symbolic-link creation is unavailable")
+
+    with pytest.raises(mg.StageError, match="reparse point|symbolic-link"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert victim.read_text() == "private content"
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
 
 
 def test_oversize_and_invalid_commit_are_rejected(tmp_path):
@@ -361,7 +432,7 @@ def test_marker_records_the_commit_time_so_the_installed_app_can_show_it(tmp_pat
     import commit_identity
     assert commit_identity.read_checkout_commit_date(released, COMMIT) == "2026-11-28 0157"
     label = commit_identity.display_label("v2.3.1", COMMIT, "2026-11-28 0157")
-    assert label == f"v2.3.1 - 2026-11-28 0157 - {commit_identity.codename(COMMIT)}"
+    assert label == f"v2.3.1 - 2026-11-28 0157 - {commit_identity.release_codename('v2.3.1', COMMIT)}"
 
 
 @pytest.mark.parametrize("bad", ["2026-11-28", "yesterday", "2026-11-28 01:57", "2026-11-28 0157\nx", 5])
@@ -369,3 +440,148 @@ def test_malformed_commit_date_is_dropped_never_invented(tmp_path, bad):
     source, root, files = sample(tmp_path)
     released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=bad)
     assert (released / "src" / ".smoothcast-build").read_text() == COMMIT + "\n"
+
+
+def test_marker_preserves_second_precision(tmp_path):
+    source, root, files = sample(tmp_path)
+    stamp = "2026-12-01 031501"
+    released = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date=stamp)
+    assert (released / "src" / ".smoothcast-build").read_text() == COMMIT + "\n" + stamp + "\n"
+
+
+def test_build_marker_opened_with_o_binary(tmp_path, monkeypatch):
+    # Windows text-mode fds rewrite the marker's trailing 0x0A and break its digest (#2400).
+    monkeypatch.setattr(mg.os, "O_BINARY", 0x8000, raising=False)
+    original, seen = mg.os.open, []
+
+    def spy(path, flags, *rest, **kw):
+        seen.append((os.fspath(path), flags))
+        return original(path, flags & ~0x8000, *rest, **kw)
+
+    monkeypatch.setattr(mg.os, "open", spy)
+    source, root, files = sample(tmp_path)
+    mg.stage_local_snapshot(root, source, COMMIT, files)
+    flags = [f for p, f in seen if p.endswith(".smoothcast-build")]
+    assert flags and all(f & 0x8000 for f in flags)
+
+
+def _two_files(tmp_path):
+    source, root, files = sample(tmp_path)
+    extra = b"print('second')\n"
+    (source / "src" / "second.py").write_bytes(extra)
+    files["src/second.py"] = {"size": len(extra), "sha256": hashlib.sha256(extra).hexdigest()}
+    return source, root, files
+
+
+def test_injected_read_failure_midway_leaves_no_generation_or_scratch(tmp_path, monkeypatch):
+    source, root, files = _two_files(tmp_path)
+    good = mg.stage_local_snapshot(root, source, "b" * 40, files)
+    before = (good / "stage-manifest.json").read_bytes()
+    real_open = mg._open_source_file
+
+    def flaky(path):
+        if path.name == "second.py":
+            raise OSError(5, "Input/output error")
+        return real_open(path)
+
+    monkeypatch.setattr(mg, "_open_source_file", flaky)
+    with pytest.raises(mg.StageError, match="Cannot stage"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+    assert (good / "stage-manifest.json").read_bytes() == before
+    assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_injected_write_failure_enospc_leaves_no_generation_or_scratch(tmp_path, monkeypatch):
+    import errno
+    source, root, files = _two_files(tmp_path)
+    real_copy = mg._copy_one
+    calls = []
+
+    def full_disk(src, dest, size, digest):
+        calls.append(dest.name)
+        if len(calls) == 2:
+            raise mg.StageError("Cannot stage candidate file: " + os.strerror(errno.ENOSPC))
+        return real_copy(src, dest, size, digest)
+
+    monkeypatch.setattr(mg, "_copy_one", full_disk)
+    with pytest.raises(mg.StageError, match="Cannot stage"):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert len(calls) == 2
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+    assert (root / "previous").read_text() == "previous-verified-generation"
+
+
+def test_corrupted_source_after_manifest_is_refused_and_cleaned(tmp_path):
+    source, root, files = _two_files(tmp_path)
+    (source / "src" / "second.py").write_bytes(b"print('tampered')\n")
+    with pytest.raises(mg.StageError):
+        mg.stage_local_snapshot(root, source, COMMIT, files)
+    assert not (root / "releases" / COMMIT).exists()
+    assert not list((root / "releases").glob(".staging-*"))
+
+
+def test_high_concurrency_distinct_and_duplicate_commits_stay_isolated(tmp_path):
+    source, root, files = sample(tmp_path)
+    commits = [f"{i:x}" * 40 for i in range(1, 7)] * 2  # each commit raced twice
+    barrier = Barrier(len(commits))
+
+    def stage(commit):
+        barrier.wait(timeout=10)
+        try:
+            return mg.stage_local_snapshot(root, source, commit, files)
+        except Exception as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=len(commits)) as pool:
+        outcomes = list(pool.map(stage, commits))
+
+    published = sorted(o for o in outcomes if isinstance(o, Path))
+    assert published == sorted({root / "releases" / c for c in commits})
+    for path in published:
+        manifest = json.loads((path / "stage-manifest.json").read_text())
+        assert manifest["commit"] == path.name
+        assert (path / "src" / "entry.py").read_bytes() == (source / "src" / "entry.py").read_bytes()
+    assert sorted(p.name for p in (root / "releases").iterdir()) == sorted({c for c in commits})
+    assert (root / "current").read_text() == "old-verified-generation"
+
+
+def test_accepts_only_the_byte_identical_build_marker(tmp_path):
+    """A downloaded stage's own exact marker is regenerated, never trusted (#2834)."""
+    source, root, files = sample(tmp_path)
+    data = (COMMIT + "\n2026-12-03 090000\n").encode("ascii")
+    (source / "src" / ".smoothcast-build").write_bytes(data)
+    files = {**files, "src/.smoothcast-build": {
+        "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}}
+    release = mg.stage_local_snapshot(root, source, COMMIT, files, commit_date="2026-12-03 090000")
+    assert (release / "src" / ".smoothcast-build").read_bytes() == data
+
+
+def test_staged_generation_can_be_verified_and_activated_on_native_platform(tmp_path):
+    import managed_activation as ma
+
+    source, root, files = sample(tmp_path)
+    released = mg.stage_local_snapshot(root, source, COMMIT, files)
+    ma.verify_release(root, COMMIT)
+    txn = ma.activate(root, COMMIT, probe=lambda path: path == released)
+    assert ma.acknowledge(root, txn, COMMIT) == "acked"
+    assert ma.read_active(root)["current"] == COMMIT
+    second = "b" * 40
+    mg.stage_local_snapshot(root, source, second, files)
+    ma.activate(root, second, probe=lambda _path: True, clock=lambda: 100.0)
+    assert ma.recover(root, clock=lambda: 10000.0) == "rolled_back"
+    assert ma.read_active(root)["current"] == COMMIT
+
+
+@pytest.mark.parametrize("filename", ["src/entry.py", "stage-manifest.json"])
+def test_native_verification_rejects_hardlinked_release(tmp_path, filename):
+    import managed_activation as ma
+
+    source, root, files = sample(tmp_path)
+    released = mg.stage_local_snapshot(root, source, COMMIT, files)
+    os.link(released / filename, tmp_path / "alias")
+    with pytest.raises(ma.ActivationError, match="link|ordinary private file"):
+        ma.verify_release(root, COMMIT)
+    assert ma.read_active(root)["current"] is None

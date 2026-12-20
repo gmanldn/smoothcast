@@ -6,6 +6,7 @@ the contract these tests pin. Hermetic: a temporary tree stands in for the repo.
 """
 from __future__ import annotations
 
+import ast
 import datetime
 import json
 from pathlib import Path
@@ -41,7 +42,10 @@ def test_live_entry_excuses_only_its_own_test(monkeypatch, tmp_path):
 
 
 def test_entry_expiring_today_is_still_live(monkeypatch, tmp_path):
-    _root_with(tmp_path, monkeypatch, {"tests/a.py::t": _entry(expires=TODAY.isoformat())})
+    # Read the date here, not at import: the suite runs for minutes and a run that crosses
+    # midnight would compare yesterday's import-time TODAY with agent.py's current date.
+    today = datetime.date.today().isoformat()
+    _root_with(tmp_path, monkeypatch, {"tests/a.py::t": _entry(expires=today)})
     assert agent.unquarantined(["tests/a.py::t"]) == []
 
 
@@ -70,13 +74,28 @@ def test_missing_or_corrupt_file_excuses_nothing(monkeypatch, tmp_path, content)
     assert agent.unquarantined(["tests/a.py::t"]) == ["tests/a.py::t"]
 
 
+def _defined_names(path: Path) -> set[str]:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return set()
+    return {node.name for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
 def test_committed_quarantine_file_is_well_formed_and_unexpired():
     """Every committed entry names an owner, a ticket and a future date, or it is not excused."""
-    entries = json.loads((REPO / "tests" / "quarantine.json").read_text())["entries"]
+    entries = json.loads((REPO / "tests" / "quarantine.json").read_text(encoding="utf-8"))["entries"]
     problems = []
     for node, entry in entries.items():
         if "::" not in node or not (REPO / node.split("::", 1)[0]).is_file():
             problems.append(f"{node}: test file does not exist")
+        else:
+            # A renamed or deleted test must not linger as a silent excuse.
+            present = _defined_names(REPO / node.split("::", 1)[0])
+            for qualifier in node.split("::")[1:]:
+                if qualifier not in present:
+                    problems.append(f"{node}: '{qualifier}' is not defined in the file")
         if not str(entry.get("owner", "")).strip():
             problems.append(f"{node}: no owner")
         if not isinstance(entry.get("ticket"), int) or entry["ticket"] <= 0:

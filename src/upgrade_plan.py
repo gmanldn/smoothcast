@@ -1,0 +1,126 @@
+"""Pure rolling-upgrade admission plan (#1245 slice 1).
+
+GTK-free and I/O-free. Given one committed voter configuration, node health,
+current ownership and staged verified SHAs, decide whether a single node may be
+drained and activated now without losing quorum, a sole serving source, the
+active playback owner or a committed writer. It never performs the step and
+never asserts readiness; an unsafe step is refused with a stable code.
+
+``safe_override`` is an explicit owner acknowledgement for a genuinely safe
+brief singleton maintenance window. It never bypasses ownership, source,
+receiver, multi-voter quorum or verification fences.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from upgrade_contract import Admission as Admission, Code as Code, _MESSAGES, _valid_sha
+
+@dataclass(frozen=True)
+class NodeState:
+    """One node's upgrade-relevant state; every field is observed, never assumed."""
+
+    node_id: str
+    healthy: bool
+    staged_sha: str | None
+    voter: bool
+    writer: bool = False
+    owns_active_receiver: bool = False
+    sole_source: bool = False
+    log_index: int = 0
+    draining: bool = False
+
+
+def _valid_view(nodes: tuple[NodeState, ...]) -> bool:
+    ids: set[str] = set()
+    for node in nodes:
+        if (not isinstance(node, NodeState) or not isinstance(node.node_id, str)
+                or not node.node_id or node.node_id in ids
+                or any(type(flag) is not bool for flag in (
+                    node.healthy, node.voter, node.writer,
+                    node.owns_active_receiver, node.sole_source, node.draining))
+                or type(node.log_index) is not int or node.log_index < 0):
+            return False
+        ids.add(node.node_id)
+    return sum(node.writer for node in nodes) <= 1
+
+
+@dataclass(frozen=True)
+class Successor:
+    node_id: str
+    log_index: int
+
+
+def choose_successor(nodes: tuple[NodeState, ...], *, writer_id: str,
+                     committed_index: int) -> Successor | None:
+    """Pick the most caught-up healthy voter to take over from the writer.
+
+    A successor must be a healthy voter, distinct from the writer, with a log
+    index at least ``committed_index`` so no committed entry is lost. Ties
+    break on ``node_id`` so every node agrees. Returns None when no eligible
+    voter exists; this never transfers leadership itself.
+    """
+    if not _valid_view(nodes) or type(committed_index) is not int or committed_index < 0:
+        return None
+    eligible = [node for node in nodes
+                if node.voter and node.healthy and not node.draining and node.node_id != writer_id
+                and node.log_index >= committed_index]
+    if not eligible:
+        return None
+    best = min(eligible, key=lambda node: (-node.log_index, node.node_id))
+    return Successor(best.node_id, best.log_index)
+
+
+def _result(code: Code, *, allowed: bool = False) -> Admission:
+    return Admission(allowed, code, _MESSAGES[code])
+
+
+def admit_step(nodes: tuple[NodeState, ...], target_id: str, *,
+               expected_sha: str | None, safe_override: bool = False) -> Admission:
+    """Refuse any step that would remove quorum, a sole source or the writer.
+
+    The remaining healthy voters must form a strict majority of the committed
+    configuration, including for non-voter updates. Only a singleton voter
+    maintenance window may explicitly waive that constraint. An observed drain
+    blocks another admission until it finishes. This is a pure snapshot check:
+    runtime activation still needs a durable, authority-fenced reservation.
+    """
+    if not _valid_view(nodes):
+        return _result("invalid_mesh_view")
+    target = next((node for node in nodes if node.node_id == target_id), None)
+    if target is None:
+        return _result("unknown_node")
+    if not target.healthy:
+        return _result("node_unhealthy")
+    if not _valid_sha(expected_sha) or target.staged_sha != expected_sha:
+        return _result("sha_not_verified")
+
+    if any(node.draining for node in nodes):
+        return _result("drain_in_progress")
+    total = sum(1 for node in nodes if node.voter)
+    remaining = sum(1 for node in nodes
+                    if node.voter and node.node_id != target_id and node.healthy)
+    # Even a non-voter needs an authoritative majority to coordinate its
+    # activation. The singleton exception is only for that voter itself.
+    if remaining <= total // 2 and not (
+            safe_override is True and total == 1 and target.voter):
+        return _result("quorum_at_risk")
+
+    if target.owns_active_receiver:
+        return _result("active_receiver_owned")
+    if target.sole_source:
+        return _result("sole_source")
+    if target.writer:
+        # The current committed writer transfers leadership first (a later
+        # slice); admitting it here would risk two writers during the step.
+        return _result("writer_needs_transfer")
+
+    return _result("allowed", allowed=True)
+
+
+def __getattr__(name: str):
+    """Service-step admission lives in ``upgrade_service_plan``; re-exported lazily."""
+    import upgrade_service_plan
+    try:
+        return getattr(upgrade_service_plan, name)
+    except AttributeError:
+        raise AttributeError(f"module 'upgrade_plan' has no attribute {name!r}") from None

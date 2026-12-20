@@ -9,9 +9,14 @@ import os
 import re
 from pathlib import Path
 
+import store
+
 
 class PlaylistError(ValueError):
     """Unable to read or save a local playlist."""
+
+
+MAX_ENTRIES = 10_000  # lines examined: each costs a resolve() and stat on the owner thread
 
 
 def load_playlist(path: Path) -> tuple[list[str], int]:
@@ -25,7 +30,7 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
             raise PlaylistError("Playlist is too large (maximum 4 MiB)")
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        lines = re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8-sig"))
     except PlaylistError:
         raise
     except (OSError, UnicodeError) as exc:
@@ -34,9 +39,16 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     result: list[str] = []
     seen: set[str] = set()
     skipped = 0
+    examined = 0
     for raw in lines:
-        entry = raw.strip()
+        # Only CR/LF end an entry; str.splitlines()/strip() would also cut a file
+        # name at U+2028, U+0085, VT, FF or 0x1c-0x1e, which save_playlist writes verbatim.
+        entry = raw.strip(" \t")
         if not entry or entry.startswith("#"):
+            continue
+        examined += 1
+        if examined > MAX_ENTRIES:
+            skipped += 1        # surplus is reported as skipped, never resolved
             continue
         if "://" in entry or "\0" in entry:
             skipped += 1
@@ -65,15 +77,20 @@ def save_playlist(path: Path, items: list[str]) -> None:
     """Atomically save a local M3U playlist so interrupted writes cannot lose it."""
     if not items:
         raise PlaylistError("Queue is empty")
-    path = Path(path).expanduser().resolve()
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        path = Path(path).expanduser().resolve()
+    except UnicodeEncodeError:
+        raise PlaylistError("Playlist path cannot be saved as UTF-8 text") from None
     entries: list[str] = []
     for item in items:
         # M3U is line-oriented: a newline in one source path would inject
         # an unrelated queued item into the exported playlist.
         if any(char in str(item) for char in ("\n", "\r", "\0")):
             raise PlaylistError("Media path contains an invalid line or null character")
-        media = Path(item).expanduser().resolve()
+        try:
+            media = Path(item).expanduser().resolve()
+        except UnicodeEncodeError:
+            raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
         try:
             # Relocating a playlist and its sibling media tree should preserve
             # playback order without hand-editing paths.
@@ -85,12 +102,15 @@ def save_playlist(path: Path, items: list[str]) -> None:
         entries.append(entry)
     data = "#EXTM3U\n" + "".join(entry + "\n" for entry in entries)
     try:
-        temp.write_text(data, encoding="utf-8")
-        temp.replace(path)
+        # A non-UTF-8 file name reaches here as a lone surrogate; it cannot be written
+        # to a UTF-8 playlist, and must fail as a playlist error, not an uncaught crash.
+        payload = data.encode("utf-8")
+    except UnicodeEncodeError:
+        raise PlaylistError("Media path cannot be saved as UTF-8 text") from None
+    try:
+        store.replace_bytes(path, payload)
     except OSError as exc:
         raise PlaylistError(f"Cannot save playlist: {exc}") from exc
-    finally:
-        temp.unlink(missing_ok=True)
 
 
 _DIGITS = re.compile(r"(\d+)")

@@ -43,7 +43,7 @@ def test_upload_manager_registers_arriving_source_on_early_start(tmp_path):
     src = (portal_uploads.__file__)
     text = open(src).read()
     assert "early_cast_policy.decide(" in text and "growing_http.register(" in text
-    assert portal_uploads.EARLY_CAST_MIN_BYTES == 4 * 1024 * 1024
+    assert portal_uploads.EARLY_CAST_MIN_BYTES == 16 * 1024 * 1024  # #2303: real head buffered
 
 
 def test_upload_watermark_wakes_growing_reader_without_polling(tmp_path):

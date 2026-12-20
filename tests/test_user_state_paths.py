@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 import install_store
 import paths
 
@@ -72,3 +74,69 @@ def test_hls_cache_keeps_existing_root_during_compatibility_window(monkeypatch, 
 
     monkeypatch.setattr(sys, "platform", "win32")
     assert paths.hls_cache_dir(home) == home / ".cache" / paths.APP_DIR
+
+
+def test_two_users_never_share_install_state(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "platform", "linux")
+    app = tmp_path / "apps" / "smoothcast"
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "alice" / "state"))
+    alice_path = install_store.database_path(app)
+    alice = install_store.initialize(alice_path)
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "bob" / "state"))
+    bob_path = install_store.database_path(app)
+    bob = install_store.initialize(bob_path)
+
+    assert alice_path != bob_path
+    assert alice_path.is_file() and bob_path.is_file()
+    assert alice["install_id"] != bob["install_id"]
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_hls_worker_namespaces_partition_the_legacy_root(monkeypatch, tmp_path, platform):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.delenv(paths.MEDIA_WORKER_ENV, raising=False)
+    root = paths.hls_cache_dir(tmp_path)
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, "a" * 32)
+    first = paths.hls_cache_dir(tmp_path)
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, "b" * 32)
+    second = paths.hls_cache_dir(tmp_path)
+    assert first == root / "media-workers" / ("a" * 32)
+    assert second == root / "media-workers" / ("b" * 32)
+    assert first != second and first.parent == second.parent
+    monkeypatch.delenv(paths.MEDIA_WORKER_ENV)
+    assert paths.hls_cache_dir(tmp_path) == root
+
+
+@pytest.mark.parametrize("value", ["", "..", "../legacy", "/tmp", "A" * 32,
+                                   "a" * 31, "a" * 33, "a" * 32 + "\n"])
+def test_invalid_media_worker_namespace_never_falls_back_to_shared_root(monkeypatch, tmp_path, value):
+    monkeypatch.setenv(paths.MEDIA_WORKER_ENV, value)
+    with pytest.raises(ValueError, match="invalid media worker namespace"):
+        paths.hls_cache_dir(tmp_path)
+
+def test_hls_engine_and_server_share_only_their_worker_namespace():
+    import json
+    import os
+    from pathlib import Path
+    import subprocess
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    script = (
+        "import json, paths, server, streamer; "
+        "print(json.dumps([str(paths.hls_cache_dir()), str(server.ROOT), "
+        "str(streamer.ROOT), str(streamer.SESSION_FILE.parent), "
+        "str(streamer.PROGRESS_FILE.parent), server.root_fingerprint(server.ROOT)]))"
+    )
+    observed = []
+    for worker in ("a" * 32, "b" * 32):
+        env = dict(os.environ, PYTHONPATH=str(src))
+        env[paths.MEDIA_WORKER_ENV] = worker
+        result = subprocess.run([sys.executable, "-c", script], env=env, cwd=src,
+                                check=True, capture_output=True, text=True, timeout=30)
+        *roots, fingerprint = json.loads(result.stdout.strip().splitlines()[-1])
+        assert len(roots) == 5 and len(set(roots)) == 1
+        assert Path(roots[0]).name == worker
+        observed.append((roots[0], fingerprint))
+    assert observed[0][0] != observed[1][0]
+    assert observed[0][1] != observed[1][1]

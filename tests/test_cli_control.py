@@ -1,6 +1,7 @@
 """Headless cast / pause / resume / stop / seek / status (issue #268); no GTK, no receiver."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -180,7 +181,8 @@ class SeekTests(unittest.TestCase):
 
     def test_live_transcode_is_restarted_at_the_new_position_with_its_settings(self):
         saved = state(quality="high", audio="night", audio_gain_db=3.0, speed=1.5, rotation=90,
-                      audio_track_index=1, embedded_subtitle_index=2, burn_subs=True, title="Movie")
+                      audio_track_index=1, embedded_subtitle_index=2, burn_subs=True, title="Movie",
+                      strip_mode="manual", strip_bass=5.0, strip_trim=-3.0)
         media = mock.Mock(duration=600.0)
         with mock.patch.object(streamer, "load_session", return_value=saved), \
              mock.patch.object(streamer, "ffprobe", return_value=media), \
@@ -195,13 +197,57 @@ class SeekTests(unittest.TestCase):
                            ("speed", 1.5), ("rotation", 90), ("audio_track_index", 1),
                            ("embedded_subtitle_index", 2), ("burn_subs", True), ("title", "Movie")):
             self.assertEqual(kwargs[key], value, key)
+        self.assertEqual(kwargs["master_strip"].strip_bass, 5.0)
+        self.assertEqual(kwargs["master_strip"].strip_trim, -3.0)
         self.assertEqual((code, payload["method"], payload["position"]), (0, "restart", 120.0))
+
+    def test_restart_keeps_lip_sync_caption_delay_and_aspect(self):
+        saved = state(audio_delay_ms=-250, subtitle_delay_ms=1500, aspect_mode="16:9",
+                      music_autogain=True, burn_subs=True)
+        with mock.patch.object(streamer, "load_session", return_value=saved), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "2:00", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        for key, value in (("audio_delay_ms", -250), ("subtitle_delay_ms", 1500),
+                           ("aspect_mode", "16:9"), ("music_autogain", True)):
+            self.assertEqual(kwargs[key], value, key)
+
+    def test_restart_of_a_default_session_keeps_default_delays(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        kwargs = session_class.return_value.start_transcode.call_args.kwargs
+        self.assertEqual((kwargs["audio_delay_ms"], kwargs["subtitle_delay_ms"], kwargs["aspect_mode"]),
+                         (0, 0, "original"))
 
     def test_restart_position_is_clamped_inside_the_film(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
              mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
              mock.patch.object(streamer, "Session"):
             self.assertEqual(as_json("seek", "99999", "-d", DEVICE)[1]["position"], 599.0)
+
+    def test_failed_restart_retires_the_half_started_session(self):
+        for failure in (streamer.StreamError("encoder died"), OSError("boom")):
+            with self.subTest(failure=type(failure).__name__), \
+                 mock.patch.object(streamer, "load_session", return_value=state()), \
+                 mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+                 mock.patch.object(streamer, "Session") as session_class:
+                instance = session_class.return_value
+                instance.start_transcode.side_effect = failure
+                with contextlib.suppress(OSError, ValueError):
+                    as_json("seek", "10", "-d", DEVICE)
+                # once before the restart, once to retire the failed start
+                self.assertEqual(instance.stop.call_args_list,
+                                 [mock.call(DEVICE, send_stop=False)] * 2)
+
+    def test_successful_restart_is_not_stopped_again(self):
+        with mock.patch.object(streamer, "load_session", return_value=state()), \
+             mock.patch.object(streamer, "ffprobe", return_value=mock.Mock(duration=600.0)), \
+             mock.patch.object(streamer, "Session") as session_class:
+            as_json("seek", "10", "-d", DEVICE)
+        self.assertEqual(session_class.return_value.stop.call_count, 1)
 
     def test_restart_failures_have_the_right_codes(self):
         with mock.patch.object(streamer, "load_session", return_value=state()), \
@@ -305,6 +351,73 @@ class CastTests(unittest.TestCase):
         probe.assert_not_called()
 
 
+class CastSubtitlePreferenceTests(unittest.TestCase):
+    """Automatic sidecar choice on the headless path follows the stored preference (#5133).
+
+    ``cast_av`` already passes ``preferred_subtitle_languages`` to
+    ``streamer.find_subtitles``; the CLI cast path is the remaining caller that
+    did not, so it silently picked the alphabetically first tagged sidecar.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.film = self.root / "Film.mkv"
+        self.film.write_bytes(b"x")
+        for name in ("Film.en.srt", "Film.fr.srt"):
+            (self.root / name).write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+        self.config = self.root / "config"
+        self.config.mkdir()
+        self.session = mock.MagicMock()
+        self.session.state = mock.Mock(stream_url="")
+        for patcher in (mock.patch.object(streamer, "load_session", return_value=None),
+                        mock.patch.object(streamer, "Session", return_value=self.session),
+                        mock.patch("paths.config_dir", return_value=self.config)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def preference(self, languages) -> None:
+        (self.config / "config.json").write_text(
+            json.dumps({"preferred_subtitle_languages": languages}), encoding="utf-8")
+
+    def cast(self, *extra: str):
+        probe = mock.patch.object(streamer, "ffprobe",
+                                  return_value=mock.Mock(direct_ok=True, duration=600.0))
+        with probe:
+            code, payload = as_json("cast", str(self.film), "-d", DEVICE, *extra)
+        self.assertEqual(code, 0)
+        return payload
+
+    def test_stored_preference_decides_the_automatic_sidecar(self):
+        self.preference(["fr"])
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.fr.srt")
+
+    def test_no_preference_keeps_the_established_file_name_order(self):
+        self.cast()                                              # no config at all
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+        self.preference([])                                      # configured but empty
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+        self.preference(["de"])                                  # no German sidecar here
+        self.cast()
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"].name,
+                         "Film.en.srt")
+
+    def test_an_explicit_or_absent_choice_ignores_the_preference(self):
+        self.preference(["fr"])
+        chosen = self.root / "Film.en.srt"
+        self.cast("--subs", str(chosen))
+        self.assertEqual(self.session.start_direct.call_args.kwargs["subs_file"], chosen)
+        self.cast("--no-subs")
+        kwargs = self.session.start_direct.call_args.kwargs
+        self.assertEqual((kwargs["subs_file"], kwargs["subs_disabled"]), (None, True))
+
+
 class OutputContractTests(unittest.TestCase):
     def test_json_mode_prints_exactly_one_object_and_nothing_on_stderr(self):
         with mock.patch.object(castctl, "info", return_value=INFO), \
@@ -363,16 +476,47 @@ class RoutingAndIsolationTests(unittest.TestCase):
             self.assertEqual(cli.main(), 2)              # still refuses to start GTK under pytest
         handler.assert_not_called()
 
+    def test_test_context_never_starts_or_attaches_to_the_service(self):
+        """INV-009: ordinary tests never start, find or open the user's real SmoothCast."""
+        import daemon_launch
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", ["smoothcast"]), \
+             mock.patch.object(daemon_launch, "main",
+                               side_effect=AssertionError("service launch under pytest")), \
+             mock.patch.object(daemon_launch, "core_running",
+                               side_effect=AssertionError("probed the user's service")), \
+             mock.patch.dict("os.environ", {"SMOOTHCAST_TEST_CONTEXT": "1"}), \
+             redirect_stderr(err):
+            self.assertEqual(cli.main(), 2)
+        self.assertIn("Refusing to start the SmoothCast service", err.getvalue())
+
     def test_command_paths_never_import_gtk(self):
         code = ("import sys; sys.path.insert(0, %r); import cli, cli_control; "
                 "assert 'gi' not in sys.modules, sorted(m for m in sys.modules if m.startswith('gi')); "
-                "assert not [m for m in sys.modules if m.startswith('cast_')], 'GUI module imported'"
+                # cast_contract and its plain-value STOP verdict helper (#5553) are GTK-free.
+                "assert not [m for m in sys.modules if m.startswith('cast_') "
+                "and m not in ('cast_contract', 'cast_stop_verdict')], 'GUI module imported'"
                 % str(ROOT / "src"))
         keep = ("PATH", "SYSTEMROOT", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE")
         env = {k: v for k, v in os.environ.items() if k in keep}      # no display/session vars
         result = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True,
                                 timeout=60, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class HistoryClearTests(unittest.TestCase):
+    def test_clear_history_reports_the_removed_count(self):
+        with mock.patch("install_store.clear_activity", return_value=3) as cleared:
+            code, out, _err = run("clear-history")
+        self.assertEqual(code, 0)
+        cleared.assert_called_once_with()
+        self.assertIn("3", out)
+
+    def test_clear_history_reports_a_store_failure_without_a_traceback(self):
+        with mock.patch("install_store.clear_activity", side_effect=OSError("locked")):
+            code, _out, err = run("clear-history")
+        self.assertEqual(code, cc.EXIT_FAILED)
+        self.assertIn("could not clear local history", err)
 
 
 if __name__ == "__main__":

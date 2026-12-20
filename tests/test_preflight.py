@@ -12,10 +12,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 import preflight
 import streamer
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 class PreflightTests(unittest.TestCase):
@@ -49,7 +52,9 @@ class PreflightTests(unittest.TestCase):
                 output.write_bytes(b"matroska sample")
                 seen["folder"] = output.parent
                 return subprocess.CompletedProcess(args, 0, "", "")
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 report = preflight.check_media(
                     media, audio_track_index=0,
                     subs_file=subtitles, burn_subs=True,
@@ -127,7 +132,9 @@ class PreflightTests(unittest.TestCase):
                 seen["args"] = args
                 Path(args[-1]).write_bytes(b"matroska sample")
                 return subprocess.CompletedProcess(args, 0, "", "")
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 preflight.check_media(media, embedded_subtitle_index=0)
             args = seen["args"]
             self.assertIn("-filter_complex", args)
@@ -166,6 +173,10 @@ class PreflightTests(unittest.TestCase):
         work = body.split("def work():", 1)[1].split("def done(", 1)[0]
         self.assertIn('path.suffix.lower() == ".mkv"', work)
         self.assertIn("preflight.fingerprint(", work)
+        self.assertIn("runtime.scope(deadline=35.0)", work)
+        self.assertIn('"cpu", scope', work)
+        self.assertIn("if cancel.is_set():", work)
+        self.assertIn("scope.cancel()", work)
         self.assertLess(work.index("preflight.check_media("),
                         work.index("previous.stop(device, send_stop="))
         self.assertIn("self._preflight_ok.add(fingerprint)", work)
@@ -187,7 +198,9 @@ class PreflightTests(unittest.TestCase):
                 Path(args[-1]).write_bytes(b"encoded motion sample")
                 return subprocess.CompletedProcess(args, 0, "", "")
 
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 result = preflight.check_media(media)
             self.assertGreater(result.bytes_rendered, 0)
             self.assertEqual(len(rendered), 1)

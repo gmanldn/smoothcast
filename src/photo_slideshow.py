@@ -7,11 +7,12 @@ uploaded files and deletes them on end and on startup unless kept.
 """
 from __future__ import annotations
 
-import os
 import random
 import shutil
 import struct
 from pathlib import Path
+
+import store
 
 MAX_PHOTOS, MIN_S, MAX_S, DEFAULT_S = 300, 3, 15, 6
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
@@ -98,13 +99,19 @@ def plan(names: list[str], seconds: float = DEFAULT_S, shuffle: bool = False, se
         ok = random.Random(seed).sample(ok, len(ok))
     over = max(0, len(ok) - MAX_PHOTOS)
     ok = ok[:MAX_PHOTOS]
-    s = max(MIN_S, min(MAX_S, float(seconds))) if seconds == seconds else DEFAULT_S
+    try:
+        s = max(MIN_S, min(MAX_S, float(seconds))) if seconds == seconds else DEFAULT_S
+    except OverflowError:  # huge int: clamp by sign like +/-inf
+        s = MAX_S if seconds > 0 else MIN_S
     return {"items": ok, "seconds": s, "skipped": skipped + over, "total_s": s * len(ok)}
 
 
 def concat_list(paths: list[str], seconds: float) -> str:
     """ffmpeg concat-demuxer listing (last file repeated so its duration is honoured)."""
-    esc = lambda p: p.replace("'", "'\\''")
+    def esc(p):
+        if any(c in p for c in "\r\n\0"):
+            raise ValueError("a path with a line break cannot be listed for ffmpeg")
+        return p.replace("'", "'\\''")
     lines = [f"file '{esc(p)}'\nduration {seconds:g}" for p in paths]
     if paths:
         lines.append(f"file '{esc(paths[-1])}'")
@@ -126,11 +133,11 @@ class Ephemeral:
         d = self._dir(sid)
         d.mkdir(parents=True, exist_ok=True)
         p = d / (f"{len(list(d.iterdir())):04d}" + Path(name).suffix.lower())
-        p.write_bytes(strip_metadata(data))             # metadata never reaches disk
+        store.replace_bytes(p, strip_metadata(data))  # metadata never reaches disk
         return p
 
     def keep(self, sid: str) -> None:
-        (self._dir(sid) / ".keep").write_text("1")
+        store.replace_bytes(self._dir(sid) / ".keep", b"1")
 
     def end(self, sid: str) -> bool:
         d = self._dir(sid)

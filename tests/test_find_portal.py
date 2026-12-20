@@ -26,11 +26,14 @@ def test_find_section_is_labelled_and_announces_results():
     assert 'id="findStatus" class="muted" role="status" aria-live="polite"' in html
     assert 'href="#findPanel"' in html and 'id="findResults"' in html
     # actions go through the existing authenticated, CSRF-protected post helper
-    assert 'post("/api/action",{action:"queue_add_key",key:it.id})' in html
+    # and carry the same revision/command fence as every other queue edit (#414)
+    assert 'post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,' in html
+    assert 'queue_command_id:"qa"+Date.now().toString(36)' in html
     # stale searches are cancelled and typing is debounced
     assert "source.close()" in html and "controller.abort()" in html and "setTimeout(run,120)" in html
     # all result text is inserted with textContent, never innerHTML
-    find_js = html[html.index("const input=$(\"findInput\")"):]
+    find_js = html.partition('const input=$("findInput")')[2]
+    assert find_js
     assert "innerHTML" not in find_js
 
 
@@ -91,16 +94,55 @@ def test_queue_add_key_refuses_unknown_remote_and_escaped_paths(tmp_path):
 def test_queue_add_key_over_http_validates_key_and_requires_session():
     harness = RoomHarness(count=1)
     try:
-        body = {"action": "queue_add_key", "key": "qh:" + "a" * 32}
+        key = "qh:" + "a" * 32
+        body = {"action": "queue_add_key", "key": key}
         status, _, _ = harness.request("POST", "/api/action", body)
         assert status in (401, 403)
         guest = harness.login("Alice")
         for bad in ("../etc/passwd", "qh:short", 5, None, "qh:" + "G" * 32):
             status, reply, _ = guest.action({"action": "queue_add_key", "key": bad})
             assert status == 400, bad
-        status, reply, _ = guest.action(body)
+        # The add is fenced like every other queue edit: a command ID and the
+        # revision the client saw are required before dispatch (#414).
+        for missing in ({}, {"queue_revision": 0}, {"queue_command_id": "kq-add-1"}):
+            status, _, _ = guest.action({**body, **missing})
+            assert status == 400, missing
+        command = {**body, "queue_revision": 0, "queue_command_id": "kq-add-1"}
+        status, reply, _ = guest.action(command)
         assert status == 202
-        assert harness.calls[-1][0] == "queue_add_key" and harness.calls[-1][1]["key"] == body["key"]
+        assert harness.calls[-1][0] == "queue_add_key" and harness.calls[-1][1]["key"] == key
+        # An identical retry replays the receipt without a second enqueue.
+        status, replay, _ = guest.action(command)
+        assert status == 202 and replay == reply
+        assert [action for action, _ in harness.calls].count("queue_add_key") == 1
+        # The same command ID carrying different data is refused.
+        status, _, _ = guest.action({**command, "key": "qh:" + "b" * 32})
+        assert status == 409
+    finally:
+        harness.close()
+
+
+def test_play_key_over_http_validates_key_and_routes_through_the_receipt():
+    harness = RoomHarness(count=1)
+    try:
+        key = "qh:" + "a" * 32
+        body = {"action": "play_key", "key": key}
+        status, _, _ = harness.request("POST", "/api/action", body)
+        assert status in (401, 403)
+        guest = harness.login("Alice")
+        for bad in ("../etc/passwd", "qh:short", 5, None, "qh:" + "G" * 32):
+            status, _, _ = guest.action({"action": "play_key", "key": bad})
+            assert status == 400, bad
+        for missing in ({}, {"queue_revision": 0}, {"queue_command_id": "kq-play-1"}):
+            status, _, _ = guest.action({**body, **missing})
+            assert status == 400, missing
+        command = {**body, "queue_revision": 0, "queue_command_id": "kq-play-1"}
+        status, reply, _ = guest.action(command)
+        assert status == 202
+        assert harness.calls[-1][0] == "play_key" and harness.calls[-1][1]["key"] == key
+        status, replay, _ = guest.action(command)
+        assert status == 202 and replay == reply
+        assert [action for action, _ in harness.calls].count("play_key") == 1
     finally:
         harness.close()
 
@@ -117,7 +159,7 @@ def test_find_has_explicit_sources_and_recovery_controls():
         assert html.count(f'id="{ident}"') == 1
     assert 'role="search" aria-label="Search shared libraries"' in html
     assert 'id="youtubeSearch" type="button"' in html
-    assert 'Searches your house as you type' in html
+    assert 'SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel' in html
     assert 'input.dispatchEvent(new Event("input"));run()' in html
     assert 'if(ul.children.length)out.append(h,ul)' in html
     assert 'if(current!==generation||csrf!==session)return;' in html
@@ -127,10 +169,303 @@ def test_find_has_explicit_sources_and_recovery_controls():
 
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
-    for ident in ("magnetSearch", "magnetAuto", "magnetResultsPanel", "magnetAuthorised"):
+    for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
-    assert 'type="checkbox"><span>Search open torrents as I type' in html
-    assert 'setTimeout(()=>request(),850)' in html
-    assert 'post("/api/search/magnets",{q:job.q})' in html
+    assert 'id="magnetAuto"' not in html
+    assert 'sc_magnet_fallback' not in html
+    assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
+    assert html.index('id="findInput"') < html.index('id="findSubmit"') < html.index('id="youtubeSearch"') < html.index('id="magnetSearch"')
+    assert 'id="youtubeSearch" type="button" class="secondary" aria-describedby=' in html
+    assert 'id="magnetSearch" type="button" class="secondary" aria-describedby=' in html
+    assert html.count('input.addEventListener("sc-find-external",request)') == 2
+    assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
+    assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
+    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_explicit_smartfind_completion_once_and_magnet_cascade():
+    html = page()
+    start = html.index("  function submitFind(){")
+    source = html[start:html.index("  if(form)form.addEventListener", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="paired",events=[],local=0,kind="film",availableOnly=true;
+const input={value:"Open film",dispatchEvent:e=>events.push(e.type)};
+function run(){events.push("local");local++}
+"""
+    checks = r"""
+submitFind();
+assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
+events=[];submitFind();assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
+for(const q of ["", "ab", "artist:local"]){
+  input.value=q;events=[];submitFind();
+  assert.deepEqual(events,["sc-find-submit","local"]);
+}
+input.value="Other film";csrf="";events=[];submitFind();
+assert.deepEqual(events,["sc-find-submit","local"]);
+assert.equal(local,6);
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_explicit_find_youtube_then_magnet_on_hit_empty_failure_or_unavailable():
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),search=$("youtubeSearch")')
+    end = html.index('// #591:', start)
+    source = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.listeners={};this.children=[];this.dataset={};this.value="Open film";this.checked=false;this.textContent="Unavailable"}
+  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
+  dispatchEvent(e){for(const fn of this.listeners[e.type]||[])fn(e)}
+  replaceChildren(){this.children=[]} append(...children){this.children.push(...children)}
+  setAttribute(){} focus(){}
+  contains(node){return this===node||this.children.some(child=>child.contains(node))}
+  querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==="."+child.className?[child]:[]),...child.querySelectorAll(selector)])}
+}
+const elements={},$=id=>elements[id]??=new Element();
+const document={createElement:()=>new Element()};
+const localStorage={getItem:()=>null,setItem(){}};
+let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
+let linkStorageAvailable=true, calls=[],mode="empty",resolveOld;
+let submissions=[],admission="reject",resolveSubmission,refreshes=0;
+const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
+async function post(url,body){
+  const {q}=body;
+  if(url==="/api/link-jobs"){
+    submissions.push(body);
+    if(admission==="reject")throw Error("Worker unavailable");
+    return new Promise(resolve=>{resolveSubmission=resolve});
+  }
+  calls.push([url,q]);
+  if(url.endsWith("youtube")){
+    if(mode==="error")throw Error("provider failed");
+    if(mode==="hit")return {results:[{id:"abcdefghijk"}]};
+    if(mode==="delay")return new Promise(resolve=>{resolveOld=resolve});
+  }
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}],
+          ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
+}
+const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
+const event=type=>input.dispatchEvent(new Event(type));
+"""
+    checks = r"""
+(async()=>{
+  event("input");await tick();assert.deepEqual(calls,[]);
+  event("sc-find-submit");event("sc-find-external");await tick();
+  assert.deepEqual(calls.map(c=>c[0]),["/api/search/youtube","/api/search/magnets"]);
+  assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
+  for(const next of ["hit","error","unavailable"]){
+    calls=[];mode=next;linkCapabilities.youtube_search=next!=="unavailable";
+    event("sc-find-submit");event("sc-find-external");await tick();
+    const expected=next==="unavailable"?["/api/search/magnets"]:["/api/search/youtube","/api/search/magnets"];
+    assert.deepEqual(calls.map(c=>c[0]),expected);
+    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: Internet Archive unavailable/);
+    if(next==="unavailable")assert.doesNotMatch($("magnetSearchStatus").textContent,/Incomplete search/);
+    if(next==="hit"){
+      assert.equal($("youtubeResults").children.length,1);
+      const add=$("youtubeResults").children[0].children[1].children[0];
+      linkCapabilities.youtube=false;linkStorageAvailable=false;
+      add.dispatchEvent(new Event("click"));await tick();
+      assert.equal(submissions.length,1);
+      assert.equal(submissions[0].url,"https://www.youtube.com/watch?v=abcdefghijk");
+      assert.equal($("youtubeSearchStatus").textContent,"Worker unavailable");
+      assert.equal(add.disabled,false);
+      assert.equal(add.textContent,"Retry add to Up Next");
+      admission="accept";
+      add.dispatchEvent(new Event("click"));add.dispatchEvent(new Event("click"));
+      assert.equal(submissions.length,2);
+      assert.equal(submissions[0].request_id,submissions[1].request_id);
+      assert.equal(add.disabled,true);
+      resolveSubmission({message:"Accepted"});await tick();
+      assert.equal(add.textContent,"Download requested");
+      assert.equal($("youtubeSearchStatus").textContent,"Accepted");
+      assert.equal(refreshes,1);
+      linkStorageAvailable=true;
+      assert.equal($("magnetResults").querySelectorAll(".queue-item").length,1);
+    }
+  }
+  calls=[];mode="delay";linkCapabilities.youtube_search=true;resolveOld=undefined;
+  event("sc-find-submit");event("sc-find-external");await tick();
+  assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/magnets","Open film"]]);
+  assert.equal(typeof resolveOld,"function");
+  input.value="Another film";event("input");event("sc-find-submit");event("sc-find-external");
+  mode="empty";resolveOld({results:[]});await tick();await tick();
+  assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/magnets","Open film"],["/api/search/magnets","Another film"],["/api/search/youtube","Another film"]]);
+})().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_magnets_are_copyable_without_acquisition_worker():
+    html = page()
+    assert 'copy.textContent="Copy magnet"' in html
+    assert 'link.value="magnet:?xt=urn:btih:"+result.id' in html
+    assert 'navigator.clipboard.writeText(link.value)' in html
+    assert "no qualified download worker available" in html
+    assert 'link.select()' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
+    end = html.index("\n})();", start) + len("\n})();")
+    source = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+class Element {
+  constructor(){this.listeners={};this.children=[];this.dataset={};this.value="Open film";this.checked=false;this.hidden=false;this.textContent="";this.className="";this.attrs={};this.parentNode=null}
+  addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
+  dispatchEvent(e){for(const fn of this.listeners[e.type]||[])fn(e)}
+  append(...children){for(const child of children){child.parentNode?.remove(child);child.parentNode=this;this.children.push(child)}}
+  replaceChildren(...children){for(const child of this.children)child.parentNode=null;this.children=[];this.append(...children)}
+  remove(child){this.children=this.children.filter(item=>item!==child);if(child)child.parentNode=null}
+  setAttribute(k,v){this.attrs[k]=v}
+  contains(node){return this===node||this.children.some(child=>child.contains(node))}
+  querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==="."+child.className?[child]:[]),...child.querySelectorAll(selector)])}
+}
+const elements={},$=id=>elements[id]??=new Element();
+const document={createElement:()=>new Element(),activeElement:null};
+const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
+let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
+const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
+async function refresh(){refreshes++}
+async function post(url,body){calls.push({url,body});if(url==="/api/search/magnets")return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]};if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
+"""
+    checks = r"""
+(async()=>{
+  search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
+  const row=out.querySelectorAll(".queue-item")[0];assert.ok(row,"Find shows a magnet result");
+  const add=row.children[1].children[0];assert.equal(add.textContent,"Add to queue");
+  linkCapabilities.magnet=false;linkStorageAvailable=false;
+  await add.listeners.click[0]();assert.equal(add.disabled,false,"failed acknowledgement leaves a retry action");
+  assert.equal(status.textContent,"response lost");
+  await Promise.all([add.listeners.click[0](),add.listeners.click[0]()]);
+  assert.equal(calls.filter(c=>c.url==="/api/link-jobs").length,2);
+  const [first,retry]=calls.filter(c=>c.url==="/api/link-jobs");
+  assert.equal(first.body.url,"magnet:?xt=urn:btih:"+"a".repeat(40));
+  assert.equal(first.body.request_id,retry.body.request_id,"retry preserves idempotency");
+  assert.equal(Object.hasOwn(first.body,"authorised"),false);
+  assert.equal(add.textContent,"Download requested");assert.equal(refreshes,1);
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_find_play_button_sends_play_key_and_shows_server_message():
+    html = page()
+    assert 'play.textContent="Play"' in html
+    # #5291: Play needs the confirmed device target, so the request carries cast_target.
+    assert 'const target=await confirmDeviceTarget(session);' in html
+    assert 'action:"play_key",cast_target:target,key:it.id' in html
+    assert 'if(!target){feedback.textContent="Device playback not requested.";return}' in html
+    assert 'feedback.textContent=err.message||"Could not play media. Retry."' in html
+    assert 'a.append(play,add)' in html
+    assert 'if(!(it.copies||[]).some(c=>c.online)){play.disabled=true' in html
+
+
+def test_activity_describes_and_classifies_play_key():
+    html = page()
+    assert 'play_key:"played"+q+" from search"' in html
+    # Not a queue_ action, so the Playback filter (not Queue) matches it.
+    assert 'a.startsWith("queue_")' in html
+
+
+def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
+    """#8070: chip + change menu, override sent as `kind`, never persisted."""
+    html = page()
+    assert 'const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"}' in html
+    assert 'kindChip.title=typeof c.reason==="string"?c.reason:""' in html
+    assert 'kindChip.setAttribute("aria-label","Identified as "' in html
+    assert 'kindChip.setAttribute("aria-haspopup","true")' in html
+    assert 'event.key==="Escape"' in html and 'event.key==="ArrowDown"' in html
+    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
+    assert 'showKind(response.classification)' in html
+    assert 'pending={q,session,generation:current,kind:kindOverride}' in html
+    assert 'function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride=""' in html
+    start = html.index("let kindOverride")
+    end = html.index("async function drain", start)
+    assert "localStorage" not in html[start:end] and "sessionStorage" not in html[start:end]
+    assert ".find-kind-chip" in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_cached_magnet_source_link_updates_without_untrusted_urls():
+    html = page()
+    start = html.index("  function catalogueId(result){")
+    source = html[start:html.index("  function retainUnavailableRows", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const anchor={};
+updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"open-film"});
+assert.equal(anchor.href,"https://archive.org/details/open-film");
+assert.equal(anchor.hidden,false);
+updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"../unsafe"});
+assert.equal(anchor.href,"");assert.equal(anchor.hidden,true);
+updateSourceLink(anchor,{source:"Cached webtorrent",provider:"webtorrent"});
+assert.equal(anchor.href,"https://webtorrent.io/free-torrents");
+assert.equal(anchor.hidden,false);
+updateSourceLink(anchor,{source:"Cached archive",provider:"webtorrent",archive_id:"open-film"});
+assert.equal(anchor.hidden,true);
+updateSourceLink(anchor,{source:"Internet Archive",archive_id:"new-film"});
+assert.equal(anchor.href,"https://archive.org/details/new-film");
+assert.equal(anchor.hidden,false);
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert "updateSourceLink(entry.source,result)" in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_related_results_do_not_masquerade_as_matching_work():
+    html = page()
+    start = html.index("  const groupKind=result=>")
+    source = html[start:html.index("  function catalogueId", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const kindNames={film:"Film",show:"TV show",book:"Book",music:"Music"};
+assert.equal(groupKind({kind:"film",title_match_rank:0}),"related");
+assert.equal(groupKind({kind:"film",title_match_rank:2}),"film");
+assert.equal(groupKind({kind:"show",title_match_rank:1}),"show");
+assert.equal(groupKind({kind:"unknown"}),"other");
+assert.equal(workSummary({title:"Example Film",kind:"film",year:2020,runtime:5400}),
+             "Identified work: Example Film (2020) · Film · 90 min (catalogue estimate). ");
+assert.equal(workSummary({title:"",kind:"film"}),"");
+assert.equal(workSummary(null),"");
+"""
+    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
+    assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
+    assert 'workSummary(response.work)+relatedOnly' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
+    html = page()
+    start = html.index("  function retainUnavailableRows")
+    retain = html[start:html.index("  // #8070:", start)]
+    start = html.index("  function coverageNote")
+    coverage = html[start:html.index("  // #8070:", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const magnetResultLimit=50;
+const row={remove(){throw Error("reviewed row should survive outage")}};
+const entry={row,provider:"archive",kind:"film",meta:{},freshMeta:"Original observation"};
+const rows=new Map([["a",entry]]),seen=new Set(),groups={film:[]};
+const response={discovery_error:"Magnet discovery could not complete. Try again."};
+assert.equal(retainUnavailableRows(rows,seen,groups,response),1);
+assert.equal(groups.film[0],row);
+assert.match(entry.meta.textContent,/Previous result; seed count not refreshed/);
+assert.match(coverageNote(response),/Incomplete search/);
+assert.equal(coverageNote({}),"");
+"""
+    subprocess.run(["node", "-"], input=retain + coverage + checks,
+                   text=True, check=True, timeout=30)
+    assert 'response.discovery_error?"No fresh catalogue results."' in html

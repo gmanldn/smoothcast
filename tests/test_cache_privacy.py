@@ -95,7 +95,9 @@ def test_session_saves_are_atomic_0600_even_under_permissive_umask(tmp_path):
     assert mode(session_file) == 0o600
     assert json.loads(session_file.read_text("utf-8")) == {
         "film": "/private/Movie.mkv", "position": 123}
+    assert "_schema" not in json.loads(session_file.read_text("utf-8"))
     assert list(directory.glob(".session.json-*.tmp")) == []
+    assert list(directory.glob("session.json-*.tmp")) == []
 
 
 @pytest.mark.parametrize("failure", ["replace", "fsync"])

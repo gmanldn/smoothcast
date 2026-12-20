@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import progress_model
 import stream_watchdog
 
@@ -156,6 +156,7 @@ def test_gui_wiring_never_restarts_completed_or_paused_movie():
     w._restart_at.assert_not_called()
 
 
+@requires_gui_modules("cast_av.py", "cast_control.py", "cast_discovery.py", "cast_lifecycle_actions.py", "cast_portal.py", "cast_portal_host.py", "cast_queue.py", "cast_settings.py", "playlist_ui.py", "queue_row_ui.py", "queue_selection.py")
 def test_existing_ui_tick_calls_watchdog_without_new_timer_or_cast():
     source = main_window_methods()["_tick"]
     assert "stream_watchdog.recover_window(self, snapshot, position)" in source
@@ -169,3 +170,49 @@ def test_existing_ui_tick_calls_watchdog_without_new_timer_or_cast():
     assert "stream_watchdog.recover_window(w, session.progress()" in (
         main_window_methods()["_hidden_watchdog_tick"]
     )
+
+
+def test_stale_receiver_status_is_unverified_and_never_restarts_a_healthy_stream():
+    """A missed status poll freezes the cached playhead; that is not a receiver stall."""
+    w = stream_watchdog.StreamWatchdog(encoder_timeout=20, receiver_timeout=35)
+
+    def seen(now, age, encoded, received=8):
+        return w.observe(session="movie", epoch=1, now=now, receiver_state="PLAYING",
+                         owned=True, busy=False, encoder_seconds=encoded,
+                         receiver_seconds=received, receiver_age=age, seconds_remaining=100.0)
+
+    assert seen(0, 0.5, 4) is None
+    # Status polls keep missing: the reading ages while the encoder keeps going.
+    for now in range(10, 130, 10):
+        assert seen(now, 9.0 + now, 4 + now) is None
+    assert w.restarts == 0
+    # The same frozen playhead with a fresh reading is a real stall.
+    assert seen(131, 0.5, 135) is None
+    assert seen(170, 0.5, 174) == "receiver_stalled"
+    assert w.restarts == 1
+
+
+def test_a_reading_just_inside_the_freshness_limit_still_counts():
+    w = stream_watchdog.StreamWatchdog(encoder_timeout=20, receiver_timeout=35)
+    edge = stream_watchdog.STALE_RECEIVER_STATUS_SECONDS
+    kwargs = dict(session="m", epoch=1, receiver_state="PLAYING", owned=True, busy=False,
+                  receiver_seconds=8, receiver_age=edge, seconds_remaining=100.0)
+    assert w.observe(now=0, encoder_seconds=4, **kwargs) is None
+    assert w.observe(now=36, encoder_seconds=40, **kwargs) == "receiver_stalled"
+
+
+def test_gui_wiring_ignores_a_status_reading_older_than_the_limit():
+    w, session = fake_window()
+    w._receiver_seen_at = -100.0          # last good reading is long gone
+    with mock.patch.object(stream_watchdog.time, "monotonic", side_effect=lambda: clock[0]):
+        for tick in (0, 21, 50):
+            clock[0] = tick
+            stream_watchdog.recover_window(
+                w, progress_model.Progress(out_time=8 + tick, progress="continue"), 75)
+    w._restart_at.assert_not_called()
+
+
+def test_restart_evidence_line_reports_numbers_and_tolerates_missing_values():
+    line = stream_watchdog._evidence("receiver_stalled", 120.0, None, float("nan"), 3.25, "PLAYING")
+    assert line == ("cause=receiver_stalled receiver_state=PLAYING encoder_out=120.0s "
+                    "receiver_pos=n/a buffer_ahead=n/a receiver_age=3.2s")

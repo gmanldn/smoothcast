@@ -39,3 +39,12 @@ def test_invalidated_by_reorder_and_equal_power_gains():
         o, i = cp.gains(t)
         assert math.isclose(o * o + i * i, 1.0)
     assert "acrossfade=d=5" in cp.filter_graph(5) and "alimiter" in cp.filter_graph(5)
+
+
+def test_clamp_seconds_hostile_numbers():
+    assert cp.clamp_seconds(10**400) == cp.MAX_S
+    assert cp.clamp_seconds(-10**400) == cp.MIN_S
+    assert cp.clamp_seconds(float("inf")) == cp.MAX_S
+    assert cp.clamp_seconds(float("-inf")) == cp.MIN_S
+    assert cp.clamp_seconds(float("nan")) == cp.SUGGESTED_S
+    assert cp.clamp_seconds(-5) == cp.MIN_S

@@ -13,6 +13,13 @@ import playback_state
 import progress_model
 
 
+# A receiver reading older than this is unverified, not "stalled". The GUI keeps the
+# last good status through missed polls (a busy TV, an 8 s status-helper timeout),
+# so its playhead freezes while the TV plays on; judging that frozen number would
+# tear down and rebuild a healthy stream (a 13-28 s interruption each time).
+STALE_RECEIVER_STATUS_SECONDS = 8.0
+
+
 class StreamWatchdog:
     """Differentiate encoder and receiver stalls with at most ``max_restarts`` recoveries (default 2, detected after 12 s / 20 s).
 
@@ -49,6 +56,8 @@ class StreamWatchdog:
         self._restart_at: float | None = None
         self._restart_kind = ""
         self._active_suspect_after = self.suspect_after
+        self._ahead: float | None = None
+        self._ahead_at: float | None = None
 
     @staticmethod
     def _seconds(value: object) -> float | None:
@@ -72,7 +81,7 @@ class StreamWatchdog:
         receiver_state: str, owned: bool, busy: bool,
         encoder_seconds: object, receiver_seconds: object,
         encoder_done: bool = False, seconds_remaining: float | None = None,
-        buffer_ahead_seconds: object = None,
+        buffer_ahead_seconds: object = None, receiver_age: object = None,
     ) -> str | None:
         if session is None:
             self.reset()
@@ -102,7 +111,9 @@ class StreamWatchdog:
 
         # The TV's actual media URL is the ownership authority. Never
         # restart playback merely because something is visible on the port.
+        age = self._seconds(receiver_age)
         if (not owned or busy or receiver_state not in {"PLAYING", "BUFFERING"}
+                or (age is not None and age > STALE_RECEIVER_STATUS_SECONDS)
                 or encoder_done or
                 (seconds_remaining is not None and seconds_remaining <= 8)):
             # Resume from pause/network loss without counting those seconds
@@ -115,6 +126,7 @@ class StreamWatchdog:
         self._seen_at = now
 
         ahead = self._finite(buffer_ahead_seconds)
+        self._ahead, self._ahead_at = ahead, now if ahead is not None else None
         thin_buffer = ahead is not None and ahead <= self.thin_buffer_seconds
         encoder_timeout = self.encoder_timeout * (0.5 if thin_buffer else 1.0)
         receiver_timeout = self.receiver_timeout * (0.5 if thin_buffer else 1.0)
@@ -147,6 +159,14 @@ class StreamWatchdog:
         self._restart_at = now
         self._restart_kind = "encoder" if encoder_stalled else "receiver"
         return "encoder_stalled" if encoder_stalled else "receiver_stalled"
+
+    def fresh_buffer_ahead(self, now: float, max_age: float = 10.0) -> float | None:
+        """Last measured encoder-ahead seconds of an owned, playing stream, or None when
+        unmeasured, negative or older than ``max_age`` (monotonic ``now``). Never inferred."""
+        ahead, at = self._ahead, self._ahead_at
+        if ahead is None or at is None or ahead < 0 or not 0 <= now - at <= max_age:
+            return None
+        return ahead
 
     def status(self) -> dict:
         """What the user should see right now; pure read of the last ``observe``.
@@ -214,6 +234,15 @@ def show_recovery(window) -> None:
     label.set_visible(bool(v["show"]))
 
 
+def _evidence(outcome: str, encoder_s, receiver_s, buffer_ahead, receiver_age, state) -> str:
+    """One line of the numbers behind a restart so causes are read, not inferred (#769)."""
+    def num(value) -> str:
+        return f"{value:.1f}s" if type(value) in (int, float) and math.isfinite(value) else "n/a"
+    return (f"cause={outcome} receiver_state={state or 'n/a'} encoder_out={num(encoder_s)} "
+            f"receiver_pos={num(receiver_s)} buffer_ahead={num(buffer_ahead)} "
+            f"receiver_age={num(receiver_age)}")
+
+
 def recover_window(window, snapshot: progress_model.Progress, position: float | None) -> None:
     """Apply pure health verdicts to the current GTK window without blocking."""
     session = window.session
@@ -238,6 +267,9 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         encoded_position - position
         if encoded_position is not None and position is not None else None
     )
+    seen_at = getattr(window, "_receiver_seen_at", None)
+    receiver_age = (time.monotonic() - seen_at
+                    if type(seen_at) in (int, float) else None)
     outcome = window._stream_watchdog.observe(
         session=session, epoch=state.started_at, now=time.monotonic(),
         receiver_state=window.device_state,
@@ -246,7 +278,7 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         receiver_seconds=info.get("current_time") if info else None,
         encoder_done=snapshot.done,
         seconds_remaining=remaining,
-        buffer_ahead_seconds=buffer_ahead,
+        buffer_ahead_seconds=buffer_ahead, receiver_age=receiver_age,
     )
     show_recovery(window)
     if outcome in {"encoder_stalled", "receiver_stalled"}:
@@ -257,7 +289,9 @@ def recover_window(window, snapshot: progress_model.Progress, position: float | 
         reason = ("FFmpeg stopped advancing" if outcome == "encoder_stalled"
                   else "the receiver stopped consuming HLS media")
         window.toast("Playback stalled; attempting one safe restart", error=True)
-        window._console(f"Watchdog: {reason}; restarting owned HLS stream once")
+        evidence = _evidence(outcome, snapshot.out_time, info.get("current_time") if info else None,
+                             buffer_ahead, receiver_age, window.device_state)
+        window._console(f"Watchdog: {reason}; restarting owned HLS stream once ({evidence})")
         target = max(0.0, position if position is not None else state.offset)
         window._restart_at(session, target)
     elif outcome == "recovery_exhausted":

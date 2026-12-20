@@ -23,6 +23,7 @@ import subprocess
 import threading
 from typing import BinaryIO, Callable
 
+import media_activity
 import process_priority
 import media_tools
 
@@ -30,7 +31,9 @@ CHUNK = 64 * 1024
 MAX_STREAMS = 8
 MAX_TRANSCODES = 2
 MAX_START_SECONDS = 24 * 60 * 60
-_RANGE = re.compile(r"^bytes=(\d{0,18})-(\d{0,18})$")
+# Shared browser H.264 geometry: even dimensions, capped width, preserved display ratio.
+BROWSER_VIDEO_SCALE = "scale='max(2,trunc(min(1280,iw)/2)*2)':'max(2,round(ih*ow/iw/2)*2)'"
+_RANGE = re.compile(r"^bytes=([0-9]{0,18})-([0-9]{0,18})$")
 _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _transcodes = threading.BoundedSemaphore(MAX_TRANSCODES)
 
@@ -78,8 +81,13 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 
 def open_regular(path: str | os.PathLike[str]) -> tuple[BinaryIO, int]:
     """Open *path* read-only, refusing symlinks, devices and directories."""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    # Windows CRT descriptors must be binary before any read or seek.
+    flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+             | getattr(os, "O_BINARY", 0))
     try:
+        # Windows has no O_NOFOLLOW, so a link would be followed: refuse it explicitly.
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):
+            raise MediaError(404, "That media is no longer available")
         fd = os.open(os.fspath(path), flags)
     except OSError:
         raise MediaError(404, "That media is no longer available") from None
@@ -133,10 +141,13 @@ def file_generation(info: os.stat_result) -> str:
 def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
                  head: bool = False,
                  mesh_generation: bool = False,
+                 expected_generation: str | None = None,
                  write_headers: Callable[[int, dict], None]) -> None:
     """Send one file (or one byte range of it) to *handler*'s socket."""
     file, size = open_regular(path)
     with file:
+        if expected_generation is not None and file_generation(os.fstat(file.fileno())) != expected_generation:
+            raise MediaError(409, "Local preview source changed")
         try:
             span = parse_range(handler.headers.get("Range"), size)
         except MediaError as exc:
@@ -159,15 +170,23 @@ def serve_direct(handler, path: str | os.PathLike[str], mime: str, *,
             return
         file.seek(first)
         remaining = length
-        while remaining > 0:
-            chunk = file.read(min(CHUNK, remaining))
-            if not chunk:
-                break
-            try:
-                handler.wfile.write(chunk)
-            except OSError:
-                return
-            remaining -= len(chunk)
+        with media_activity.shared.serving(_peer(handler)) as sent:
+            while remaining > 0:
+                chunk = file.read(min(CHUNK, remaining))
+                if not chunk:
+                    break
+                try:
+                    handler.wfile.write(chunk)
+                except OSError:
+                    return
+                sent.add(len(chunk))
+                remaining -= len(chunk)
+
+
+def _peer(handler) -> str | None:
+    """Who is reading: the connecting address only, never a path, header or cookie."""
+    address = getattr(handler, "client_address", None)
+    return str(address[0]) if isinstance(address, tuple) and address else None
 
 
 def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]:
@@ -182,7 +201,7 @@ def ffmpeg_command(ffmpeg: str, path: str, kind: str, start: float) -> list[str]
         command += [
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-            "-vf", "scale='min(1280,iw)':-2", "-profile:v", "main",
+            "-vf", BROWSER_VIDEO_SCALE, "-profile:v", "main",
             "-c:a", "aac", "-ac", "2", "-b:a", "160k",
         ]
     else:
@@ -211,7 +230,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
     if head:
         write_headers(200, {"Content-Type": mime})
         return
-    with transcode_slot():
+    with transcode_slot(), media_activity.shared.serving(_peer(handler)) as sent:
         proc = popen(
             ffmpeg_command(ffmpeg, str(path), kind, start),
             # FileIO reads available bytes rather than waiting to fill a
@@ -232,6 +251,7 @@ def serve_transcode(handler, path: str | os.PathLike[str], kind: str,
                     handler.wfile.write(chunk)
                 except OSError:
                     return
+                sent.add(len(chunk))
                 chunk = proc.stdout.read(CHUNK)
         finally:
             _reap(proc)

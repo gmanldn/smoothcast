@@ -10,6 +10,10 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import streamer
+from gui_source import requires_gui_modules
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def chapter(start, end, title=''):
@@ -42,6 +46,7 @@ def test_probe_binds_chapters_to_same_media():
     assert info.chapters == (streamer.Chapter(1.5, 2.3, "Scene"),)
 
 
+@requires_gui_modules("bookmark_ui.py", "cast_control.py", "cast_ui.py", "cast_queue.py")
 def test_chapter_jump_cannot_seek_other_film_or_foreign_stream():
     text = (ROOT / "src" / "bookmark_ui.py").read_text(encoding="utf-8")
     tree = ast.parse(text)
@@ -56,13 +61,13 @@ def test_chapter_jump_cannot_seek_other_film_or_foreign_stream():
     info = streamer.MediaInfo(Path("/film.mkv"))
     info.chapters = (streamer.Chapter(2.5, 3.5, "Scene"),)
     w.media, w.session, w.external = info, None, False
-    w._preview_path, w.seek_to, w.toast = "/film.mkv", Mock(), Mock()
+    w._preview_path, w.seek_to, w.toast = str(Path("/film.mkv")), Mock(), Mock()
     w._jump_to_chapter(0)
     w.seek_to.assert_called_once_with(2.5, feedback_label="Chapter: Scene")
-    w._preview_path = "/different.mkv"
+    w._preview_path = str(Path("/different.mkv"))
     w._jump_to_chapter(0)
     assert w.seek_to.call_count == 1
-    w.session = SimpleNamespace(state=SimpleNamespace(file="/film.mkv"))
+    w.session = SimpleNamespace(state=SimpleNamespace(file=str(Path("/film.mkv"))))
     w._jump_to_chapter(0)
     assert w.seek_to.call_count == 2
     w.external = True
@@ -70,13 +75,11 @@ def test_chapter_jump_cannot_seek_other_film_or_foreign_stream():
     assert w.seek_to.call_count == 2
 
 
+@requires_gui_modules("bookmark_ui.py", "cast_control.py", "cast_ui.py")
 def test_chapter_action_is_parameterised_and_menu_refreshes():
-    control = (ROOT / "src" / "cast_control.py").read_text()
-    menu = (ROOT / "src" / "cast_ui.py").read_text()
-    from gui_source import legacy_self
-    queue = legacy_self((ROOT / "src" / "cast_queue.py").read_text())
-    probe = (ROOT / "src" / "streamer.py").read_text()
+    control = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
+    menu = (ROOT / "src" / "cast_ui.py").read_text(encoding="utf-8")
+    probe = (ROOT / "src" / "streamer.py").read_text(encoding="utf-8")
     assert '"chapter-jump", GLib.VariantType.new("i")' in control
     assert 'append_submenu("Chapters", self._build_chapters_menu())' in menu
-    assert "self.menu_button.set_menu_model(self._build_menu())" in queue
     assert '"-show_chapters"' in probe

@@ -23,7 +23,8 @@ def test_policy_lives_in_data():
     assert pr.match("GET", "/api/status").auth
     assert not pr.match("POST", "/api/login").csrf
     assert {"/", "/api/login"} <= pr.public_paths() | {"/api/login"}
-    assert all(r.csrf for r in pr.ROUTES if r.method == "POST" and r.path != "/api/login")
+    assert all(r.csrf for r in pr.ROUTES if r.method == "POST"
+               and r.path not in {"/api/login", "/api/launch-tab/release"})
 
 
 def test_upload_routes_are_throttled_as_uploads():

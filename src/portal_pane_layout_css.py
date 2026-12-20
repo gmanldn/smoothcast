@@ -1,0 +1,80 @@
+"""Masthead layout and accessible pane identity overrides."""
+
+CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may
+   wrap at phone widths, never pushing the logo out of the masthead. */
+#appBar .brand-text{flex-shrink:0}
+/* The separator is its own flex item; the brand gap is identical on either side. */
+#appBar .site-tagline{flex:0 1 auto;min-width:0;display:flex;align-items:baseline;gap:var(--masthead-brand-gap);margin-inline-start:0;
+  font-family:inherit;font-size:clamp(.72rem,2.4vw,1.02rem);line-height:1.15;overflow-wrap:anywhere}
+/* Optical alignment with the larger wordmark, without changing flex layout or bar height. */
+@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}
+/* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
+@media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
+@media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
+/* A two-line version at 361 px must still fit inside the bar (#7621). */
+@media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
+/* Keep the visible now-playing control on its own row on narrow screens
+   when there are no update/transfer controls competing for that row. */
+@media(max-width:760px){
+ :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))){flex-wrap:wrap;align-content:center;row-gap:4px}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
+ #appBar:has(#barNow:not([hidden])):not(:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]))) #barNow{order:4;flex:1 1 100%;max-width:none;min-height:40px}
+}
+/* Preserve the wordmark and tagline; truncate playback text instead. */
+@media(min-width:761px){
+ #appBar .brand{min-width:min-content}
+ #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
+ #appBar #barNow{flex:1 1 0;min-width:48px}
+ #appBar #updateBtn{flex-shrink:0}
+}
+/* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
+   row (#7621): move the status controls to a second row, as phones do, until 960 px. */
+@media(min-width:761px) and (max-width:960px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])){flex-wrap:wrap;align-content:center;row-gap:4px}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #barTransfers{order:4}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5}
+}
+/* Static pane headings receive programmatic focus; real controls keep their focus rings. */
+#dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading):focus{outline:none}
+#dashboard>nav>a:focus-visible{outline:3px solid var(--focus);outline-offset:-3px}
+@media(prefers-contrast:more),(forced-colors:active){
+ #appBar .site-tagline,
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading,#dashboard>nav>a){text-shadow:none}
+ #dashboard :is(#homePanel #homeHeading,#queueHeading,#mediaHeading,#audioHeading,#videoHeading,#peopleHeading,#findHeading,#meshTitle,#roomSettingsHeading,#screensPanelHeading,#projectsHeading),#dashboard>nav>a[aria-current="page"]{text-decoration:underline;text-underline-offset:.2em}
+}
+@media(forced-colors:active){
+ #appBar .site-tagline{color:CanvasText}
+ #dashboard :is(#homePanel #homeHeading,#dashboard>nav>a):where(a){color:ButtonText}
+}
+
+/* The logo group is always the first item in the masthead, at every width (#7890): any
+   later-added control (receiver chip, Home, Update, Transfers) sorts after it, never before. */
+#appBar .brand{order:-1}
+#appBar .receiver-chip{order:3;flex:0 1 auto}
+/* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
+#appBar .brand h1{font-weight:850;letter-spacing:-.04em;color:var(--text);
+  text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
+#appBar .site-tagline::before{content:"-";flex:none}
+:root:has(#appBar){--bar-h:92px}
+#appBar .brand .site-mark{width:75px;height:75px}
+#appBar .brand .site-mark svg{width:51px;height:51px}
+@media(max-width:560px){:root:has(#appBar){--bar-h:76px}#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
+/* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark. */
+@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:1.15rem}}
+@media(max-width:399px){#appBar .brand .site-mark{width:44px;height:44px}#appBar .brand .site-mark svg{width:34px;height:34px}}
+@media(max-width:359px){#appBar .brand h1{font-size:1.125rem}}
+/* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
+@media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
+@media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
+@media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
+/* Version and build name ride inside the update button, above its status. */
+#appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.7rem;font-weight:500;opacity:.85;margin-bottom:2px}
+"""
+
+import portal_receiver_chip
+
+CSS += portal_receiver_chip.CSS

@@ -52,6 +52,24 @@ class CodenameTests(unittest.TestCase):
         self.assertEqual(commit_identity.codename(sha),
                          commit_identity.codename(sha))
 
+    def test_consecutive_patch_words_always_change(self):
+        previous = None
+        for patch in range(500):
+            sha = f"{patch:040x}"
+            word = commit_identity.release_codename(f"v2.3.{patch}", sha)
+            self.assertNotEqual(word, previous)
+            previous = word
+
+    def test_second_precision_is_displayed_without_inventing_legacy_seconds(self):
+        sha = "a" * 40
+        word = commit_identity.release_codename("v2.3.1", sha)
+        self.assertEqual(commit_identity.display_label("v2.3.1", sha, "2026-12-01 031501"),
+                         f"v2.3.1 - 2026-12-01 031501 - {word}")
+        self.assertEqual(commit_identity.display_label("v2.3.1", sha, "2026-12-01 0315"),
+                         f"v2.3.1 - 2026-12-01 0315 - {word}")
+        self.assertEqual(commit_identity.display_label("v2.3.1", sha, "2026-12-01 031560"),
+                         f"v2.3.1 - Unknown - {word}")
+
     def test_invalid_revision_has_no_codename(self):
         for revision in (None, "", "abc", "a" * 39, "a" * 41, "g" * 40,
                          "a" * 63, "a" * 65):
@@ -60,7 +78,7 @@ class CodenameTests(unittest.TestCase):
 
     def test_display_label_marks_missing_provenance_unknown(self):
         sha = "a" * 40
-        word = commit_identity.codename(sha)
+        word = commit_identity.release_codename(version.label(), sha)
         self.assertEqual(
             commit_identity.display_label(version.label(), sha, "2026-11-09"),
             f"{version.label()} - Unknown - {word}")
@@ -76,7 +94,7 @@ class CodenameTests(unittest.TestCase):
 
     def test_display_label_includes_zero_padded_time_and_rejects_bad_times(self):
         sha = "a" * 40
-        word = commit_identity.codename(sha)
+        word = commit_identity.release_codename("v2.1.5", sha)
         self.assertEqual(commit_identity.display_label("v2.1.5", sha, "2026-11-26 0726"),
                          f"v2.1.5 - 2026-11-26 0726 - {word}")
         for bad in ("2026-11-26 2400", "2026-11-26 0760", "2026-11-26 726",
@@ -125,23 +143,23 @@ class CommitDateTests(unittest.TestCase):
             ["git", "-C", str(self.root), *args], text=True, env=env,
         ).strip()
 
-    def test_loose_commit_date_uses_the_commit_timezone(self):
+    def test_loose_commit_date_normalizes_to_utc_seconds(self):
         self.assertEqual(version.read_checkout_revision(self.root), self.sha)
         self.assertTrue(
             (self.root / ".git" / "objects" / self.sha[:2] / self.sha[2:]).is_file())
-        # 23:30-05:00 is already the next day in UTC; the commit's own date wins.
-        self.assertEqual(version.read_checkout_commit_date(self.root), "2026-11-09 2330")
+        # Normalize different agent timezones to the same UTC timeline.
+        self.assertEqual(version.read_checkout_commit_date(self.root), "2026-11-10 043000")
         self.assertEqual(version.read_checkout_commit_date(self.root, self.sha),
-                         "2026-11-09 2330")
+                         "2026-11-10 043000")
 
     def test_packed_commit_date_survives_repack(self):
         self.git("repack", "-adq")
         self.git("prune-packed")
         self.assertFalse(
             (self.root / ".git" / "objects" / self.sha[:2] / self.sha[2:]).exists())
-        self.assertEqual(version.read_checkout_commit_date(self.root), "2026-11-09 2330")
+        self.assertEqual(version.read_checkout_commit_date(self.root), "2026-11-10 043000")
         self.assertEqual(version.read_checkout_commit_date(self.root, self.sha),
-                         "2026-11-09 2330")
+                         "2026-11-10 043000")
 
     def test_missing_and_malformed_revisions_fail_closed(self):
         self.assertIsNone(version.read_checkout_commit_date(self.root, "0" * 40))
@@ -168,7 +186,7 @@ class IdentityDocumentationTests(unittest.TestCase):
             lowered = text.lower()
             self.assertIn("weapon", lowered)
             self.assertIn("committer date", lowered)
-        self.assertIn("vX.Y.Z - YYYY-MM-DD HHMM - Codename", release_flow)
+        self.assertIn("vX.Y.Z - YYYY-MM-DD HHMMSS - Codename", release_flow)
 
 
 if __name__ == "__main__":

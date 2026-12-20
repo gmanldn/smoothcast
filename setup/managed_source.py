@@ -12,7 +12,7 @@ fetch of the selected branch (and tags when provenance is verified).
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 import re
 import subprocess
@@ -32,6 +32,17 @@ class SourceError(ValueError):
     """Candidate cannot be trusted or acquired; nothing was staged."""
 
 
+class SourceBusy(SourceError):
+    """Git timed out on a loaded machine; provenance is unknown, not invalid."""
+
+
+class GitTimeout(Exception):
+    """A git subprocess exceeded its time budget."""
+
+
+DATE_RETRY_TIMEOUTS = (30, 90, 180)
+
+
 def _git_env() -> dict[str, str]:
     """Do not allow an invoking checkout to redirect candidate Git operations."""
     env = {key: value for key, value in os.environ.items()
@@ -41,11 +52,21 @@ def _git_env() -> dict[str, str]:
 
 
 def _git(repo: Path, args: list[str], timeout: int) -> str | None:
-    """Return stdout for a successful git command, else None (never raises)."""
+    """Return stdout on success, or None on any failure (including a timeout)."""
+    try:
+        return _git_timed(repo, args, timeout)
+    except GitTimeout:
+        return None
+
+
+def _git_timed(repo: Path, args: list[str], timeout: int) -> str | None:
+    """Like :func:`_git` but raises :class:`GitTimeout` so callers can retry."""
     try:
         result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout,
                                 stdin=subprocess.DEVNULL, env=_git_env(), check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise GitTimeout(str(exc)) from exc
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout.strip() if result.returncode == 0 else None
@@ -90,7 +111,8 @@ def export_manifest(repo: Path, commit: str, scratch: Path,
     archive = Path(scratch) / "candidate.tar"
     try:
         with archive.open("wb") as sink:
-            result = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit],
+            result = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-C", str(repo),
+                                     "archive", "--format=tar", commit],
                                     stdout=sink, stderr=subprocess.PIPE, timeout=timeout,
                                     stdin=subprocess.DEVNULL, env=_git_env(), check=False)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -112,19 +134,32 @@ def candidate_manifest(repo: Path, commit: str, *, timeout: int = GIT_TIMEOUT,
 
 
 def commit_display_date(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> str | None:
-    """Return the exact committer date and HHMM, rejecting invalid provenance."""
+    """Return the UTC committer date, or None for invalid provenance.
+
+    A busy Git process gets longer budgets, then :class:`SourceBusy` (retryable).
+    """
     if not _SHA.fullmatch(commit or ""):
         return None
-    value = _git(repo, ["show", "-s", "--format=%cI", commit], timeout)
+    value = None
+    # A CPU-starved git is not invalid provenance: retry with longer budgets (#2442).
+    budgets = sorted({timeout, *(t for t in DATE_RETRY_TIMEOUTS if t > timeout)})
+    for budget in budgets:
+        try:
+            value = _git_timed(repo, ["show", "-s", "--format=%cI", commit], budget)
+            break
+        except GitTimeout:
+            continue
+    else:
+        raise SourceBusy("machine busy: git did not answer in time; will retry later")
     if value is None or not re.fullmatch(
         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})", value
     ):
         return None
     try:
         moment = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H%M%S")
+    except (ValueError, OverflowError):
         return None
-    return f"{moment.date().isoformat()} {moment:%H%M}"
 
 
 def require_free_space(root: Path, entries: object, generations: int = 2) -> None:

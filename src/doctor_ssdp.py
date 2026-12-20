@@ -9,7 +9,7 @@ import socket
 import time
 from typing import Callable
 
-from doctor import PASS, WARN, Result
+from doctor_contract import PASS, WARN, Result
 
 GROUP = ("239.255.255.250", 1900)
 SEARCH = (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"

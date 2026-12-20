@@ -31,7 +31,7 @@ class RegisterTests(unittest.TestCase):
                     source = (TESTS / path).read_text("utf-8")
                     self.assertTrue(names, "id must be file::...::test")
                     for name in names:
-                        self.assertIn(name, source, f"{nodeid}: stale entry, {name} not found")
+                        self.assertIn(name.split("[", 1)[0], source, f"{nodeid}: stale entry, {name} not found")
                     self.assertGreater(len(reason.split()), 3, "give a specific reason")
 
     def test_entries_are_exact_test_ids_not_whole_files(self):

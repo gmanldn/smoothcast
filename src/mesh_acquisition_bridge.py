@@ -21,6 +21,7 @@ import re
 import threading
 
 import link_acquisition as links
+import task_runtime
 
 import mesh_acquisition_rpc as wire
 import mesh_membership as membership
@@ -41,7 +42,7 @@ _HOST_TYPES = frozenset({"report", "finished", "failed"})
 
 class AcquisitionBridge:
     def __init__(self, *, clock, rpc, members, record, own, version: str,
-                 call_soon: Callable[[Callable[[], None]], None],
+                 call_soon: Callable[[Callable[[], None]], bool | None],
                  on_loop: Callable[[], bool] = lambda: False,
                  disabled=lambda _node: frozenset(),
                  accept: Callable[[], bool] = lambda: False,
@@ -88,6 +89,8 @@ class AcquisitionBridge:
             return None
         message = body.get("msg")
         kind = message.get("t") if isinstance(message, dict) else None
+        if not isinstance(kind, str):  # unhashable/non-text type: refuse, never raise
+            return None
         if kind in _SEARCH_TYPES:
             if not self._agrees(body.get("hello"), peer.node_id, SEARCH_CAPABILITY):
                 return None
@@ -110,16 +113,16 @@ class AcquisitionBridge:
         owner = (peer.node_id, peer.boot_id, request)
         job = self._search_job
         if job is not None and self.clock.monotonic() >= job["expires"]:
-            job["cancel"].set()
+            self._cancel_search(job)
         if job is not None and job["cancel"].is_set() and job["done"].is_set():
             self._search_job = job = None
         if not self.accept():
             if job is not None:
-                job["cancel"].set()
+                self._cancel_search(job)
             return {"ok": False, "verdict": "declined"}
         if job is not None and job["owner"] == owner:
             if kind == "search_cancel":
-                job["cancel"].set()
+                self._cancel_search(job)
                 return {"ok": True, "verdict": "cancelled"}
             if not job["done"].is_set():
                 return {"ok": True, "verdict": "pending"}
@@ -138,17 +141,20 @@ class AcquisitionBridge:
             query = links._search_text(message["q"])
         except links.LinkError:
             return {"ok": False, "verdict": "invalid"}
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=links.SEARCH_SECONDS + 6.0)
         job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL,
                "cancel": threading.Event(), "done": threading.Event(),
-               "reply": {"ok": False, "verdict": "failed"}}
+               "reply": {"ok": False, "verdict": "failed"}, "scope": scope}
         self._search_job = job
 
-        def run():
+        def run(task_scope: task_runtime.Scope) -> None:
             try:
-                results = provider.search_youtube(query, job["cancel"].is_set)
+                results = provider.search_youtube(
+                    query, lambda: job["cancel"].is_set() or task_scope.cancelled)
                 raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8")
                                   for row in results[:links.SEARCH_LIMIT])
-                if not job["cancel"].is_set():
+                if not job["cancel"].is_set() and not task_scope.cancelled:
                     job["reply"] = {"ok": True, "verdict": "ready",
                                     "results": links.youtube_results(raw)}
             except links.LinkError as exc:
@@ -156,15 +162,29 @@ class AcquisitionBridge:
                     job["reply"] = {"ok": False, "verdict": "busy"}
             except (TypeError, ValueError, OSError):
                 pass  # bounded failure; never expose worker internals
+            except Exception as exc:  # noqa: BLE001 - report unexpected worker failures centrally
+                runtime.errors.append(("mesh-youtube-search", exc))
             finally:
                 job["done"].set()
 
-        try:
-            threading.Thread(target=run, name="mesh-youtube-search", daemon=True).start()
-        except RuntimeError:
+        future = runtime.submit("network", scope, run)
+        if future is None:
+            self._cancel_search(job)
             self._search_job = None
+            job["done"].set()
             return {"ok": False, "verdict": "unavailable"}
+        # Runtime.submit skips work canceled while queued. Complete the owning
+        # request too, so a later search is not held busy behind an expired task.
+        future.add_done_callback(
+            lambda _future: job["done"].set() if scope.cancelled else None)
         return {"ok": True, "verdict": "pending"}
+
+    @staticmethod
+    def _cancel_search(job: dict) -> None:
+        job["cancel"].set()
+        scope = job.get("scope")
+        if scope is not None:
+            scope.cancel()
 
     # -- sending side (blocking; never on the loop thread) --------------------
     def send(self, node_id: str, message: dict) -> dict:
@@ -191,16 +211,33 @@ class AcquisitionBridge:
             outcome.append((value, error))
             done.set()
 
-        self.call_soon(lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        admitted = self.call_soon(
+            lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        if admitted is False:
+            raise ConnectionError("mesh loop refused acquisition dispatch")
         if not done.wait(TIMEOUT + 1.0) or not outcome:
             raise ConnectionError("no answer from peer")
         value, error = outcome[0]
         current = next((m for m in self.members() if m.node_id == node_id
                         and m.status == membership.ALIVE), None)
-        if (error or not isinstance(value, dict) or current is None
-                or (current.boot_id, current.endpoint) != (peer.boot_id, peer.endpoint)
-                or value.get("node") != peer.node_id or value.get("boot") != peer.boot_id
-                or not self._agrees(value.get("hello"), peer.node_id, capability)
-                or not isinstance(value.get("reply"), dict)):
-            raise ConnectionError("unverified reply from peer")
+        failed = []
+        if error:
+            # The RPC layer reports short codes ("failed", "protocol", ...), never payloads.
+            failed.append("rpc error " + (error[:40] if isinstance(error, str) else type(error).__name__))
+        if not isinstance(value, dict):
+            failed.append("reply is not an object")
+        else:
+            if current is None:
+                failed.append("peer no longer alive")
+            elif (current.boot_id, current.endpoint) != (peer.boot_id, peer.endpoint):
+                failed.append("peer boot or endpoint changed")
+            if value.get("node") != peer.node_id or value.get("boot") != peer.boot_id:
+                failed.append("reply names another node or boot")
+            if not self._agrees(value.get("hello"), peer.node_id, capability):
+                failed.append("hello does not agree")
+            if not isinstance(value.get("reply"), dict):
+                failed.append("reply has no body")
+        if failed:
+            # Check names only, never payloads: they say which verification refused.
+            raise ConnectionError("unverified reply from peer (" + "; ".join(failed) + ")")
         return value["reply"]

@@ -4,6 +4,10 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 from pathlib import Path
+import os
+import re
+import shutil
+import subprocess
 import sys
 import threading
 
@@ -85,12 +89,18 @@ def test_every_page_has_a_visible_home_control_and_the_exact_host_version(server
     page = _Header()
     page.feed(text)
 
-    # Exactly one version badge, rendered by the server, never inside a hidden view.
-    assert len(page.versions) == 1
-    attrs, shown, hidden = page.versions[0]
-    assert shown == version.identity_label()
-    assert attrs["aria-label"] == f"Host version {version.identity_label()}"
-    assert not hidden
+    if 'id="updateBtn"' in text:
+        # The room carries version and build name in the update button, without the commit date.
+        import commit_identity
+        assert f'data-build="{commit_identity.without_date(version.identity_label())}"' in text
+        assert not page.versions
+    else:
+        # Exactly one version badge, rendered by the server, never inside a hidden view.
+        assert len(page.versions) == 1
+        attrs, shown, hidden = page.versions[0]
+        assert shown == version.identity_label()
+        assert attrs["aria-label"] == f"Host version {version.identity_label()}"
+        assert not hidden
 
     # Exactly one Home control, never inside a view that can be hidden, with a text label.
     homes = [h for h in page.home if "home" in (h.get("class") or "")]
@@ -105,14 +115,44 @@ def test_room_home_sits_in_the_sticky_app_bar_and_returns_focus_to_the_top():
     page = portal._page().decode("utf-8")
     bar = page[page.index('<header class="app-bar"'):page.index("</header>")]
     assert 'id="homeButton"' in bar and "<span>Home</span>" in bar
-    assert 'id="scVersion"' in bar
+    assert 'id="updateBtn" data-build=' in bar and 'id="scVersion"' not in bar
     assert 'header.app-bar{position:sticky;top:0' in page
     assert '<p class="site-intro" id="roomTop" tabindex="-1">' in page  # focus target
     script = page[page.index("// #591"):]
     assert 'top.focus({preventScroll:true})' in script
-    assert 'prefers-reduced-motion: reduce' in script
+    # Portable auto scrolling is immediate with the served page CSS.
+    home = script[script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')]
+    assert 'window.scrollTo({top:0,behavior:"auto"})' in home
+    assert not re.search(r"(?<![-\w])scroll-behavior\s*:\s*smooth\b", page)
+    assert 'behavior:"smooth"' not in home
     # Section nav docks under the bar instead of under the viewport top.
     assert "#dashboard nav{top:calc(var(--bar-h) + 6px)" in page
+
+
+def test_home_navigation_executes_with_portable_scroll_and_focus():
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js; mandatory browser lane also exercises navigation")
+    script = portal._page().decode("utf-8")
+    handler = script[
+        script.index("const goHome=event=>"):script.index('home.addEventListener("click",goHome)')
+    ]
+    harness = r"""
+const assert=require("node:assert/strict");
+const calls=[];
+const location={hash:"#queuePanel",pathname:"/",search:"?room=1"};
+const history={replaceState(a,b,url){calls.push(["history",url]);location.hash=""}};
+const window={scrollTo(options){assert.deepEqual(options,{top:0,behavior:"auto"});calls.push(["scroll"])}};
+const top={focus(options){assert.deepEqual(options,{preventScroll:true});calls.push(["focus"])}};
+let lastNavigatedHash=null;
+function syncRoomBlade(){assert.equal(location.hash,"");calls.push(["route"])}
+"""
+    checks = r"""
+goHome({preventDefault(){calls.push(["prevent"])}});
+assert.deepEqual(calls,[["prevent"],["history","/?room=1"],["route"],["scroll"],["focus"]]);
+assert.equal(lastNavigatedHash,"");
+"""
+    subprocess.run(["node", "-"], input=harness + handler + checks, text=True,
+                   check=True, timeout=10)
 
 
 def test_screen_home_returns_to_the_room_and_only_fades_during_untouched_playback():
@@ -135,3 +175,265 @@ def test_room_and_nodes_pages_set_theme_colour_and_explain_missing_javascript():
     for html in (room, nodes):
         assert 'name="theme-color"' in html
     assert "<noscript>" in room and "Turn it on in your browser settings" in room
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widths(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            context = browser.new_context(color_scheme=scheme, java_script_enabled=False,
+                                          reduced_motion="reduce", service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            # Exercise actual served CSS/markup, isolating it from async status
+            # fetches; the real control labels and visibility are set explicitly.
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                // The home pane hides the masthead Now Playing chip (it shows the hero instead); use a pane that keeps it.
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barTransferCount").textContent = "2 transfers";
+                document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
+            }""")
+            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 1024, 1099, 1100, 1440, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                for state in range(8):
+                    update, transfer, playing = (bool(state & bit) for bit in (1, 2, 4))
+                    page.evaluate("""([update, transfer, playing]) => {
+                        document.getElementById("updateBtn").hidden = !update;
+                        document.getElementById("barTransfers").hidden = !transfer;
+                        document.getElementById("barNow").hidden = !playing;
+                    }""", [update, transfer, playing])
+                    result = page.locator("#appBar").evaluate("""bar => {
+                        const rect = node => {
+                            const r = node.getBoundingClientRect();
+                            return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,
+                                    width:r.width,height:r.height};
+                        };
+                        const mark = bar.querySelector(".site-mark");
+                        const title = bar.querySelector("h1");
+                        const visible = [...bar.querySelectorAll(".site-mark,h1,#scVersion,.site-tagline,#homeButton,#updateBtn,#barTransfers,#barNow")]
+                            .filter(n => !n.hidden && getComputedStyle(n).display !== "none");
+                        const tagline = bar.querySelector(".site-tagline");
+                        const text = document.createRange();
+                        text.selectNodeContents(tagline);
+                        return {bar:rect(bar), mark:rect(mark), title:rect(title),
+                                taglineText:tagline.textContent,
+                                home:rect(bar.querySelector("#homeButton")),
+                                now:rect(bar.querySelector("#barNow")),
+                                taglineLines:[...text.getClientRects()].map(r=>({
+                                    left:r.left,right:r.right,top:r.top,bottom:r.bottom})),
+                                pageWidth:document.documentElement.scrollWidth,
+                                tagline:rect(bar.querySelector(".site-tagline")),
+                                taglineFont:parseFloat(getComputedStyle(bar.querySelector(".site-tagline")).fontSize),
+                                emblem:rect(mark.querySelector("svg")),
+                                weight:Number(getComputedStyle(title).fontWeight),
+                                font:parseFloat(getComputedStyle(title).fontSize),
+                                boxes:visible.map(rect),
+                                visible:visible.map(n=>n.id||n.tagName),
+                                sticky:parseFloat(getComputedStyle(document.querySelector("#dashboard nav")).top),
+                                bodyWidth:document.documentElement.clientWidth};
+                    }""")
+                    case = (scheme, width, update, transfer, playing)
+                    assert result["weight"] >= 800, case
+                    assert result["taglineText"] == "Media, Automatically", case
+                    assert result["taglineLines"], case
+                    assert result["pageWidth"] <= result["bodyWidth"] + 1, case
+                    for line in result["taglineLines"]:
+                        assert line["left"] >= result["tagline"]["left"] - 1, case
+                        assert line["right"] <= result["tagline"]["right"] + 1, case
+                        assert line["top"] >= result["bar"]["top"] - 1, case
+                        assert line["bottom"] <= result["bar"]["bottom"] + 1, case
+                    assert ("barNow" in result["visible"]) == (playing and not
+                            (width <= 760 and (update or transfer))), case
+                    if width <= 760 and playing and not (update or transfer):
+                        assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
+                        assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
+                    if width > 960 or (width > 760 and not (update or transfer)):
+                        assert abs(result["bar"]["height"] - 92) <= 1, case
+                    assert result["taglineFont"] < result["font"]
+                    assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
+                    assert result["tagline"]["width"] > 0
+                    assert result["tagline"]["top"] >= result["bar"]["top"] - 1
+                    assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
+                    # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
+                    assert result["mark"]["width"] >= (40 if width > 760 else 44)
+                    assert result["emblem"]["width"] >= (32 if width > 760 else 34)
+                    assert result["font"] >= (30 if width >= 1200 else 24 if width > 760 else 18)
+                    assert "homeButton" in result["visible"]
+                    assert ("updateBtn" in result["visible"]) == update
+                    assert ("barTransfers" in result["visible"]) == transfer
+                    assert result["sticky"] >= result["bar"]["height"]
+                    for box in result["boxes"]:
+                        assert box["width"] > 0 and box["height"] > 0
+                        assert box["left"] >= -1 and box["right"] <= result["bodyWidth"] + 1
+                        assert box["top"] >= result["bar"]["top"] - 1, (case, box, result["bar"])
+                        assert box["bottom"] <= result["bar"]["bottom"] + 1, (case, box, result["bar"])
+                    for i, box in enumerate(result["boxes"]):
+                        for other in result["boxes"][i+1:]:
+                            assert (box["right"] <= other["left"] + 1
+                                    or other["right"] <= box["left"] + 1
+                                    or box["bottom"] <= other["top"] + 1
+                                    or other["bottom"] <= box["top"] + 1), (case, box, other)
+            context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("width", [390, 760, 1024, 1440])
+def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server, scheme, width):
+    from playwright.sync_api import expect, sync_playwright
+    from portal_receiver_chip import SCRIPT
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": width, "height": 680},
+                                    color_scheme=scheme, service_workers="block",
+                                    reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            # Actual served markup/CSS and production chooser; only the external
+            # status and receiver command transport are fake. A browser with
+            # scripting disabled does not run listeners added afterwards, so keep
+            # scripting on and replace the page's own chip with the faked instance.
+            page.evaluate("""() => {
+                document.getElementById("receiverChip")?.remove();
+                document.getElementById("receiverDialog")?.remove();
+                document.getElementById("receiverDefaultBanner")?.remove();
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                window.receiverCalls = [];
+                window.receiverRoom = {can_manage_receivers:true};
+                const lastRoom = window.receiverRoom;
+                const post = async (url, body) => {window.receiverCalls.push([url, body]);};
+                """ + SCRIPT + """
+                window.receiverState = {receiver:"Lounge TV", receivers:[
+                    {id:"current",name:"Lounge TV",selectable:true,selected:true},
+                    {id:"next",name:"W".repeat(100),selectable:true},
+                    {id:"unavailable",name:"Unavailable TV",selectable:false}
+                ]};
+                window.scSyncReceiverChip(window.receiverState);
+            }""")
+            bar = page.locator("#appBar")
+            chip = page.locator("#receiverChip")
+            dialog = page.get_by_role("dialog", name="Room cast target")
+            original = bar.bounding_box()
+            assert original is not None
+            if width > 760:
+                assert abs(original["height"] - 92) <= 1
+                title = bar.locator("h1")
+                assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
+            chip.click()
+            expect(dialog).to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "true")
+            expect(dialog.get_by_role("button", name="Close")).to_be_focused()
+            expect(dialog.get_by_role("button", name="In use: Lounge TV")).to_be_disabled()
+            expect(dialog.get_by_role("button", name="Unavailable TV")).to_be_disabled()
+            geometry = dialog.evaluate("""e => {
+                const r=e.getBoundingClientRect();
+                return {cx:r.x+r.width/2,cy:r.y+r.height/2,w:innerWidth,h:innerHeight,
+                        fits:r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight,
+                        modal:e.matches(':modal'),overflow:e.scrollWidth>e.clientWidth+1,
+                        outsideHeader:!document.getElementById('appBar').contains(e)};
+            }""")
+            assert geometry["modal"] and geometry["outsideHeader"] and geometry["fits"]
+            assert not geometry["overflow"]
+            assert abs(geometry["cx"] - geometry["w"]/2) <= 2
+            assert abs(geometry["cy"] - geometry["h"]/2) <= 2
+            assert bar.bounding_box() == original
+            page.keyboard.press("Escape")
+            expect(dialog).not_to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            expect(chip).to_be_focused()
+            chip.click()
+            dialog.get_by_role("button", name="Scan again").click()
+            expect(dialog).to_be_visible()
+            dialog.get_by_role("button", name="W" * 100).click()
+            expect(dialog).not_to_be_visible()
+            expect(chip).to_have_attribute("aria-expanded", "false")
+            assert page.evaluate("window.receiverCalls") == [
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "scan"}],
+                ["/api/receivers", {"op": "select", "id": "next"}],
+            ]
+            page.evaluate("window.receiverRoom.can_manage_receivers=false")
+            chip.click()
+            expect(dialog).not_to_be_visible()
+            assert len(page.evaluate("window.receiverCalls")) == 4
+            assert bar.bounding_box() == original
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+            }""")
+            for width in (320, 360, 361, 390, 760, 761, 1024, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                result = page.locator("#appBar").evaluate("""bar => {
+                    const tag=bar.querySelector(".site-tagline"), title=bar.querySelector("h1");
+                    const brand=bar.querySelector(".brand");
+                    const r=tag.getBoundingClientRect(), t=title.getBoundingClientRect();
+                    const style=getComputedStyle(tag), dash=getComputedStyle(tag,"::before");
+                    const range=document.createRange();range.selectNodeContents(tag);
+                    const first=range.getClientRects()[0], h=bar.getBoundingClientRect();
+                    const beforeGap=r.left-t.right, afterGap=first.left-r.left-parseFloat(dash.width);
+                    const original=tag.style.top;
+                    tag.style.top="0px";
+                    const neutral=tag.getBoundingClientRect(), neutralBar=bar.getBoundingClientRect();
+                    tag.style.top=original;
+                    return {beforeGap,afterGap,gap:parseFloat(getComputedStyle(brand).columnGap),
+                            offset:r.top-neutral.top,font:parseFloat(style.fontSize),
+                            content:dash.content,text:tag.textContent,
+                            height:h.height,neutralHeight:neutralBar.height,
+                            fits:r.top>=h.top-1&&r.bottom<=h.bottom+1&&r.right<=h.right+1,
+                            overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};
+                }""")
+                case = (scheme, width, result)
+                assert result["content"] == '"-"' and result["text"] == "Media, Automatically", case
+                assert result["gap"] > 0, case
+                assert abs(result["beforeGap"] - result["gap"]) <= 1, case
+                assert abs(result["afterGap"] - result["gap"]) <= 1, case
+                assert abs(result["beforeGap"] - result["afterGap"]) <= 1, case
+                expected_offset = .2 * result["font"] if width > 760 else 0
+                assert abs(result["offset"] - expected_offset) <= .5, case
+                assert result["height"] == result["neutralHeight"], case
+                assert result["fits"] and result["overflow"] <= 1, case
+        finally:
+            browser.close()

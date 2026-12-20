@@ -132,15 +132,19 @@ def demo_target() -> tuple[str, int, str]:
     the app later normalises ``cast_targets`` away, yet the demo cast helper
     subprocess (:mod:`demo_cast_helper`) must still find the receiver.
     """
-    import json
+    import config_read
     import demo_runtime
     cached = os.environ.get(TARGET_ENV)
     if cached:
         host, port, name = cached.split("\n", 2)
         assert_loopback(host)
         return host, int(port), name
+    # Deliberately not paths.config_dir(): a missing demo XDG_CONFIG_HOME must
+    # fail closed, never fall back to the real home profile (#701 allowlist).
     base = Path(os.environ.get("XDG_CONFIG_HOME") or "")
-    config = json.loads((base / paths.APP_DIR / "config.json").read_text(encoding="utf-8"))
+    config = config_read.read_config(base / paths.APP_DIR / "config.json")
+    if not isinstance(config, dict):
+        raise DemoModeError("demo profile config is missing or unreadable")
     for target in config.get("cast_targets") or []:
         host = str(target.get("host", ""))
         assert_loopback(host)

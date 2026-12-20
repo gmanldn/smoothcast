@@ -30,11 +30,13 @@ class FakeChromecast:
             status=SimpleNamespace(
                 player_state="UNKNOWN", media_session_id=session, content_id=None,
                 current_time=0.0, duration=None, idle_reason=None),
-            update_status=self._update_media)
+            update_status=self._launch_capable_update)
         self.socket_client = SimpleNamespace(
             app_namespaces=list(namespaces),
+            send_app_message=self._send_app_message,
             receiver_controller=SimpleNamespace(update_status=self._update_receiver))
-        self.media_updates = 0
+        self.media_updates = 0  # launch-capable controller calls: the mirror must never make one (#5437)
+        self.passive_requests = 0
         self.receiver_updates = 0
         self.disconnected = False
 
@@ -49,8 +51,14 @@ class FakeChromecast:
         if self.answers and callback_function is not None:
             callback_function(True, {})
 
-    def _update_media(self):
+    def _launch_capable_update(self):
+        """pychromecast's controller update can launch the default media app."""
         self.media_updates += 1
+
+    def _send_app_message(self, namespace, message):
+        """A passive GET_STATUS to the running app; the app answers only if it joined."""
+        assert namespace == MEDIA_NS and message == {"type": "GET_STATUS"}
+        self.passive_requests += 1
         if self.media_after_update:
             self.media_controller.status.media_session_id = 5
             self.media_controller.status.player_state = "PLAYING"
@@ -83,6 +91,7 @@ def test_stale_kept_connection_is_replaced_by_a_fresh_one(monkeypatch):
 
     assert status is not None and status["player_state"] == "PLAYING"
     assert stale.disconnected and created == [fresh]
+    assert fresh.passive_requests == 1 and fresh.media_updates == 0 and stale.media_updates == 0
     assert mirror._casts["10.0.0.5"] is fresh
 
 
@@ -107,19 +116,51 @@ def test_kept_connection_that_never_joins_the_running_app_reconnects(monkeypatch
 
     assert status["player_state"] == "PLAYING"
     assert joined_nothing.disconnected and created == [fresh]
+    assert joined_nothing.passive_requests == 1 and joined_nothing.media_updates == 0
+    assert fresh.media_updates == 0
 
 
 def test_app_without_a_media_channel_is_reported_without_waiting(monkeypatch):
+    # A wait that crept back would cost the whole grace: make it 30 s so the bound can be loose.
+    monkeypatch.setattr(castctl, "_SESSION_GRACE_S", 30.0)
     backdrop = FakeChromecast(app_id="E8C28D3C", namespaces=(), media_after_update=False)
     mirror, _created = _mirror_with(monkeypatch)
     mirror._casts["10.0.0.5"] = backdrop
 
     started = time.monotonic()
+    status = REAL_INFO(mirror, "10.0.0.5", 60.0)
+
+    assert time.monotonic() - started < 10.0  # a restored grace wait costs 30 s
+    assert status is not None and status["app_id"] == "E8C28D3C"
+    assert backdrop.media_updates == 0 and backdrop.passive_requests == 0 and not backdrop.disconnected
+
+
+def test_idle_app_with_a_media_channel_keeps_one_connection_across_polls(monkeypatch):
+    idle = FakeChromecast(media_after_update=False)
+    mirror, created = _mirror_with(monkeypatch, idle, FakeChromecast(media_after_update=False))
+
+    REAL_INFO(mirror, "10.0.0.5", 4.0)  # the first connection reports honestly
+    monkeypatch.setattr(castctl, "_SESSION_GRACE_S", 30.0)  # each regressed poll would wait 30 s
+    started = time.monotonic()
+    for _poll in range(3):
+        status = REAL_INFO(mirror, "10.0.0.5", 60.0)
+        assert status is not None and status["player_state"] == "UNKNOWN"
+
+    assert created == [idle] and not idle.disconnected  # no reconnect per poll
+    assert time.monotonic() - started < 10.0  # no session grace wait per poll (30 s each if regressed)
+
+
+def test_app_change_after_connecting_still_forces_a_fresh_connection(monkeypatch):
+    first = FakeChromecast(media_after_update=False, app_id="OLDAPP")
+    fresh = FakeChromecast(app_id="NEWAPP")
+    mirror, created = _mirror_with(monkeypatch, first, fresh)
+
+    REAL_INFO(mirror, "10.0.0.5", 4.0)
+    first.status.app_id = "NEWAPP"  # another app started; this socket never joined it
     status = REAL_INFO(mirror, "10.0.0.5", 6.0)
 
-    assert time.monotonic() - started < 1.0  # used to burn 1.5 s per poll
-    assert status is not None and status["app_id"] == "E8C28D3C"
-    assert backdrop.media_updates == 0 and not backdrop.disconnected
+    assert first.disconnected and created == [first, fresh]
+    assert status["player_state"] == "PLAYING"
 
 
 def test_first_connection_with_no_media_session_reports_honestly(monkeypatch):
@@ -228,4 +269,23 @@ def test_cast_confirmation_resets_a_route_that_only_reports_unknown(monkeypatch,
         with pytest.raises(streamer.StreamPreparationError) as caught:
             session._await_receiver("Living Room TV", matcher, timeout=40.0)
         assert "did not report playback state" in str(caught.value)
-    assert resets and len(resets) <= 3 and set(resets) == {"Living Room TV"}
+    assert resets == ["Living Room TV"]
+
+
+def test_connection_opened_while_closing_is_not_kept(monkeypatch):
+    # close() ran while the connection was being created: nothing may be
+    # stored (it would never be disconnected) and the new socket is released.
+    fresh = FakeChromecast()
+    mirror, created = _mirror_with(monkeypatch, fresh)
+    original = sys.modules["pychromecast"].get_chromecast_from_host
+
+    def connect_then_close(host_tuple, **kwargs):
+        cast = original(host_tuple, **kwargs)
+        mirror._closed = True  # what close() sets; it cannot take the held lock here
+        return cast
+
+    sys.modules["pychromecast"].get_chromecast_from_host = connect_then_close
+
+    assert REAL_INFO(mirror, "10.0.0.5", 6.0) is None
+    assert mirror._casts == {}
+    assert fresh.disconnected

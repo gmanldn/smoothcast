@@ -137,48 +137,6 @@ def test_authenticated_room_people_attach_to_local_diagram_only():
     assert "Sam &amp; Jo" in svg and "Away" not in svg
 
 
-def test_gtk_profiles_render_only_visible_changed_snapshots():
-    # Exercise the actual methods without importing GTK or constructing a window.
-    import ast
-    from pathlib import Path
-    from types import SimpleNamespace
-
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src/mesh_ui.py").read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NetworkPopover")
-    methods = [n for n in cls.body if isinstance(n, ast.FunctionDef)
-               and n.name in {"show_profiles", "_render_profiles"}]
-    ns = {}
-    exec(compile(ast.Module(body=methods, type_ignores=[]), "<mesh profiles>", "exec"), ns)
-    visibility = {"mapped": False, "expanded": False}
-    calls = []
-    owner = SimpleNamespace(
-        _pending_profiles=(), _rendered_profiles=None,
-        _profile_expander=SimpleNamespace(
-            get_mapped=lambda: visibility["mapped"],
-            get_expanded=lambda: visibility["expanded"]),
-        _paint_profiles=calls.append,
-    )
-    owner._render_profiles = lambda *args: ns["_render_profiles"](owner, *args)
-    def show(profiles):
-        ns["show_profiles"](owner, profiles)
-    show(["old"])
-    show(["latest"])
-    assert calls == []
-    visibility["mapped"] = True
-    show(["latest"])
-    assert calls == []
-    visibility["expanded"] = True
-    owner._render_profiles()
-    show(["latest"])
-    assert calls == [("latest",)]
-    visibility["mapped"] = False
-    show(["new"])
-    assert len(calls) == 1
-    visibility["mapped"] = True
-    owner._render_profiles()
-    assert calls == [("latest",), ("new",)]
-
-
 def test_uptime_text_is_plain_and_never_wrong():
     t = node_profile.uptime_text
     assert t(1000, 1000 + 30) == "under a minute"
@@ -204,16 +162,74 @@ def test_profile_shows_uptime_only_when_the_clock_is_given():
     assert node_profile.as_dict(p)["uptime"] == "2 h 0 min"
 
 
-def test_profile_exposes_reported_platform_and_gtk_description():
+def test_profile_exposes_reported_platform():
     r = rec(platform="Linux")
     p = node_profile.profile(r)
     assert p.platform == "Linux"
     assert node_profile.as_dict(p)["platform"] == "Linux"
-    import ast
-    from pathlib import Path
-    tree = ast.parse((Path(__file__).resolve().parents[1] / "src/mesh_ui.py").read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "NetworkPopover")
-    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "describe")
-    ns = {"node_profile": node_profile}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), "<mesh describe>", "exec"), ns)
-    assert "Platform: Linux" in ns["describe"](p)
+
+
+def test_long_legend_line_is_clipped_but_full_text_kept_in_title():
+    from mesh_diagram import render
+    from node_profile import NodeProfile
+    long = "T" * 300
+    p = NodeProfile("n1", "Host", "This device", "1", "linux", (), (), "", (long,), (), (), (), "h")
+    svg = render([p])
+    assert long in svg                      # full name preserved in <title>
+    assert "T" * 101 not in svg.split("<title>")[0].split("Host → receiver: ")[-1]
+    assert "…" in svg
+
+
+def test_long_node_name_and_orbit_label_are_clipped_with_full_title():
+    from mesh_diagram import render
+    from node_profile import NodeProfile
+    name, target = "N" * 80, "R" * 80
+    p = NodeProfile("n1", name, "This device", "1", "linux", (), (), "", (target,), (), (), (), "h")
+    root = ET.fromstring(render([p]))
+    ns = "{http://www.w3.org/2000/svg}"
+    shown = [t.text for t in root.iter(ns + "text")]
+    assert name not in shown and target not in shown
+    titles = [t.text for t in root.iter(ns + "title")]
+    assert name in titles and target in titles
+
+
+def test_long_link_label_is_clipped_with_full_title():
+    from mesh_diagram import render
+    from node_profile import Link, NodeProfile
+    reason = "failing: " + "x" * 200
+    a = NodeProfile("a", "A", "This device", "1", "linux", (), (), "", (), (), (), (Link("b", "node", False, reason),), "h")
+    b = NodeProfile("b", "B", "Node", "1", "linux", (), (), "", (), (), (), (), "h")
+    root = ET.fromstring(render([a, b]))
+    ns = "{http://www.w3.org/2000/svg}"
+    assert not [t.text for t in root.iter(ns + "text") if t.text and len(t.text) > 61]
+    assert any(reason in (t.text or "") for t in root.iter(ns + "title"))
+
+
+def test_self_link_draws_no_zero_length_edge():
+    from mesh_diagram import render
+    from node_profile import Link, NodeProfile
+    a = NodeProfile("a", "A", "This device", "1", "linux", (), (), "", (), (), (), (Link("a", "node", True, "ok"),), "h")
+    root = ET.fromstring(render([a]))
+    assert not list(root.iter("{http://www.w3.org/2000/svg}line"))
+
+
+def test_node_circle_title_carries_platform_version_and_addresses():
+    r = rec("a" * 32, "Lounge <PC>", addresses=("192.168.1.5",), mesh_port=7001, room_port=8080)
+    svg = mesh_diagram.render([node_profile.profile(r, local_id=r.node_id)])
+    root = ET.fromstring(svg)
+    title = root.find("{*}circle/{*}title").text
+    assert "This device" in title and "version 2.2.10" in title and "192.168.1.5" in title
+    assert "mesh 7001, room 8080" in title and "Lounge <PC>" in title
+
+
+def test_diagram_summary_counts_devices_receivers_clients_and_failing_links():
+    a = rec("a" * 32, "Lounge", targets=(mm.TargetObservation("t1", "cast", "TV"),
+                                         mm.TargetObservation("t2", "dlna", "Speaker")),
+            clients=(mm.ClientSummary("c1", "screen", name="Screen"),),
+            edges=(mm.EdgeObservation("node", "c" * 32, None, None, "timeout"),))
+    b = rec("c" * 32, "Office", edges=(mm.EdgeObservation("node", "a" * 32, 5, 9),))
+    profiles = [node_profile.profile(a, local_id=a.node_id), node_profile.profile(b)]
+    text = [t.text for t in ET.fromstring(mesh_diagram.render(profiles)).findall("{*}text")]
+    assert "2 devices · 2 receivers · 1 client · 1 failing link" in text
+    solo = [t.text for t in ET.fromstring(mesh_diagram.render([node_profile.profile(b)])).findall("{*}text")]
+    assert "1 device · 0 receivers · 0 clients · 0 failing links" in solo

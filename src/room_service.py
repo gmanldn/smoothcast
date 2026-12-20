@@ -13,6 +13,8 @@ import types
 from collections.abc import Callable
 from typing import Protocol
 
+from queue_successor import SuccessorMemory
+from room_events import QueuePort
 import room_playback as rp
 import room_store as rs
 
@@ -22,6 +24,9 @@ PLAYBACK_KINDS = frozenset({
     "attach_poller", "detach_poller", "report",
 })
 MAX_FIELD = 512
+# A queued item is a local file path; it must accept every path the room checkpoint
+# may save (room_checkpoint.MAX_PATH_CHARS), or a restore would refuse a saved item.
+MAX_ITEM = 4096
 
 
 class StatusBackend(Protocol):
@@ -29,9 +34,9 @@ class StatusBackend(Protocol):
                   listener: Callable[[dict], None]) -> Callable[[], None] | None: ...
 
 
-def _text(payload: dict, name: str) -> str | None:
+def _text(payload: dict, name: str, limit: int = MAX_FIELD) -> str | None:
     value = payload.get(name, "")
-    return value if isinstance(value, str) and len(value) <= MAX_FIELD else None
+    return value if isinstance(value, str) and len(value) <= limit else None
 
 
 def _int(payload: dict, name: str, default):
@@ -51,7 +56,7 @@ def _position(payload: dict) -> float | None:
 
 
 class RoomService:
-    def __init__(self, *, queue_store=None) -> None:
+    def __init__(self, *, queue_store: QueuePort | None = None) -> None:
         self._lock = threading.Lock()
         # The desktop injects its live-list QueueStore so GTK and portal
         # commands share the same queue events and revision. Standalone users
@@ -59,6 +64,7 @@ class RoomService:
         self._queue_backend = queue_store
         self.queue = queue_store if queue_store is not None else rs.RoomStore()
         self.playback = rp.PlaybackStore()
+        self.successors = SuccessorMemory()  # who followed a removed item (#5990)
         self._poller_receiver: str | None = None
         self._poller_unsubscribe: Callable[[], None] | None = None
         self._poller_token: str | None = None
@@ -214,7 +220,8 @@ class RoomService:
         kind, key = payload.get("kind"), _text(payload, "key")
         if not isinstance(kind, str) or not key:
             return self._reject("bad_payload")
-        fields = {n: _text(payload, n) for n in ("item", "title", "owner", "receiver")}
+        fields = {n: _text(payload, n, MAX_ITEM if n == "item" else MAX_FIELD)
+              for n in ("item", "title", "owner", "receiver")}
         index, base = _int(payload, "index", -1), _int(payload, "base_revision", None)
         if None in fields.values() or index is None or (payload.get("base_revision") is not None and base is None):
             return self._reject("bad_payload")
@@ -227,11 +234,13 @@ class RoomService:
             return self._reject("bad_payload")
         with self._lock:
             if kind in QUEUE_KINDS:
+                before = self._queue_paths()
                 if self._queue_backend is not None:
-                    result = self._live_queue_command(kind, key, item, title, index, base)
+                    result = self._live_queue_command(self._queue_backend, kind, key, item, index, base)
                 else:
                     result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
-                revision = (self._queue_backend.state.revision if self._queue_backend is not None
+                self.successors.note(before, self._queue_paths())
+                revision = (self._queue_backend.revision if self._queue_backend is not None
                             else self.queue.revision)
             elif kind in PLAYBACK_KINDS:
                 result = self._playback(kind, key, owner, receiver, item, position, base)
@@ -242,22 +251,34 @@ class RoomService:
 
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
-        """Submit a GTK queue command through the room facade's shared event store."""
-        if self._queue_backend is None:
-            raise RuntimeError("RoomService has no live desktop queue backend")
+        """Submit a queue edit through the authoritative room backend."""
         with self._lock:
-            return self._queue_backend.submit(
-                command_id, kind, *args, expected_revision=expected_revision)
+            before = self._queue_paths()
+            if self._queue_backend is None:
+                if kind not in {"remove_many", "move_many"}:
+                    raise RuntimeError("RoomService has no live desktop queue backend")
+                events = self.queue.submit_batch(
+                    command_id, kind, *args, expected_revision=expected_revision)
+            else:
+                events = self._queue_backend.submit(
+                    command_id, kind, *args, expected_revision=expected_revision)
+            self.successors.note(before, self._queue_paths())
+            return events
 
-    def _live_queue_command(self, kind: str, key: str, item: str, title: str,
+    def _queue_paths(self) -> list[str]:
+        if self._queue_backend is not None:
+            return list(self._queue_backend.snapshot().items)
+        return [item for item, _title in self.queue.queue]
+
+    def _live_queue_command(self, queue: QueuePort, kind: str, key: str, item: str,
                             index: int, base: int | None):
         """Translate the JSON queue command to the app's shared path-list store."""
-        queue = self._queue_backend
-        items = queue.state.items
+        snapshot = queue.snapshot()
+        items = snapshot.items
         duplicate = queue.has_command(key)
         if duplicate:
             return types.SimpleNamespace(ok=True, reason="duplicate", duplicate=True)
-        if base is not None and base != queue.state.revision:
+        if base is not None and base != snapshot.revision:
             return types.SimpleNamespace(ok=False, reason="stale_revision", duplicate=False)
         if kind == "add":
             if not item:
@@ -265,7 +286,12 @@ class RoomService:
             if item in items:
                 queue.submit(key, "add", [item], expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="duplicate_item", duplicate=False)
-            events = queue.submit(key, "add", [item], expected_revision=base)
+            if isinstance(index, int) and not isinstance(index, bool) and 0 <= index <= len(items):
+                # Durable priority intent (#4407): insert after the current item
+                # instead of appending. One revision-fenced event either way.
+                events = queue.submit(key, "add_at", [item], index, expected_revision=base)
+            else:
+                events = queue.submit(key, "add", [item], expected_revision=base)
             ok, reason = bool(events), ""
         elif kind == "remove":
             if item not in items:
@@ -307,26 +333,27 @@ class RoomService:
         """Read the queue fence without projecting or hashing every media path."""
         with self._lock:
             if self._queue_backend is not None:
-                self._queue_backend.sync(self._queue_backend.state.items)
-                return self._queue_backend.state.revision
+                return self._queue_backend.snapshot().revision
             return self.queue.revision
 
     def snapshot(self) -> dict:
         with self._lock:
             state = self.playback.state
             if self._queue_backend is not None:
-                self._queue_backend.sync(self._queue_backend.state.items)
-                queue_revision = self._queue_backend.state.revision
-                # The shared desktop queue stores host paths; snapshots expose
-                # only stable opaque IDs so a later adapter cannot leak them.
-                queue_items = [{"item": hashlib.sha256(item.encode("utf-8")).hexdigest()[:12],
-                                "title": ""}
-                               for item in self._queue_backend.state.items]
+                queue = self._queue_backend.snapshot()
             else:
-                queue_revision = self.queue.revision
-                queue_items = [{"item": i, "title": t} for i, t in self.queue.queue]
+                queue = self.queue.snapshot()
+            # The shared desktop queue stores host paths; snapshots expose
+            # only stable opaque IDs so a later adapter cannot leak them.
+            if self._queue_backend is not None:
+                queue_items = [{"item": hashlib.sha256(item.encode("utf-8", "surrogatepass")).hexdigest()[:12],
+                                "title": ""}
+                               for item in queue.items]
+            else:
+                queue_items = [{"item": item, "title": title}
+                               for item, title in queue.items]
             return {
-                "queue": {"revision": queue_revision, "items": queue_items},
+                "queue": {"revision": queue.revision, "items": queue_items},
                 "playback": {"revision": state.revision, "owner": state.owner,
                              "status": state.status, "item": state.media,
                              "position": state.position, "poller": state.poller},

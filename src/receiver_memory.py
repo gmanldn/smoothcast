@@ -12,16 +12,16 @@ import hashlib
 import ipaddress
 import json
 import math
-import os
 from pathlib import Path
 import re
-import tempfile
+import store
 import threading
 import time
 from typing import Callable
 
 SCHEMA = 1
 MAX_AGE_SECONDS = 90 * 24 * 3600
+DIRECT_FAILURE_AGE_SECONDS = 24 * 3600
 MAX_RECEIVERS = 200
 MAX_SIGNATURES = 50
 MAX_OUTCOMES = 8
@@ -129,11 +129,11 @@ class ReceiverMemory:
         self.clock = clock
         self._lock = threading.RLock()
 
+    # Deliberate Store exemption: reads enforce MAX_FILE_BYTES before parsing
+    # and validate this nested, digest-only schema; corrupt evidence is moved
+    # aside with the shared store.quarantine and writes use store.replace_bytes.
     def _quarantine(self) -> None:
-        try:
-            os.replace(self.path, self.path.with_name(self.path.name + ".corrupt"))
-        except OSError:
-            pass
+        store.quarantine(self.path, ".corrupt")  # best effort; False on failure is ignored
 
     def _read(self) -> Store:
         try:
@@ -182,34 +182,21 @@ class ReceiverMemory:
             return {}
 
     def _write(self, state: Store) -> bool:
-        temp: Path | None = None
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            fd, name = tempfile.mkstemp(prefix="." + self.path.name + ".",
-                                        suffix=".tmp", dir=self.path.parent)
-            temp = Path(name)
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                json.dump({
-                    "schema": SCHEMA,
-                    "receivers": {
-                        key: {sig: [{"mode": row.mode, "ok": row.ok, "at": row.at}
-                                   for row in rows]
-                              for sig, rows in signatures.items()}
-                        for key, signatures in state.items()
-                    },
-                }, stream, sort_keys=True, separators=(",", ":"))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, self.path)
+            payload = json.dumps({
+                "schema": SCHEMA,
+                "receivers": {
+                    key: {sig: [{"mode": row.mode, "ok": row.ok, "at": row.at}
+                               for row in rows]
+                          for sig, rows in signatures.items()}
+                    for key, signatures in state.items()
+                },
+            }, sort_keys=True, separators=(",", ":"))
+            store.replace_bytes(self.path, payload.encode("utf-8"))
             return True
         except OSError:
             return False
-        finally:
-            if temp is not None:
-                try:
-                    temp.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def record(self, key: str, signature: str, mode: str, ok: bool) -> bool:
         """Persist one *confirmed* result; never infer success from CLI exit."""
@@ -227,7 +214,7 @@ class ReceiverMemory:
             return self._write(_trim(state, now))
 
     def advice(self, key: str, signature: str) -> str | None:
-        """A hint, never a codec override: two direct failures => HLS.
+        """A hint, never a codec override: two recent direct failures => HLS.
 
         Three consecutive confirmed direct successes => direct preference.
         HLS attempts do not count as evidence that direct casting works.
@@ -240,7 +227,8 @@ class ReceiverMemory:
         with self._lock:
             direct = [row for row in _trim(self._read(), now)
                       .get(key, {}).get(signature, []) if row.mode == "direct"]
-        if len(direct) >= 2 and not direct[-1].ok and not direct[-2].ok:
+        if len(direct) >= 2 and all(not row.ok and now - row.at < DIRECT_FAILURE_AGE_SECONDS
+                                    for row in direct[-2:]):
             return "hls"
         if len(direct) >= 3 and all(row.ok for row in direct[-3:]):
             return "direct"

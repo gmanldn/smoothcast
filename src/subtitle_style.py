@@ -64,3 +64,47 @@ def force_style(preset: object, *, codec: object = "", path: object = None) -> s
     if not items or not is_plain_text(codec, path):
         return None
     return ":force_style='" + ",".join(f"{k}={v}" for k, v in items) + "'"
+
+
+# --- Cast appearance (#8529): validated placement / size / background -------
+# Closed sets; unknown values fall back to "original" (no override), so no
+# user text can reach the FFmpeg filter string.
+PLACEMENTS: dict[str, tuple[tuple[str, str], ...]] = {
+    "original": (),
+    "bottom": (("Alignment", "2"),),
+    "top": (("Alignment", "8"),),
+}
+SIZES: dict[str, tuple[tuple[str, str], ...]] = {
+    "original": (),
+    "small": (("FontSize", "14"),),
+    "medium": (("FontSize", "18"),),
+    "large": (("FontSize", "22"),),
+}
+BACKGROUNDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "original": (),
+    "none": (("BorderStyle", "1"), ("Outline", "1.5"), ("Shadow", "0")),
+    "shaded": (("BorderStyle", "3"), ("Outline", "1"), ("Shadow", "0"),
+               ("BackColour", "&H99000000")),
+    "transparent": (("BorderStyle", "1"), ("Outline", "1"), ("Shadow", "1"),
+                    ("BackColour", "&HFF000000")),
+}
+
+
+def _pick(table: dict, value: object) -> str:
+    return value if isinstance(value, str) and value in table else "original"
+
+
+def appearance_style(placement: object = "original", size: object = "original",
+                     background: object = "original", *, codec: object = "",
+                     path: object = None) -> str | None:
+    """``:force_style`` for explicit appearance choices, or None.
+
+    All-original choices and any non-plain-text source (authored ASS/SSA)
+    yield None, so the stream is left untouched.
+    """
+    items = (PLACEMENTS[_pick(PLACEMENTS, placement)]
+             + SIZES[_pick(SIZES, size)]
+             + BACKGROUNDS[_pick(BACKGROUNDS, background)])
+    if not items or not is_plain_text(codec, path):
+        return None
+    return ":force_style='" + ",".join(f"{k}={v}" for k, v in items) + "'"

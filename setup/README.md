@@ -8,13 +8,101 @@ Internet access and OS-native administrator approval may be necessary.
 
 | Platform | Run | Default application folder | Runtime provider |
 |---|---|---|---|
-| Debian/Ubuntu/Fedora/Arch | `bash setup/linuxsetup.sh` | `~/.local/opt/SmoothCast` | apt/dnf/pacman |
-| macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/SmoothCast` | Homebrew |
-| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (setup only) | `%LOCALAPPDATA%\Programs\SmoothCast` | PowerShell + MSYS2 UCRT64 |
+| Debian/Ubuntu/Fedora/Arch | `bash setup/linuxsetup.sh` | `~/.local/opt/smoothcast` | apt/dnf/pacman |
+| macOS Intel/Apple Silicon | `bash setup/macsetup.sh` | `~/Applications/smoothcast` | Homebrew |
+| Windows 10/11 x64 | Double-click `SmoothCast.bat` (setup and launch) or `setup/winsetup.bat` (interactive setup and launch) | `%LOCALAPPDATA%\Programs\smoothcast` | PowerShell + MSYS2 UCRT64 |
+
+**Current runtime (9 December 2026):** the canonical `sc.py` starts or attaches to the windowless daemon and opens the browser. No GTK runtime or native-window fallback is required. Default application folder basename is exactly `smoothcast` on every platform; explicitly selected custom paths are preserved. Older GUI notes below are historical where inconsistent with the current launcher. See [platform evidence](../docs/PLATFORM_STATUS.md).
+
+### Ubuntu/Debian: one terminal command
+
+Run as your ordinary desktop user (not root). The only elevated commands
+are native package-manager operations, which may request your password.
+The official public repository supplies the bootstrap; no GitHub account is
+needed. Download it completely over HTTPS before running it, rather than
+piping a partially downloaded script into Bash:
+
+```bash
+(command -v curl >/dev/null || { sudo apt-get update && sudo apt-get install -y curl; }) && (f=$(mktemp) && trap 'rm -f -- "$f"' EXIT && curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 15 --max-time 120 https://raw.githubusercontent.com/gmanldn/smoothcast/develop/install.sh -o "$f" && bash "$f")
+```
+
+Review [the bootstrap source](../install.sh) before executing if desired.
+This is the live official develop source-install route, not a signed stable
+native package or a CI2-qualified release. It uses a private temporary
+checkout, delegates to the canonical verified installer, installs into the
+normal registered per-user location, cleans its temporary checkout, and opens
+the WebUI. Only Python 3.10+ Ubuntu/Debian environments are supported.
+
+Answer **y** at the automatic-update prompt to enable official develop
+updates. The installer verifies that the systemd user timer is enabled and
+active, then saves the explicit consent using the existing profile writer
+before launching the application. Decline, EOF and unattended invocation
+leave the existing choice unchanged. An existing main-channel profile is
+never switched silently. The same explicit opt-in is available through
+`python3 sc.py --install --yes --auto-updates` on a standard Linux install.
+
+Check `systemctl --user is-active smoothcast-update.timer` and the Updates
+section of Preferences. The timer stages and applies only through the
+existing update integrity, ancestry, health and playback-safety checks;
+it is not a promise of uninterrupted activation of every build. Standard
+desktop operation does not enable an unattended boot service. The separate
+persistent-node mode must satisfy its own update lifecycle contract (#3788).
+Disable automatic updates in Preferences at any time. If timer or consent
+verification fails, the installer reports it explicitly rather than claiming
+success.
+
+### Unified operator installer (owner #3841)
+
+Once Python 3.10+ is available, run `python3 sc.py --install` (Windows:
+`py -3 sc.py --install`). Interactive native setup scripts and a new ordinary
+source-launch installation use this path. It prompts for a destination and
+whether to rebuild the application runtime, preserving user settings and media.
+It requires a fresh official develop archive, verifies its identity before
+stopping owned processes, uses the transactional source installer and starts
+the installed sc.py exactly once. Offline or unverifiable source refuses the
+operation before stopping an existing service. A virgin destination without a
+usable cleanup interpreter is prepared before cleanup, but never started until
+cleanup succeeds. Run `python3 sc.py --clean` for an explicit reinstall and
+restart: it uses the current verified official develop snapshot, stops recognised
+owned primaries/helpers (including the old registered path), rebuilds the app
+runtime, and requires the exact running SHA before reporting success. Clean
+maintenance stops the verified user boot service and update timer, then
+terminates recognised detached updater/setup workers before taking the
+kernel installation locks. It does not wait behind a running boot supervisor
+or delete lock files. The timer starts only after live-build verification. Existing
+registered paths are retained; after uninstall the default is lowercase
+`smoothcast`. User settings and media are preserved.
+
+The WebUI launcher prints the selected node access URL and a verified or
+not-verified result for http://smoothcast.local/. A successful local probe
+does not prove a second client can resolve or reach it. Linux offers explicit
+administrator-approved narrow port-80 helper provisioning; macOS and Windows
+native provisioning/repair and persistent-node maintenance remain tracked
+under #3841 and #3788. Do not claim complete platform parity or open WAN ports.
+The existing registered boot service must be disabled before maintenance.
+
+`--install-dir PATH` selects the destination, `--clean-runtime` explicitly
+rebuilds the app-owned venv, and `--yes` selects default directory without
+optional privilege or service prompts. `--check`, `--in-place` and ordinary
+noninteractive bootstrap remain setup-only. A replaced clean runtime is
+retained as a recovery backup; no profile or media is deleted.
+
+### SmoothCast Companion question
+
+On the first interactive launch of an installed copy, on every platform, the
+launcher explains the optional SmoothCast Companion browser extension (it lets
+the Live page show the title, artwork and length of a browser tab you cast) and
+asks whether to set it up. Yes directs you to `/companion` in the WebUI to check
+Chrome Web Store availability and pairing instructions. Until the listing is
+approved, casting and manual identification remain available. The customer
+offer does not unpack an extension or require Developer Mode. Developer/test
+installation instructions are separately labelled in the guide. No is remembered.
+Unattended installs are never asked
+in the terminal; the WebUI asks once when first opened on the SmoothCast computer.
 
 ### Windows: first launch
 
-After cloning and checking out `develop`, open the repository in File Explorer and double-click **SmoothCast.bat**. You do not need Python, MSYS2 or FFmpeg installed beforehand. Accept the suggested per-user install folder, or choose another writable location. The first run may take longer because native packages are provisioned. Once the app is installed, open **SmoothCast** from the Start Menu. A failed launch keeps the console open; copy its error message. To update a stale Windows install, close SmoothCast and run `setup\\winsetup.bat` from the updated checkout.
+After cloning and checking out `develop`, open the repository in File Explorer and double-click **SmoothCast.bat**. You do not need Python, MSYS2 or FFmpeg installed beforehand. Accept the suggested per-user install folder, or choose another writable location. The first run may take longer because native packages are provisioned. Once the app is installed, open **SmoothCast** from the Start Menu. Successful setup exits; a failed launch keeps the console open so its error message can be copied. To update a stale Windows install, close SmoothCast and run `setup\\winsetup.bat` from the updated checkout.
 
 For receiver discovery, use the same trusted home network as the receiver. If Windows Firewall asks, permit access on private networks only; do not disable the firewall or enable public-network access.
 
@@ -100,19 +188,18 @@ processes and the receivers themselves are never touched.
 | Layer | Required |
 |---|---|
 | Interpreter | Python 3.10+; venv/ensurepip |
-| GUI | GTK4, libadwaita, PyGObject/GObject Introspection and Cairo |
-| Media | FFmpeg 5+ with ffmpeg, ffprobe, ffplay; GStreamer base/good/libav and GTK media support |
+| Media | FFmpeg 5+ with ffmpeg, ffprobe, ffplay; GStreamer is not required |
 | Python runtime in .venv | `catt>=0.12,<0.14`, `PyChromecast>=13.1.0,<15`, `psutil>=5.9,<8`, `zeroconf>=0.132,<1`, `segno>=1.6,<2` and editable SmoothCast |
-| Native installation | Linux apt/dnf/pacman; macOS Homebrew; Windows MSYS2 UCRT64 native Python, PyGObject, GTK4, libadwaita and FFmpeg |
+| Native installation | Linux apt/dnf/pacman; macOS Homebrew; Windows MSYS2 UCRT64 native Python, psutil, zeroconf and FFmpeg |
 | Optional developers | pytest, ruff, mypy, PyInstaller and Pillow are not needed to launch |
 
 Each script installs native dependencies, creates an isolated environment
-allowing native PyGObject via `--system-site-packages`, verifies GTK
-imports and the installed Python packages, then starts ffmpeg/ffprobe/ffplay
+(no GTK, PyGObject or `--system-site-packages` for new installs), verifies
+the installed Python packages, then starts ffmpeg/ffprobe/ffplay
 bounded `-version` probes to confirm they actually execute.
 
 Application registration points at the installed location, never the source
-archive: Linux XDG desktop/icon, a macOS `~/Applications/SmoothCast.app`
+archive: Linux XDG desktop/icon, a macOS `~/Applications/smoothcast.app`
 with branded ICNS, and a Windows Start Menu link with branded ICO. The Windows shortcut targets the
 installed `SmoothCast.bat`, which invokes canonical `sc.py` without relying on
 Explorer inheriting MSYS2 environment variables. Setup reads the saved shortcut
@@ -155,7 +242,7 @@ authorised provider qualification remain open on #588.
   and checksum duplicated in `setup/bootstrap.py` and
   `setup/macsetup.sh`; update both together.
 - On Windows, the initial Python is only the setup interpreter; the app's
-  actual GTK runtime comes from MSYS2 UCRT64 Python. A pinned fallback Python
+  runtime comes from MSYS2 UCRT64 Python. A pinned fallback Python
   3.14.10 installer from python.org is verified by SHA-256 **and**
   Authenticode; no unverifiable download is executed.
 - Windows/macOS native GUI, FFmpeg/codec and receiver paths still require
@@ -251,6 +338,30 @@ availability. Those require the platform setup process and device smoke tests.
 Developers can rerun the isolated check after installing `build`, `wheel`,
 and a current `setuptools`: `python3 scripts/ci/verify_installed_artifact.py`.
 No graphical application is opened.
+
+## Install-state database: route inventory (#821)
+
+The per-install SQLite store (`src/install_store.py`, database
+`install-state.sqlite3`) is created by `install_store.initialize()` under the
+owning user's identity, never by a privileged installer process. This table
+records what the code does **today**; it is an inventory, not acceptance.
+
+| Route | Payload | Initialization boundary today | Install-time hook |
+|---|---|---|---|
+| Linux source setup (`setup/linuxsetup.sh`) | `.venv` plus checkout, host Python `sqlite3` | First application launch (off the GTK thread, `cast_control._initialize_install_store`) | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
+| macOS source setup (`setup/macsetup.sh`) | `.venv` plus checkout, Homebrew Python `sqlite3` | First application launch | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
+| Windows source setup (`setup/winsetup.bat`) | MSYS2 UCRT64 Python `sqlite3` | First application launch | `bootstrap.initialize_install_state` after setup succeeds (best effort, warns only) |
+| Managed refresh / update (`setup/managed_activation.py`) | Release generation under `releases/` | Activation success records the build via `record_successful_activation` | existing activation journal; rollback must keep the restored build recorded |
+| Frozen payload (`packaging/SmoothCast.spec`, DMG, MSI, Flatpak) | PyInstaller bundle with `sqlite3` and `_sqlite3` collected | First launch of the owning user (DMG drag-copy, Flatpak and machine-wide MSI cannot run user code at install) | none; first launch is the documented exception |
+
+Open work, not yet done: pinned SQLite amalgamation with checksum and
+statically linked binding, ELF/Mach-O/PE dependency inspection of each
+artifact, install-time hooks for the source routes, and upgrade, repair,
+rollback and uninstall fixtures. Until then the frozen payloads use the
+stdlib `sqlite3` that PyInstaller collects, which is **UNVERIFIED** as
+statically linked. Ordinary removal preserves the per-user state directory;
+`smoothcast` activity clearing (`install_store.clear_activity`) is the existing
+user-facing purge.
 
 ## What this does **not** establish yet
 

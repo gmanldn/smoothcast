@@ -5,25 +5,29 @@ One malformed value must not discard other valid settings.
 """
 from __future__ import annotations
 
+from collections import deque
 from copy import deepcopy
 from contextlib import contextmanager
 import errno
-from itertools import islice
 import json
 import math
 import os
 from pathlib import Path
 import shutil
-import tempfile
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
 import aspect_override
+import parametric_eq
 import picture_adjustments
+import store
+import task_runtime
 
 import audio_delay
 import bookmarks
 import cache_policy
+import config_read
 import subtitle_delay
 import subtitle_search
 import accent
@@ -38,6 +42,7 @@ import watch_history
 
 _OPTIONS = {
     "quality": frozenset({"high", "balanced", "saver"}),
+    "picture_enhancement": frozenset(picture_adjustments.ENHANCEMENT_PRESETS),
     "audio": frozenset({"original", "dialogue", "night"}),
     "audio_loudness": frozenset(loudness.TARGETS),
     "subs": frozenset({"off", "auto", "pick", "embedded"}),
@@ -117,12 +122,17 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 ][:limit]
         elif key in {"preferred_audio_languages", "preferred_subtitle_languages"}:
             cfg[key] = language_prefs.clean_languages(value)
+        elif key == "eq_bands":
+            try:
+                cfg[key] = parametric_eq.parse_bands(value) if value else []
+            except ValueError:
+                pass  # a damaged curve reverts to none; the preset still applies
         elif key == "language_overrides":
             cfg[key] = language_prefs.clean_overrides(value)
         elif key in _LIMITED_MAPS:
             if isinstance(value, dict):
                 clean: dict = {}
-                for path, selection in islice(value.items(), _MAX_ITEMS):
+                for path, selection in deque(value.items(), maxlen=_MAX_ITEMS):  # newest kept (#5979)
                     if not isinstance(path, str) or not 0 < len(path) <= _MAX_PATH:
                         continue
                     if key in {"positions", "device_last_used"}:
@@ -133,7 +143,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 and -subtitle_delay.LIMIT_MS <= selection <= subtitle_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "audio_delay_by_file":
-                        if (type(selection) is int and selection != 0
+                        if (type(selection) is int
                                 and -audio_delay.LIMIT_MS <= selection <= audio_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "picture_by_file":
@@ -143,6 +153,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 for name, item in selection.items()
                                 if name in picture_adjustments.DEFAULTS
                             }
+                            enhancement = picture_adjustments._preset(
+                                selection.get(picture_adjustments.ENHANCEMENT_KEY))
+                            if enhancement is not None:
+                                preset[picture_adjustments.ENHANCEMENT_KEY] = enhancement
                             if preset:
                                 clean[path] = preset
                     elif type(selection) is int and -1 <= selection <= 1024:
@@ -162,9 +176,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 (0, 1440) if key == "sleep_timer_minutes" else (
                 (0, 600) if key == "sleep_fade_seconds" else (
                     (0, cache_policy.MAX_CAP_MB) if key == "cache_cap_mb" else (
+                    (0, cache_policy.MAX_MESH_CACHE_GB) if key == "mesh_cache_gb" else (
                         (1024, 65535) if key == "hls_port" else (
                             (0, 65535) if key == "portal_port" else (1, 10000)
-                        ))))
+                        )))))
             )
             if type(value) is int and lo <= value <= hi:
                 if key != "portal_port" or value == 0 or 49152 <= value <= 65535:
@@ -172,7 +187,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
         elif type(baseline) is float:
             bounds = {
                 "audio_gain": (0, 24),
+                "ducking_db": (-24, 0),
                 "playback_speed": (0.5, 2),
+                "subtitle_boost_db": (0, 12),
+                "audio_sync_ms": (-5000, 5000),
                 "sleep_timer_deadline": (0, 1e12),
             }
             lo, hi = bounds.get(key, (-1e12, 1e12))
@@ -237,13 +255,13 @@ def _advisory_lock(path: Path) -> Iterator[None]:
             if os.name == "nt":
                 import msvcrt
 
-                lock_file.seek(0)
-                if lock_file.read(1) == b"":
-                    lock_file.seek(0)
-                    lock_file.write(b"0")
-                    lock_file.flush()
                 deadline = time.monotonic() + 30
                 while True:
+                    # No data is ever read or written in the lock file, so lock byte 0 even
+                    # while the file is empty (Windows allows locking past EOF). Writing a
+                    # seed byte raced: two first-time writers both appended, and the loser's
+                    # write landed on the byte the winner had locked, a mandatory-lock
+                    # PermissionError that save_file reported as a refused save (#2142).
                     lock_file.seek(0)
                     try:
                         msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
@@ -269,10 +287,43 @@ def _advisory_lock(path: Path) -> Iterator[None]:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+#: Windows reports a transient PermissionError while another process has just
+#: replaced the file and still holds it (antivirus, a reader's handle). Without
+#: a retry ``save_file`` reads "unreadable" and refuses to save (#2142).
+_RETRY_TRANSIENT_READS = os.name == "nt"
+
+
+def _read_bounded_text(path: Path) -> str:
+    """The file's text, or ``ValueError`` when it exceeds the shared config cap.
+
+    An oversized settings file is corrupt, not a reason to buffer gigabytes at
+    start-up; callers already treat ``ValueError`` as corrupt (#693).
+    """
+    limit = config_read.MAX_CONFIG_BYTES
+    with open(path, "rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("settings file exceeds the size limit")
+    return data.decode("utf-8-sig")  # tolerate the BOM Windows editors add
+
+
+def _read_text_retrying(path: Path) -> str:
+    deadline = time.monotonic() + (2.0 if _RETRY_TRANSIENT_READS else 0.0)
+    delay = 0.005
+    while True:
+        try:
+            return _read_bounded_text(path)
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
+
+
 def _read_object(path: Path) -> dict | None:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        value = json.loads(_read_text_retrying(path))
+    except (OSError, ValueError, RecursionError):  # deeply nested JSON is corrupt, not fatal
         return None
     return value if isinstance(value, dict) else None
 
@@ -289,26 +340,40 @@ def _fsync_directory(path: Path) -> None:
 
 
 def _atomic_write(path: Path, cfg: dict) -> None:
+    # Deliberate Store framing exemption: config save merges only locally
+    # changed keys under its sidecar lock and protects unreadable/newer-schema
+    # files. The byte-level write is the shared store.replace_bytes (same-dir
+    # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
+    # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent,
-    )
-    tmp = Path(tmp_name)
+    text = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
     try:
-        if os.name != "nt":
-            os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(cfg, handle, indent=1, ensure_ascii=False, allow_nan=False)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-        _fsync_directory(path.parent)
-    finally:
-        try:
-            tmp.unlink()
-        except FileNotFoundError:
-            pass
+        payload = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A non-UTF-8 filename is a lone surrogate (os.fsdecode). Raw UTF-8 cannot hold it and
+        # refused every later save; ASCII escapes round-trip it losslessly through json.loads.
+        payload = (json.dumps(cfg, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
+    if _already_current(path, payload):
+        # Nothing changed (the normal case at every exit): skip two fsyncs, which
+        # stall the 1 s shutdown budget when the disk is busy.
+        return
+    store.replace_bytes(path, payload)
+    _fsync_directory(path.parent)
+
+
+def _already_current(path: Path, payload: bytes) -> bool:
+    """True when *path* already holds exactly *payload* with its owner-only mode."""
+    try:
+        info = path.lstat()          # a symlink is replaced by the write path: never skip
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if len(payload) != info.st_size:
+            return False
+        if os.name != "nt" and info.st_mode & 0o777 != 0o600:
+            return False
+        return path.read_bytes() == payload
+    except OSError:
+        return False
 
 
 def _as_current_config(raw: dict | None, defaults: dict) -> dict:
@@ -352,12 +417,30 @@ def migrate(raw: dict) -> tuple[dict, int]:
 def _backup(path: Path, label: str) -> bool:
     """Keep one copy of the original; an existing backup is never replaced."""
     target = path.with_name(f"{path.name}.{label}.bak")
+    temporary = path.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         if target.exists():
             return False
-        shutil.copy2(path, target)
+        # Copy beside the target and publish only a complete, synced file: a full
+        # disk must not leave a torn backup that blocks the real one forever.
+        shutil.copy2(path, temporary)
+        with open(temporary, "rb") as written:
+            os.fsync(written.fileno())
+        try:
+            os.link(temporary, target)   # exclusive: an existing backup is never replaced
+        except FileExistsError:
+            return False
+        except OSError:
+            if target.exists():
+                return False
+            store.promote_file(temporary, target)   # no hard links on this filesystem
     except OSError:
         return False
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
     return True
 
 
@@ -369,14 +452,14 @@ def load_file(path: Path, defaults: dict) -> dict:
         _PROTECTED.discard(key)
         _CORRUPT_BACKED_UP.discard(key)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(_read_text_retrying(path))
     except FileNotFoundError:
         return _remember(path, sanitise_config({}, defaults))
     except OSError:
         with _STATE_LOCK:
             _PROTECTED.add(key)  # Unreadable now does not mean worthless.
         return _remember(path, sanitise_config({}, defaults))
-    except ValueError:
+    except (ValueError, RecursionError):  # nested-too-deep JSON is corrupt, not fatal
         if _backup(path, "corrupt"):
             with _STATE_LOCK:
                 _CORRUPT_BACKED_UP.add(key)
@@ -405,6 +488,20 @@ def load_file(path: Path, defaults: dict) -> dict:
     return _remember(path, cfg)
 
 
+_LAST_SAVE_ERROR = ""
+
+
+def last_save_error() -> str:
+    """Why the most recent ``save_file`` in this process returned False (diagnostics)."""
+    return _LAST_SAVE_ERROR
+
+
+def _refused(reason: str) -> bool:
+    global _LAST_SAVE_ERROR
+    _LAST_SAVE_ERROR = reason
+    return False
+
+
 def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
     """Merge this process's changed keys and durably replace the config."""
     path = Path(path)
@@ -413,19 +510,19 @@ def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
         key = _path_key(path)
         with _STATE_LOCK:
             if key in _PROTECTED:
-                return False
+                return _refused("protected: unreadable or newer-schema file")
             may_replace_corrupt = key in _CORRUPT_BACKED_UP
             baseline = deepcopy(_BASELINES.get(key, cfg))
         with _advisory_lock(path):
             raw = _read_object(path)
             if raw is None and path.exists() and not may_replace_corrupt:
-                return False
+                return _refused("existing file unreadable or not a JSON object")
             try:
                 disk_config = _as_current_config(raw, baseline)
             except ConfigSchemaError:
                 with _STATE_LOCK:
                     _PROTECTED.add(key)
-                return False
+                return _refused("schema error: file cannot be migrated")
             changed = {
                 name for name in set(baseline) | set(cfg)
                 if baseline.get(name, _MISSING) != cfg.get(name, _MISSING)
@@ -444,8 +541,8 @@ def save_file(path: Path, cfg: dict, *, snapshot_only: bool = False) -> bool:
         with _STATE_LOCK:
             _BASELINES[key] = saved_baseline
             _CORRUPT_BACKED_UP.discard(key)
-    except (OSError, TypeError, ValueError):
-        return False
+    except (OSError, TypeError, ValueError) as exc:
+        return _refused(f"{type(exc).__name__}: {exc}")
     return True
 
 
@@ -476,6 +573,9 @@ def refresh_file(path: Path, cfg: dict, defaults: dict) -> bool:
     return True
 
 
+WRITER_IDLE_EXIT_S = 2.0
+
+
 class DebouncedWriter:
     """Coalesce bursty config updates onto one serialized background writer."""
 
@@ -495,50 +595,72 @@ class DebouncedWriter:
         self._last_result = True
         self._running = False
         self._thread: threading.Thread | None = None
+        self._scope: task_runtime.Scope | None = None
 
     def submit(self, cfg: dict) -> int:
         with self._condition:
             self._sequence += 1
             sequence = self._sequence
             self._pending = (sequence, deepcopy(cfg), time.monotonic() + self._delay)
-            if self._thread is None:
-                self._thread = threading.Thread(
-                    target=self._run, name="smoothcast-config-writer", daemon=True,
-                )
-                self._thread.start()
+            if (self._thread is None or not self._thread.is_alive()
+                    or (self._scope is not None and self._scope.cancelled)):
+                runtime = task_runtime.shared()
+                scope = runtime.scope()
+                thread = runtime.spawn_daemon(
+                    "config-writer", scope, self._run,
+                    thread_name="smoothcast-config-writer")
+                if thread is None:
+                    scope.cancel()
+                    raise RuntimeError("config writer runtime is closed")
+                self._scope = scope
+                self._thread = thread
             self._condition.notify_all()
             return sequence
 
-    def _run(self) -> None:
-        while True:
-            with self._condition:
-                while self._pending is None:
-                    self._condition.wait()
-                sequence, cfg, deadline = self._pending
-                remaining = deadline - time.monotonic()
-                if remaining > 0:
-                    self._condition.wait(remaining)
-                    continue
-                if self._pending is None or self._pending[0] != sequence:
-                    continue
-                self._pending = None
-                self._running = True
-            ok = False
-            error = None
-            try:
-                ok = self._write(cfg)
-            except Exception as exc:  # noqa: BLE001 - save failure is reported through on_error
-                error = f"Could not save SmoothCast settings: {exc}"
-            if not ok and self._on_error is not None:
+    def _run(self, scope: task_runtime.Scope) -> None:
+        try:
+            while not scope.cancelled:
+                with self._condition:
+                    while self._pending is None and not scope.cancelled:
+                        if not self._condition.wait(WRITER_IDLE_EXIT_S) and self._pending is None:
+                            # Retire atomically with admission; a new submit owns a new scope.
+                            if self._thread is threading.current_thread():
+                                self._thread = None
+                                self._scope = None
+                            scope.cancel()
+                            return
+                    if scope.cancelled:
+                        return
+                    sequence, cfg, deadline = self._pending
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0:
+                        self._condition.wait(min(remaining, 0.25))
+                        continue
+                    if self._pending is None or self._pending[0] != sequence:
+                        continue
+                    self._pending = None
+                    self._running = True
+                ok = False
+                error = None
                 try:
-                    self._on_error(error or "Could not save SmoothCast settings")
-                except Exception:  # noqa: BLE001 - an error callback must not raise
-                    pass
+                    ok = self._write(cfg)
+                except Exception as exc:  # noqa: BLE001 - save failure is reported through on_error
+                    error = f"Could not save SmoothCast settings: {exc}"
+                if not ok and self._on_error is not None:
+                    try:
+                        self._on_error(error or "Could not save SmoothCast settings")
+                    except Exception:  # noqa: BLE001 - an error callback must not raise
+                        pass
+                with self._condition:
+                    self._completed_sequence = sequence
+                    self._last_result = ok
+                    self._running = False
+                    self._condition.notify_all()
+        finally:
             with self._condition:
-                self._completed_sequence = sequence
-                self._last_result = ok
-                self._running = False
-                self._condition.notify_all()
+                if self._thread is threading.current_thread():
+                    self._thread = None
+                    self._scope = None
 
     def flush(self, timeout: float | None = 5.0) -> bool:
         """Force pending data now and wait until the current write completes."""

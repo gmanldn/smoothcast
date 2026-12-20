@@ -107,6 +107,7 @@ def test_cancel_stops_the_worker_without_a_failed_report(tmp_path):
     job, _, _ = rig.submit()
     assert rig.provider.started.wait(2)
     assert rig.host.cancel(job) is True
+    assert rig.executor._scopes[job].cancelled
     rig.executor.join()
     assert rig.ledger.jobs[job].state == "cancelled"
     assert not (tmp_path / "remote" / job).exists() and rig.worker.guard.running == {}
@@ -153,3 +154,14 @@ def test_one_slot_means_a_second_job_is_refused(tmp_path):
     assert outcome == "refused" and rig.ledger.jobs[job2].state == "pending"
     rig.provider.release.set()
     rig.executor.join()
+
+
+def test_ticket_reads_results_under_the_lock(tmp_path):
+    ex = executor.RemoteExecutor(tmp_path / "w", object(), lambda *_a: {}, server=None)
+    done = threading.Event()
+    with ex._lock:
+        thread = threading.Thread(target=lambda: (ex.ticket("job-00000001", 1), done.set()))
+        thread.start()
+        assert not done.wait(0.2)  # blocked on the lock rather than racing the dict
+    thread.join(2)
+    assert done.is_set()

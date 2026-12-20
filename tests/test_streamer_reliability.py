@@ -6,6 +6,7 @@ import sys
 import threading
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -30,10 +31,15 @@ class StreamerReliabilityTests(unittest.TestCase):
             def instrumented_open(file, *args, **kwargs):
                 handle = real_open(file, *args, **kwargs)
                 read = handle.read
+                # Session() may read ambient config (configured_hls_port); only
+                # measure the bounded suffix read of the log itself so suite
+                # order cannot add unrelated reads to the assertion.
+                tracked = os.fspath(file) == os.fspath(path)
 
                 def measure(size=-1):
                     data = read(size)
-                    read_lengths.append(len(data))
+                    if tracked:
+                        read_lengths.append(len(data))
                     return data
 
                 handle.read = measure
@@ -236,9 +242,11 @@ class StreamerReliabilityTests(unittest.TestCase):
         with mock.patch.object(streamer, "_port_open", return_value=True), \
              mock.patch.object(streamer, "_server_probe",
                                return_value=(True, "192.168.1.23", 4321)), \
+             mock.patch.object(streamer.time, "sleep") as sleep, \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             session._start_server("192.168.1.23", "192.168.1.50")
             popen.assert_not_called()
+            sleep.assert_not_called()
             self.assertIsNone(session.server)
 
     def test_stalled_health_probe_spends_only_its_share_then_checks_next_port(self):
@@ -257,7 +265,9 @@ class StreamerReliabilityTests(unittest.TestCase):
             @staticmethod
             def getheader(name, default=None):
                 return {"X-SmoothCast-Pid": "4321",
-                        "X-SmoothCast-Bind": "192.168.1.23"}.get(name, default)
+                        "X-SmoothCast-Bind": "192.168.1.23",
+                        "X-SmoothCast-Root": streamer.hls_server.root_fingerprint(
+                            streamer.ROOT)}.get(name, default)
 
         class Connection:
             def __init__(self, _host, port, *, timeout):
@@ -384,7 +394,9 @@ class StreamerReliabilityTests(unittest.TestCase):
              mock.patch.object(streamer, "_pid_is_ours", return_value=False), \
              mock.patch.object(streamer, "_terminate_pid") as terminate, \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
-            with self.assertRaisesRegex(streamer.StreamError, "different address"):
+            # Every candidate is held, so the unverifiable server is left alone
+            # and no fallback port exists (#215): fail clearly, start nothing.
+            with self.assertRaisesRegex(streamer.StreamError, "occupied"):
                 session._start_server("192.168.1.23", "192.168.1.50")
         terminate.assert_not_called()
         popen.assert_not_called()
@@ -631,6 +643,54 @@ class ProgressSamplerTests(unittest.TestCase):
                 session._stop_sampler()
                 old_worker.join(2)
 
+    def test_stopped_sampler_never_publishes_to_the_next_session(self):
+        # #800: pause sampler A inside its read, stop A (bounded), start B,
+        # then release A — A must not surface its stale metrics over B's.
+        session = streamer.Session()
+        old_blocked = threading.Event()
+        release_old = threading.Event()
+        new_published = threading.Event()
+        old_threads = []
+        a_progress = progress_model.Progress(speed=1.0)
+        b_progress = progress_model.Progress(speed=3.0)
+
+        def read_progress(_path):
+            worker = threading.current_thread()
+            if worker is threading.main_thread():
+                return b_progress
+            if not old_threads:
+                old_threads.append(worker)
+            if worker is old_threads[0]:
+                old_blocked.set()
+                release_old.wait(5)  # A hangs inside its disk read
+                return a_progress
+            new_published.set()
+            return b_progress
+
+        with (
+            mock.patch.object(session, "_read_progress", side_effect=read_progress),
+            mock.patch.object(session, "_count_segments", return_value=2),
+        ):
+            session._start_sampler()
+            a_worker = session._sampler
+            try:
+                self.assertTrue(old_blocked.wait(2))
+                session._stop_sampler()
+                # Bounded stop: it returned although A is still stuck in its read.
+                self.assertFalse(release_old.is_set())
+                self.assertTrue(a_worker.is_alive())
+                session._start_sampler()
+                self.assertTrue(new_published.wait(2))  # normal B progress reported
+                release_old.set()
+                a_worker.join(1.0)
+                self.assertFalse(a_worker.is_alive())
+                self.assertEqual(session.progress(), b_progress)  # B never holds A data
+                self.assertEqual(session.segment_count(), 2)
+            finally:
+                release_old.set()
+                session._stop_sampler()
+                a_worker.join(2)
+
     def test_restore_direct_does_not_start_an_hls_sampler_or_read_its_files(self):
         session = streamer.Session()
         state = streamer.SessionState(file="film.mp4", mode="direct", offset=0,
@@ -681,9 +741,12 @@ class ProgressSamplerTests(unittest.TestCase):
                                return_value=progress_model.Progress(speed=2.0)), \
              mock.patch.object(session, "_count_segments", return_value=3):
             session._start_sampler()
+            scope = session._sampler_scope
+            self.assertIsNotNone(scope)
             self.assertEqual(session.progress(), progress_model.Progress(speed=2.0))
             self.assertEqual(session.segment_count(), 3)
             session._stop_sampler()
+        self.assertTrue(scope.cancelled)
         self.assertIsNone(session._sampler)
 
 def test_receiver_confirmation_allows_slow_connection_and_bounds_each_poll():
@@ -730,3 +793,206 @@ def test_receiver_confirmation_explains_missing_and_incomplete_status():
         assert clock[0] == 9
         assert calls == [8.0, 0.75]
 
+
+def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
+    import pytest
+
+    session = streamer.Session()
+    session.caster = SimpleNamespace(poll=lambda: None, stdout=None)
+    clock = [0.0]
+    calls = []
+
+    def info(_device, *, timeout):
+        calls.append(timeout)
+        return {"player_state": "IDLE"}
+
+    with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
+         mock.patch.object(streamer.castctl, "info", side_effect=info), \
+         mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
+         mock.patch.object(streamer.time, "sleep",
+                           side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
+        with pytest.raises(streamer.DirectPlaybackRejected):
+            session._await_receiver(
+                "Living Room TV", lambda _status: False, timeout=40.0,
+                reject_repeated_idle=True,
+            )
+
+    assert len(calls) == 3
+    assert clock[0] == 0.5
+
+
+def test_cancel_between_receiver_polls_ignores_late_ready_and_allows_retry():
+    import pytest
+
+    session = streamer.Session()
+    statuses = [
+        {"player_state": "BUFFERING"},
+        {"player_state": "PLAYING", "content_id": "ours"},
+    ]
+    calls = []
+    clock = [0.0]
+    cancel = threading.Event()
+
+    def info(_device, *, timeout):
+        calls.append(timeout)
+        return statuses.pop(0)
+
+    def wait(delay):
+        clock[0] += delay
+        cancel.set()
+
+    def matcher(status):
+        return bool(status and status.get("content_id") == "ours")
+
+    with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
+         mock.patch.object(streamer.castctl, "info", side_effect=info), \
+         mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
+         mock.patch.object(streamer.time, "sleep", side_effect=wait):
+        with pytest.raises(streamer.StreamError, match="cancelled while waiting"):
+            session._await_receiver("TV", matcher, timeout=5.0, cancel=cancel)
+        assert len(calls) == 1
+        assert clock[0] == 0.25
+
+        session._await_receiver("TV", matcher, timeout=5.0, cancel=threading.Event())
+
+    assert len(calls) == 2
+    assert statuses == []
+
+
+
+class CancelledPreparationTests(unittest.TestCase):
+    def test_pre_cancelled_transcode_never_probes_or_spawns(self):
+        cancel = threading.Event()
+        cancel.set()
+        session = streamer.Session()
+        media = streamer.MediaInfo(path=Path("/unused/movie.mp4"), duration=120)
+        with mock.patch.object(streamer, "require_compatible_ffmpeg") as probe, \
+             mock.patch.object(streamer.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                session.start_transcode(
+                    media, 0, device="TV", quality="balanced", audio_profile="original",
+                    subs_file=None, burn_subs=False, title="Film", cancel=cancel,
+                )
+        probe.assert_not_called()
+        spawn.assert_not_called()
+
+    def test_direct_cancel_during_status_route_reset_never_loads(self):
+        cancel = threading.Event()
+        session = streamer.Session()
+        media = streamer.MediaInfo(path=Path("/unused/movie.mp4"), duration=120)
+        with mock.patch.object(streamer.castctl, "reset_status_route",
+                               side_effect=lambda _device: cancel.set()), \
+             mock.patch.object(streamer.subprocess, "Popen") as spawn:
+            with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                session.start_direct(media, device="TV", title="Film", subs_file=None,
+                                     subs_disabled=True, cancel=cancel)
+        spawn.assert_not_called()
+        self.assertIsNone(session.state)
+
+    def test_segment_wait_is_woken_by_cancellation(self):
+        cancel = mock.Mock(spec=threading.Event)
+        cancel.is_set.return_value = False
+        cancel.wait.return_value = True
+        session = streamer.Session()
+        session.ffmpeg = None
+        with mock.patch.object(session, "_read_progress", return_value=SimpleNamespace(out_time=0, frame=None)), \
+             mock.patch.object(session, "_first_segments_ready", return_value=False), \
+             mock.patch.object(streamer.time, "sleep") as sleep:
+            self.assertFalse(session._wait_for_segments(30, cancel=cancel))
+        cancel.wait.assert_called_once_with(0.05)  # fast HLS poll remains interruptible
+        sleep.assert_not_called()
+
+    def test_cancelled_segment_wait_does_not_retry_or_dispatch_load(self):
+        cancel = threading.Event()
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            media = streamer.MediaInfo(path=root / "movie.mp4", duration=120)
+            session = streamer.Session()
+            proc = mock.MagicMock(pid=12345)
+            def cancelled_wait(_timeout, *, cancel):
+                cancel.set()
+                return False
+            with mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "FFMPEG_LOG", root / "ffmpeg.log"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(streamer, "host_ip", return_value="192.168.1.23"), \
+                 mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+                 mock.patch.object(session, "_start_server"), \
+                 mock.patch.object(session, "_start_sampler"), \
+                 mock.patch.object(session, "_wait_for_segments", side_effect=cancelled_wait) as wait, \
+                 mock.patch.object(session, "_begin_attempt", return_value="test"), \
+                 mock.patch.object(session, "_end_attempt") as end, \
+                 mock.patch.object(streamer, "_terminate") as terminate, \
+                 mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as spawn:
+                with self.assertRaisesRegex(streamer.StreamError, "cancelled"):
+                    session.start_transcode(
+                        media, 0, device="TV", quality="balanced", audio_profile="original",
+                        subs_file=None, burn_subs=False, title="Film", cancel=cancel,
+                    )
+            wait.assert_called_once()
+            spawn.assert_called_once()
+            terminate.assert_called_once_with(proc)
+            self.assertEqual(end.call_args.args[0], "cancelled")
+            self.assertIsNone(session.ffmpeg)
+            self.assertIsNone(session.state)
+
+    def test_cancelled_attempt_is_not_an_encoder_failure(self):
+        self.assertEqual(streamer._transcode_outcome_event("cancelled"),
+                         ("transcode_stop", "stopped"))
+
+
+class StreamerInputGuardTests(unittest.TestCase):
+    def test_atempo_filters_terminates_for_non_finite_speed(self):
+        for speed in (float("inf"), float("-inf"), float("nan"), 1e308):
+            out: list = []
+            worker = threading.Thread(
+                target=lambda s=speed: out.append(streamer.atempo_filters(s)), daemon=True)
+            worker.start()
+            worker.join(2.0)
+            self.assertFalse(worker.is_alive(), f"atempo_filters({speed!r}) hung")
+            self.assertLess(len(out[0]), 20)
+
+    def _transcode_args(self, offset, speed):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            media = streamer.MediaInfo(path=root / "movie.mp4", duration=120.0)
+            session = streamer.Session()
+            session.used_software_fallback = True
+            proc = mock.MagicMock()
+            proc.pid = 12345
+            proc.poll.return_value = None
+            with mock.patch.object(streamer, "ROOT", root), \
+                 mock.patch.object(streamer, "FFMPEG_LOG", root / "ffmpeg.log"), \
+                 mock.patch.object(streamer, "PROGRESS_FILE", root / "progress.log"), \
+                 mock.patch.object(streamer, "host_ip", return_value="192.168.1.23"), \
+                 mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)), \
+                 mock.patch.object(session, "_start_server"), \
+                 mock.patch.object(session, "_wait_for_segments", return_value=True), \
+                 mock.patch.object(streamer, "_save_session"), \
+                 mock.patch.object(session, "_await_receiver"), \
+                 mock.patch.object(streamer.subprocess, "Popen", return_value=proc) as popen:
+                session.start_transcode(
+                    media, offset, device="TV", device_ip="192.168.1.42",
+                    quality="balanced", audio_profile="original",
+                    subs_file=None, burn_subs=False, title="Film", speed=speed)
+            return popen.call_args_list[0].args[0]
+
+    def test_transcode_args_never_carry_non_finite_readrate_or_seek(self):
+        args = self._transcode_args(float("inf"), float("inf"))
+        self.assertEqual(args[args.index("-readrate") + 1], "100")
+        self.assertEqual(args[args.index("-ss") + 1], "119.0")
+        args = self._transcode_args(float("nan"), float("nan"))
+        self.assertEqual(args[args.index("-readrate") + 1], "1")
+        self.assertEqual(args[args.index("-ss") + 1], "0.0")
+
+    def test_finite_offset_clamps_inf_even_without_duration(self):
+        self.assertEqual(streamer._finite_offset(float("inf"), 0), 0.0)
+        self.assertEqual(streamer._finite_offset(float("nan"), 0), 0.0)
+        self.assertEqual(streamer._finite_offset(-5, 0), 0.0)
+        self.assertEqual(streamer._finite_offset(42.5, 0), 42.5)
+        self.assertEqual(streamer._finite_offset(500, 120), 119.0)
+        self.assertEqual(streamer._finite_offset(float("inf"), 120), 119.0)
+
+    def test_pid_alive_rejects_out_of_range_pid(self):
+        for pid in (2 ** 100, 2 ** 63):
+            self.assertFalse(streamer.pid_alive(pid))

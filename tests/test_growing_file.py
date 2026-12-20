@@ -120,3 +120,56 @@ def test_cleanup_waits_for_consumers_and_recover_never_completes_partial(tmp_pat
     g.append(b"cd", 2, "id")
     assert G.recover(g.path, 4, 4) == "complete" and G.recover(g.path, 4, 0) == "partial"
     assert G.cleanup(g, 0) and not os.path.exists(g.path) and G.recover(g.path, 4, 4) == "missing"
+
+
+def test_duplicate_retries_do_not_mask_stall(tmp_path):
+    c = Clk()
+    g = G.Growing(str(tmp_path / "retry"), 10, "id", clock=c)
+    g.append(b"abc", 0, "id")
+    for instant in (5, 15, 31):
+        c.t = instant
+        assert g.append(b"abc", 0, "id") == 3
+        assert g.append(b"", 3, "id") == 3
+        assert g.last_write == 0
+    assert g.state()["waiting_for_source"]
+    with pytest.raises(G.Stalled):
+        g.read(3, 1, wait=0.1)
+    assert g.append(b"cdef", 2, "id") == 6
+    assert g.last_write == 31
+    assert not g.state()["waiting_for_source"]
+    assert g.read(3, 3) == b"def"
+
+
+def test_negative_offset_and_superseded_writer_cannot_advance(tmp_path):
+    g = G.Growing(str(tmp_path / "invalid"), 10, "id")
+    g.append(b"abc", 0, "id")
+    with pytest.raises(ValueError, match="negative offset"):
+        g.append(b"0123456789", -1, "id")
+    with pytest.raises(G.Superseded):
+        g.append(b"d", 3, "different")
+    with pytest.raises(G.Superseded):
+        g.append(b"d", 3, "id")
+    assert g.mark == 3
+    assert open(g.path, "rb").read() == b"abc"
+
+
+def test_negative_read_position_is_refused(tmp_path):
+    g = G.Growing(str(tmp_path / "g"), 10, "id")
+    g.append(b"x" * 5, 0, "id")
+    with pytest.raises(ValueError):
+        g.read(-1, 4, wait=0.01)
+
+
+def test_shrunken_backing_file_is_not_reported_as_eof(tmp_path):
+    p = tmp_path / "g"
+    g = G.Growing(str(p), 10, "id")
+    g.append(b"x" * 10, 0, "id")
+    p.write_bytes(b"")
+    with pytest.raises(G.Superseded):
+        g.read(0, 4, wait=0.01)
+
+
+def test_mp4_gate_rejects_malformed_or_open_ended_moov():
+    ftyp = struct.pack(">I4s", 8, b"ftyp")
+    assert G.mp4_early_ready(ftyp + struct.pack(">I4s", 4, b"moov") + b"\0" * 20, 999) == "finish_first"
+    assert G.mp4_early_ready(ftyp + struct.pack(">I4s", 0, b"moov") + b"\0" * 20, 999) == "finish_first"

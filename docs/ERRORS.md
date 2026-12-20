@@ -15,6 +15,96 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Check that it is on the same network as this computer.
   3. Choose the receiver again from the list.
 
+<a id="errors-app-update-helper-failed"></a>
+## `app.update_helper_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update helper did not acknowledge readiness.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-transaction-busy"></a>
+## `app.update_transaction_busy`
+
+- Severity: warning; retryable: yes
+- Message: Another update is finishing.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-qualification-refused"></a>
+## `app.update_qualification_refused`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded update did not pass safety qualification.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-stage-missing"></a>
+## `app.update_stage_missing`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded build was missing.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-health-refused"></a>
+## `app.update_health_refused`
+
+- Severity: warning; retryable: yes
+- Message: The downloaded build failed its health check.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-revision-refused"></a>
+## `app.update_revision_refused`
+
+- Severity: warning; retryable: yes
+- Message: The update revision or forward ancestry could not be verified.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-scope-failed"></a>
+## `app.update_scope_failed`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not confirm which services the update needs to restart. It will use the conservative restart policy.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-prepare-failed"></a>
+## `app.update_prepare_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update could not prepare a recovery copy or new generation.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-readiness-failed"></a>
+## `app.update_readiness_failed`
+
+- Severity: warning; retryable: yes
+- Message: The update helper could not coordinate the restart.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-app-update-init-failed"></a>
+## `app.update_init_failed`
+
+- Severity: warning; retryable: yes
+- Message: The installed updater could not start; SmoothCast will retry it.
+- Try:
+  1. Check for updates again.
+  2. Use Copy diagnostics if it keeps happening.
+
 <a id="errors-app-save-failed"></a>
 ## `app.save_failed`
 
@@ -25,6 +115,33 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Check that your user can write to the SmoothCast config folder.
   3. Retry the change.
 
+<a id="errors-app-store-future-schema"></a>
+## `app.store_future_schema`
+
+- Severity: warning; retryable: no
+- Message: A SmoothCast data file was saved by a newer version, so it was set aside and defaults are in use.
+- Try:
+  1. Update SmoothCast to the newer version to read it again.
+  2. The original file was kept next to it with a .future suffix.
+
+<a id="errors-app-store-corrupt-set-aside"></a>
+## `app.store_corrupt_set_aside`
+
+- Severity: warning; retryable: no
+- Message: A SmoothCast data file was damaged, so it was set aside and defaults are in use.
+- Try:
+  1. Check the settings that look reset and set them again.
+  2. The original file was kept next to it with a .corrupt suffix.
+
+<a id="errors-command-not-confirmed"></a>
+## `command.not_confirmed`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not confirm the last command. Check playback before trying again.
+- Try:
+  1. Refresh the room and check whether the requested change took effect.
+  2. If the change is still needed, send a new command.
+
 <a id="errors-cast-command-in-progress"></a>
 ## `cast.command_in_progress`
 
@@ -32,6 +149,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Message: SmoothCast is finishing another command. Wait a moment, then retry.
 - Try:
   1. Wait a few seconds.
+  2. Retry the action.
+
+<a id="errors-cast-still-starting"></a>
+## `cast.still_starting`
+
+- Severity: info; retryable: yes
+- Message: The TV or speaker is still starting this. Try again in a moment.
+- Try:
+  1. Wait a few seconds for playback to begin.
   2. Retry the action.
 
 <a id="errors-cast-playback-changed"></a>
@@ -104,6 +230,24 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Free disk space on the computer running SmoothCast.
   2. Retry the upload.
 
+<a id="errors-upload-warm-failed"></a>
+## `upload.warm_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not prepare the upload fingerprint cache. A later lookup may take longer.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-upload-retention-sweep-failed"></a>
+## `upload.retention_sweep_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not clean up old uploads this time. Uploads and playback are not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
 <a id="errors-app-shutting-down"></a>
 ## `app.shutting_down`
 
@@ -130,6 +274,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Reinstall SmoothCast with its installer.
   2. Restart SmoothCast.
+
+<a id="errors-ffmpeg-enhancement-unavailable"></a>
+## `ffmpeg.enhancement_unavailable`
+
+- Severity: warning; retryable: no
+- Message: This picture enhancement is unavailable with the current FFmpeg filters.
+- Try:
+  1. Choose a different picture enhancement or turn it off.
+  2. Update FFmpeg if you need this enhancement.
 
 <a id="errors-ffmpeg-decoder-failed"></a>
 ## `ffmpeg.decoder_failed`
@@ -159,6 +312,222 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Turn off subtitle burn-in or choose receiver subtitles.
   3. Retry the cast and include Copy diagnostics if it keeps happening.
 
+<a id="errors-ffmpeg-version-cache-unsaved"></a>
+## `ffmpeg.version_cache_unsaved`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save the FFmpeg version check. It will check again next time.
+- Try:
+  1. No action is needed.
+  2. Check that the SmoothCast data folder is writable.
+
+<a id="errors-ui-join-slate-failed"></a>
+## `ui.join_slate_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not check the idle join slate. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Turn the idle join slate off if it keeps happening.
+
+<a id="errors-ui-telemetry-sample-failed"></a>
+## `ui.telemetry_sample_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record an optional diagnostics sample. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-ui-activity-batch-failed"></a>
+## `ui.activity_batch_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save recent activity records. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-ui-timer-tick-failed"></a>
+## `ui.timer_tick_failed`
+
+- Severity: info; retryable: yes
+- Message: A background refresh in the SmoothCast window failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-backend-cleanup-failed"></a>
+## `cast.backend_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish tidying up a Cast connection. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-passive-status-failed"></a>
+## `cast.passive_status_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not refresh the receiver's status. The next status observation may recover.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-receiver-disconnect-failed"></a>
+## `cast.receiver_disconnect_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish disconnecting a receiver connection.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-discovery-teardown-failed"></a>
+## `cast.discovery_teardown_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish closing Cast discovery.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-cast-backend-failure"></a>
+## `cast.backend_failure`
+
+- Severity: info; retryable: yes
+- Message: A Cast backend step failed. SmoothCast retries or reports it separately.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-portal-dispatch-cleanup-failed"></a>
+## `portal.dispatch_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a browser-control step. The command result is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-network-mesh-cleanup-failed"></a>
+## `network.mesh_cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish a step in the mesh service. Other devices are not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-discovery-cleanup-failed"></a>
+## `discovery.cleanup_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not tidy up a network name or discovery service. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Restart SmoothCast if other devices still see a stale name.
+
+<a id="errors-runtime-shutdown-budget-missed"></a>
+## `runtime.shutdown_budget_missed`
+
+- Severity: warning; retryable: no
+- Message: Some background work did not stop in time while SmoothCast was closing.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-app-build-identity-unpublished"></a>
+## `app.build_identity_unpublished`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not record which build is running. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Check that the SmoothCast cache folder is writable.
+
+<a id="errors-app-cli-failed"></a>
+## `app.cli_failed`
+
+- Severity: error; retryable: no
+- Message: A SmoothCast command stopped with an unexpected error.
+- Try:
+  1. Run the command again; if it keeps failing, copy the private error log details.
+  2. Use Copy diagnostics and include it in a bug report.
+
+<a id="errors-runtime-background-job-failed"></a>
+## `runtime.background_job_failed`
+
+- Severity: info; retryable: yes
+- Message: A background job in SmoothCast failed. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-runtime-service-restart-failed"></a>
+## `runtime.service_restart_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not restart its background services. Playback continues.
+- Try:
+  1. No action is needed.
+  2. Restart SmoothCast if the services still look stale.
+
+<a id="errors-runtime-supervisor"></a>
+## `runtime.supervisor`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not register a background service for supervision. The service itself keeps running.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics and include it in a bug report if it keeps happening.
+
+<a id="errors-runtime-mpris-command-failed"></a>
+## `runtime.mpris_command_failed`
+
+- Severity: info; retryable: yes
+- Message: A media key or desktop player command could not be carried out. Playback is not affected.
+- Try:
+  1. Use the SmoothCast controls instead.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-runtime-mpris-emit-failed"></a>
+## `runtime.mpris_emit_failed`
+
+- Severity: info; retryable: yes
+- Message: The desktop media controls could not be updated. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-runtime-mpris-refresh-failed"></a>
+## `runtime.mpris_refresh_failed`
+
+- Severity: info; retryable: yes
+- Message: The desktop media controls could not read the current playback state. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-runtime-mpris-close-failed"></a>
+## `runtime.mpris_close_failed`
+
+- Severity: info; retryable: yes
+- Message: The desktop media controls did not close cleanly while SmoothCast stopped them. Playback is not affected.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
+<a id="errors-runtime-shutdown-slow"></a>
+## `runtime.shutdown_slow`
+
+- Severity: info; retryable: no
+- Message: A step while SmoothCast was closing was slow or failed. Nothing was lost.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if this keeps happening.
+
 <a id="errors-ffmpeg-probe-missing"></a>
 ## `ffmpeg.probe_missing`
 
@@ -177,6 +546,41 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Install an FFmpeg build with the zscale and tonemap filters.
   2. Restart SmoothCast and choose the film again.
   3. Choose a non-HDR version of the film.
+
+<a id="errors-knowledge-harvest-failed"></a>
+## `knowledge.harvest_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not save optional media probe knowledge. The file remains available for playback.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-media-catalogue-write"></a>
+## `media.catalogue_write`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not save optional magnet catalogue results. Live search still works.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-media-catalogue-read"></a>
+## `media.catalogue_read`
+
+- Severity: warning; retryable: yes
+- Message: SmoothCast could not read its saved magnet catalogue. Live search still works.
+- Try:
+  1. No action is needed.
+  2. Use Copy diagnostics if it keeps happening.
+
+<a id="errors-media-probe-limit"></a>
+## `media.probe_limit`
+
+- Severity: warning; retryable: no
+- Message: This file reports more media information than SmoothCast can safely read. Choose a different file.
+- Try:
+  1. Choose a different file.
 
 <a id="errors-media-probe-failed"></a>
 ## `media.probe_failed`
@@ -247,6 +651,102 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Set subtitles to Off.
 
+<a id="errors-subtitle-format-unsupported"></a>
+## `subtitle.format_unsupported`
+
+- Severity: warning; retryable: no
+- Message: That subtitle format is not supported.
+- Try:
+  1. Use an SRT or other supported subtitle file.
+  2. Turn subtitles off.
+
+<a id="errors-entry-node-port-needs-setup"></a>
+## `entry.node_port_needs_setup`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not use its usual node port, so it is using a different one.
+- Try:
+  1. No action is needed to keep using SmoothCast on this computer.
+  2. Run the LAN listener setup so other devices can reach the usual node port.
+
+<a id="errors-portal-external-none"></a>
+## `portal.external_none`
+
+- Severity: info; retryable: yes
+- Message: Nothing from another app is playing now.
+- Try:
+  1. Start the cast, then try again.
+
+<a id="errors-portal-external-lookup-off"></a>
+## `portal.external_lookup_off`
+
+- Severity: info; retryable: no
+- Message: Title lookup is switched off in Settings, so SmoothCast cannot search for this.
+- Try:
+  1. Turn on title lookup in Settings.
+  2. Search again.
+
+<a id="errors-portal-external-changed"></a>
+## `portal.external_changed`
+
+- Severity: info; retryable: yes
+- Message: What is playing changed. Search again.
+- Try:
+  1. Type the title again.
+
+<a id="errors-portal-external-no-match"></a>
+## `portal.external_no_match`
+
+- Severity: info; retryable: yes
+- Message: No film or show found with that name. Check the spelling, or add the year.
+- Try:
+  1. Check the spelling.
+  2. Add the year, for example Field of Dreams 1989.
+
+<a id="errors-portal-external-lookup-unavailable"></a>
+## `portal.external_lookup_unavailable`
+
+- Severity: warning; retryable: yes
+- Message: Film or TV catalogue lookup is temporarily unavailable. Try again.
+- Try:
+  1. Search again when the catalogue is reachable.
+
+<a id="errors-portal-sender-session-required"></a>
+## `portal.sender_session_required`
+
+- Severity: warning; retryable: yes
+- Message: Open SmoothCast in this browser and join the room first.
+- Try:
+  1. Open SmoothCast in the same browser as the tab you are casting.
+  2. Join the room, then share the tab again.
+
+<a id="errors-portal-sender-no-mirror"></a>
+## `portal.sender_no_mirror`
+
+- Severity: info; retryable: yes
+- Message: No tab is being mirrored to a TV right now. Start casting the tab, then share it.
+- Try:
+  1. Cast the tab from the browser menu.
+  2. Share the tab again.
+
+<a id="errors-portal-sender-session-changed"></a>
+## `portal.sender_session_changed`
+
+- Severity: info; retryable: yes
+- Message: The cast changed. Share the tab again to keep showing its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
+
+<a id="errors-portal-sender-lease-ended"></a>
+## `portal.sender_lease_ended`
+
+- Severity: info; retryable: yes
+- Message: Sharing ended. Share the tab again to show its title.
+- Try:
+  1. Press the SmoothCast Companion button on the tab you are casting.
+  2. Press Share with SmoothCast.
+
 <a id="errors-portal-missing-capability"></a>
 ## `portal.missing_capability`
 
@@ -313,6 +813,16 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   2. Stop casting to this TV from other devices, then try again.
   3. Try again once the TV shows its home screen.
 
+<a id="errors-cast-stream-server-failed"></a>
+## `cast.stream_server_failed`
+
+- Severity: error; retryable: yes
+- Message: The SmoothCast streaming server could not start.
+- Try:
+  1. Retry the action.
+  2. Restart SmoothCast.
+  3. Check that a firewall is not blocking local ports.
+
 <a id="errors-cast-command-invalid"></a>
 ## `cast.command_invalid`
 
@@ -376,6 +886,114 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. Retry the action.
   2. Restart the receiver if it keeps failing.
   3. Choose a Google Cast target instead.
+
+<a id="errors-dlna-stop-failed"></a>
+## `dlna.stop_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not finish stopping the DLNA receiver session. The command result is not affected.
+- Try:
+  1. No action is needed.
+  2. Restart the receiver if it keeps playing.
+
+<a id="errors-dlna-poll-failed"></a>
+## `dlna.poll_failed`
+
+- Severity: info; retryable: yes
+- Message: SmoothCast could not read the DLNA receiver's playback status this time. It keeps checking.
+- Try:
+  1. No action is needed.
+  2. Restart the receiver if its position stops updating.
+
+<a id="errors-dlna-renderer-malformed"></a>
+## `dlna.renderer_malformed`
+
+- Severity: warning; retryable: yes
+- Message: That DLNA receiver address is not valid.
+- Try:
+  1. Choose the receiver again from the list.
+  2. If you typed an address, check it for typos.
+
+<a id="errors-dlna-renderer-untrusted"></a>
+## `dlna.renderer_untrusted`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast will not use a receiver address outside your local network.
+- Try:
+  1. Choose a receiver on the same local network.
+  2. Turn off any VPN that changes your network.
+
+<a id="errors-dlna-description-invalid"></a>
+## `dlna.description_invalid`
+
+- Severity: warning; retryable: yes
+- Message: The DLNA receiver sent a description SmoothCast could not read.
+- Try:
+  1. Retry the action.
+  2. Restart the receiver if it keeps failing.
+  3. Choose another receiver.
+
+<a id="errors-dlna-not-renderer"></a>
+## `dlna.not_renderer`
+
+- Severity: warning; retryable: no
+- Message: That device is not a DLNA media renderer.
+- Try:
+  1. Choose a media renderer from the receiver list.
+
+<a id="errors-dlna-no-transport"></a>
+## `dlna.no_transport`
+
+- Severity: warning; retryable: no
+- Message: The receiver does not support DLNA playback control (AVTransport).
+- Try:
+  1. Choose another receiver.
+
+<a id="errors-dlna-port-invalid"></a>
+## `dlna.port_invalid`
+
+- Severity: warning; retryable: yes
+- Message: That DLNA receiver advertised an invalid service port.
+- Try:
+  1. Retry the action.
+  2. Choose another receiver.
+  3. Restart the receiver if it keeps failing.
+
+<a id="errors-dlna-format-unsupported"></a>
+## `dlna.format_unsupported`
+
+- Severity: warning; retryable: no
+- Message: The receiver does not support any format SmoothCast can send.
+- Try:
+  1. Choose another receiver.
+  2. Try a Google Cast target instead.
+
+<a id="errors-dlna-media-unsupported"></a>
+## `dlna.media_unsupported`
+
+- Severity: error; retryable: no
+- Message: That media cannot be prepared for this DLNA receiver.
+- Try:
+  1. Choose supported media (MP4 or MPEG-TS).
+  2. Try a Google Cast target instead.
+
+<a id="errors-dlna-output-unsupported"></a>
+## `dlna.output_unsupported`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast cannot produce a file this receiver can play.
+- Try:
+  1. Choose another receiver.
+  2. Try a Google Cast target instead.
+
+<a id="errors-media-disk-full"></a>
+## `media.disk_full`
+
+- Severity: error; retryable: yes
+- Message: Not enough free disk space to prepare this film.
+- Try:
+  1. Free some disk space on the drive holding SmoothCast.
+  2. Retry the action.
 
 <a id="errors-network-port-in-use"></a>
 ## `network.port_in_use`

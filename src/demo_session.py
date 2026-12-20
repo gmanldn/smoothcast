@@ -7,10 +7,10 @@ only discovery before using this profile.
 from __future__ import annotations
 
 import paths
+import store
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
-import os
 from pathlib import Path
 import tempfile
 from typing import Iterator
@@ -76,8 +76,6 @@ def isolated_demo_profile(parent: Path | None = None) -> Iterator[DemoSession]:
         }
         destination = session.config_file
         destination.parent.mkdir(mode=0o700)
-        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as writer:
-            json.dump(config, writer, sort_keys=True)
-            writer.write("\n")
+        store.replace_bytes(
+            destination, (json.dumps(config, sort_keys=True) + "\n").encode("utf-8"))
         yield session

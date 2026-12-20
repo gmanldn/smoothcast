@@ -18,15 +18,19 @@ def script(tmp_path, body, name="launcher"):
     return str(path)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_pass_through_launcher_is_rejected_with_the_failing_checks_named(tmp_path):
     result = probe.qualify(script(tmp_path, 'exec "$@"'))
     assert result.verified is False and result.checks["probe_ran"] == "pass"
     assert result.checks["loopback_denied"] == "FAIL"
     assert result.checks["home_denied"] == "FAIL"
-    assert result.checks["process_tree_terminated"] == "FAIL"
+    # Without a /proc process inventory the probe cannot prove termination either way.
+    assert result.checks["process_tree_terminated"] == (
+        "FAIL" if Path("/proc").is_dir() else "skipped")
     assert result.detail.startswith("NOT isolated:")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_launcher_that_never_runs_the_probe_is_not_verified(tmp_path):
     result = probe.qualify(script(tmp_path, "exit 0"))
     assert result.verified is False and set(result.checks.values()) == {"not_run"}
@@ -44,6 +48,7 @@ def test_canary_is_removed_even_when_the_probe_leaks_it(tmp_path):
     assert not list(Path.home().glob(".smoothcast-qualify-*"))
 
 
+@pytest.mark.skipif(not Path("/proc").is_dir(), reason="needs a /proc process inventory")
 def test_leaked_child_process_is_cleaned_up_after_detection(tmp_path):
     result = probe.qualify(script(tmp_path, 'exec "$@"'))
     assert result.checks["process_tree_terminated"] == "FAIL"
@@ -78,6 +83,7 @@ def test_real_bubblewrap_launcher_with_no_network_and_a_blank_home_verifies(tmp_
     assert result.verified is (result.checks["private_lan_denied"] == "pass")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_qualification_is_cached_only_for_the_exact_launcher_file(tmp_path):
     launcher = script(tmp_path, 'exec "$@"')
     good = probe.Qualification(True, {n: "pass" for n in probe.CHECKS}, "isolation verified")
@@ -112,6 +118,7 @@ def test_provider_reports_verification_and_requires_it(tmp_path, monkeypatch):
     assert provider.capabilities()["youtube"] is False
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_diagnostic_receipt_does_not_enable_engine_refused_by_launcher(
         tmp_path, monkeypatch, capsys):
     import json
@@ -146,6 +153,7 @@ def test_diagnostic_receipt_does_not_enable_engine_refused_by_launcher(
         provider.readiness()["magnet"]["missing"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_link_check_qualify_prints_checks_and_fails_for_an_unsafe_launcher(tmp_path, monkeypatch, capsys):
     import json
     import link_acquisition as links
@@ -156,6 +164,7 @@ def test_link_check_qualify_prints_checks_and_fails_for_an_unsafe_launcher(tmp_p
     assert report["isolation_checks"]["loopback_denied"] == "FAIL"
     assert report["isolation_detail"].startswith("NOT isolated")
 
+@pytest.mark.skipif(sys.platform == "win32", reason="shell-script launchers are POSIX-only")
 def test_same_size_and_mtime_launcher_edit_invalidates_qualification(tmp_path, monkeypatch):
     import os
     monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "verdict.json")
@@ -234,12 +243,47 @@ def test_listener_closes_socket_when_bind_fails(monkeypatch):
     sock.close.assert_called_once_with()
 
 
+def test_listener_uses_task_runtime_scope_and_cancels_before_join(monkeypatch):
+    from unittest.mock import Mock
+
+    class Scope:
+        cancelled = False
+
+        def cancel(self):
+            self.cancelled = True
+
+    class Runtime:
+        def __init__(self):
+            self.scope_value = Scope()
+            self.thread = Mock()
+
+        def scope(self, *, deadline):
+            self.deadline = deadline
+            return self.scope_value
+
+        def spawn_daemon(self, name, scope, fn, *, thread_name):
+            self.name, self.scope, self.fn, self.thread_name = name, scope, fn, thread_name
+            return self.thread
+
+    runtime = Runtime()
+    monkeypatch.setattr(probe.task_runtime, "shared", lambda: runtime)
+    listener = probe._Listener("127.0.0.1", lifetime=7.0)
+    listener.close()
+
+    assert runtime.name == "link-sandbox-listener"
+    assert runtime.thread_name == "smoothcast-link-sandbox-listener"
+    assert runtime.deadline == 7.0
+    assert runtime.scope_value.cancelled
+    runtime.thread.join.assert_called_once_with(1)
+    runtime.fn(runtime.scope_value)  # a canceled loop exits before another accept
+
+
 def test_failed_private_listener_closes_prepared_listeners(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     loop, loop6 = Mock(), Mock()
 
-    def listener(host, *args):
+    def listener(host, *args, **_kwargs):
         if host == "127.0.0.1":
             return loop
         if host == "::1":
@@ -260,10 +304,17 @@ def test_failed_canary_creation_closes_prepared_listeners(tmp_path, monkeypatch)
     launcher = script(tmp_path, "exit 0")
     loop, loop6 = Mock(), Mock()
     monkeypatch.setattr(probe, "_Listener",
-                        lambda host, *args: loop if host == "127.0.0.1" else loop6)
+                        lambda host, *args, **_kwargs: loop if host == "127.0.0.1" else loop6)
     monkeypatch.setattr(probe.Path, "home", lambda: tmp_path / "missing")
     result = probe.qualify(launcher, lan_ip=None)
     assert not result.verified
     assert set(result.checks.values()) == {"not_run"}
     loop.close.assert_called_once_with()
     loop6.close.assert_called_once_with()
+
+
+def test_launcher_emitting_invalid_utf8_never_crashes_or_qualifies(tmp_path):
+    launcher = script(tmp_path, r"""printf '\377\376garbage\n'
+printf '%s\n' 'QUALIFY {"ran":true}'""")
+    result = probe.qualify(launcher, lan_ip=None)
+    assert not result.verified and set(result.checks.values()) == {"not_run"}

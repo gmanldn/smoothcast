@@ -23,3 +23,9 @@ def test_bad_rotation_falls_back(bad):
 def test_bad_quality_and_aspect_fall_back():
     v = VideoSettings.from_config({"quality": "ultra", "aspect_override": ""})
     assert v.quality == "balanced" and v.aspect_override == "original"
+
+
+def test_null_quality_auto_reads_default_true():
+    # config_control.sanitise_config reverts non-bool values to the default
+    # (True), so a null reaching VideoSettings means "auto" (#693).
+    assert VideoSettings.from_config({"quality_auto": None}).quality_auto is True

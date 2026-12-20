@@ -1,138 +1,70 @@
-"""DeviceDiscoveryController status/targeting behaviour without GTK (#691)."""
+"""Receiver targeting on the windowless host (#691, #2007); no GTK.
+
+The desktop DeviceDiscoveryController (scan badges, status polling, the owned-clock
+estimator) was retired with the window. Where its tests have a GTK-free owner they are
+ported there, never weakened:
+
+* scan failure keeps the last rows: ``test_headless_discovery.py::test_failed_scan_keeps_last_rows_and_never_raises``
+* stale, late and replaced status never end an item; a poll failure needs consecutive misses;
+  pushed status is never polled alongside: ``test_receiver_watch.py`` (stale, switching items,
+  drop needs consecutive reads, push only confirms)
+* volume refused without RenderingControl: ``test_dlna_receiver_port.py::test_volume_is_refused_without_rendering_control``
+* receiver host resolution and the volume gate: below (``HeadlessHost``)
+
+Dropped with no daemon equivalent (reported for owner sign-off): discarding an in-flight status
+after a stop from this app (``command_trace.receiver_mutation_after`` has no caller now) and the
+host-side owned-HLS clock estimator (the browser projects position, tests/test_playhead_projection.py).
+"""
 from __future__ import annotations
 
-import ast
-import pathlib
-import time
 from types import SimpleNamespace
 
-SRC = pathlib.Path(__file__).parents[1] / "src" / "cast_discovery.py"
+import pytest
+
+import cast_host
 
 
-def make(device="TV", renderers=None, watch=False, devices=None, cfg=None):
-    tree = ast.parse(SRC.read_text(encoding="utf-8"))
-    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef))
-    ran = []
-    queries = []
+@pytest.fixture()
+def host(monkeypatch):
+    import ui_async
+    import task_runtime
+    monkeypatch.setattr(ui_async, "_dispatcher", None)  # restored after the test
+    # HeadlessHost() installs a never-pumped owner dispatcher on the process-wide task runtime and
+    # ui_async work domains; restore both so later tests' results are not queued forever.
+    monkeypatch.setattr(task_runtime.shared(), "_deliver", task_runtime.shared()._deliver)
+    monkeypatch.setattr(ui_async.Async, "_domains", ui_async.Async._domains)
+    monkeypatch.setattr("config_persistence.save_config", lambda cfg: None)
 
-    class FakeAsync:
-        @staticmethod
-        def run(work, done=None, failed=None, **_kw):
-            ran.append((work, done, failed))
+    def make(device="TV", renderers=None, devices=None, cfg=None):
+        full = {"device": device, "recents": [], "keep_streaming": False, "subs": "off",
+                "autonext": True, "loop": False, "loop_all": False, **(cfg or {})}
+        built = cast_host.HeadlessHost(sink=cast_host.RecordingSink(), cfg=full)
+        built._dlna_by_key = renderers or {}
+        built.devices = devices or []
+        return built
 
-    fake_cast = SimpleNamespace(
-        watch_status=lambda *a: watch,
-        info=lambda d: queries.append(("cast", d)) or {"state": "PLAYING"},
-        unique_discovered_host=lambda d, devs: devs.get(d),
-    )
-    fake_dlna = SimpleNamespace(info=lambda r: queries.append(("dlna", r.host)) or {"state": "PLAYING"},
-                                Renderer=object)
-    mutations = set()
-    fake_trace = SimpleNamespace(receiver_mutation_after=lambda target, started:
-                                 target in mutations)
-    ns = {"castctl": fake_cast, "dlna": fake_dlna, "Async": FakeAsync,
-          "command_trace": fake_trace, "time": time,
-          "GLib": SimpleNamespace(idle_add=None)}
-    exec(compile(ast.fix_missing_locations(ast.Module([cls], [])), str(SRC), "exec"), ns)  # noqa: S102
-    log = []
-    w = SimpleNamespace(
-        cfg={"device": device, **(cfg or {})}, _dlna_by_key=renderers or {},
-        devices=devices or {}, poll_busy=False, scan_busy=True, device_info={"x": 1},
-        device_state="PLAYING", device_detail=SimpleNamespace(set_text=lambda t: log.append(("detail", t))),
-        _set_device_badge=lambda *a: log.append(("badge", a)),
-        toast=lambda m, error=False: log.append(("toast", m, error)),
-        _refresh_controls=lambda: log.append("refresh"),
-        _console=lambda m: log.append(("console", m)),
-        _poll_done=lambda info: log.append(("done", info)),
-        _poll_failed=lambda m: log.append(("failed", m)),
-        _room_service=SimpleNamespace(
-            observe_receiver_status=lambda target, info: log.append(("room-status", target, info))),
-    )
-    ctl = ns["DeviceDiscoveryController"](w)
-    ctl._test_mutations = mutations
-    for name in ("_device", "_dlna_renderer", "_poll_device", "_device_host",
-                 "_volume_control_available", "_poll_failed", "_observe_room_status"):
-        setattr(w, name, getattr(ctl, name))
-    return ctl, w, log, ran, queries
+    return make
 
 
-def test_failed_scan_keeps_targets_and_says_so():
-    ctl, w, log, *_ = make()
-    ctl._scan_failed("no route")
-    assert w.scan_busy is False
-    assert ("badge", ("SCAN FAILED", "offline")) in log
-    assert ("toast", "no route", True) in log
-    assert any(e[0] == "detail" and "retained" in e[1] for e in log if isinstance(e, tuple))
+def test_device_host_resolution_order(host):
+    built = host(renderers={"R": SimpleNamespace(host="10.0.0.5")},
+                 cfg={"cast_targets": ["192.168.1.9"]}, devices=[SimpleNamespace(name="Den", host="10.0.0.7")])
+    assert built._device_host("R") == "10.0.0.5"
+    assert built._device_host("192.168.1.9") == "192.168.1.9"
+    assert built._device_host("Den") == "10.0.0.7"
 
 
-def test_poll_failure_marks_offline_and_refreshes():
-    ctl, w, log, *_ = make()
-    w.poll_busy = True
-    ctl._poll_failed("timeout")
-    assert (w.poll_busy, w.device_info, w.device_state) == (False, None, "OFFLINE")
-    assert ("badge", ("OFFLINE", "offline")) in log and "refresh" in log
+def test_the_selected_receiver_is_the_configured_device(host):
+    built = host(device="DLNA · A", renderers={"DLNA · A": SimpleNamespace(host="h")})
+    assert built._device() == "DLNA · A"
+    assert built._dlna_renderer().host == "h"
+    assert built._dlna_renderer("Other") is None
 
 
-def test_dlna_without_renderer_is_never_sent_to_catt():
-    ctl, w, log, ran, queries = make(device="DLNA · Lounge")
-    assert w._poll_device() is True
-    assert ("done", None) in log and not ran and not queries
-
-
-def test_late_status_for_old_receiver_is_dropped_not_applied():
-    ctl, w, log, ran, _ = make(device="TV")
-    w._poll_device()
-    (work, done, failed), = ran
-    w.cfg["device"] = "Other"
-    ran.clear()
-    done({"state": "PLAYING"})
-    assert ("done", {"state": "PLAYING"}) not in log
-    assert len(ran) == 1 and w.poll_busy is True  # re-polled for the new receiver
-
-
-def test_status_for_current_receiver_is_applied():
-    ctl, w, log, ran, _ = make(device="TV")
-    w._poll_device()
-    (_, done, _f), = ran
-    done({"state": "IDLE"})
-    assert ("done", {"state": "IDLE"}) in log
-
-
-def test_inflight_status_after_stop_is_discarded_for_same_receiver():
-    ctl, w, log, ran, _ = make(device="TV")
-    ctl._poll_device()
-    (_, done, _failed), = ran
-    ctl._test_mutations.add("TV")
-    done({"state": "PLAYING"})
-    assert ("done", {"state": "PLAYING"}) not in log
-    assert w.poll_busy is False
-
-
-def test_selected_receiver_observations_feed_the_room_store():
-    ctl, _w, log, *_ = make(device="TV")
-    info = {"player_state": "PLAYING", "current_time": 4.0}
-    ctl._observe_room_status(info)
-    assert ("room-status", "TV", info) in log
-
-
-def test_pushed_status_skips_polling():
-    ctl, w, log, ran, _ = make(watch=True)
-    assert w._poll_device() is True and not ran and not w.poll_busy
-
-
-def test_volume_needs_rendering_control_on_dlna_only():
-    cast = make(device="TV")[0]
-    assert cast._volume_control_available() is True
-    quiet = make(device="DLNA · A", renderers={"DLNA · A": SimpleNamespace(host="h")})[0]
+def test_volume_needs_rendering_control_on_dlna_only(host):
+    assert host(device="TV")._volume_control_available() is True
+    quiet = host(device="DLNA · A", renderers={"DLNA · A": SimpleNamespace(host="h")})
     assert quiet._volume_control_available() is False
-    loud = make(device="DLNA · A", renderers={
-        "DLNA · A": SimpleNamespace(host="h", supports_rendering_control=True)})[0]
+    loud = host(device="DLNA · A", renderers={
+        "DLNA · A": SimpleNamespace(host="h", supports_rendering_control=True)})
     assert loud._volume_control_available() is True
-
-
-def test_device_host_resolution_order():
-    ctl, w, *_ = make(renderers={"R": SimpleNamespace(host="10.0.0.5")},
-                      cfg={"cast_targets": ["192.168.1.9"]}, devices={"Den": "10.0.0.7"})
-    assert ctl._device_host("R") == "10.0.0.5"
-    assert ctl._device_host("192.168.1.9") == "192.168.1.9"
-    assert ctl._device_host("Den") == "10.0.0.7"

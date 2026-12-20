@@ -5,6 +5,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
 from io import StringIO
 import json
+import sys
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -14,7 +15,9 @@ DIGEST = ROOT / "scripts" / "ticket_digest.py"
 
 spec = importlib.util.spec_from_file_location("smoothcast_ticket_digest", DIGEST)
 digest = importlib.util.module_from_spec(spec)
+sys.path.insert(0, str(ROOT / "scripts"))
 spec.loader.exec_module(digest)
+import agent_pick  # noqa: E402 - the same module the digest's --next loads
 
 
 def issue(number: int, title: str, claim=(), updated="2026-11-18T10:00:00Z", labels=("bug",)):
@@ -105,12 +108,43 @@ class DigestLogicTests(unittest.TestCase):
 
 
 class NextIssueTests(unittest.TestCase):
-    def run_digest(self, rows, *args):
+    def run_digest(self, rows, *args, claims=(), pending=None, code=0):
         stdout, stderr = StringIO(), StringIO()
+        live = lambda: ("me", list(claims), dict(pending or {}))  # noqa: E731 - no network
         with (mock.patch.object(digest, "fetch_issues", return_value=rows),
+              mock.patch.object(agent_pick, "live_availability", side_effect=live),
+              mock.patch.object(digest, "recently_landed", return_value=set()),  # no git in tests
               redirect_stdout(stdout), redirect_stderr(stderr)):
-            self.assertEqual(digest.main(args), 0)
+            self.assertEqual(digest.main(args), code)
         return stdout.getvalue(), stderr.getvalue()
+
+    def test_next_never_offers_a_live_claim_or_an_open_ticket_pr(self):
+        # #2433: assignees were the only check, so sessions kept picking the same ticket.
+        rows = [issue(1, "[P0] Leased elsewhere"), issue(2, "[P0] PR open"),
+                issue(3, "[P1] Free"), issue(4, "[P0] Mine")]
+        claims = [{"issue": 1, "agent": "other", "files": set(), "kind": "claim"},
+                  {"issue": 4, "agent": "me", "files": set(), "kind": "claim"}]
+        stdout, stderr = self.run_digest(rows, "--next", "--json", claims=claims,
+                                         pending={2: [(3500, "sc/issue-2-abc")]})
+        self.assertEqual([row["number"] for row in json.loads(stdout)["issues"]], [4])
+        self.assertIn("Skipped 2 issue(s) already claimed or with an open ticket PR", stderr)
+        stdout, _ = self.run_digest(rows[:3], "--next", "--json", claims=claims,
+                                    pending={2: [(3500, "sc/issue-2-abc")]})
+        self.assertEqual([row["number"] for row in json.loads(stdout)["issues"]], [3])
+
+    def test_next_refuses_rather_than_guess_when_the_lease_feed_is_unreadable(self):
+        stdout, stderr = StringIO(), StringIO()
+
+        def broken():
+            raise RuntimeError("global claim feed exceeded 1200 recent comments")
+
+        with (mock.patch.object(digest, "fetch_issues", return_value=[issue(1, "[P0] A")]),
+              mock.patch.object(agent_pick, "live_availability", side_effect=broken),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--next"]), 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Cannot check claims/PRs", stderr.getvalue())
+        self.assertIn("agent.py next", stderr.getvalue())
 
     def test_next_skips_excluded_labels_and_reports_one_count(self):
         rows = [
@@ -238,8 +272,107 @@ class TicketDocumentationTests(unittest.TestCase):
         workflow = (ROOT / "docs" / "ISSUES.md").read_text(encoding="utf-8")
         digest_source = DIGEST.read_text(encoding="utf-8")
         self.assertLess(len(workflow), 13_500, "Issue workflow is bloating again")
-        self.assertLess(len(digest_source), 20_000, "Digest tool is bloating again")
+        # #1749 added the bounded --history reader (a capped output mode, not a
+        # new store); the file now measures ~23.6 KB, which had already crossed
+        # the old 22,500 cap while this assertion was masked by an earlier one.
+        # Accept that once, deliberately, and hold a tight ceiling so it cannot
+        # drift further: trim before raising this again.
+        self.assertLess(len(digest_source), 24_000, "Digest tool is bloating again")
         self.assertFalse((ROOT / "IMPROVEMENTS.md").exists())
+
+    def test_issue_front_door_keeps_headroom_and_links_its_archive(self):
+        """#1782: the front door keeps real headroom; moved detail stays reachable."""
+        workflow = (ROOT / "docs" / "ISSUES.md").read_text(encoding="utf-8")
+        archive_path = ROOT / "docs" / "ISSUES_REFERENCE.md"
+        self.assertTrue(archive_path.is_file(), "the ISSUES archive went missing")
+        archive = archive_path.read_text(encoding="utf-8")
+        self.assertIn("ISSUES_REFERENCE.md", workflow)
+        self.assertLess(len(workflow), 13_500, "Issue workflow is bloating again")
+        # The zero-headroom failure is how this cap went red before; keep slack.
+        self.assertGreaterEqual(13_500 - len(workflow), 1_000,
+                                "ISSUES.md has run out of headroom below its cap")
+        # The dated triage policy and the long-form workflow were moved, not deleted.
+        for moved in ("3.0.0 release triage", "Order and resource guidance",
+                      "Burn-down and reconciliation", "Suggested share",
+                      "claim → implement → validate → close (full form)"):
+            with self.subTest(moved=moved):
+                self.assertIn(moved, archive)
+        self.assertLess(len(archive), 12_000, "the archive is becoming a second front door")
+
+
+class ColdStartHistoryTests(unittest.TestCase):
+    """#1749: a fresh session reads a bounded history, not the whole receipt log."""
+
+    @staticmethod
+    def big_issue(records=40, filler=900):
+        comments = [
+            {"createdAt": f"2026-01-01T00:{i:02d}:00Z",
+             "body": f"Progress: slice {i} " + "X" * filler + f"\nHandover: next {i}"}
+            for i in range(records)
+        ]
+        return {"number": 9, "title": "T", "body": "B",
+                "url": "https://example.invalid/issues/9", "comments": comments}
+
+    def test_history_is_capped_and_reports_omissions(self):
+        result = digest.render_history(self.big_issue(), 6)
+        blob = result["text"] + result["footer"]
+        self.assertLessEqual(len(blob.encode("utf-8")), digest.HISTORY_MAX_BYTES)
+        self.assertEqual(result["kept"], 6)
+        self.assertIn("kept 6 of 40", result["footer"])
+        self.assertIn("slice 39", result["text"])                # newest first
+        self.assertLess(result["text"].index("slice 39"),
+                        result["text"].index("slice 34"))
+        self.assertNotIn("X" * 1000, result["text"])             # raw filler dropped
+        self.assertIn("abbreviated", result["text"])
+
+    def test_history_byte_cap_drops_older_records_with_a_count(self):
+        result = digest.render_history(self.big_issue(), 40)
+        blob = result["text"] + result["footer"]
+        self.assertLessEqual(len(blob.encode("utf-8")), digest.HISTORY_MAX_BYTES)
+        self.assertGreater(result["omitted"], 0)
+        self.assertIn("bytes capped", result["footer"])
+
+    def test_history_never_returns_raw_comment_bodies(self):
+        result = digest.render_history(self.big_issue(records=2, filler=50_000), 2)
+        self.assertNotIn("X" * 600, result["text"])
+
+    def test_history_requires_show_and_a_positive_count(self):
+        for argv in (["--history", "3"], ["--show", "9", "--history", "0"]):
+            with self.subTest(argv=argv), redirect_stderr(StringIO()):
+                with self.assertRaises(SystemExit):
+                    digest.main(argv)
+
+    def test_history_mode_is_bounded_via_main(self):
+        stdout, stderr = StringIO(), StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--show", "9", "--history", "6"]), 0)
+        printed = stdout.getvalue()
+        self.assertLessEqual(len(printed.encode("utf-8")), digest.HISTORY_MAX_BYTES + 120)
+        self.assertIn("durable history", printed)
+        self.assertIn("kept 6 of 40", printed)
+
+    def test_history_json_reports_the_same_counts(self):
+        stdout = StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              redirect_stdout(stdout), redirect_stderr(StringIO())):
+            self.assertEqual(
+                digest.main(["--show", "9", "--history", "4", "--json"]), 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual((payload["number"], payload["kept"], payload["records"]), (9, 4, 40))
+
+    def test_unbounded_comments_warn_and_point_at_history(self):
+        stdout, stderr = StringIO(), StringIO()
+        with (mock.patch.object(digest, "fetch_issue", return_value=self.big_issue()),
+              mock.patch.object(digest, "_print_issue"),
+              redirect_stdout(stdout), redirect_stderr(stderr)):
+            self.assertEqual(digest.main(["--show", "9", "--comments"]), 0)
+        self.assertIn("prefer --history", stderr.getvalue())
+
+    def test_docs_route_agents_to_the_bounded_read(self):
+        efficiency = (ROOT / "docs" / "agents" / "efficiency.md").read_text(encoding="utf-8")
+        self.assertIn("--history 6", efficiency)
+        self.assertIn("gh issue view --comments", efficiency)
 
 
 class RestFallbackTests(unittest.TestCase):

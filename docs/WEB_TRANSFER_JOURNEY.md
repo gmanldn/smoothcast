@@ -15,8 +15,10 @@ pinned server-side to the upload ID for early and final dispatch, including
 resumes. A changed target is refused rather than silently retargeting the
 guest's upload. Queue-only and audio uploads retain their existing behaviour.
 
-The existing 16 MiB progressive heuristic remains the initial buffering
-mechanism for suitable video containers. It is not a proven continuous
+The adaptive early-cast policy (`src/early_cast_policy.py`: never before
+16 MiB by default, with a 1.5× transfer-time margin until 64 MiB; after
+that the measured transfer must still fit the estimated playback duration)
+remains the initial buffering mechanism for suitable video containers. It is not a proven continuous
 producer/consumer pipeline; full mesh routing, sustained-underflow recovery,
 and physical playback qualification remain #571/#572. The pnode here is the
 connected room authority, not an assertion that arbitrary peer ingress is
@@ -73,6 +75,15 @@ The shared queue remains authoritative under `queue_revision` and
 later, vote and remove as distinct labelled actions; the server resolves
 conflicts and reports acceptance. Do not interpret command acknowledgement as
 receiver-confirmed playback.
+
+Re-adding a library result that is already queued or playing is not reported
+as a second add (#4459). `queue_add_key` answers 202 with "Already in Up Next."
+or "Already playing." plus `duplicate: {id, playing}`; the Find row then offers
+**Jump there** to the existing row. Identity is the resolved file behind the
+result's content key, never its filename. One file is one Up Next row, so
+**Add anyway** is offered only for a playing title that has no row: that add
+is held back solely for a caller that sent `warn_duplicate: true`, and the
+retry omits it. Every other caller, Play next and uploads add as before.
 
 ## Verification
 

@@ -56,6 +56,8 @@ def test_read_only_ignores_all_commands_and_control_mode_validates():
 def test_last_will_and_availability_and_backoff():
     assert ha.last_will("Hub") == {"topic": "smoothcast/hub/status", "payload": "offline", "retain": True, "qos": 1}
     assert ha.availability("Hub", True) == ("smoothcast/hub/status", "online", True) and ha.availability("Hub", False)[1] == "offline"
-    b = ha.Backoff(); assert [b.next() for _ in range(8)] == [1, 2, 4, 8, 16, 32, 60, 60]
-    b.reset(); assert b.next() == 1
+    b = ha.Backoff()
+    assert [b.next() for _ in range(8)] == [1, 2, 4, 8, 16, 32, 60, 60]
+    b.reset()
+    assert b.next() == 1
     assert ha.slug("  Étage 2 / Kids!! ") == "tage_2_kids" and ha.slug("") == "room"

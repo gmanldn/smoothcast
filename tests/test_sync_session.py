@@ -20,7 +20,8 @@ def test_group_clock_play_pause_seek_and_late_join():
 
 
 def test_duplicate_stale_and_garbage_commands_ignored():
-    s = ss.Session("f", 600, 0); g = s.generation
+    s = ss.Session("f", 600, 0)
+    g = s.generation
     assert s.command("a", "1", g, "play", 1) == (True, "")
     assert s.command("a", "1", s.generation, "pause", 2) == (False, "duplicate")
     assert s.command("b", "1", g, "pause", 2) == (False, "stale")       # older generation
@@ -46,7 +47,8 @@ def test_correction_bands(drift, mode):
 def test_five_jittery_clients_converge_under_0_3s_within_10s():
     for seed in range(5):
         rnd = random.Random(seed)
-        s = ss.Session("f", 7200, 0); s.command("host", "p", 0, "play", 0)
+        s = ss.Session("f", 7200, 0)
+        s.command("host", "p", 0, "play", 0)
         # a +-5% nudge closes at most 0.5 s in 10 s, so nudge-range skew is +-0.6 s; >2 s hard-seeks
         pos = [100 + rnd.uniform(-0.6, 0.6) for _ in range(4)] + [100 + 4.0]
         s.anchor = 100.0                                          # group is at 100 s at t=0
@@ -65,7 +67,8 @@ def test_five_jittery_clients_converge_under_0_3s_within_10s():
 
 
 def test_pause_reaches_everyone_within_500ms_in_sim():
-    s = ss.Session("f", 600, 0); s.command("h", "p", 0, "play", 0)
+    s = ss.Session("f", 600, 0)
+    s.command("h", "p", 0, "play", 0)
     s.command("h", "z", s.generation, "pause", 5.0)
     rnd = random.Random(1)
     arrivals = [5.0 + rnd.uniform(0.05, 0.3) for _ in range(5)]    # jittered SSE delivery

@@ -46,3 +46,19 @@ def test_tunnel_warning_only_for_tunnels():
     assert "split tunnelling" in n.tunnel_warning(C("wg0", "10.0.0.2"))
     assert n.tunnel_warning(C("Ethernet", "192.168.1.2")) is None
     assert n.tunnel_warning(None) is None
+
+
+def test_local_area_connection_is_not_mistaken_for_loopback():
+    import network_routes as nr
+    ranked = dict(nr.score_interfaces(
+        ["Local Area Connection", "lo", "lo0", "Loopback Pseudo-Interface 1", "lowpan0"]))
+    assert ranked["Local Area Connection"] == 50
+    assert ranked["lowpan0"] == 50
+    assert ranked["lo"] == ranked["lo0"] == ranked["Loopback Pseudo-Interface 1"] == 0
+
+
+def test_receiver_url_rejects_unusable_ports_without_raising():
+    import network_routes as nr
+    for bad in (None, "abc", 0, 65536, -1, True, float("inf")):
+        assert nr.receiver_url("192.168.1.5", bad) is None
+    assert nr.receiver_url("192.168.1.5", "8080", "x") == "http://192.168.1.5:8080/x"

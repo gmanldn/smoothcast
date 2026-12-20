@@ -54,10 +54,13 @@ def test_next_never_skips_a_blocked_episode():
 
 
 def test_autoplay_countdown_cancel_and_still_watching():
-    a = sm.Autoplay(); nxt = {"key": "k", "season": 2, "episode": 6, "title": "The Fog"}
+    a = sm.Autoplay()
+    nxt = {"key": "k", "season": 2, "episode": 6, "title": "The Fog"}
     assert a.offer(nxt)["message"] == "Next: S02E06 'The Fog' in 10…"
     for _ in range(3):
         a.started_automatically()
     assert a.offer(nxt)["kind"] == "still_watching"
-    a.interaction(); assert a.offer(nxt)["kind"] == "countdown"
-    a.cancel(); assert a.offer(nxt) is None and sm.Autoplay(False).offer(None) is None
+    a.interaction()
+    assert a.offer(nxt)["kind"] == "countdown"
+    a.cancel()
+    assert a.offer(nxt) is None and sm.Autoplay(False).offer(None) is None

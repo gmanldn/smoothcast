@@ -30,7 +30,6 @@ Policy
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -142,11 +141,8 @@ def config_path() -> Path:
 
 def load(media_path: object = None, path: Path | None = None) -> LanguagePrefs:
     """Preferences for *media_path* from config.json; never raises, no side effects."""
-    try:
-        raw = json.loads((path or config_path()).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RuntimeError):
-        return LanguagePrefs()
-    return prefs_from_config(raw, series_key(media_path))
+    import config_read
+    return prefs_from_config(config_read.read_config(path or config_path()), series_key(media_path))
 
 
 # --- track selection (duck-typed so streamer's dataclasses need no import) ----

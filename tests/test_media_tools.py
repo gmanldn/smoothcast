@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 import pytest
@@ -132,7 +133,8 @@ def _fake_run(outputs):
     return run
 
 
-def test_report_checks_versions_without_paths(frozen_windows):
+def test_report_checks_versions_without_paths(frozen_windows, monkeypatch):
+    monkeypatch.setitem(sys.modules, "ffmpeg_compat", None)
     _ship(frozen_windows, "ffmpeg", "ffprobe", "ffplay")
     run = _fake_run({"ffmpeg": (0, "ffmpeg version 6.1.1-gyan Copyright\nmore"),
                      "ffprobe": (0, "ffprobe version 6.1.1"), "ffplay": (0, "ffplay version 6.1.1")})
@@ -176,3 +178,15 @@ def test_redirected_sidecar_directory_is_refused(frozen_windows, tmp_path):
     with pytest.raises(media_tools.MediaToolMissing):
         media_tools.resolve_media_tool("ffmpeg")
 
+
+
+def test_report_survives_undecodable_tool_output(frozen_windows):
+    _ship(frozen_windows, "ffmpeg", "ffprobe", "ffplay")
+
+    def run(argv, **kw):
+        assert kw.get("errors") == "replace"
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    result = media_tools.report(run=run)
+    assert result["ok"] is False
+    assert all(e["problem"] == "UnicodeDecodeError" for e in result["tools"].values())

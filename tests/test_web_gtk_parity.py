@@ -1,5 +1,4 @@
 """#708: the web Now Playing card keeps the desktop hero-card vocabulary."""
-import gui_source
 import portal
 import settings_catalog
 import ui_theme
@@ -8,7 +7,7 @@ import ui_tokens
 
 def test_web_now_playing_matches_gtk_hero_card():
     html = portal._HTML
-    for needle in ("#playback{padding:22px", "letter-spacing:1px", "font-size:var(--sc-type-hero)", "font-weight:800"):
+    for needle in ("#playback{position:relative;overflow:hidden;padding:var(--sc-space-xl)", "letter-spacing:1px", "font-size:var(--sc-type-hero)", "font-weight:800"):
         assert needle in html
     css = ui_theme.CSS if isinstance(ui_theme.CSS, str) else ui_theme.CSS.decode()
     for needle in ("padding: 22px", "letter-spacing: 1px", "font-size: 1.65em", "font-weight: 800"):
@@ -50,7 +49,7 @@ def test_web_settings_map_tracks_the_shared_preferences_catalogue():
             assert settings_catalog.group_description(page, group) == summary
             assert escape(summary) in web
     assert "__SC_SETTINGS_CATALOG__" not in web
-    assert "managed on the computer running SmoothCast" in web
+    assert "Every desktop Preference is available to the room host" in web
 
 
 def test_host_settings_controls_stay_hidden_until_authorized_values_load():
@@ -58,4 +57,6 @@ def test_host_settings_controls_stay_hidden_until_authorized_values_load():
     assert '<section id="hostSettingsControls" class="preference-map" hidden' in web
     assert 'fetch("/api/settings"' in web
     assert 'if(!canRename&&hostControls)hostControls.hidden=true' in web
-    assert 'renderHostSettings(data.settings);$("hostSettingsControls").hidden=false' in web
+    assert 'renderHostSettings(data.settings)' in web
+    assert 'const controls=$("hostSettingsControls")' in web
+    assert 'if(controls)controls.hidden=false' in web

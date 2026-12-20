@@ -4,30 +4,110 @@ Never enables a provider. GTK-free so Preferences can call it from a worker thre
 """
 from __future__ import annotations
 
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+
 import link_provision
 
+_LOCK = threading.Lock()
 
-def setup_and_qualify() -> tuple[bool, str]:
-    """Install the wrapper, then attack-test it. Blocking: call off the GTK thread.
 
-    Never enables a provider. ``ok`` means the launcher passed qualification; the
-    message says plainly what failed otherwise.
+def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bool, str]:
+    """Only trust tools that actually execute through the isolated launcher."""
+    import link_sandbox_probe as probe
+
+    candidates = {
+        name: (path, flag) for name, path, flag in (
+            ("yt-dlp", provider.tools["youtube"], "--version"),
+            ("ffprobe", provider.probe, "-version"),
+            ("curl", provider.archive_curl, "--version"),
+        ) if path
+    }
+    peer = link_provision.is_peer_launcher(launcher)
+    if peer and provider.tools.get("magnet"):
+        candidates["aria2c"] = (provider.tools["magnet"], "--version")
+    peer_tools = {"aria2c", "curl", "ffprobe"}
+    if require_peer and (not peer or not peer_tools.issubset(candidates)):
+        return False, "BitTorrent setup needs the peer launcher, aria2c, curl and FFprobe."
+    if not candidates:
+        return False, "No search tools installed."
+    required = {name: path for name, (path, _flag) in candidates.items()}
+    if probe.is_verified(launcher, required):
+        return True, ("BitTorrent worker already qualified; restart the room if downloads remain unavailable."
+                      if require_peer else "Search isolation already qualified.")
+    identity = probe._identity(launcher)
+    result = probe.qualify(launcher, python=str(Path(sys.executable).resolve()))
+    if not result.verified:
+        return False, "Search isolation failed: " + result.detail
+    engines, observed = {}, {}
+    # The launcher binds cwd writable. Never probe with cwd at the repository,
+    # installation or user's home.
+    with tempfile.TemporaryDirectory(prefix="smoothcast-engine-check-") as staging:
+        for name, (path, flag) in candidates.items():
+            before = probe._identity(path)
+            if before is None:
+                continue
+            try:
+                done = subprocess.run([launcher, path, flag], cwd=staging,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=10, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if done.returncode == 0 and before == probe._identity(path):
+                engines[name], observed[name] = path, before
+    if identity is None or identity != probe._identity(launcher):
+        return False, "Search launcher changed during qualification."
+    if not probe.save(launcher, result, engines, observed):
+        return False, "Could not save search isolation evidence."
+    if require_peer:
+        if not peer_tools.issubset(engines):
+            return False, "BitTorrent worker qualification incomplete: " + ", ".join(sorted(peer_tools - engines.keys())) + "."
+        return True, "BitTorrent worker qualified; restart the room if downloads remain unavailable."
+    if not ({"yt-dlp", "curl"} & engines.keys()):
+        return False, "Neither search engine passed isolation checks."
+    return True, "Qualified search tools: " + ", ".join(sorted(engines)) + "."
+
+
+def prepare_room(provider, *, metadata=False) -> tuple[bool, str]:
+    """Prepare bundled isolation without changing any owner permission switches.
+
+    Run off the UI thread. Respect explicit custom launchers; never replace or
+    automatically execute them. A failed probe leaves capability gates closed.
     """
-    ok, message = link_provision.install()
-    if not ok:
-        return False, message.capitalize() + "."
-    import link_sandbox_probe
-    launcher = link_provision.default_launcher()
-    if not launcher:
-        return False, "The launcher was written but is not usable."
-    result = link_sandbox_probe.qualify(launcher)
-    link_sandbox_probe.save(launcher, result)
-    if result.verified:
-        return True, "Isolation passed the attack test. YouTube links can now be enabled; BitTorrent still needs your own launcher."
-    return False, "Isolation failed the attack test and stays off" + (": " + result.detail if result.detail else ".")
+    if not provider.kinds and not metadata:
+        return False, "External search disabled by owner."
+    if os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return bool(provider.search_available() or provider.magnet_search_available()), (
+            "Using owner-configured link isolation.")
+    with _LOCK:
+        ok, message = link_provision.install()
+        if not ok:
+            return False, message
+        ok, message = _qualify_builtin(provider, message)
+        if ok:
+            provider.launcher = link_provision.default_launcher()
+        return ok, message
 
 
-def start_setup(on_done) -> None:
+def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
+    """Manual setup uses the same engine-bound qualification as startup."""
+    import link_acquisition
+
+    if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
+        return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
+    with _LOCK:
+        ok, message = link_provision.install(peer=True) if peer is True else link_provision.install()
+        if not ok:
+            return False, message
+        provider = link_acquisition.CommandProvider(launcher=message)
+        return _qualify_builtin(provider, message, require_peer=True) if peer is True else _qualify_builtin(provider, message)
+
+
+def start_setup(on_done, *, peer=None) -> None:
     """Run ``setup_and_qualify`` on the bounded disk pool; ``on_done(ok, text)`` runs on a worker."""
     import task_runtime
 
@@ -38,4 +118,11 @@ def start_setup(on_done) -> None:
             on_done(*result)
 
     rt = task_runtime.shared()
-    rt.submit("disk", rt.scope(), lambda _s: setup_and_qualify(), finish)
+    # The qualification may include a second 30s peer probe; leave a bound for
+    # wrapper creation and cleanup while keeping shutdown cancellation owned.
+    scope = rt.scope(deadline=110.0)
+    # A closed runtime or cancelled scope rejects admission; report that here so
+    # the caller's button/spinner is released instead of waiting for a worker
+    # that was never queued.
+    if rt.submit("disk", scope, lambda _s: setup_and_qualify(peer=True) if peer is True else setup_and_qualify(), finish) is None:
+        on_done(False, "Setup could not start because SmoothCast is shutting down.")

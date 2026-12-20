@@ -11,12 +11,21 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 import version
+import version_parse
 
 
 class CanonicalVersionTests(unittest.TestCase):
+    def test_parser_lives_outside_release_metadata(self):
+        self.assertIs(version.parse_version_text, version_parse.parse_version_text)
+        self.assertEqual(version_parse.parse_version_text.__module__, "version_parse")
+        # version.py only re-exports it: nothing named parse_version_text is defined there.
+        self.assertNotIn("parse_version_text", {
+            name for name, value in vars(version).items()
+            if callable(value) and getattr(value, "__module__", None) == "version"})
+
     def test_single_semantic_version_source(self):
         self.assertEqual(
             version.__version__,
@@ -50,8 +59,9 @@ class CanonicalVersionTests(unittest.TestCase):
         # Setuptools' isolated metadata process cannot assume src is on sys.path.
         result = subprocess.run(
             [sys.executable, "-I", str(ROOT / "setup.py"), "--version"],
-            cwd=ROOT, text=True, capture_output=True, timeout=30, check=True,
+            cwd=ROOT, text=True, capture_output=True, timeout=30,
         )
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertEqual(result.stdout.strip(), version.__version__)
         self.assertNotRegex(metadata, r'(?m)^version\s*=\s*"\d+\.\d+\.\d+"')
         self.assertIn('smoothcast = "cli:main"', metadata)
@@ -130,6 +140,21 @@ class CanonicalVersionTests(unittest.TestCase):
         self.assertIsNone(version.parse_version_text("def bad(:\n"))
         self.assertIsNone(version.parse_version_text("MAJOR = 1\nMINOR = 2\n"))
 
+    def test_candidate_version_parser_fails_closed_on_hostile_input(self):
+        deep = "MAJOR = 1\nMINOR = 2\nPATCH = 3\nx = " + "(" * 200_000 + "1" + ")" * 200_000 + "\n"
+        nested = "MAJOR = 1\nMINOR = 2\nPATCH = 3\nx = " + "-" * 200_000 + "1\n"
+        for hostile in (deep, nested, "MAJOR = 1\x00\n", b"MAJOR = \xff\xfe\n"):
+            with self.subTest(kind=type(hostile).__name__, size=len(hostile)):
+                self.assertIsNone(version.parse_version_text(hostile))
+        for exc in (RecursionError, MemoryError, UnicodeDecodeError("utf-8", b"", 0, 1, "x")):
+            with self.subTest(exc=type(exc).__name__):
+                original = version_parse.ast.parse
+                version_parse.ast.parse = lambda *_a, _e=exc, **_k: (_ for _ in ()).throw(_e)
+                try:
+                    self.assertIsNone(version.parse_version_text("MAJOR = 1\n"))
+                finally:
+                    version_parse.ast.parse = original
+
     def test_candidate_version_rejects_shadowed_and_mutated_components(self):
         base = "MAJOR = 2\nMINOR = 3\nPATCH = 4\n"
         for extra in (
@@ -175,6 +200,7 @@ class CanonicalVersionTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), f"SmoothCast {version.label()}")
 
+    @requires_gui_modules("doomed")
     def test_gtk_header_title_about_and_cli_share_the_module(self):
         source = combined_source()
         self.assertIn('self.set_title(f"{APP_NAME} {version.label()}")', source)  # SemVer only in the title bar

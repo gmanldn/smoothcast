@@ -18,6 +18,8 @@ SHORTEST_TRACK_FRACTION = 0.5    # overlap may use at most half of the shorter t
 def clamp_seconds(value) -> float:
     try:
         v = float(value)
+    except OverflowError:  # huge int: float() raises; clamp by sign like +/-inf
+        return MAX_S if value > 0 else MIN_S
     except (TypeError, ValueError):
         return SUGGESTED_S
     return SUGGESTED_S if v != v else max(MIN_S, min(MAX_S, v))

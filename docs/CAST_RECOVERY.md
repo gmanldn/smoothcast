@@ -7,8 +7,13 @@ until you press it, and it never interrupts something else you started.
 | Button | When it appears | What it does |
 | --- | --- | --- |
 | **Try again** | The failure may be temporary (for example a busy or briefly offline receiver). | Casts the same file again, from your saved place, with the same settings. |
-| **Convert and retry** | The same receiver already failed twice with the original file. | Casts again from your saved place, but converts the stream (HLS) instead of sending the original file. |
+| **Convert and retry** | **Try again** is not available: the same receiver already failed twice the same way, or the failure is one a plain retry cannot fix but a different encoding may. | Casts again from your saved place, but converts the stream (HLS) instead of sending the original file. |
 | **Continue on *name*** | This receiver cannot help (offline, or no format it accepts) and another receiver is available. | Switches to that receiver and casts from your saved place. |
+
+The planner lists every useful option in order (retry, a different encoding,
+a different receiver), so conversion is already planned after the first failure;
+the toast button shows only the first one, which is why **Convert and retry**
+replaces **Try again** once a retry is exhausted or pointless.
 
 The message says why that step is suggested. A receiver and mode that failed
 twice is not offered again, so the button moves on instead of looping. If you

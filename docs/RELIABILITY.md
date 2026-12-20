@@ -17,7 +17,7 @@ over the network.
 | Playing time | Sum of poll-observed intervals whose previous state was `PLAYING` | Bounded by the first and last receiver state observations. |
 | Buffering time | Sum of poll-observed intervals whose previous state was `BUFFERING` | Divided by observed PLAYING + BUFFERING time for stall ratio; null if neither state was observed. |
 | Rebuffer count | Transition into `BUFFERING` after any `PLAYING` observation | The initial buffer does not count as a rebuffer. |
-| Seek latency | No value is currently emitted | Requires a confirmed post-seek PLAYING position before this indicator is meaningful. |
+| Seek latency | Request to first PLAYING status whose position is within about 3 s of the target (last 20 kept as `seek_latency_ms`) | In-place direct and DLNA seeks only; restart-seeks are excluded. Unconfirmed seeks time out after 15 s with no sample. |
 | Recovery time | No value is currently emitted | Will be populated with a chaos-suite recovery event and budget. |
 | CPU, RSS, disk and orphan count | No values are currently emitted | These need measured process sampling and leak-detector ownership before targets are set. |
 
@@ -31,8 +31,22 @@ time.
 
 `reliability_metrics.dashboard_summary()` provides the data-only hook for the
 release qualification dashboard (#59): bounded sample count, outcome/protocol/
-mode counts, and medians for confirmed-PLAYING latency and observed stall
+mode counts, `success_rate` (share of sessions not `failed` or
+`interrupted`; null when empty), and medians for confirmed-PLAYING latency and observed stall
 ratio. It contains no per-session rows or receiver/media identifiers.
+
+## Mesh transfer benchmark
+
+`scripts/ci/bench_mesh_transfers.py` runs seeded loopback scenarios (no real
+LAN, receiver or GTK). Verify runs a bounded smoke
+(`--size 64k --drop-first-upload`) on every change to check the fault
+invariants: exact digest, zero corrupt bytes, no leaked slots, files or FDs.
+The manual/weekly `mesh-transfer-perf.yml` workflow uploads a full
+runner-labelled JSON report. Use `--baseline` with `--tolerance` for
+regressions and `--explain REPORT` for a redacted bottleneck summary.
+`docs/mesh-transfer-baseline.json` is a dev-machine reference for
+`--baseline` (2m, 1 ms RTT, 100 Mbit/s cap); it is not a CI gate.
+Physical 1GbE or Wi-Fi 6 runs are optional and unverified until dated.
 
 ## Fake receiver benchmark
 
@@ -52,9 +66,13 @@ median nanoseconds per event and the measured delta; this is descriptive, not a
 gate, because hosted-runner scheduling noise makes small callback timings
 unstable. Persistence, diagnostics and disk I/O are outside the measured loop.
 
-The first matching-run artifact is the baseline source. Check in its profile
-and median as `docs/reliability-baseline-ubuntu-24.04.json`; do not substitute
-a developer workstation measurement. Targets for physical playback, recovery,
+The baseline is committed as `docs/reliability-baseline-ubuntu-24.04.json`
+(91 ms median, runner profile `ubuntu-24.04-py3.13`, taken from a hosted Verify
+run recorded in its `source_run`). Refresh it only from a later matching-run
+artifact; do not substitute a developer workstation measurement. Only a
+`regression` status fails the job (exit 1); `profile-mismatch`,
+`baseline-invalid` and `baseline-pending` are reported but do not gate.
+Targets for physical playback, recovery,
 resource cost and orphan count remain unset until the real-device and chaos
 fixtures produce dated evidence.
 
@@ -225,3 +243,90 @@ python3 scripts/soak.py --cycles 2000 --report soak-report.json   # nightly size
 
 The *Soak nightly* workflow runs the long version daily and uploads
 `soak-report.json` (the full time series and summary) as an artifact.
+
+## Core liveness (#1993)
+
+The window manager decides "not responding" from the GUI event loop, so a
+stalled GTK main-loop step makes a healthy process look crashed. `src/core_liveness.py`
+(GTK-free, one daemon thread) therefore advances its own monotonic beat from its
+own clock: no GUI, mesh, portal or receiver call sits between beats, and a
+wedged loop cannot age the core beat.
+
+The detached snapshot reports `alive`, `seq`, `uptime_s`, `beat_age_ms`,
+`interval_s` and the optional `gui_age_ms` posted from the GTK loop (the 2 s
+`_publish_core_status` timer), so a supervisor can classify a stall as "core
+alive, GUI busy" instead of forcing a restart. `sc-core` starts and retires the
+beat with the coordinator: a retained generation after a timed-out stop stays
+alive, and only a really retired core reads as not-alive.
+
+For an out-of-process supervisor (#1232/#692) the current beat is mirrored to
+`core-liveness.json` in the per-user state dir: bounded (512 bytes), atomic
+(rename), owner-only (0600) and never fsynced, because a lost or torn mirror
+must read as not-alive rather than delay the beat. `core_liveness.read_beat()`
+returns `alive=False` for a missing, corrupt, oversized, foreign or stale
+record. The in-memory beat stays at 1 s, but the disk mirror is refreshed at
+most every 10 s while idle and records `interval_s: 10`, so this staleness
+window is 30 s (#3626).
+
+`tests/test_core_liveness.py` covers a deliberately blocked main loop, a GUI that
+never posts, a failing mirror write, a bad clock tick, the file bounds and
+permissions, and the sc-core lifecycle. The real task-manager/WM verdict is
+**UNVERIFIED** here: it needs native hardware, not a headless test.
+
+## Client coherence (#630)
+
+`docs/CLIENT_COHERENCE.md` is the index of the gates that prove the desktop GUI
+and the web room remote stay in sync and snappy. Each row names a property, the
+surfaces it spans, its bound, the guarding test or job, and its current status.
+`tests/test_client_coherence.py` fails when a cited gate or node disappears, when
+a `partial`/`gap`/`manual` row drops its ticket, when a status leaves the
+documented vocabulary, or when a cited automated gate is not run by any
+workflow. Rows with no gate are the remaining work of #630, so the epic closes
+only when every row is `present` or `manual` with recorded evidence.
+
+## V3 qualification contract (2 December 2026, #206, #511)
+
+The objective is reproducible evidence of competitive responsiveness and
+reliability, not commit volume. The following are **candidate targets**, not
+observed results or a replacement for existing stricter gates. Calibrate
+each on a named reference machine, OS, network and receiver cohort before
+making it a new CI gate. Keep incompatible cohorts separate.
+
+| Indicator | Candidate target | Measurement boundary |
+| --- | --- | --- |
+| Local browser response | p95 < 50 ms | input event to painted accepted/pending state |
+| Mesh committed control ACK | p95 < 150 ms | submitting client to durable committed ACK; not provisional acceptance |
+| Queue convergence | p95 < 200 ms | committed queue revision to observation by all connected eligible clients |
+| Compatible direct cast | p95 < 2 s | user command to first decoded frame on qualified receiver; PLAYING is a separate proxy |
+| Idle host CPU | < 1% | entire process tree CPU seconds / elapsed seconds, one logical CPU = 100%; record hardware |
+| Control-plane recovery | < 2 s | injected node loss to first newly committed command with surviving quorum; report no-quorum separately |
+| Control-only restart | zero playback interruptions | measure actual media continuity when receiver and transport survive |
+| Concurrent controllers | 32+ | simultaneous connected clients with competing bounded actions and uploads |
+| Soak | 168 real hours | wall-clock workload; simulated hours are a separate test |
+| Installation success | >= 99% | successful clean supported-platform installations / attempted installations; disclose cohort and failures |
+| Release-blocking regressions | zero | exact-SHA required qualification verdict, not a source-merge count |
+
+Report p50/p95/p99, sample count, failures/timeouts and configuration. Do not
+discard failed attempts from success denominators, treat a missing observation
+as zero, or mix provisional ACK with committed ACK. Report per-action,
+per-protocol and direct/transcode cohorts. Keep p99 descriptive until sample
+size supports it; publish the quantile convention. Physical-device first
+frame and continuity require the explicit device run sheet (#208); native
+installation evidence belongs in #209 and platform status.
+
+Runner may collect owner-enrolled, redacted exact-SHA timing/resource
+summaries privately. Keep raw logs, credentials, paths and media names out of
+public evidence; local/opt-in diagnostics remain the default. A private run
+does not qualify a public deployment. Reuse existing benchmark/telemetry
+paths rather than introduce duplicate instrumentation. Acceptance of #206
+still requires the existing checklist and a matching-run baseline; these
+targets alone do not close it.
+
+## Regression gate (#206)
+
+`benchmark.gate_regression(samples, baseline, tolerance, higher_is_better=...)`
+compares the median of N runs with a baseline inside a noise tolerance (default
+10%). Empty or invalid samples, a non-positive baseline or a bad tolerance fail
+closed. The committed baseline is `docs/reliability-baseline-ubuntu-24.04.json`
+(`median_playing_ms`, lower is better); `tests/test_benchmark.py` loads it and
+exercises the gate. Only compare runs from the same profile (runner, Python).

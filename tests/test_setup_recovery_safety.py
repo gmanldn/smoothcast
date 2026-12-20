@@ -41,13 +41,13 @@ class SetupRecoveryTests(unittest.TestCase):
                     raise RuntimeError("failed setup")
         backups = list(self.root.glob(".smoothcast-install-backup-*"))
         self.assertEqual(len(backups), 1)
-        self.assertEqual((backups[0] / "src" / "player.py").read_text(), "old")
+        self.assertEqual(backups[0].joinpath("src", "player.py").read_text(), "old")
 
     def test_normal_rollback_restores_old_sources_and_cleans_backup(self):
         with self.assertRaises(RuntimeError):
             with install_location.installed_sources(self.source, self.target):
                 raise RuntimeError("failed setup")
-        self.assertEqual((self.target / "src" / "player.py").read_text(), "old")
+        self.assertEqual(self.target.joinpath("src", "player.py").read_text(), "old")
         self.assertFalse(list(self.root.glob(".smoothcast-install-backup-*")))
 
     def test_fresh_failure_does_not_erase_unrelated_new_files(self):
@@ -69,7 +69,7 @@ class SetupRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "linked or special"):
             with install_location.installed_sources(self.source, self.target):
                 self.fail("linked input was accepted")
-        self.assertEqual((self.target / "src" / "player.py").read_text(), "old")
+        self.assertEqual(self.target.joinpath("src", "player.py").read_text(), "old")
         self.assertFalse((self.target / "src" / "linked.txt").exists())
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "requires FIFO support")
@@ -78,7 +78,7 @@ class SetupRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "linked or special"):
             with install_location.installed_sources(self.source, self.target):
                 self.fail("FIFO was accepted")
-        self.assertEqual((self.target / "src" / "player.py").read_text(), "old")
+        self.assertEqual(self.target.joinpath("src", "player.py").read_text(), "old")
 
 
 class ManifestRecoveryTests(unittest.TestCase):

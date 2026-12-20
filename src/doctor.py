@@ -11,27 +11,20 @@ import paths
 
 import json
 import shutil
+import subprocess
 import socket
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
 
-PASS, WARN, FAIL = "pass", "warn", "fail"
+from doctor_contract import CAST_PORT, FAIL, PASS, WARN, Result, receiver  # noqa: F401 - re-exported contract
+
 MIN_FREE_BYTES = 2 * 1024 ** 3
-CAST_PORT = 8009
 REQUIRED_FILTERS = ("subtitles", "overlay", "acompressor", "alimiter", "loudnorm")
 MIN_SANE_EPOCH = 1_700_000_000   # Nov 2023: a clock before this is certainly wrong
-
-
-@dataclass(frozen=True)
-class Result:
-    name: str
-    status: str
-    detail: str
-    fix: str = ""
 
 
 def python_version(version: tuple = tuple(sys.version_info[:3])) -> Result:
@@ -44,6 +37,32 @@ def python_version(version: tuple = tuple(sys.version_info[:3])) -> Result:
 def _find_tool(name: str) -> str | None:
     """Locate a media tool the way the app runs it: the shipped sidecar when frozen, never PATH."""
     return media_tools.find_media_tool(name)  # type: ignore[arg-type]
+
+
+def probe_filters(run: Callable = subprocess.run,
+                  which: Callable[[str], str | None] = _find_tool) -> set[str] | None:
+    """Filter names this FFmpeg build offers, or None when they cannot be listed.
+
+    Read-only ``ffmpeg -filters`` with a short bound; None keeps ``ffmpeg`` at
+    WARN ("not checked") instead of claiming the build is complete.
+    """
+    exe = which("ffmpeg")
+    if not exe:
+        return None
+    try:
+        out = run([exe, "-hide_banner", "-filters"], capture_output=True, text=True,
+                  errors="replace", timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    names: set[str] = set()
+    for line in out.stdout.splitlines():
+        parts = line.split()
+        # " T.C subtitles  V->V  Render text subtitles ..." (flags, name, io, text)
+        if len(parts) >= 3 and len(parts[0]) == 3 and "->" in parts[2]:
+            names.add(parts[1])
+    return names or None
 
 
 def ffmpeg(which: Callable[[str], str | None] = _find_tool,
@@ -60,16 +79,6 @@ def ffmpeg(which: Callable[[str], str | None] = _find_tool,
         return Result("ffmpeg", WARN, "FFmpeg lacks: " + ", ".join(lacking),
                       "Install a full FFmpeg build (subtitles needs libass).")
     return Result("ffmpeg", PASS, "FFmpeg and all required filters present")
-
-
-def receiver(host: str, port: int = CAST_PORT, timeout: float = 2.0,
-             connect: Callable = socket.create_connection) -> Result:
-    try:
-        connect((host, port), timeout).close()
-    except OSError as exc:
-        return Result("receiver", FAIL, f"Cannot reach {host}:{port} ({exc.__class__.__name__})",
-                      "Check the TV is on, on the same network, and that a firewall or VPN is not blocking port 8009.")
-    return Result("receiver", PASS, f"{host}:{port} accepts connections")
 
 
 def disk_space(path: str | Path, usage: Callable = shutil.disk_usage) -> Result:
@@ -176,8 +185,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cache = paths.cache_dir()
     checks: list[Callable[[], Result]] = [
-        python_version, ffmpeg, lambda: disk_space(cache), temp_writable, listener,
+        python_version, lambda: ffmpeg(filters=probe_filters), lambda: disk_space(cache), temp_writable, listener,
         default_route, multicast, clock]
+    from doctor_codecs import check as check_codecs
+    checks.append(lambda: check_codecs(_find_tool))
+    from legacy_codec_gap import check as check_legacy
+    checks.append(lambda: check_legacy(_find_tool))
     from doctor_firewall import firewall  # lazy: doctor_firewall imports this module
     checks.append(firewall)
     from doctor_ssdp import ssdp
