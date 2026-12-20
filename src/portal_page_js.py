@@ -2846,8 +2846,11 @@ async function changeSubtitles(action,payload){
       command_id:"subtitle-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision
     });
-    feedback.textContent=response.message||"Subtitle command accepted.";
-  }catch(err){feedback.textContent=err.message;}
+    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)
+      feedback.textContent=response.message||"Subtitle command accepted.";
+  }catch(err){
+    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
+  }
   finally{subtitlePending=false;}
 }
 $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
