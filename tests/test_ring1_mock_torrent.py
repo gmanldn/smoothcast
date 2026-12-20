@@ -283,12 +283,14 @@ def test_mock_torrent_replays_accepted_receipt_after_worker_identity_changes(moc
     url = _search(fixture)
     jobs = fixture.jobs
     receipt = jobs.submit(OWNER, url, "fixture-request")
-    before = jobs.snapshot(OWNER)
+    before = jobs.revision()
     Path(fixture.provider.tools["magnet"]).write_text("replaced engine", encoding="utf-8")
     assert not jobs.capabilities()["magnet"]
 
     assert jobs.submit(OWNER, url, "fixture-request") == receipt
-    assert jobs.snapshot(OWNER) == before
+    assert jobs.revision() == before
+    (pending,) = jobs.snapshot(OWNER)
+    assert pending["id"] == receipt and pending["stage"] == "pending"
     assert len(fixture.scheduled) == 1 and not fixture.commands and not fixture.delivered
 
     with pytest.raises(links.LinkError) as error:
