@@ -746,6 +746,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         """Whether this live session was authenticated by a browser on this host."""
         return self.session_key_is_host(self._session_key(token) if token else None)
 
+    def host_session_key(self) -> str | None:
+        """Key of one live host-computer session, or None; owner of host-initiated prefetch."""
+        with self._lock:
+            self._expire_sessions(self.clock())
+            return next((key for key, s in self._sessions.items() if s.is_host), None)
+
     def host_participant_ids(self) -> set[str]:
         """Participant ids of live sessions opened from the host computer."""
         with self._lock:
