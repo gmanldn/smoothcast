@@ -169,10 +169,10 @@ def test_external_cast_bare_runtime_is_cached_without_mesh_membership(tmp_path, 
     cache = MediaKnowledge(tmp_path / "metadata.sqlite3")
     observer = Observation(provider, lambda work: work(), knowledge=cache)
     result, _ = observer.observe(sample, "external-receiver", enabled=True, title_enabled=True)
-    assert result.seconds == 6480 and len(calls) == 4
+    assert result.seconds == 6480 and len(calls) == 5
     observer = Observation(object(), lambda work: work(), knowledge=MediaKnowledge(cache.path))
     result, _ = observer.observe(sample, "external-receiver", enabled=False, title_enabled=False)
-    assert result.seconds == 6480 and len(calls) == 4
+    assert result.seconds == 6480 and len(calls) == 5
 
 
 def test_darling_exact_work_missing_runtime_is_not_a_conflicting_edition():

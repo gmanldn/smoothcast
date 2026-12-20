@@ -15,6 +15,8 @@ import task_runtime
 from cache_privacy import ensure_private_directory
 
 _PROVIDERS = frozenset(("archive", "webtorrent"))
+# sqlite3.SQLITE_* constants exist only on Python 3.11+; fall back to the stable C codes.
+_TRANSIENT_CODES = (getattr(sqlite3, "SQLITE_BUSY", 5), getattr(sqlite3, "SQLITE_LOCKED", 6))
 _KINDS = frozenset(("book", "film", "music", "show"))
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _SEARCH_DEADLINE = 0.25  # seconds a ranked search may run before partial rows are returned
@@ -245,7 +247,7 @@ def _write_with_retry(catalogue, provider, batch, scope) -> bool:
             return True
         except sqlite3.OperationalError as exc:
             code = getattr(exc, "sqlite_errorcode", 0) or 0
-            if (code & 0xff) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            if (code & 0xff) not in _TRANSIENT_CODES:
                 return False
             if delay is None:
                 return False
@@ -272,7 +274,7 @@ def enqueue_observations(provider: str, rows) -> bool:
 
     def report():
         error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence unavailable",
-                                code="magnet_catalogue_write")
+                                code="media.catalogue_write")
 
     if not _WRITE_SLOTS.acquire(blocking=False):
         report()
@@ -321,7 +323,7 @@ def commit_observations(provider: str, rows) -> bool:
         return False
     except (OSError, sqlite3.Error):
         error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence unavailable",
-                                code="magnet_catalogue_write")
+                                code="media.catalogue_write")
         return False
 
 
@@ -333,7 +335,7 @@ def cached_results(text: str, policy: dict) -> list[dict]:
             text, providers=providers, limit=policy["result_limit"])
     except (sqlite3.Error, OSError):
         error_log.log_throttled("magnet-catalogue-read", "Magnet catalogue retrieval unavailable",
-                                code="magnet_catalogue_read")
+                                code="media.catalogue_read")
         return []
 
 
