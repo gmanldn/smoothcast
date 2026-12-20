@@ -264,3 +264,22 @@ def test_handler_validation_precedes_destructive_stop_and_keeps_gui_under_budget
     assert "embedded_subtitle_index=captions.embedded_index" in text
     source = Path(__file__).resolve().parents[1] / "src/cast_session.py"
     assert len(source.read_bytes().replace(b"\r\n", b"\n")) < 56000
+
+
+def test_uploaded_sidecar_replaces_embedded_choice_only_after_validation(tmp_path):
+    import subtitle_encoding
+
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    upload = subtitle_encoding.stage_uploaded_sidecar(raw, ".srt", tmp_path)
+    previous = state(embedded=3, burn=True)
+    selected = subtitle_restart.validate_restart(previous, media(track()), uploaded_override=upload)
+    assert selected.external == upload and selected.embedded_index is None
+    assert previous.embedded_subtitle_index == 3
+    with pytest.raises(streamer.StreamError):
+        subtitle_restart.validate_restart(previous, media(track()), embedded_override=3,
+                                          uploaded_override=upload)
+    with pytest.raises(streamer.StreamError):
+        subtitle_restart.validate_restart(None, media(), uploaded_override=upload)
+    upload.write_bytes(b"corrupted")
+    with pytest.raises(streamer.StreamError, match="original playback was preserved"):
+        subtitle_restart.validate_restart(previous, media(track()), uploaded_override=upload)
