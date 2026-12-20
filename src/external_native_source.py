@@ -48,8 +48,9 @@ def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
     seen = _seconds(raw.get("observed_at"))
     if seen is None or not 0 <= now - seen <= MAX_AGE:
         return None  # no stale artwork, clock or title
-    pick = lambda keys: next((raw[k] for k in keys if isinstance(raw.get(k), str)
-                              and raw[k].strip()), None)
+    def pick(keys):
+        return next((raw[k] for k in keys if isinstance(raw.get(k), str) and raw[k].strip()), None)
+
     app = pick(spec["app"])
     if app is None or len(app) > 80 or not app.isprintable():
         return None
