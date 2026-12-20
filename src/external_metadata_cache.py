@@ -1,14 +1,12 @@
 """Durable, identity-keyed external media metadata and search index."""
 from __future__ import annotations
 
-from collections import OrderedDict
 from contextlib import closing
 import json
 import math
 from pathlib import Path
 import re
 import sqlite3
-import threading
 import time
 
 import cache_privacy
@@ -19,8 +17,6 @@ from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 TTL = 30 * 86400
 LIMIT = 10_000
 MAX_PAYLOAD = 4096
-HOT_LIMIT = 256
-HOT_TTL = 300
 _PROVIDERS = frozenset({"Apple", "TVmaze", "Wikidata"})
 _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genres", "imdb_id",
                                "artist", "album", "artwork"})
@@ -253,45 +249,10 @@ class MetadataCache:
     """Cache-first metadata store, searchable by provider identity or any rich field.
 
     All SQLite and network access belongs to the existing metadata worker. The
-    bounded RAM LRU serves repeated lookups without opening the product database.
+    authoritative SQLite snapshot prevents stale instance-local metadata projections.
     """
     def __init__(self, path, *, clock=time.time):
         self.path, self.clock = Path(path), clock
-        self._lock = threading.Lock()
-        self._hot = OrderedDict()
-
-    def _hot_get(self, key):
-        now = self.clock()
-        with self._lock:
-            row = self._hot.get(key)
-            if row is None:
-                return None
-            expires_at, loaded_at, raw = row
-            observed_at = expires_at - TTL
-            if (not 0 <= now - observed_at < TTL or not 0 <= now - loaded_at < HOT_TTL
-                    or now >= expires_at):
-                self._hot.pop(key, None)
-                return None
-            self._hot.move_to_end(key)
-        try:
-            return json.loads(raw)
-        except (ValueError, TypeError, RecursionError):
-            return None
-
-    def _hot_put(self, key, record):
-        if not isinstance(key, str) or not record:
-            return
-        try:
-            raw = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError):
-            return
-        now = self.clock()
-        expires_at = record.get("expires_at", now + TTL)
-        with self._lock:
-            self._hot[key] = (expires_at, now, raw)
-            self._hot.move_to_end(key)
-            while len(self._hot) > HOT_LIMIT:
-                self._hot.popitem(last=False)
 
     def _read(self, sql, args):
         if not self.path.is_file() or self.path.is_symlink():
@@ -308,14 +269,18 @@ class MetadataCache:
         if alias is None or self.path.is_symlink():
             return None
         now = self.clock()
-        conflict = self._read("SELECT 1 FROM external_metadata_alias_conflicts_v1 "
-                              "WHERE alias=? AND expires_at>?", (alias, now))
-        if conflict is not None:
-            return None
-        row = self._read("""SELECT a.identity_id FROM external_metadata_aliases_v1 a
+        # Resolve conflicts, the alias and its target in one SQLite snapshot.
+        # A conflict or an expired target must not trigger legacy promotion.
+        row = self._read("""SELECT a.identity_id, m.metadata, m.observed_at,
+                m.expires_at, m.metadata_revision
+            FROM external_metadata_aliases_v1 a
+            LEFT JOIN external_metadata_v2 m ON m.identity_id=a.identity_id AND m.expires_at>?
             WHERE a.alias=? AND a.expires_at>? AND NOT EXISTS (
                 SELECT 1 FROM external_metadata_alias_conflicts_v1 c
-                WHERE c.alias=a.alias AND c.expires_at>?)""", (alias, now, now))
+                WHERE c.alias=a.alias AND c.expires_at>?)
+            UNION ALL SELECT NULL, NULL, NULL, NULL, NULL
+            FROM external_metadata_alias_conflicts_v1 WHERE alias=? AND expires_at>?
+            LIMIT 1""", (now, alias, now, now, alias, now))
         if row is None:
             legacy = self._read("SELECT metadata, observed_at FROM external_metadata_v1 WHERE identity=?",
                                 (alias,))
@@ -330,7 +295,7 @@ class MetadataCache:
                 upgraded["refresh_required"] = True
                 return upgraded
             return self.get_identity(upgraded["identity_id"])
-        return self.get_identity(row[0])
+        return _with_times(*row[1:]) if row[1] is not None else None
 
     @staticmethod
     def _upgrade_legacy(query, raw):
@@ -380,17 +345,11 @@ class MetadataCache:
     def get_identity(self, identity_id):
         if not isinstance(identity_id, str) or len(identity_id) > 96 or self.path.is_symlink():
             return None
-        cached = self._hot_get(identity_id)
-        if cached is not None:
-            return cached
         row = self._read("SELECT metadata, observed_at, expires_at, metadata_revision FROM external_metadata_v2 "
                          "WHERE identity_id=? AND expires_at>?", (identity_id, self.clock()))
         if row is None:
             return None
-        record = _with_times(row[0], row[1], row[2], row[3])
-        if record is not None:
-            self._hot_put(identity_id, record)
-        return record
+        return _with_times(*row)
 
     def search(self, text, *, limit=20):
         """Search title, people, album, description, genres and public provider IDs."""
@@ -517,10 +476,6 @@ class MetadataCache:
                 if _has_fts(db):
                     db.execute("""DELETE FROM external_metadata_fts WHERE identity_id NOT IN
                         (SELECT identity_id FROM external_metadata_v2)""")
-            self._hot_put(identity_id, stored_record)
-            if conflict:
-                with self._lock:
-                    self._hot.pop(alias, None)
             return True
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return False
