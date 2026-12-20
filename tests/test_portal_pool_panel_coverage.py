@@ -54,6 +54,8 @@ def test_only_first_tab_selected_and_tabbable(html):
         assert tab["aria-selected"] == ("true" if index == 0 else "false")
         assert tab.get("tabindex", "0") == ("0" if index == 0 else "-1")
         assert tab.get("title", "").strip()
+        assert ("secondary" in tab.get("class", "").split()) == (index != 0)
+        assert (tab.get("data-entry-action") == "true") == (index == 0)
 
 
 def test_no_external_assets(html):
@@ -191,7 +193,13 @@ def test_media_action_roles_follow_actual_renderer_and_tab_selection(html):
     harness = r"""
 const assert=require("node:assert/strict");
 class Element{
-  constructor(){this.attrs={};this.dataset={}}
+  constructor(){this.attrs={};this.dataset={};this.className="";
+    this.classList={toggle:(name,on)=>{
+      const names=new Set(this.className.split(/\s+/).filter(Boolean));
+      if(on)names.add(name);else names.delete(name);
+      this.className=[...names].join(" ");
+    }};
+  }
   setAttribute(k,v){this.attrs[k]=v}
   removeAttribute(k){delete this.attrs[k]}
   addEventListener(){}
@@ -229,6 +237,7 @@ for(const selected of ["music","other","video"]){
  for(const tab of tabs){
   const active=tab.dataset.kind===selected;
   assert.equal(tab.attrs["data-entry-action"]==="true",active);
+  assert.equal(tab.className.split(/\s+/).includes("secondary"),!active);
   assert.equal(tab.attrs["aria-selected"],String(active));
   assert.equal(tab.tabIndex,active?0:-1);
  }
@@ -237,3 +246,18 @@ for(const selected of ["music","other","video"]){
 """
     subprocess.run(["node", "-"], input=harness + action + choose + checks,
                    text=True, check=True, timeout=30)
+
+
+def test_destructive_media_action_retains_semantic_palette_in_both_schemes():
+    import design_tokens
+    from portal_pool_style import STYLE
+
+    assert 'el("button","tiny secondary media-delete","Delete")' in html_source()
+    assert '#mediaPanel .media-action>button.media-delete:not(:disabled){background:var(--card);color:var(--danger);border:1px solid var(--danger)}' in STYLE
+    for palette in design_tokens.SCHEMES.values():
+        assert design_tokens.contrast_ratio(palette["danger"], palette["card"]) >= 4.5
+
+
+def html_source():
+    from portal_pool_panel import panel_html
+    return panel_html()
