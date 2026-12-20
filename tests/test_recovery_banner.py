@@ -17,7 +17,7 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    tree = source_scan.function("build", containing="recovery").tree
+    tree = source_scan.function("build", containing="cast_recovery").tree
     keyed = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
              for k, v in zip(n.keys, n.values)
              if isinstance(k, ast.Constant) and k.value == "recovery"]

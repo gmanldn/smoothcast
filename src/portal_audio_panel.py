@@ -215,7 +215,6 @@ STYLE = r"""<style>
 #audioPanel .audio-advanced[open]>summary{border-bottom:1px solid var(--line);margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;gap:var(--sc-space-sm);margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-card{margin:0}
-#audioPanel .audio-advanced .audio-secondary-bus{margin:0 0 var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-later{margin:0;padding:var(--sc-space-sm) 0 var(--sc-space-sm)}
 </style>"""
 
@@ -691,7 +690,6 @@ def panel_html() -> str:
         'title="Hand-tuning for people who like to fine-tune: numeric EQ bands, compressor values, loudness, ducking and sync defaults, and the second meter. Nothing here is needed for everyday listening.">'
         '<summary>Advanced…</summary>'
         f'<div id="audioShapingAdvanced" hidden>{_advanced_groups()}</div>'
-        '<details class="audio-secondary-bus"><summary>Master B — unavailable</summary><div class="audio-meter audio-meter-bus-b" id="audioMeterB" role="group" aria-labelledby="audioMeterBLabel"><div class="audio-meter-head"><span id="audioMeterBLabel">Master B</span></div><div class="audio-meter-ladder"><div class="audio-meter-row"><span aria-hidden="true">L</span><span class="audio-meter-track" role="meter" aria-label="Master B left level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-row"><span aria-hidden="true">R</span><span class="audio-meter-track" role="meter" aria-label="Master B right level" aria-valuetext="No second output"><span class="audio-meter-fill"></span></span></div><div class="audio-meter-scale" aria-hidden="true"><span>0</span><span>−12</span><span>−24</span><span>−36</span><span>−48</span><span>−60</span></div></div><p id="audioLevelsB" class="audio-levels" role="status" aria-live="off">Unavailable: SmoothCast sends one output stream, so there is no separate bus B</p></div></details>'
         f'<section class="audio-later" aria-labelledby="audioLaterHeading"><h3 id="audioLaterHeading">Not in the browser yet</h3>'
         f'<p>Built into SmoothCast, but without a control on this page so far.</p><ul>{later}</ul></section>'
         '</details>'

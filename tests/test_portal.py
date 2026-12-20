@@ -395,7 +395,7 @@ const listeners = new Map(), timers = new Map();
 const elements = new Map();
 function element(id) {
   if(!elements.has(id)){
-    elements.set(id, {files: [], value: "", options: [], hidden: false, textContent: "", className: "", dataset: {},
+    elements.set(id, {files: [], children: [], value: "", options: [], hidden: false, textContent: "", className: "", dataset: {},
                       addEventListener(){}, focus(){this.focused=true},
                       getAttribute(){return null}, setAttribute(){}, removeAttribute(){},
                       contains(){return false}, closest(){return null}, querySelectorAll(){return []},

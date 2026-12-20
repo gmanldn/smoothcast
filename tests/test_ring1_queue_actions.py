@@ -1559,6 +1559,7 @@ const status={textContent:""};
 const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
   {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
+const applyWorkKind=()=>{}; // work-identity sections are outside this slice
 """
     checks = r"""
 searchNote="Searching trusted open-media sources…";
@@ -1602,6 +1603,7 @@ const status={textContent:""};
 const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
   {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
+const applyWorkKind=()=>{}; // work-identity sections are outside this slice
 """
     checks = r"""
 assert.equal(coverageNote({}),"");
@@ -1633,6 +1635,7 @@ def test_partial_magnet_refresh_retains_only_missing_unavailable_source_rows():
     source = JS[start:JS.index("  function coverageNote(response){", start)]
     harness = r"""
 const assert=require("node:assert/strict");
+const magnetResultLimit=8; // small cap so the shared-cap case stays tiny (page value: 50)
 function fixture(){
   const rows=new Map(),groups={film:[],music:[]};
   function add(id,source,kind="film"){
