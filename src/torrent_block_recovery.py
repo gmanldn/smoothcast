@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import threading
 from typing import Callable, Dict, List, Optional, Set, Tuple
 
 Verifier = Callable[[bytes], bool]
@@ -125,6 +126,35 @@ class PieceRecovery:
         """Untried peers first, so a refetch differs from the failed mix."""
         ok = [p for p in peers if p not in self.quarantined]
         return [p for p in ok if p not in self._tried] + [p for p in ok if p in self._tried]
+
+
+class DiskReadBudget:
+    """Bound bytes of concurrent piece reads (slow disk / exhaustion guard)."""
+
+    def __init__(self, max_bytes: int = 8 << 20) -> None:
+        if max_bytes <= 0:
+            raise ValueError("max_bytes must be positive")
+        self.max_bytes = max_bytes
+        self._used = 0
+        self._lock = threading.Lock()
+
+    @property
+    def used(self) -> int:
+        return self._used
+
+    def acquire(self, n: int) -> bool:
+        """Reserve ``n`` bytes; False (caller defers) when over budget."""
+        if n <= 0:
+            return False
+        with self._lock:
+            if self._used + n > self.max_bytes:
+                return False
+            self._used += n
+            return True
+
+    def release(self, n: int) -> None:
+        with self._lock:
+            self._used = max(0, self._used - n)
 
 
 def recover_piece(piece_len: int, peers: List[str], fetch: Callable[[str, int], Optional[bytes]],

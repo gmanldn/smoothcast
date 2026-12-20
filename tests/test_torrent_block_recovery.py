@@ -2,7 +2,7 @@ import hashlib
 
 import pytest
 
-from src.torrent_block_recovery import PieceRecovery, make_verifier
+from src.torrent_block_recovery import DiskReadBudget, PieceRecovery, make_verifier
 
 GOOD = bytes(range(256)) * 4  # 1024 bytes
 SHA = hashlib.sha1(GOOD).digest()
@@ -178,3 +178,14 @@ def test_repeated_protocol_violations_quarantine_only_the_offender():
     assert r.receive("spam", 1, b"x") == "unsolicited"
     assert r.quarantined == {"spam"} and not r.request("spam", 2)
     assert r.receive("good", 0, blk(GOOD, 0)) == "ok"
+
+
+def test_disk_read_budget_bounds_and_releases():
+    b = DiskReadBudget(100)
+    assert b.acquire(60) and not b.acquire(41) and not b.acquire(0)
+    assert b.acquire(40) and b.used == 100
+    b.release(60)
+    b.release(1000)  # over-release never goes negative
+    assert b.used == 0 and b.acquire(100)
+    with pytest.raises(ValueError):
+        DiskReadBudget(0)
