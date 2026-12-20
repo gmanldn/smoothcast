@@ -385,3 +385,21 @@ def test_media_primary_actions_reuse_the_app_wide_entry_component():
     assert "var(--entry-text)" in shared.group(1)
     assert "--entry-fill" not in STYLE and "--entry-outline" not in STYLE
     assert 'button[aria-selected="true"]{background:' not in STYLE
+
+
+def test_live_unified_surface_retains_all_identity_and_preview_features(assembled_page):
+    doc = _Document(assembled_page)
+    surface = doc.one(**{"class": "np-overview"})
+    description = doc.one(**{"class": "np-description"})
+    assert doc.nodes[description]["parent"] == surface
+    for identity in ("title", "nowSummary", "nowTech", "nowFilename", "nowApp",
+                     "receiver", "nowDetails", "nowLinks", "idleHint"):
+        assert description in doc.ancestors(doc.one(id=identity)), identity
+    for identity in ("livePoster", "nowArt", "localPreview"):
+        assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
+    assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
+    timeline = doc.one(**{"class": "np-timeline"})
+    assert surface not in doc.ancestors(timeline)
+    assert surface < timeline
+    for identity in ("timelineStart", "elapsed", "duration", "seek"):
+        assert timeline in doc.ancestors(doc.one(id=identity)), identity

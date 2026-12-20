@@ -226,3 +226,14 @@ signed, target-specific test-channel publication and one-time consent are
 separate gates under #5167/#8400. Do not allow the source updater to overwrite
 package-owned files, do not sign with an unapproved key, and do not promote
 main or tag a release for this test workflow.
+
+## Debian 13 amd64 test .deb (#8397)
+
+The manually dispatched **Debian 13 test .deb** workflow mirrors the Ubuntu lane
+inside a disposable `debian:13` container. Dispatch only from integrated
+`develop`, pin the full SHA, and supply the reviewed Debian 13 `Depends` list and
+the owner-approved maintainer. It verifies the SHA256 sidecar, `Source-Sha`,
+`Build-Target: debian-13`, amd64, then runs install, headless checks, reinstall
+and purge, and uploads `smoothcast-debian-13-amd64-test-<sha>` for 30 days.
+The artifact is experimental and unsigned: no stable tag, main promotion, signing
+key or feed enrolment. Native evidence from an actual dispatch is still required.

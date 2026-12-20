@@ -227,7 +227,7 @@ def test_mp4_index_maps_and_verified_sparse_reads_agree():
                    for kind, offset, length in boxes}
         reads = []
 
-        def read(offset, length):
+        def read(offset, length, reads=reads, headers=headers):
             reads.append((offset, length))
             return headers.get(offset)
 
@@ -246,8 +246,8 @@ def test_mp4_uuid_header_cannot_be_smaller_than_its_required_bytes():
         plan = mp4_index.plan(boxes, uuid_size + 16)
         headers = {offset: length.to_bytes(4, "big") + kind.encode()
                    for kind, offset, length in boxes}
-        result = mp4_index.discover_index(lambda offset, length: headers.get(offset),
-                                         uuid_size + 16)
+        result = mp4_index.discover_index(
+            lambda offset, length, headers=headers: headers.get(offset), uuid_size + 16)
         assert (plan.kind == "tail") is (uuid_size >= 24)
         assert (result.state == "index") is (uuid_size >= 24)
 

@@ -132,3 +132,107 @@ def test_explicit_zero_does_not_hide_positive_second_tracker():
     assert len(asked) == 2
     assert tp.seeders(fetch, trackers, infohash.hex(), tries=1) == 0
     assert tp.seeders(lambda url, limit: _scrape(infohash, 0), trackers, infohash.hex()) == 0
+
+
+def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    import link_acquisition as la
+
+    class Book:
+        def enabled(self):
+            return False
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la.tracker_book, "Book", Book)
+    started, release = threading.Event(), threading.Event()
+    rows = [{"id": "a" * 40, "seeders": None, "seed_provenance": "unknown"}]
+    original = [dict(row) for row in rows]
+    scope = la.task_runtime.Scope()
+    futures = []
+
+    def probe(*args):
+        started.set()
+        assert release.wait(5)
+        return 99
+
+    def timeout(pending, *, timeout):
+        assert started.wait(5)
+        return set(), set(pending)
+
+    monkeypatch.setattr(la.tracker_probe, "seeders", probe)
+    monkeypatch.setattr(la, "wait", timeout)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        class Runtime:
+            def scope(self, deadline):
+                return scope
+
+            def submit(self, lane, worker_scope, work):
+                future = pool.submit(work, worker_scope)
+                futures.append(future)
+                return future
+
+        monkeypatch.setattr(la.task_runtime, "shared", Runtime)
+        try:
+            provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]},
+                                    lambda: False)
+            assert rows == original
+            assert scope.cancelled
+        finally:
+            release.set()
+        for future in futures:
+            future.result(timeout=5)
+    assert rows == original, "late probe must not mutate published rows or cached evidence"
+
+
+def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
+    from concurrent.futures import Future
+    import link_acquisition as la
+
+    class Book:
+        def enabled(self):
+            return False
+
+    class Runtime:
+        def scope(self, deadline):
+            return la.task_runtime.Scope()
+
+        def submit(self, lane, scope, work):
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la.tracker_book, "Book", Book)
+    monkeypatch.setattr(la.task_runtime, "shared", Runtime)
+    observations = {"a": None, "b": 0, "c": -1, "d": 14, "e": True}
+    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h: observations[h[0]])
+    rows = [{"id": c * 40, "seeders": None, "seed_provenance": "unknown"} for c in observations]
+    provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
+    assert [row["id"][0] for row in rows] == ["d", "b", "a", "c", "e"]
+    assert rows[1]["seeders"] == 0 and rows[1]["seed_provenance"] == "observed"
+    assert all(row["seeders"] is None and row["seed_provenance"] == "unknown" for row in rows[2:])
+
+
+def test_cancelled_query_never_returns_or_caches_seed_results(monkeypatch):
+    import pytest
+    import link_acquisition as la
+
+    cache = magnet_cache.Cache()
+    monkeypatch.setattr(la, "_MAGNET_CACHE", cache)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(la.magnet_sources.DEFAULT_POLICY))
+    monkeypatch.setattr(la, "_archive_search_command", lambda *args, **kwargs: la.MagnetSearchResults([
+        {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}]))
+    cancelled = [False]
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: cancelled.__setitem__(0, True))
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    with pytest.raises(la.LinkError) as exc:
+        provider.search_magnets("Sintel", lambda: cancelled[0])
+    assert exc.value.status == 403
+    assert cache.lookup("a" * 40) is None

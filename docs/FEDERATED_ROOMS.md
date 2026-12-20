@@ -99,7 +99,8 @@ Only owner can admit a site role; guests cannot elevate themselves.
 PIN stored protected by platform credential storage or a keyed verifier whose
 key is protected separately from ordinary room configuration. Do not expose
 PIN or private keys to telemetry, diagnostics, logs, URLs, crash reports or
-remote peers; show PIN only on local owner setup. A PIN has 26.6 bits of
+remote peers; show PIN only on local owner setup. Pass every
+federation diagnostic string through `federation_redact.redact`. A PIN has 26.6 bits of
 entropy; throttle before expensive verification or allocation. Initial
 conservative defaults: 5 attempts per source per minute (bounded source table),
 30 per room per 10 minutes, and bounded global concurrent unauthenticated
