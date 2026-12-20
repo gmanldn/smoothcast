@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import streamer
 import subtitle_encoding
+import subtitle_upload
 
 
 CAPTION = "1\n00:00:00,000 --> 00:00:01,000\nCafé déjà vu\n"
@@ -273,7 +274,7 @@ class UploadedSubtitleTests(unittest.TestCase):
                 subtitle_encoding.normalize_uploaded_sidecar(raw, suffix)
 
     def test_cue_count_is_bounded(self):
-        with mock.patch.object(subtitle_encoding, "MAX_UPLOAD_CUES", 1):
+        with mock.patch.object(subtitle_upload, "MAX_UPLOAD_CUES", 1):
             with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
                 subtitle_encoding.normalize_uploaded_sidecar((CAPTION + "\n" + CAPTION).encode(), ".srt")
 
@@ -363,7 +364,7 @@ class CastSidecarLifetimeTests(unittest.TestCase):
                     raise RuntimeError("fixture timed out")
                 return stage(*args)
 
-            with mock.patch.object(subtitle_encoding, "stage_uploaded_sidecar", slow_stage):
+            with mock.patch.object(subtitle_upload, "stage_uploaded_sidecar", slow_stage):
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     future = pool.submit(owner.stage, CAPTION.encode(), ".srt")
                     try:

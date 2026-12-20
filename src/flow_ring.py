@@ -109,7 +109,7 @@ def explain(rows: list[dict]) -> str:
     return "Network looks healthy."
 
 # Re-exported: counters live in flow_counters to keep this module small.
-from flow_counters import (  # noqa: E402,F401
+from flow_counters import (
     COUNTER_GRANT_TTL_S, COUNTER_MAX, COUNTER_MIN_S, COUNTER_TTL_S,
     MAX_COUNTER_SOURCES, AggregateCounterRegistry, AggregateCounterWindow,
 )
