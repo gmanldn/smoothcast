@@ -145,7 +145,7 @@ def test_every_cache_connection_uses_the_shared_interactive_budget(tmp_path, mon
     assert cache.put(query, _film(101, "The Long Way Home"))
     assert cache.get_identity("apple:movie:101")["title"] == "The Long Way Home"
     assert cache.search("long way")
-    # Every connection (some reads are served from the hot cache) goes through the helper.
+    # Every connection goes through the shared bounded helper.
     assert len(budgets) >= 2
     assert set(budgets) == {"interactive"}
     assert len(raw) == len(budgets)
@@ -297,3 +297,68 @@ def test_public_catalogue_refresh_returns_cumulative_projection(tmp_path):
     assert result["runtime"] == 5400
     assert result["description"] == original["description"]
     assert result["genres"] == ["Drama"]
+
+
+def test_independent_readers_see_committed_updates_even_at_same_timestamp(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    writer = MetadataCache(path, clock=lambda: NOW)
+    reader = MetadataCache(path, clock=lambda: NOW)
+    assert writer.put(query, _film(801, "Night Crossing", description="First observation."))
+    assert reader.get(query)["description"] == "First observation."
+    assert reader.get_identity("apple:movie:801")["description"] == "First observation."
+    assert writer.put(query, _film(801, "Night Crossing", description="Updated observation.") |
+                      {"runtime": 5400})
+    assert reader.get(query)["description"] == "Updated observation."
+    assert reader.get_identity("apple:movie:801")["runtime"] == 5400
+    assert reader.search("night")[0]["description"] == "Updated observation."
+
+
+def test_cached_identity_cannot_survive_external_database_deletion(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put(query, _film(801, "Night Crossing"))
+    assert cache.get_identity("apple:movie:801") is not None
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM external_metadata_v2 WHERE identity_id=?", ("apple:movie:801",))
+    assert cache.get_identity("apple:movie:801") is None
+    assert cache.get(query) is None
+
+
+def test_alias_conflict_and_expired_target_do_not_promote_legacy(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put(query, _film(801, "Night Crossing"))
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE external_metadata_v1 "
+                   "(identity TEXT PRIMARY KEY, metadata TEXT NOT NULL, observed_at REAL NOT NULL)")
+        db.execute("INSERT INTO external_metadata_v1 VALUES (?, ?, ?)",
+                   (_identity(query), json.dumps(_film(801, "Night Crossing")), NOW))
+        db.execute("UPDATE external_metadata_v2 SET expires_at=?", (NOW,))
+    assert cache.get(query) is None
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM external_metadata_aliases_v1")
+        db.execute("INSERT INTO external_metadata_alias_conflicts_v1 VALUES (?, ?, ?)",
+                   (_identity(query), NOW, NOW + TTL))
+    assert cache.get(query) is None
+
+
+def test_warm_alias_and_identity_lookup_use_one_authoritative_read_each(tmp_path, monkeypatch):
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: NOW)
+    assert cache.put(query, _film(801, "Night Crossing"))
+    calls = []
+    original = cache._read
+
+    def read(sql, args):
+        calls.append(sql)
+        return original(sql, args)
+
+    monkeypatch.setattr(cache, "_read", read)
+    assert cache.get(query) is not None
+    assert len(calls) == 1
+    assert cache.get_identity("apple:movie:801") is not None
+    assert len(calls) == 2
