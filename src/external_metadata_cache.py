@@ -320,8 +320,8 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
         if record[key] in (None, [], ""):
             continue
         stamp = observed_at if legacy else stamps.get(key) if isinstance(stamps, dict) else None
-        if (type(stamp) in (int, float) and math.isfinite(stamp)
-                and stamp <= observed_at and 0 <= now - stamp < TTL):
+        if (type(stamp) in (int, float) and observed_at - TTL < stamp <= observed_at
+                and 0 <= now - stamp < TTL):
             live_times[key] = float(stamp)
             continue
         record[key] = [] if key == "genres" else None
