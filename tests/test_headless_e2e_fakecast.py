@@ -392,7 +392,10 @@ def test_transport_failure_evidence_is_bounded():
 
 
 def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
-    assert main.play(main.media[0])["accepted"] is True
+    # A clip that ends before the receiver confirms playback is correctly refused as unconfirmed
+    # (#7951), leaving nothing to pause. Transport needs media that outlives confirmation.
+    long_clip = e2e.tiny_wav(main.sandbox.media / "scenario3-long.wav", 120.0)
+    assert main.play(long_clip)["accepted"] is True
     for command, args, wire in (("pause", {}, "PAUSE"), ("resume", {}, "PLAY"),
                                 ("seek", {"position": 0.1}, "SEEK"),
                                 ("volume", {"level": 0.25}, "SET_VOLUME")):
@@ -606,6 +609,9 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     service = auto_advance_service
     service.client.login()
     service.client.set_setting("autonext", True)  # opt in to "Play next film automatically"
+    # The last item must outlive confirmation (an ended clip is rightly unconfirmed, #7951)
+    # so STOP has live playback to release; item 1 stays short so it finishes and advances.
+    e2e.tiny_wav(service.media[1], 20.0)
     for path in service.media[:2]:
         service.client.upload(path)
     assert until(lambda: len(service.client.queue_ids()) == 2), "uploads never reached the queue"
