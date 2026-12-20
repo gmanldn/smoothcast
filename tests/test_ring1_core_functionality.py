@@ -1,7 +1,9 @@
 """Ring1 core product invariants; no I/O, devices, network or sleeps."""
 from collections import OrderedDict
+from dataclasses import replace
 from itertools import permutations, product
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import sys
 from types import SimpleNamespace
 from threading import Lock, RLock
 
@@ -19,6 +21,9 @@ import update_admission
 from magnet_cache import Cache
 from portal_upload_activity import room_queue_receipts, room_transfers, upload_summary
 from queue_metadata import portal_queue_id
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import update_handoff as handoff  # noqa: E402
 
 
 def _intent(sequence, kind=ci.CAST_NOW, target="tv", session="new"):
@@ -580,3 +585,54 @@ def test_source_clock_resume_and_queue_advance_preserve_playback_intent():
 ])
 def test_frame_step_never_uses_nonfinite_or_zero_interval(fps, expected):
     assert playback_state.frame_step_delta(fps) == expected
+
+
+def _handoff_evidence():
+    return handoff.Evidence(10, "lease", "candidate", "worker", 1, "receiver",
+                            "http://fixture.invalid/media", 30.0, 100.0,
+                            sources_live=2, sources_required=2)
+
+
+@pytest.mark.parametrize("field,value,reason", [
+    ("contiguous_buffer_s", float("inf"), "buffer_uncertain"),
+    ("contiguous_buffer_s", float("nan"), "buffer_uncertain"),
+    ("contiguous_buffer_s", True, "buffer_uncertain"),
+    ("contiguous_buffer_s", -1, "buffer_uncertain"),
+    ("expires_at", float("inf"), "clock_or_budget_uncertain"),
+    ("expires_at", float("nan"), "clock_or_budget_uncertain"),
+    ("process_id", True, "identity_uncertain"),
+    ("source_lease", "", "identity_uncertain"),
+    ("epoch", -1, "identity_uncertain"),
+    ("sources_live", float("nan"), "source_state_uncertain"),
+    ("sources_required", 0, "source_state_uncertain"),
+    ("uploads_in_progress", False, "source_state_uncertain"),
+])
+def test_handoff_malformed_evidence_never_authorises_restart(field, value, reason):
+    good = _handoff_evidence()
+    bad = replace(good, **{field: value})
+    assert handoff.prepare(handoff.Handoff(), bad, 1, 20).state == handoff.ABORTED
+    prepared = handoff.prepare(handoff.Handoff(), good, 1, 20)
+    ready = handoff.ready(prepared, good, 2)
+    for transition, state in ((handoff.ready, prepared), (handoff.ready, ready),
+                              (handoff.commit, ready)):
+        result = transition(state, bad, 3)
+        assert result.state == handoff.ABORTED and result.reason == reason
+        assert result.rollback_required
+
+
+def test_handoff_revalidates_ready_and_never_weakens_quorum_or_extends_deadline():
+    good = _handoff_evidence()
+    prepared = handoff.prepare(handoff.Handoff(), good, 1, 20)
+    ready = handoff.ready(prepared, replace(good, expires_at=200), 2)
+    assert ready.state == handoff.READY and ready.bound.expires_at == 100
+    weakened = replace(good, sources_required=1)
+    assert handoff.commit(ready, weakened, 3).reason == "source_quorum_changed"
+    assert handoff.ready(ready, replace(good, sources_live=1), 3).reason == "source_quorum_lost"
+    assert handoff.ready(ready, replace(good, contiguous_buffer_s=5), 3).reason == "buffer_short"
+    assert handoff.commit(ready, good, 1.5).reason == "clock_regressed"
+    assert handoff.commit(ready, replace(good, expires_at=200), 100).reason == "evidence_expired"
+    assert handoff.commit(ready, good, 3).state == handoff.COMMITTED
+    for invalid in (float("nan"), float("inf"), True, -1):
+        assert handoff.prepare(handoff.Handoff(), good, invalid, 20).state == handoff.ABORTED
+        assert handoff.prepare(handoff.Handoff(), good, 1, invalid).state == handoff.ABORTED
+        assert handoff.commit(ready, good, invalid).state == handoff.ABORTED

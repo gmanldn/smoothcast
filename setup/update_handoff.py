@@ -8,6 +8,7 @@ this module never asks anything to STOP or LOAD an active session.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import math
 from typing import Optional
 
 IDLE, PREPARING, READY, COMMITTED, ABORTED = (
@@ -38,15 +39,49 @@ class Handoff:
     min_buffer_s: float = 0.0
     reason: str = ""
     rollback_required: bool = False
+    observed_at: float = 0.0
 
 
-def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float) -> str:
-    if type(ev.contiguous_buffer_s) not in (int, float) or ev.contiguous_buffer_s != ev.contiguous_buffer_s:
+def _finite(value: object) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _invalid_evidence(ev: Evidence, now: float, need: float) -> str:
+    if (not _finite(now) or now < 0 or not _finite(ev.expires_at)
+            or not _finite(need) or need <= 0):
+        return "clock_or_budget_uncertain"
+    if not _finite(ev.contiguous_buffer_s) or ev.contiguous_buffer_s < 0:
         return "buffer_uncertain"
+    if (type(ev.process_id) is not int or ev.process_id <= 0
+            or type(ev.epoch) is not int or ev.epoch < 0
+            or any(not isinstance(value, str) or not value.strip() for value in
+                   (ev.source_lease, ev.candidate, ev.worker, ev.receiver_owner, ev.endpoint))):
+        return "identity_uncertain"
+    if (type(ev.sources_live) is not int or ev.sources_live < 0
+            or type(ev.sources_required) is not int or ev.sources_required < 1
+            or type(ev.uploads_in_progress) is not int or ev.uploads_in_progress < 0):
+        return "source_state_uncertain"
+    return ""
+
+
+def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
+              observed_at: float) -> str:
+    bad = _invalid_evidence(ev, now, need)
+    if bad:
+        return bad
+    if now < observed_at:
+        return "clock_regressed"
     if ev.uploads_in_progress:
         return "upload_in_progress"
-    if ev.sources_live < max(ev.sources_required, 1):
+    if ev.sources_live < max(ev.sources_required, bound.sources_required):
         return "source_quorum_lost"
+    if ev.sources_required != bound.sources_required:
+        return "source_quorum_changed"
     for name in ("process_id", "source_lease", "candidate", "worker", "epoch",
                  "receiver_owner", "endpoint"):
         if getattr(bound, name) != getattr(ev, name):
@@ -68,19 +103,23 @@ def prepare(h: Handoff, ev: Evidence, now: float, min_buffer_s: float) -> Handof
     """IDLE -> PREPARING, binding the process/lease/candidate/worker/epoch/receiver."""
     if h.state != IDLE:
         return h
-    if min_buffer_s <= 0 or now >= ev.expires_at:
+    if _invalid_evidence(ev, now, min_buffer_s) or now >= ev.expires_at:
         return replace(h, state=ABORTED, reason="invalid_prepare")
-    return Handoff(PREPARING, ev, min_buffer_s)
+    return Handoff(PREPARING, ev, min_buffer_s, observed_at=now)
 
 
 def ready(h: Handoff, ev: Evidence, now: float) -> Handoff:
     """PREPARING -> READY only when fresh evidence still matches and buffer suffices."""
-    if h.state == READY:
+    if h.state not in (PREPARING, READY):
         return h
-    if h.state != PREPARING:
+    bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
+    if bad:
+        return _abort(h, bad)
+    if h.state == READY and now == h.observed_at and ev.expires_at >= h.bound.expires_at:
         return h
-    bad = _mismatch(h.bound, ev, now, h.min_buffer_s)
-    return _abort(h, bad) if bad else replace(h, state=READY, bound=ev)
+    # Refresh evidence without extending the original authority deadline.
+    bound = replace(ev, expires_at=min(h.bound.expires_at, ev.expires_at))
+    return replace(h, state=READY, bound=bound, observed_at=now)
 
 
 def commit(h: Handoff, ev: Evidence, now: float) -> Handoff:
@@ -89,8 +128,8 @@ def commit(h: Handoff, ev: Evidence, now: float) -> Handoff:
         return h
     if h.state != READY:
         return _abort(h, "not_ready")
-    bad = _mismatch(h.bound, ev, now, h.min_buffer_s)
-    return _abort(h, bad) if bad else replace(h, state=COMMITTED, bound=ev)
+    bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
+    return _abort(h, bad) if bad else replace(h, state=COMMITTED, bound=ev, observed_at=now)
 
 
 def interrupt(h: Handoff, event: str) -> Handoff:
