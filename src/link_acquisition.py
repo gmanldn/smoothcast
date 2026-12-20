@@ -183,7 +183,7 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
         payload = magnet_search_response([], query, kind, lookup)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if "work" not in payload and not payload.get("works"):
+        if "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
             raise
         payload["discovery_error"] = "Magnet discovery could not complete. Try again."
         return payload
