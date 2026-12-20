@@ -529,7 +529,7 @@ class ExternalPlayback:
                 self._own_content = None  # our last stream is over on the receiver
             if state not in EXTERNAL_STATES or not isinstance(info, dict):
                 presence = reported_app_presence(info, label or receiver)
-                previous = self.app_presence()
+                previous = self._app_presence
                 had_media = self._info is not None
                 self.clear()
                 if presence is not None and now >= self._own_until:
@@ -919,7 +919,7 @@ class ExternalWatch:
         after = self.model.media_key()
         if after is not None and after != before:
             self._follow, self._follow_interval = NEW_MEDIA_READS, NEW_MEDIA_INTERVAL
-        if changed or ours or self.model.playing():
+        if changed or ours or self.model.playing() or self.model.app_presence() is not None:
             self._publish()
             return True
         return False
