@@ -307,7 +307,7 @@ def test_manual_check_route_reports_real_admission(monkeypatch):
 
     for admission, expected in (("scheduled", 202), ("in_progress", 202),
                                 ("overdue", 409), ("ineligible", 409), ("unavailable", 503)):
-        monkeypatch.setattr(status, "request_check", lambda *a, **k: admission)
+        monkeypatch.setattr(status, "request_check", lambda *a, admission=admission, **k: admission)
         handler = H()
         assert http.route(handler, "POST", "/api/update")
         (code, body), = handler.sent
@@ -498,10 +498,10 @@ def test_peer_setup_success_reports_actual_room_readiness(monkeypatch):
             host._body_cache = {"peer": True}
             server = host.server
             server.link_readiness_provider = SimpleNamespace(kinds=kinds) if kinds is not None else None
-            jobs = SimpleNamespace(capabilities=lambda: capabilities) if capabilities is not None else None
+            jobs = SimpleNamespace(capabilities=lambda capabilities=capabilities: capabilities) if capabilities is not None else None
             server.link_jobs = jobs
             refreshed = []
-            server.refresh_link_readiness = lambda: refreshed.append(True)
+            server.refresh_link_readiness = lambda refreshed=refreshed: refreshed.append(True)
             hm.link_setup_response(host)
             assert host.sent == [(202, {"ok": True, "state": "running"})]
             started.pop()(True, "Isolation qualified.")
