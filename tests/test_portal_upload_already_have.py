@@ -94,7 +94,7 @@ const batchFiles=[{name:"cached.mkv",size:5000},{name:"fresh.mkv",size:6000},
                   {name:"failed-redeem.mkv",size:7000}];
 const batchCastTarget=null,json={};
 let state;
-const mp4BoxesWithin=async()=>null;
+let mp4Walk=null;const startMp4Boxes=()=>null;const mp4BoxesWithin=async()=>null;
 async function prepareUploadAdmission(file){events.push(["probe",file.name]);return {fingerprint:"fp",duration:20,hit:file.name==="fresh.mkv"?null:{tier:"library",key:file.name}}}
 async function redeemAlreadyHave(hit){events.push(["redeem",hit.key]);return hit.key==="cached.mkv"}
 async function discardUpload(){throw Error("unexpected cancellation")}
@@ -146,5 +146,33 @@ async function fetch(){requests++;return {ok:true,json:async()=>({status:"upload
 """
     result = subprocess.run(["node", "-e", harness + monitor + _js() + scenario],
                             capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js unavailable")
+def test_mp4_walk_starts_before_admission_and_wait_stays_bounded():
+    """#7953: the optional box walk overlaps fingerprint/probe; only a 300ms cap follows."""
+    start = SOURCE.index("const mp4Walk=queueOnly?null:startMp4Boxes(file);")
+    assert start < SOURCE.index("await prepareUploadAdmission(", start)
+    assert SOURCE.index("await prepareUploadAdmission(", start) < SOURCE.index("await mp4BoxesWithin(mp4Walk,300)")
+    begin = SOURCE.index("function startMp4Boxes(")
+    helpers = SOURCE[begin:SOURCE.index("async function prepareUploadAdmission(", begin)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let rejects=false,never=false;
+const walkMp4Boxes=()=>never?new Promise(()=>{}):rejects?Promise.reject(Error("x")):Promise.resolve([["ftyp",0,8]]);
+""" + helpers + r"""
+(async()=>{
+assert.deepEqual(await mp4BoxesWithin(startMp4Boxes({}),300),[["ftyp",0,8]]);
+rejects=true;assert.equal(await mp4BoxesWithin(startMp4Boxes({}),300),null);
+never=true;const t=Date.now();
+assert.equal(await mp4BoxesWithin(startMp4Boxes({}),30),null);
+assert.ok(Date.now()-t<1000);
+console.log("ok");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
+                            timeout=30, check=False)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
