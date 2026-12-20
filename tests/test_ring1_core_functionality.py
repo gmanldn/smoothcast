@@ -202,7 +202,7 @@ def test_mp4_index_maps_and_verified_sparse_reads_agree():
                    for kind, offset, length in boxes}
         reads = []
 
-        def read(offset, length):
+        def read(offset, length, reads=reads, headers=headers):
             reads.append((offset, length))
             return headers.get(offset)
 
@@ -221,8 +221,8 @@ def test_mp4_uuid_header_cannot_be_smaller_than_its_required_bytes():
         plan = mp4_index.plan(boxes, uuid_size + 16)
         headers = {offset: length.to_bytes(4, "big") + kind.encode()
                    for kind, offset, length in boxes}
-        result = mp4_index.discover_index(lambda offset, length: headers.get(offset),
-                                         uuid_size + 16)
+        result = mp4_index.discover_index(
+            lambda offset, length, headers=headers: headers.get(offset), uuid_size + 16)
         assert (plan.kind == "tail") is (uuid_size >= 24)
         assert (result.state == "index") is (uuid_size >= 24)
 
@@ -231,7 +231,9 @@ def test_find_partial_catalogue_preserves_identity_and_source_coverage():
     rows = links.MagnetSearchResults(
         [{"id": "a" * 40, "title": "Example Film", "kind": "film"}],
         unavailable_sources=("archive", "unknown"), partial_sources=("webtorrent",))
-    lookup = lambda name: [{"kind": "film", "title": name}]
+    def lookup(name):
+        return [{"kind": "film", "title": name}]
+
     result = links.magnet_discovery_response(lambda: rows, "Example Film", None,
                                              lookup, lambda: False)
     assert result["results"] == rows
