@@ -167,3 +167,14 @@ def test_verified_container_duration_survives_a_raising_recover_hook():
         raise OSError("peer fetch failed")
 
     assert la.verified_container_duration(m, lambda s, c: b"q" * c, recover=boom) is None
+
+
+def test_repeated_protocol_violations_quarantine_only_the_offender():
+    r = PieceRecovery(1024, 256, max_violations=3)
+    assert r.request("good", 0)
+    for _ in range(2):
+        assert r.receive("spam", 9, b"x") == "out-of-range"
+    assert "spam" not in r.quarantined
+    assert r.receive("spam", 1, b"x") == "unsolicited"
+    assert r.quarantined == {"spam"} and not r.request("spam", 2)
+    assert r.receive("good", 0, blk(GOOD, 0)) == "ok"

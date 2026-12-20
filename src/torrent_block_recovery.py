@@ -27,7 +27,7 @@ def make_verifier(expected: bytes) -> Verifier:
 class PieceRecovery:
     def __init__(self, piece_len: int, block_len: int = 16384,
                  max_attempts: int = 4, max_inflight_bytes: int = 4 << 20,
-                 max_peer_queue: int = 16) -> None:
+                 max_peer_queue: int = 16, max_violations: int = 3) -> None:
         if piece_len <= 0 or block_len <= 0:
             raise ValueError("lengths must be positive")
         self.piece_len = piece_len
@@ -35,6 +35,8 @@ class PieceRecovery:
         self.max_attempts = max_attempts
         self.max_inflight_bytes = max_inflight_bytes
         self.max_peer_queue = max_peer_queue
+        self.max_violations = max_violations
+        self._violations: Dict[str, int] = {}
         self._pending: Dict[Tuple[str, int], int] = {}  # (peer, block) -> size
         self._got: Dict[int, Tuple[str, bytes]] = {}  # block -> (peer, data)
         self._history: Dict[int, Dict[str, str]] = {}  # block -> peer -> digest
@@ -73,16 +75,24 @@ class PieceRecovery:
     def receive(self, peer: str, block: int, data: bytes) -> str:
         """Return 'ok' or a rejection reason; rejected data is discarded."""
         if not 0 <= block < self.blocks:
-            return "out-of-range"
+            return self._violate(peer, "out-of-range")
         if (peer, block) not in self._pending:
-            return "unsolicited"
+            return self._violate(peer, "unsolicited")
         if len(data) != self._size(block):
             del self._pending[(peer, block)]
-            return "bad-length"
+            return self._violate(peer, "bad-length")
         del self._pending[(peer, block)]
         self._got[block] = (peer, bytes(data))
         self._history.setdefault(block, {})[peer] = hashlib.sha256(data).hexdigest()
         return "ok"
+
+    def _violate(self, peer: str, reason: str) -> str:
+        """Count a protocol violation; repeated ones quarantine only that peer."""
+        n = self._violations[peer] = self._violations.get(peer, 0) + 1
+        if n >= self.max_violations:
+            self.quarantined.add(peer)
+            self.cancel(peer)
+        return reason
 
     def complete(self) -> bool:
         return len(self._got) == self.blocks
