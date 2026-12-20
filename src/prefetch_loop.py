@@ -20,8 +20,14 @@ import task_runtime
 import torrent_bandwidth
 from prefetch_scheduler import PrefetchScheduler
 
+SETTING_KEY = "prefetch_next_item"
 PERIOD_SECONDS = 15.0
 TERMINAL_STAGES = frozenset({"ready", "failed", "cancelled", "delivery_uncertain"})
+
+
+def host_consent(settings_map) -> bool:
+    """The host-only opt-in; anything but a real True is off."""
+    return settings_map.get(SETTING_KEY) is True
 
 
 def next_remote_item(queue, current, provenance, exists=os.path.exists):

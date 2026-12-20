@@ -114,7 +114,7 @@ class PortalController:
         feed = link_playback_feed.PlaybackFeed(lambda: getattr(w, "_stream_watchdog", None))
         service = portal_service.PortalService(lambda: w._portal, log=_status_log, prefetch_inputs={
             "playback": feed,
-            "consent": lambda: w.cfg.get("prefetch_next_item") is True,
+            "consent": lambda: prefetch_loop.host_consent(w.cfg),
             "next_source": lambda: prefetch_loop.next_remote_item(
                 tuple(w.queue), w.now_playing, getattr(w, "_portal_queue_provenance", {}))})
         service.start()
