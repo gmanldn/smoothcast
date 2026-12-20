@@ -13,7 +13,6 @@ import secrets
 import sqlite3
 import stat
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Callable
@@ -24,6 +23,7 @@ import media_names
 import media_probe_facts
 import search_engine
 import sqlite_busy
+import media_probe_runner
 import media_tools
 import paths
 import task_runtime
@@ -114,17 +114,12 @@ def probe_tags(path: Path) -> dict:
             "stream_tags=language,title:stream_disposition=default,forced,attached_pic",
             "-of", "json", "-i", str(path)]
     try:
-        with tempfile.TemporaryFile() as out:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=out,
-                                    stderr=subprocess.DEVNULL, timeout=12, check=False)
-            if result.returncode:
-                return {}
-            out.seek(0)
-            raw = out.read(256 * 1024 + 1)
-            if len(raw) > 256 * 1024:
-                return {}
-            data = json.loads(raw.decode("utf-8", "replace"))
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+        result = media_probe_runner._ffprobe_cancellable(
+            args, threading.Event(), timeout=12, max_stdout=256 * 1024)
+        if result.returncode:
+            return {}
+        data = json.loads(result.stdout)
+    except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 

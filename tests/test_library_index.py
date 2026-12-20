@@ -200,18 +200,17 @@ def test_explicit_probe_is_offline_bounded_and_cached(tmp_path):
     root.mkdir()
     (root / "one.mkv").write_bytes(b"one")
     calls = []
-    def fake_run(args, **kwargs):
+    def fake_run(args, cancel, **kwargs):
         calls.append((args, kwargs))
-        kwargs["stdout"].write(b'{"format":{"duration":"12"},"streams":[]}')
-        return mock.Mock(returncode=0)
-    with mock.patch.object(media_tools.shutil, "which", return_value="/usr/bin/ffprobe"), mock.patch.object(index.subprocess, "run", side_effect=fake_run):
+        return mock.Mock(returncode=0, stdout='{"format":{"duration":"12"},"streams":[]}')
+    with mock.patch.object(media_tools.shutil, "which", return_value="/usr/bin/ffprobe"), mock.patch.object(index.media_probe_runner, "_ffprobe_cancellable", side_effect=fake_run):
         first = index.scan(root, db, probe=True)
         second = index.scan(root, db, probe=True)
     assert first["probed"] == 1 and second["probed"] == 0
     assert len(calls) == 1
     args, opts = calls[0]
     assert "-protocol_whitelist" in args and "file,pipe" in args
-    assert opts["timeout"] == 12 and opts["stdin"] == index.subprocess.DEVNULL
+    assert opts["timeout"] == 12 and opts["max_stdout"] == index.MAX_PROBE_BYTES
     assert index.list_media(db)[0]["metadata"]["format"]["duration"] == "12"
 
 
