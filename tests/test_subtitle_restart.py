@@ -142,7 +142,7 @@ def test_conflicting_or_corrupt_selection_is_rejected(tmp_path):
         subtitle_restart.validate_restart(s, media())
 
 
-def restart_window(session):
+def restart_window(session, **kwargs):
     jobs = []
     method = main_window_methods()["_restart_at"]
     code = "class Extracted:\n" + textwrap.indent(textwrap.dedent(method), "    ")
@@ -185,7 +185,7 @@ def restart_window(session):
             return "192.168.1.20"
 
     window = Window()
-    window._restart_at(session, 54.0)
+    window._restart_at(session, 54.0, **kwargs)
     assert len(jobs) == 1
     return window, jobs[0]
 
@@ -283,3 +283,36 @@ def test_uploaded_sidecar_replaces_embedded_choice_only_after_validation(tmp_pat
     upload.write_bytes(b"corrupted")
     with pytest.raises(streamer.StreamError, match="original playback was preserved"):
         subtitle_restart.validate_restart(previous, media(track()), uploaded_override=upload)
+
+
+def test_uploaded_restart_preserves_new_sidecar_and_rejects_invalid_before_stop(tmp_path):
+    import subtitle_encoding
+
+    sidecars = subtitle_encoding.CastSidecars(tmp_path / "uploads")
+    raw = b"1\n00:00:01,000 --> 00:00:02,000\nHello\n"
+    old = sidecars.stage(raw, ".srt")
+    sidecars.retain(old)
+    session = mock.Mock(mode="transcode", state=state(subs=old))
+    session.uploaded_sidecars = sidecars
+
+    def stop(device, *, send_stop=False, preserve_uploaded_subtitle=None):
+        sidecars.retain(preserve_uploaded_subtitle)
+        session.state = None
+
+    session.stop.side_effect = stop
+    source_media = media()
+    source_media.vcodec = "h264"
+    with mock.patch.object(streamer, "ffprobe", return_value=source_media), \
+         mock.patch.object(streamer, "require_compatible_ffmpeg", return_value=(7, 0)):
+        _, (work, _, _) = restart_window(session, uploaded_subtitle=(b"broken", ".srt"))
+        with pytest.raises(subtitle_encoding.SubtitleEncodingError):
+            work()
+        session.stop.assert_not_called()
+        assert old.exists()
+        _, (work, _, _) = restart_window(session, uploaded_subtitle=(raw, ".srt"))
+        work()
+    path = session.start_transcode.call_args.kwargs["subs_file"]
+    session.stop.assert_called_once_with("TV", send_stop=False, preserve_uploaded_subtitle=path)
+    assert path != old and not old.exists() and path.exists() and sidecars.owns(path)
+    sidecars.retain()
+    assert not path.exists()
