@@ -147,6 +147,7 @@ def normalize_uploaded_sidecar(data: bytes, suffix: str) -> bytes:
         # overrides, including after entity decoding; retain ordinary Unicode.
         body = html.unescape(body)
         body = re.sub(r"<[^<>\n]*>|\{[^{}\n]*\}", "", body)
+        body = "\n".join(line.strip(" \t") for line in body.split("\n"))
         if (not body.strip() or "-->" in body or "<" in body or ">" in body
                 or "{" in body or "}" in body or html.unescape(body) != body
                 or any(not line.strip() for line in body.split("\n"))
