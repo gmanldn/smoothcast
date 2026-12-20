@@ -44,6 +44,36 @@ def parse_release(name: str) -> Release:
     return Release()
 
 
+def possible_series_release(query: object, title: object) -> bool:
+    """Advisory title-prefix and season evidence, never a verified work match."""
+    if not isinstance(query, str) or not isinstance(title, str):
+        return False
+
+    def split(value):
+        marker = next((pattern.search(value) for pattern in
+                       (_SXXEYY, _NXNN, _COMPLETE, _SEASON_WORD, _SXX_ONLY)
+                       if pattern.search(value)), None)
+        prefix = value[:marker.start()] if marker else value
+        return tuple(re.findall(r"[^\W_]+", prefix.casefold())), parse_release(value)
+
+    wanted, requested = split(query)
+    actual, release = split(title)
+    if not wanted or not actual or not release.parsed:
+        return False
+    # A year in the release can qualify an otherwise exact series title;
+    # a user-supplied year must not be silently discarded.
+    if wanted != actual and not (len(actual) == len(wanted) + 1
+            and actual[:-1] == wanted and re.fullmatch(r"(?:18|19|20)\d{2}", actual[-1])
+            and not re.fullmatch(r"(?:18|19|20)\d{2}", wanted[-1])):
+        return False
+    if requested.parsed:
+        if requested.season is not None and requested.season != release.season:
+            return False
+        if requested.episode is not None and requested.episode != release.episode:
+            return False
+    return True
+
+
 @dataclass
 class SeasonGroup:
     label: str
