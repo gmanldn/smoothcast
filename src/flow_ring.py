@@ -110,6 +110,11 @@ def explain(rows: list[dict]) -> str:
 
 # Re-exported: counters live in flow_counters to keep this module small.
 from flow_counters import (
-    COUNTER_GRANT_TTL_S, COUNTER_MAX, COUNTER_MIN_S, COUNTER_TTL_S,
-    MAX_COUNTER_SOURCES, AggregateCounterRegistry, AggregateCounterWindow,
+    COUNTER_GRANT_TTL_S as COUNTER_GRANT_TTL_S,
+    COUNTER_MAX as COUNTER_MAX,
+    COUNTER_MIN_S as COUNTER_MIN_S,
+    COUNTER_TTL_S as COUNTER_TTL_S,
+    MAX_COUNTER_SOURCES as MAX_COUNTER_SOURCES,
+    AggregateCounterRegistry as AggregateCounterRegistry,
+    AggregateCounterWindow as AggregateCounterWindow,
 )
