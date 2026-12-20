@@ -455,6 +455,7 @@ def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
     coverage = html[start:html.index("  // #8070:", start)]
     checks = r"""
 const assert=require("node:assert/strict");
+const magnetResultLimit=50;
 const row={remove(){throw Error("reviewed row should survive outage")}};
 const entry={row,provider:"archive",kind:"film",meta:{},freshMeta:"Original observation"};
 const rows=new Map([["a",entry]]),seen=new Set(),groups={film:[]};
