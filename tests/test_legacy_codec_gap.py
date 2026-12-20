@@ -70,3 +70,14 @@ def test_check_warns_with_missing_list_and_degrades_without_ffmpeg():
     assert gone.status == "warn" and "unavailable" in gone.detail
     bad = legacy_codec_gap.check(lambda _: "/x/ffmpeg", _runner("junk", "junk"))
     assert bad.status == "warn" and "unavailable" in bad.detail
+
+
+def test_added_families_are_classified_and_aliases_stay_separate():
+    rows = classify(["vc1", "indeo5", "musepack7"], ["voc", "mpc"])
+    assert _row(rows, "codec", "vc1").status == AVAILABLE
+    assert _row(rows, "codec", "indeo3").status == ALIAS
+    assert _row(rows, "codec", "musepack8").status == ALIAS
+    assert _row(rows, "container", "mpc8").status == ALIAS
+    assert _row(rows, "container", "voc").status == AVAILABLE
+    assert _row(rows, "codec", "cinepak").status == MISSING
+    assert {"legacy_video", "legacy_audio", "speech"} <= {f.family for f in FORMATS}
