@@ -59,6 +59,31 @@ def test_ambiguous_receiver_send_blocks_replacement_but_not_other_target():
     assert reducer.settled(newer)
 
 
+def test_cast_term_fence_coalescing_failure_and_capacity_are_bounded():
+    reducer = ci.IntentReducer(max_targets=1)
+    cast = ci.Intent("room", ci.CAST_NOW, "c", "tv", "s1", 2, 5)
+    assert reducer.propose(cast).action == ci.DISPATCH
+    # A lower term is stale even with a higher sequence.
+    assert reducer.propose(ci.Intent("room", ci.CAST_NOW, "o", "tv", "s0", 1, 9)).action == ci.STALE
+    # A control from another session generation cannot cancel the preparation.
+    assert reducer.propose(ci.Intent("room", ci.SEEK, "x", "tv", "old", 2, 6)).action == ci.BLOCKED
+    assert reducer.pending_for("room", "tv") == cast
+    assert reducer.dispatched(cast)
+    first = ci.Intent("room", ci.VOLUME, "v1", "tv", "s1", 2, 7)
+    second = ci.Intent("room", ci.VOLUME, "v2", "tv", "s1", 2, 8)
+    assert reducer.propose(first).action == ci.DISPATCH
+    assert reducer.propose(second).action == ci.COALESCE
+    assert reducer.pending_for("room", "tv") == second
+    # A known-failed cast drops queued controls and fences later controls.
+    assert reducer.settled(cast, outcome=ci.FAILED)
+    assert reducer.pending_for("room", "tv") is None
+    assert reducer.propose(ci.Intent("room", ci.SEEK, "z", "tv", "s1", 2, 9)).action == ci.BLOCKED
+    # A second target is refused rather than growing state without bound.
+    assert reducer.propose(_intent(1, target="speaker")).action == ci.CAPACITY
+    with pytest.raises(ValueError):
+        ci.IntentReducer(max_targets=0)
+
+
 def _upload(**overrides):
     return SimpleNamespace(**{
         "upload_id": "private-handle", "name": "fixture.mp4", "client": "private-client",
@@ -233,7 +258,6 @@ def test_find_partial_catalogue_preserves_identity_and_source_coverage():
         unavailable_sources=("archive", "unknown"), partial_sources=("webtorrent",))
     def lookup(name):
         return [{"kind": "film", "title": name}]
-
     result = links.magnet_discovery_response(lambda: rows, "Example Film", None,
                                              lookup, lambda: False)
     assert result["results"] == rows
