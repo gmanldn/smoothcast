@@ -8,6 +8,7 @@ CSS += r"""
 @media(max-width:480px){
 #roomRenameLink,.home-lead a,#glanceQueue,.get-started-links a{display:inline-flex;align-items:center;min-height:44px;min-width:44px}
 #hostSettingsControls .host-setting>select,#hostSettingsControls .host-setting>input:not([type="checkbox"]),#hostMaintenance select,#hostTransfer select{min-height:44px}
+#advancedPanel#advancedPanel :is(#hostMaintenance,#hostTransfer) button,#advancedPanel#advancedPanel :is(#hostMaintenance,#hostTransfer) input:not([type="checkbox"],[type="radio"]){min-height:44px}
 #advancedPanel#advancedPanel .preference-map :is(.queue-actions,p,.tracker-row-actions)>button,#advancedPanel#advancedPanel .preference-map .host-setting>:is(select,input:not([type="checkbox"],[type="radio"])),#advancedPanel#advancedPanel .preference-map .queue-actions>input:not([type="checkbox"],[type="radio"]){min-height:44px;min-width:44px}
 #queuePanel [data-queue-id] .queue-select{appearance:none;-webkit-appearance:none;position:relative;width:44px;height:44px;margin:0;border:0;background:none;cursor:pointer}
 #queuePanel [data-queue-id] .queue-select::before{content:"";position:absolute;inset:12px;box-sizing:border-box;border:2px solid var(--muted);border-radius:var(--r-sm);background:var(--input)}

@@ -16,8 +16,8 @@ STATE = """() => {
 }"""
 
 PANE_IDS = (
-    "homePanel", "queuePanel", "mediaPanel", "audioPanel", "videoPanel",
-    "peoplePanel", "findPanel", "meshPanel", "projectsPanel", "advancedPanel",
+    "homePanel", "queuePanel", "findPanel", "mediaPanel", "audioPanel", "videoPanel",
+    "peoplePanel", "meshPanel", "projectsPanel", "advancedPanel",
 )
 
 
