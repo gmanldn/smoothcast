@@ -73,3 +73,15 @@ def test_selective_unavailable_only_for_degenerate_plans():
     assert selective_unavailable(()) == "no streams to plan"
     s = next_step(["direct", "remux"], unavailable={"selective": selective_unavailable(())})
     assert s.rung == "transcode" and s.skipped[0][0] == "selective"
+
+
+def test_plan_step_selective_rung_copies_supported_converts_rest():
+    from decoder_fallback import plan_step
+    sup = {"video": ["h264"], "audio": ["aac"]}
+    mix = [{"kind": "video", "codec": "h264"}, {"kind": "audio", "codec": "dts"}]
+    step, plan = plan_step(mix, sup, failed=["direct", "remux"])
+    assert step.rung == "selective"
+    assert [p[3] for p in plan] == ["copy", "convert"]
+    # all-convert mix: selective is degenerate, ladder goes to transcode
+    step, _ = plan_step([{"kind": "audio", "codec": "dts"}], sup, failed=["direct", "remux"])
+    assert step.rung == "transcode" and step.skipped[0][0] == "selective"
