@@ -229,3 +229,82 @@ def test_cue_preview_still_reads_a_large_windows_1252_file(tmp_path):
     source = tmp_path / "w.srt"
     source.write_bytes(head + b"a" * (70 * 1024))
     assert subtitle_encoding.cue_preview(source) == "Café crème"
+
+
+class UploadedSubtitleTests(unittest.TestCase):
+    def test_srt_and_vtt_normalize_to_same_idempotent_utf8(self):
+        expected = "1\n00:00:01,000 --> 00:00:02,500\nBonjour 世界\n\n".encode()
+        for raw, suffix in (
+            ("9\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Bonjour 世界</i>\r\n".encode("utf-16"), ".srt"),
+            ("WEBVTT\n\nintro\n00:01.000 --> 00:02.500 line:0\n<v Speaker>Bonjour 世界\n".encode(), ".vtt"),
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(subtitle_encoding.normalize_uploaded_sidecar(raw, suffix), expected)
+        self.assertEqual(subtitle_encoding.normalize_uploaded_sidecar(expected, ".srt"), expected)
+
+    def test_rejects_malformed_cues_without_accepting_a_valid_prefix(self):
+        good = b"1\n00:00:01,000 --> 00:00:02,000\nValid\n\n"
+        for bad in (
+            b"2\n00:60:01,000 --> 01:00:02,000\nBad",
+            b"2\n00:00:03,000 --> 00:00:02,000\nBad",
+            b"2\n00:00:02,000 --> 00:00:02,000\nBad",
+            b"2\n00:00:03,000 --> 00:00:04,000\n",
+            b"2\n00:00:03,000 --> 00:00:04,000\nBroken --> cue",
+            b"2\n00:00:03,000 --> 00:00:04,000\nA&#10;&#10;B",
+            b"2\n00:00:03,000 --> 00:00:04,000\n&amp;lt;tag&amp;gt;",
+            b"2\n00:00:03,000 --> 00:00:04,000\nA\x00B",
+            b"2\n00:00:03,000 --> 00:00:04,000\n" + b"x" * 4097,
+            b"2\n00:00:03,000 --> 00:00:04,000 X1:5\nBad",
+        ):
+            with self.subTest(bad=bad[:80]), self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.normalize_uploaded_sidecar(good + bad, ".srt")
+
+    def test_rejects_untrusted_vtt_metadata_and_invalid_file_types(self):
+        for raw, suffix in (
+            (b"not WEBVTT\n\n00:01.000 --> 00:02.000\nHi", ".vtt"),
+            (b"WEBVTT\nSTYLE\n", ".vtt"),
+            (b"WEBVTT\n\nSTYLE\n::cue {color:red}\n\n00:01.000 --> 00:02.000\nHi", ".vtt"),
+            (b"WEBVTT\n\n00:01.000 --> 00:02.000\n\xff", ".vtt"),
+            (CAPTION.encode(), ".ass"),
+            (b"", ".srt"),
+            (b"x" * (subtitle_encoding.MAX_UPLOAD_BYTES + 1), ".srt"),
+        ):
+            with self.subTest(suffix=suffix, raw=raw[:30]), self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.normalize_uploaded_sidecar(raw, suffix)
+
+    def test_cue_count_is_bounded(self):
+        with mock.patch.object(subtitle_encoding, "MAX_UPLOAD_CUES", 1):
+            with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.normalize_uploaded_sidecar((CAPTION + "\n" + CAPTION).encode(), ".srt")
+
+    def test_private_staging_unique_names_and_revalidates_content(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            one = subtitle_encoding.stage_uploaded_sidecar(CAPTION.encode(), ".srt", root)
+            two = subtitle_encoding.stage_uploaded_sidecar(CAPTION.encode(), ".srt", root)
+            self.assertNotEqual(one, two)
+            self.assertEqual(one.parent, root)
+            self.assertEqual(one.suffix, ".srt")
+            if os.name != "nt":
+                self.assertEqual(one.stat().st_mode & 0o777, 0o600)
+            subtitle_encoding.validate_staged_upload(one)
+            one.write_bytes(b"garbled")
+            with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.validate_staged_upload(one)
+            with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.stage_uploaded_sidecar(b"invalid", ".srt", root)
+            self.assertEqual(set(root.iterdir()), {one, two})
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions and symlink test")
+    def test_refuses_nonprivate_storage_and_symlink(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            public = root / "public"
+            public.mkdir(mode=0o755)
+            with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.stage_uploaded_sidecar(CAPTION.encode(), ".srt", public)
+            alias = root / "alias"
+            alias.symlink_to(root, target_is_directory=True)
+            with self.assertRaises(subtitle_encoding.SubtitleEncodingError):
+                subtitle_encoding.stage_uploaded_sidecar(CAPTION.encode(), ".srt", alias)
+            self.assertFalse(list(root.glob("*.srt")))
