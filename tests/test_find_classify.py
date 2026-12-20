@@ -119,3 +119,59 @@ def test_revocation_during_metadata_lookup_prevents_partial_response():
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
     assert exc.value.status == 403
+
+
+def test_broad_find_preserves_independent_title_categories_and_editions():
+    calls = []
+    candidates = [
+        {"kind": "film", "title": "Example", "year": 2012},
+        {"kind": "film", "title": "Example: Finale", "year": 2019},
+        {"kind": "series", "title": "Example", "year": 1961},
+        {"kind": "music", "title": "Example Theme", "artist": "Artist A"},
+        {"kind": "music", "title": "Example Theme", "artist": "Artist B"},
+        {"kind": "book", "title": "The Example Companion"},
+        {"kind": "film", "title": "Different", "year": 2020},
+        {"kind": "film", "title": "Example", "year": 2012},
+        {"kind": [], "title": "Example"},
+    ]
+
+    def lookup(name):
+        calls.append(name)
+        return candidates
+
+    payload = la.magnet_search_response([], "Example", lookup=lookup)
+    assert calls == ["Example"]
+    assert payload["classification"]["kind"] == "unknown"
+    assert "work" not in payload
+    assert [(w["kind"], w["title"]) for w in payload["works"]] == [
+        ("film", "Example"), ("film", "Example: Finale"), ("show", "Example"),
+        ("music", "Example Theme"), ("music", "Example Theme"),
+        ("book", "The Example Companion")]
+    assert [w["artist"] for w in payload["works"] if w["kind"] == "music"] == ["Artist A", "Artist B"]
+    assert all(set(w) <= {"kind", "title", "year", "artist", "match_rank"} for w in payload["works"])
+    assert payload["results"] == []
+
+
+def test_broad_works_survive_acquisition_outage_and_kind_override():
+    def search():
+        raise la.LinkError(503, "fixture outage")
+
+    lookup = fake(("film", "Example: Finale"), ("series", "Example"), ("music", "Example Theme"))
+    payload = la.magnet_discovery_response(search, "Example", "film", lookup, lambda: False)
+    assert payload["classification"]["kind"] == "film"
+    assert {w["kind"] for w in payload["works"]} == {"film", "show", "music"}
+    assert payload["results"] == [] and payload["discovery_error"]
+
+
+def test_work_projection_rejects_unrelated_and_bounds_each_category():
+    from find_classify import matching_works, MAX_WORKS_PER_KIND
+
+    candidates = [{"kind": "film", "title": f"Example {n}"} for n in range(50)]
+    candidates += [{"kind": "music", "title": "Example", "artist": "Artist"},
+                   {"kind": "series", "title": "Notexample"},
+                   {"kind": "series", "title": "Example\nInjected"},
+                   {"kind": "film", "title": "Unrelated", "year": 2020}]
+    rows = matching_works("Example", candidates)
+    assert len([w for w in rows if w["kind"] == "film"]) == MAX_WORKS_PER_KIND
+    assert [w["kind"] for w in rows[-1:]] == ["music"]
+    assert not any(w["kind"] == "show" for w in rows)
