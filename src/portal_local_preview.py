@@ -14,6 +14,13 @@ CSS = """
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
 #localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
+#localPreviewSmartSubs{margin-inline-start:auto}
+#localPreviewVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:#fff}
+#localPreviewVideo[data-sub-size="small"]::cue{font-size:clamp(.8rem,1.8vw,1.2rem)}
+#localPreviewVideo[data-sub-size="large"]::cue{font-size:clamp(1.2rem,3.5vw,2.2rem)}
+#localPreviewVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px #000,0 0 2px #000}
+#localPreviewSubtitleDialog .subtitle-style-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--sc-space-sm)}
+#localPreviewSubtitleDialog .subtitle-style-grid label{display:grid;gap:4px}
 #localPreviewAudioRow[hidden]{display:none}
 #localPreviewAudio{max-width:min(100%,20rem);min-width:0}
 #localPreviewControls button,#localPreviewControls select,#localPreviewControls input{min-height:44px}
@@ -79,25 +86,39 @@ HTML = """
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
 <select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
-<button id="localPreviewPlay" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
-<button id="localPreviewDevice" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
-<button id="localPreviewStop" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
+<button id="localPreviewPlay" data-entry-action="true" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
+<button id="localPreviewDevice" data-entry-action="true" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
+<button id="localPreviewStop" data-entry-action="true" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <span id="localPreviewPath" role="note" hidden></span>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
 </div>
 <div id="localPreviewControls" role="group" aria-label="Local playback controls, TV unchanged" hidden>
 <div id="localPreviewPlaylist" role="group" aria-label="Independent local playlist">
-<button id="localPreviewPrevious" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
-<button id="localPreviewNext" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
+<button id="localPreviewPrevious" data-entry-action="true" type="button" class="secondary" title="Play the previous available queue item here, without changing the room queue">Previous</button>
+<button id="localPreviewNext" data-entry-action="true" type="button" class="secondary" title="Play the next available queue item here, without changing the room queue">Next</button>
 </div>
-<button id="localPreviewBack" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
-<button id="localPreviewForward" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
-<button id="localPreviewFramePrev" type="button" class="secondary" title="Seek back 33 milliseconds on this device (comma). Exact frame timing is unavailable." aria-label="Local fine seek backward" disabled>−33 ms</button>
-<button id="localPreviewFrameNext" type="button" class="secondary" title="Seek forward 33 milliseconds on this device (period). Exact frame timing is unavailable." aria-label="Local fine seek forward" disabled>+33 ms</button>
-<button id="localDialogueReplay" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
-<button id="localPreviewMute" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
+<button id="localPreviewBack" data-entry-action="true" type="button" class="secondary" title="Seek back 10 seconds locally (Left arrow)" aria-label="Local seek back 10 seconds">−10s</button>
+<button id="localPreviewForward" data-entry-action="true" type="button" class="secondary" title="Seek forward 10 seconds locally (Right arrow)" aria-label="Local seek forward 10 seconds">+10s</button>
+<button id="localPreviewFramePrev" data-entry-action="true" type="button" class="secondary" title="Seek back 33 milliseconds on this device (comma). Exact frame timing is unavailable." aria-label="Local fine seek backward" disabled>−33 ms</button>
+<button id="localPreviewFrameNext" data-entry-action="true" type="button" class="secondary" title="Seek forward 33 milliseconds on this device (period). Exact frame timing is unavailable." aria-label="Local fine seek forward" disabled>+33 ms</button>
+<button id="localDialogueReplay" data-entry-action="true" type="button" class="secondary" title="Rewind missed dialogue here (R); temporarily show an available subtitle track, without changing playback or the TV" disabled>Replay dialogue</button>
+<button id="localPreviewMute" data-entry-action="true" type="button" class="secondary" aria-pressed="false" title="Mute only this device (M)">Mute</button>
 <label for="localPreviewVolume">Volume <input id="localPreviewVolume" type="range" min="0" max="100" step="1" value="100" title="Local volume only"><output id="localPreviewVolumeText" for="localPreviewVolume">100%</output></label>
 <label for="localPreviewAudio" id="localPreviewAudioRow" hidden>Soundtrack <select id="localPreviewAudio" title="Choose which soundtrack plays on this device; the TV and the room queue are unchanged"></select></label>
+<button id="localPreviewSmartSubs" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="localPreviewSubtitleDialog" title="Manage captions on this device only" hidden disabled>Smart Subtitles…</button>
+<dialog id="localPreviewSubtitleDialog" aria-labelledby="localPreviewSubtitleHeading">
+<h3 id="localPreviewSubtitleHeading">Smart Subtitles</h3>
+<p class="field-hint">This device only. Subtitle files never leave your browser.</p>
+<input id="localPreviewSubFile" type="file" accept=".srt,.vtt,text/vtt" multiple hidden tabindex="-1" aria-hidden="true">
+<label for="localPreviewSubTrack">Caption track</label><select id="localPreviewSubTrack"><option value="-1">Off</option></select>
+<div class="actions"><button id="localPreviewSubAdd" data-entry-action="true" type="button" class="secondary">Load subtitle files…</button></div>
+<div class="subtitle-style-grid"><label for="localPreviewSubPosition">Position<select id="localPreviewSubPosition"><option value="original">Original</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+<label for="localPreviewSubSize">Size<select id="localPreviewSubSize"><option value="small">Small</option><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
+<label for="localPreviewSubBackground">Background<select id="localPreviewSubBackground"><option value="shaded">Shaded</option><option value="transparent">Transparent</option></select></label></div>
+<p id="localPreviewSubStatus" role="status" class="field-hint" aria-live="polite"></p>
+<p class="field-hint">Appearance changes are live on this device and do not alter the media. Burn-in and automatic transcription are not available here yet.</p>
+<form method="dialog"><button type="submit" class="secondary">Done</button></form>
+</dialog>
 <details id="localPlaybackOptions"><summary>Playback options</summary>
 <div class="local-options-grid">
 <label for="localPreviewAutoplay"><input id="localPreviewAutoplay" type="checkbox" checked title="Continue to the next item on this device only">Autoplay here</label>
@@ -174,6 +195,7 @@ function syncControls(){
   const set=(element,property,value)=>{if(element[property]!==value)element[property]=value};
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
+  syncPreviewSubtitleEntry(active);
   const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error&&Number.isFinite(video.currentTime);
   set(framePrev,"disabled",!stepable);set(frameNext,"disabled",!stepable);
   set(replay,"disabled",!seekable||video.ended||!!video.error);
@@ -365,7 +387,7 @@ function syncRoomTimeline(){
   if(timeline&&timeline.hidden!==own)timeline.hidden=own;
 }
 function clear(){
-  endDialogue();epoch++;if(request)request.abort();request=null;cancelTrackDiscovery();
+  endDialogue();epoch++;clearPreviewSubtitles();if(request)request.abort();request=null;cancelTrackDiscovery();
   wantsPlayback=false;metadataReady=false;
   const was=running;running=false;nativeGeneration=null;preparedGeneration=null;preparedAttempted=false;
   audioChoice=null;playingAudio=null;audioLoadedFor="";updateAudio([]);audioRow.hidden=true;audioPick.disabled=true;
@@ -551,6 +573,104 @@ function localTransportLive(){return localReady()&&!video.ended&&!video.error}
 const replay=document.getElementById("localDialogueReplay"),replayLength=document.getElementById("localDialogueLength");
 let dialogue=null;
 const captionTracks=()=>Array.from(video.textTracks||[]).filter(t=>["captions","subtitles"].includes(t.kind));
+const subH=typeof OpenLocalHelpers!=="undefined"?OpenLocalHelpers:null,
+      subButton=document.getElementById("localPreviewSmartSubs"),subDialog=document.getElementById("localPreviewSubtitleDialog"),
+      subFile=document.getElementById("localPreviewSubFile"),subAdd=document.getElementById("localPreviewSubAdd"),
+      subPick=document.getElementById("localPreviewSubTrack"),subPosition=document.getElementById("localPreviewSubPosition"),
+      subSize=document.getElementById("localPreviewSubSize"),subBackground=document.getElementById("localPreviewSubBackground"),
+      subStatus=document.getElementById("localPreviewSubStatus");
+const previewSubReady=Boolean(subH&&subButton&&subDialog&&subFile&&subAdd&&subPick&&subPosition&&subSize&&subBackground&&subStatus);
+let previewSubToken=0,previewSubPending=false,previewSubFiles=[],previewSubTracks=[];
+const previewCueOriginals=new WeakMap(),previewStyledTracks=new WeakSet();
+function syncPreviewSubtitleEntry(active){
+  if(!previewSubReady)return;
+  subButton.hidden=!active;subButton.disabled=!active;
+  if(!active&&subDialog.open)subDialog.close();
+}
+function applyPreviewCaptionAppearance(){
+  if(!previewSubReady)return;
+  const style=subH.captionAppearance(subPosition.value,subSize.value,subBackground.value);
+  video.dataset.subSize=style.size;video.dataset.subBackground=style.background;
+  for(const track of captionTracks()){
+    if(!previewStyledTracks.has(track)){
+      previewStyledTracks.add(track);
+      track.addEventListener("cuechange",applyPreviewCaptionAppearance);
+    }
+    if(track.mode==="showing")for(const cue of Array.from(track.activeCues||[])){
+      subH.positionCue(cue,style.position,previewCueOriginals);
+    }
+  }
+}
+function syncPreviewSubtitleTracks(){
+  if(!previewSubReady)return;
+  const tracks=captionTracks();
+  if(tracks.length!==previewSubTracks.length||tracks.some((track,i)=>track!==previewSubTracks[i])){
+    previewSubTracks=tracks;
+    subPick.replaceChildren();
+    const off=document.createElement("option");off.value="-1";off.textContent="Off";subPick.append(off);
+    for(const [i,track] of tracks.entries()){
+      const option=document.createElement("option");option.value=String(i);
+      option.textContent=track.label||"Subtitles "+(i+1);subPick.append(option);
+    }
+  }
+  subPick.value=String(tracks.findIndex(track=>track.mode==="showing"));
+  subPick.disabled=!localReady()||!tracks.length;
+  subAdd.disabled=!localReady()||previewSubPending||previewSubFiles.length>=subH.MAX_SUBS;
+  applyPreviewCaptionAppearance();
+}
+function clearPreviewSubtitles(){
+  if(!previewSubReady)return;
+  previewSubToken++;previewSubPending=false;
+  if(subDialog.open)subDialog.close();
+  for(const {track,url} of previewSubFiles){track.remove();URL.revokeObjectURL(url)}
+  previewSubFiles=[];subStatus.textContent="";subFile.value="";
+}
+async function loadPreviewSubtitles(files){
+  if(!previewSubReady||!localReady()||previewSubPending)return;
+  const token=previewSubToken,owner=source?.id;
+  previewSubPending=true;syncPreviewSubtitleTracks();
+  let added=0,refused=0,last=null;
+  try{
+    for(const file of Array.from(files||[]).slice(0,subH.MAX_SUBS)){
+      if(!localReady()||token!==previewSubToken||owner!==source?.id)return;
+      if(previewSubFiles.length>=subH.MAX_SUBS||!subH.isSubtitle(file)||file.size>subH.MAX_SUB_BYTES){refused++;continue}
+      let text=null;
+      try{text=subH.toVtt(subH.decode(await file.arrayBuffer()))}catch(_){}
+      if(!localReady()||token!==previewSubToken||owner!==source?.id)return;
+      if(!text){refused++;continue}
+      const track=document.createElement("track");
+      const code=subH.languageOf(file.name,source.title||"");
+      track.kind="subtitles";track.label=subH.subtitleLabel(file.name,source.title||"",previewSubFiles.length);
+      if(/^[a-z]{2,3}$/.test(code))track.srclang=code;
+      const url=URL.createObjectURL(new Blob([text],{type:"text/vtt"}));
+      previewSubFiles.push({track,url});track.src=url;video.append(track);
+      last=track.track;added++;
+    }
+    if(last){
+      endDialogue();
+      for(const track of captionTracks())track.mode=track===last?"showing":"disabled";
+    }
+    subStatus.textContent=added?"Loaded "+added+" subtitle file"+(added===1?"":"s")+(refused?" · "+refused+" refused.":"."):
+      "No readable subtitle files. Choose SRT or VTT files under 5 MB.";
+  }finally{
+    if(token===previewSubToken){previewSubPending=false;syncPreviewSubtitleTracks()}
+  }
+}
+if(previewSubReady){
+  subButton.addEventListener("click",()=>{if(localReady()){syncPreviewSubtitleTracks();subDialog.showModal()}});
+  subAdd.addEventListener("click",()=>{if(localReady()&&!subAdd.disabled){subFile.value="";subFile.click()}});
+  subFile.addEventListener("change",()=>{void loadPreviewSubtitles(subFile.files)});
+  subPick.addEventListener("change",()=>{
+    if(!localReady())return;
+    const tracks=captionTracks(),choice=Number(subPick.value);
+    if(!Number.isInteger(choice)||choice< -1||choice>=tracks.length)return;
+    endDialogue();
+    for(const [i,track] of tracks.entries())track.mode=i===choice?"showing":"disabled";
+    syncPreviewSubtitleTracks();
+  });
+  for(const control of [subPosition,subSize,subBackground])control.addEventListener("change",applyPreviewCaptionAppearance);
+  for(const event of ["addtrack","removetrack","change"])video.textTracks?.addEventListener(event,syncPreviewSubtitleTracks);
+}
 function dialogueOwns(d){return d&&d.token===epoch&&video.getAttribute("src")===d.src}
 function dialogueModes(d){return d.modes.every(([track,mode])=>track.mode===mode)}
 function endDialogue(){
