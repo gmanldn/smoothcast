@@ -361,7 +361,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
