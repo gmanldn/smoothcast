@@ -566,3 +566,8 @@ def test_malformed_stored_field_timestamp_fails_closed(tmp_path):
     result = cache.get(query)
     assert result["runtime"] is None
     assert result["refresh_required"] is True
+
+    with sqlite3.connect(path) as db:
+        payload["field_observed_at"]["runtime"] = -(10 ** 400)
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
+    assert cache.get(query)["runtime"] is None
