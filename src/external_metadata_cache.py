@@ -148,6 +148,38 @@ def clean_record(value):
     return record if len(encoded.encode("utf-8")) <= MAX_PAYLOAD else None
 
 
+def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
+    """Shared cache-first resolution for public catalogue facts, on a worker.
+
+    A successful write returns the cumulative durable projection, not the
+    provider's possibly sparse response. Private session confirmations must
+    never enter this boundary.
+    """
+    if query is None or cancelled():
+        return None
+    previous = cache.get(query) if cache is not None else None
+    if cancelled():
+        return None
+    if previous is not None and not previous.get("refresh_required"):
+        return previous
+    rich = None
+    if network and not cancelled():
+        try:
+            rich = clean_record(lookup(query, cancelled))
+        except (OSError, ValueError, TimeoutError):
+            rich = None
+    if cancelled():
+        return None
+    if rich is not None:
+        if cache is not None and cache.put(query, rich):
+            # An ambiguous alias is intentionally unresolved; do not bypass it.
+            rich = cache.get(query)
+        return None if cancelled() else rich
+    if previous is not None:
+        return {key: value for key, value in previous.items() if key != "refresh_required"}
+    return None
+
+
 def _merge_sparse_record(previous, incoming):
     """Preserve missing display facts for the same unambiguous public identity."""
     if any(previous.get(key) != incoming.get(key) for key in (
