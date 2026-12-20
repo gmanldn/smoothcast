@@ -229,3 +229,34 @@ def test_settings_page_offers_one_checkbox_per_published_tracker_list(tmp_path):
     snapshot = tracker_book.Book(tmp_path / "b.json").snapshot()
     assert [row["name"] for row in snapshot["lists"]] == list(tracker_book.SOURCES)
     assert all(re.fullmatch(r"[a-z-]+", row["name"]) for row in snapshot["lists"])  # safe as dataset keys
+
+
+def test_expanded_result_policy_preserves_existing_owner_choice(tmp_path):
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    assert settings.read()["result_limit"] == 50
+    saved = {**settings.read(), "result_limit": 8}
+    settings.save(saved)
+    assert magnet_sources.Policy(settings.store.path).read() == saved
+    for invalid in (0, 51, True):
+        with pytest.raises(ValueError, match="Result limit"):
+            settings.save({**saved, "result_limit": invalid})
+    assert settings.read() == saved
+    settings.save({**saved, "result_limit": 50})
+    assert settings.read()["result_limit"] == 50
+
+
+@pytest.mark.parametrize("limit", [8, 30, 50])
+def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatch, limit):
+    live = {"id": "f" * 40, "title": "Open film", "source": "Internet Archive"}
+    retained = [{"id": f"{n:040x}", "title": "Open film",
+                 "source": "Cached archive", "seeders": None} for n in range(60)]
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    policy = {**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "result_limit": limit}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, settings: [dict(live), *retained])
+    assert len(results) == limit
+    assert results[0] == live
+    assert len({row["id"] for row in results}) == limit
+    assert results[1:] == retained[:limit - 1]
+    assert results.unavailable_sources == ()
