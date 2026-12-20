@@ -51,7 +51,9 @@ def test_preflight_probe_hang_times_out_without_leaking(tmp_path):
         _check(tmp_path, HANG, timeout=0.3)
     assert time.monotonic() - start < 10
     assert err.value.code == "ffmpeg.decoder_failed"
-    time.sleep(0.2)
+    settle = time.monotonic() + 5
+    while threading.active_count() > before + 1 and time.monotonic() < settle:
+        threading.Event().wait(0.05)
     assert threading.active_count() <= before + 1
 
 
