@@ -76,3 +76,20 @@ def plan_selective(streams: Iterable[Mapping[str, object]],
         ok = codec in {str(c).lower() for c in supported.get(kind, ())}
         plan.append((i, kind, codec, "copy" if ok else "convert"))
     return tuple(plan)
+
+
+def selective_unavailable(plan: Iterable[tuple]) -> str | None:
+    """Reason the selective rung adds nothing over its neighbours, else None.
+
+    Feed the result to ``next_step(unavailable={"selective": reason})``. An
+    empty plan, an all-copy plan (that is a remux) or an all-convert plan
+    (that is a full transcode) must not be reported as a partial re-encode.
+    """
+    actions = [p[3] for p in plan]
+    if not actions:
+        return "no streams to plan"
+    if "convert" not in actions:
+        return "every stream is supported; remux covers this"
+    if "copy" not in actions:
+        return "no stream can be copied; full transcode covers this"
+    return None
