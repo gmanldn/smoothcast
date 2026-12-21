@@ -103,3 +103,14 @@ assert.ok(rows.get("0").meta.textContent.includes("not refreshed"));
 """
     subprocess.run(["node", "-"], input="const magnetResultLimit=50;\n"+helpers+checks,
                    text=True, check=True, timeout=10)
+
+
+def test_find_rows_have_multiselect_with_group_select_all_and_sticky_bar():
+    """#8622: checkbox per row, per-group select-all, sticky 'N selected' bar reusing Add to queue."""
+    html = portal._HTML
+    assert 'pick.type="checkbox"' in html and 'all.type="checkbox"' in html
+    assert 'pick.setAttribute("aria-label","Select "' in html
+    assert 'all.setAttribute("aria-label","Select all "' in html
+    assert 'pickBar.text.textContent=n+" selected:"' in html
+    assert '.queue-actions button");if(b&&!b.disabled)b.click()' in html  # existing add action, no new endpoint
+    assert "#findPanel .find-bar{position:sticky;bottom:0" in html
