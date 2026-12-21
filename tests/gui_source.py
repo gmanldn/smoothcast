@@ -266,11 +266,14 @@ def handler_globals() -> dict:
     import session_plan
     import settings
     import task_runtime
+    from cast_path import _ladder_fields, observe_ladder
     from queue_component import QueueComponent
 
     config_dir = Path(tempfile.mkdtemp(prefix="smoothcast-test-config-"))
     atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
     return {
+        "_ladder_fields": _ladder_fields,
+        "observe_ladder": observe_ladder,
         "capability_gate": capability_gate,
         "command_trace": command_trace,
         "fingerprint": fingerprint,
