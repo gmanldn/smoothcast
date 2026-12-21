@@ -543,6 +543,8 @@ class MetadataCache:
         record = clean_record(value)
         if record is None or self.path.is_symlink():
             return False
+        if alias is not None and record["match_basis"] == "direct_provider_record":
+            return False
         identity_id = record["identity_id"]
         clock_now = self.clock()
         now = clock_now if observed_at is None else observed_at
@@ -568,7 +570,9 @@ class MetadataCache:
                     previous = _with_times(*previous_row, now=clock_now)
                     if previous is not None:
                         advance_identity = (now >= previous_row[1]
-                                            and record["confidence"] >= previous["confidence"])
+                                            and record["confidence"] >= previous["confidence"]
+                                            and (alias is not None
+                                                 or previous["match_basis"] == "direct_provider_record"))
                         merged = _merge_sparse_record(previous, record,
                                                       advance_identity=advance_identity)
                         if merged is None:
