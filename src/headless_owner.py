@@ -402,9 +402,11 @@ class HeadlessOwner(ReceiverStatusMixin):
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
         if command == "stop":
-            self._disarm()  # our own stop is not an outcome to report
+            # A refused STOP is not proof that playback ended. Preserve the
+            # armed generation and its evidence until acknowledgement.
             ok = port.stop()
             if ok:
+                self._disarm()
                 self._load_dispatched = False
                 self._load_generation += 1
                 _record("cast_stop")
