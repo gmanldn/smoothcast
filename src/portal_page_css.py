@@ -576,7 +576,14 @@ button{border-radius:var(--sc-radius-button);font-weight:680}
 #findPanel #findChips button{border-radius:var(--sc-radius-pill)}
 .quick-links a{min-height:44px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--tint);font-size:.9rem}
 input[type="file"]{padding:6px}
-input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height:32px;margin-right:var(--sc-space-md);padding:6px 14px;border:0;border-radius:var(--sc-radius-sm);background:var(--secondary);color:var(--on-secondary);cursor:pointer}
+input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height:32px;margin-right:var(--sc-space-md);padding:6px 14px;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);cursor:pointer}
+input[type="file"]:not(:disabled)::file-selector-button:hover{filter:brightness(1.07)}
+input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text);cursor:default;filter:none}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+ input[type="file"]::file-selector-button{background:var(--button-glass-from);filter:none}
+ input[type="file"]:not(:disabled)::file-selector-button:hover{filter:none}
+ input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text)}
+}
 /* Disclosures: every "more" row looks and behaves the same. */
 #dashboard details>summary,#login details>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;list-style:none;cursor:pointer;font-size:.92rem;font-weight:650;color:var(--text)}
 #dashboard details>summary::-webkit-details-marker,#login details>summary::-webkit-details-marker{display:none}
