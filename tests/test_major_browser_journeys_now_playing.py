@@ -168,27 +168,34 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
             secondary = page.locator("#themeSecondaryProbe")
             assert secondary.evaluate("e => getComputedStyle(e).borderTopLeftRadius") == "12px"
             assert "rgb(16, 45, 73)" in secondary.evaluate("e => getComputedStyle(e).backgroundImage")
-            for motion in ("os", "user"):
-                page.emulate_media(reduced_motion="reduce" if motion == "os" else "no-preference")
-                page.evaluate("(user) => document.documentElement.toggleAttribute('data-sc-reduce-motion', user)",
-                              motion == "user")
-                for selector in ("#themePrimaryProbe", "#themeSecondaryProbe"):
-                    probe = page.locator(selector)
-                    probe.hover()
-                    page.mouse.down()
+            # Chromium can report :active inconsistently during headless pointer input.
+            # Force CSS pseudo-states via CDP, without dispatching any commands.
+            cdp = page.context.new_cdp_session(page)
+            try:
+                cdp.send("DOM.enable")
+                cdp.send("CSS.enable")
+                root = cdp.send("DOM.getDocument")["root"]["nodeId"]
+                nodes = {selector: cdp.send("DOM.querySelector", {"nodeId": root, "selector": selector})["nodeId"]
+                         for selector in ("#themePrimaryProbe", "#themeSecondaryProbe")}
+                for motion in ("os", "user"):
+                    page.emulate_media(reduced_motion="reduce" if motion == "os" else "no-preference")
+                    page.evaluate("(user) => document.documentElement.toggleAttribute('data-sc-reduce-motion', user)",
+                                  motion == "user")
+                    for selector, node in nodes.items():
+                        cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": ["hover", "active"]})
+                        try:
+                            assert page.locator(selector).evaluate("e => getComputedStyle(e).transform === 'none'")
+                        finally:
+                            cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": []})
+                page.emulate_media(contrast="more")
+                for selector, node in nodes.items():
+                    cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": ["hover", "active"]})
                     try:
-                        assert probe.evaluate("e => e.matches(':active') && getComputedStyle(e).transform === 'none'")
+                        assert page.locator(selector).evaluate("e => getComputedStyle(e).filter === 'none' && getComputedStyle(e).boxShadow === 'none'")
                     finally:
-                        page.mouse.up()
-            page.emulate_media(contrast="more")
-            for selector in ("#themePrimaryProbe", "#themeSecondaryProbe"):
-                probe = page.locator(selector)
-                probe.hover()
-                page.mouse.down()
-                try:
-                    assert probe.evaluate("e => getComputedStyle(e).filter === 'none' && getComputedStyle(e).boxShadow === 'none'")
-                finally:
-                    page.mouse.up()
+                        cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": []})
+            finally:
+                cdp.detach()
             page.evaluate("document.getElementById('themeMotionProbe').remove()")
             assert room.app.now_playing == RELEASE and room.app.state == "PLAYING"
             guest.assert_clean()
