@@ -1206,6 +1206,7 @@ files = [
     "src/radio.py",
     "src/receiver_memory.py",
     "src/receiver_ports.py",
+    "src/receiver_profiles.py",
     "src/receiver_sessions.py",
     "src/recency_map.py",
     "src/recovery_view.py",
