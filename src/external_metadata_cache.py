@@ -242,35 +242,71 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
             event.set()
 
 
-def _merge_sparse_record(previous, incoming):
-    """Preserve missing display facts for the same unambiguous public identity."""
+def _same_edition(previous, incoming):
     if any(previous.get(key) != incoming.get(key) for key in (
             "identity_id", "kind", "provider", "provider_id", "season", "episode")):
-        return incoming
+        return False
     if _search_text(previous["title"]) != _search_text(incoming["title"]):
-        return incoming
-    for key in ("year", "imdb_id", "collection_id"):
-        if previous.get(key) is not None and incoming.get(key) is not None:
-            if previous[key] != incoming[key]:
-                return incoming
-    merged = dict(incoming)
-    inherited_times = {}
-    provenance = dict(incoming["provenance"])
-    for key in ("year", "runtime", "description", "genres", "artist", "album",
-                "imdb_id", "artwork", "collection_id"):
-        if incoming.get(key) in (None, [], "") and previous.get(key) not in (None, [], ""):
-            merged[key] = previous[key]
-            if key in _TIMED_FIELDS:
-                inherited_times[key] = previous["field_observed_at"][key]
-            provenance.pop(key, None)
-            if key in previous["provenance"]:
-                provenance[key] = previous["provenance"][key]
+        return False
+    return not any(previous.get(key) is not None and incoming.get(key) is not None
+                   and previous[key] != incoming[key]
+                   for key in ("year", "imdb_id", "collection_id"))
+
+
+def _seed_field_evidence(record, stamp):
+    record["field_observed_at"] = {
+        key: stamp for key in _TIMED_FIELDS if record[key] not in (None, [], "")
+    }
+    record["field_confidence"] = {
+        key: record["confidence"] for key in record["field_observed_at"]
+    }
+    return record
+
+
+def _merge_sparse_record(previous, incoming, *, advance_identity):
+    """Rank live descriptive evidence independently of the identity record.
+
+    Confidence here is the validated source's identity-match confidence, not
+    a separately measured probability of the field being factually correct.
+    """
+    if not _same_edition(previous, incoming):
+        return incoming if advance_identity else None
+    merged = dict(incoming if advance_identity else previous)
+    provenance = dict(merged["provenance"])
+    times, confidence = {}, {}
+    improved = False
+    if advance_identity:
+        for key in ("year", "imdb_id", "collection_id"):
+            if incoming[key] is None and previous[key] is not None:
+                merged[key] = previous[key]
+                provenance.pop(key, None)
+                if key in previous["provenance"]:
+                    provenance[key] = previous["provenance"][key]
+    for key in _TIMED_FIELDS:
+        old_time = previous["field_observed_at"].get(key)
+        new_time = incoming["field_observed_at"].get(key)
+        old_rank = (previous["field_confidence"][key], old_time) if old_time is not None else None
+        new_rank = (incoming["field_confidence"][key], new_time) if new_time is not None else None
+        use_new = (new_rank is not None and
+                   (old_rank is None or new_rank > old_rank or
+                    (advance_identity and new_rank == old_rank)))
+        chosen = incoming if use_new else previous
+        rank = new_rank if use_new else old_rank
+        merged[key] = chosen[key]
+        provenance.pop(key, None)
+        if rank is not None:
+            confidence[key], times[key] = rank
+            if key in chosen["provenance"]:
+                provenance[key] = chosen["provenance"][key]
+        improved = improved or use_new
+    if not advance_identity and not improved:
+        return None
     merged["provenance"] = provenance
-    # Revalidate merged content and size; never create an unpublishable record.
     validated = clean_record(merged)
     if validated is None:
-        return incoming
-    validated["field_observed_at"] = inherited_times
+        return incoming if advance_identity else None
+    validated["field_observed_at"] = times
+    validated["field_confidence"] = confidence
     return validated
 
 
@@ -314,20 +350,26 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
     if record is None:
         return None
     stamps = payload.get("field_observed_at")
+    ranks = payload.get("field_confidence")
     legacy = "field_observed_at" not in payload
-    live_times, expired = {}, []
+    legacy_ranks = "field_confidence" not in payload
+    live_times, live_ranks, expired = {}, {}, []
     for key in _TIMED_FIELDS:
         if record[key] in (None, [], ""):
             continue
         stamp = observed_at if legacy else stamps.get(key) if isinstance(stamps, dict) else None
-        if (type(stamp) in (int, float) and observed_at - TTL < stamp <= observed_at
-                and 0 <= now - stamp < TTL):
+        rank = record["confidence"] if legacy_ranks else ranks.get(key) if isinstance(ranks, dict) else None
+        if (type(stamp) in (int, float) and observed_at - TTL < stamp < expires_at
+                and 0 <= now - stamp < TTL and type(rank) in (int, float)
+                and MIN_IDENTITY_CONFIDENCE <= rank <= 1.0):
             live_times[key] = float(stamp)
+            live_ranks[key] = float(rank)
             continue
         record[key] = [] if key == "genres" else None
         record["provenance"].pop(key, None)
         expired.append(key)
     record["field_observed_at"] = live_times
+    record["field_confidence"] = live_ranks
     record["observed_at"] = float(observed_at)
     record["expires_at"] = float(expires_at)
     if expired:
@@ -500,6 +542,8 @@ class MetadataCache:
                 or type(metadata_revision) is not int or metadata_revision not in {1, 2}):
             return False
         expires_at = now + TTL
+        record = _seed_field_evidence(record, now)
+        advance_identity = True
         try:
             cache_privacy.ensure_private_directory(self.path.parent)
             with closing(sqlite_busy.connect_bounded(self.path, "interactive")) as db, db:
@@ -514,15 +558,16 @@ class MetadataCache:
                 if previous_row and previous_row[3] == metadata_revision:
                     previous = _with_times(*previous_row, now=clock_now)
                     if previous is not None:
-                        if now < previous_row[1] or record["confidence"] < previous["confidence"]:
-                            # A delayed/weaker sample must not roll back facts or their TTL.
+                        advance_identity = (now >= previous_row[1]
+                                            and record["confidence"] >= previous["confidence"])
+                        merged = _merge_sparse_record(previous, record,
+                                                      advance_identity=advance_identity)
+                        if merged is None:
                             return True
-                        record = _merge_sparse_record(previous, record)
-                inherited_times = record.get("field_observed_at", {})
-                record["field_observed_at"] = {
-                    key: inherited_times.get(key, now) for key in _TIMED_FIELDS
-                    if record[key] not in (None, [], "")
-                }
+                        record = merged
+                        if not advance_identity:
+                            # Supplemental evidence cannot extend the identity's TTL or alias.
+                            now, expires_at = previous_row[1], previous_row[2]
                 encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
                 if len(encoded.encode("utf-8")) > MAX_STORED_PAYLOAD:
                     return False
@@ -548,26 +593,27 @@ class MetadataCache:
                 stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
                 if stored_record is None:
                     return False
-                conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
-                                      "WHERE alias=?", (alias,)).fetchone()
-                if conflict and conflict[0] <= now:
-                    db.execute("DELETE FROM external_metadata_alias_conflicts_v1 WHERE alias=?", (alias,))
-                    conflict = None
-                existing = db.execute("SELECT identity_id FROM external_metadata_aliases_v1 "
-                                      "WHERE alias=? AND expires_at>?", (alias, now)).fetchone()
-                if existing and existing[0] != identity_id:
-                    db.execute("DELETE FROM external_metadata_aliases_v1 WHERE alias=?", (alias,))
-                    db.execute("""INSERT INTO external_metadata_alias_conflicts_v1 VALUES (?, ?, ?)
-                        ON CONFLICT(alias) DO UPDATE SET observed_at=excluded.observed_at,
-                        expires_at=excluded.expires_at""", (alias, now, expires_at))
-                    conflict = (expires_at,)
-                if not conflict:
-                    db.execute("""INSERT INTO external_metadata_aliases_v1
-                        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(alias) DO UPDATE SET
-                        identity_id=excluded.identity_id, confidence=excluded.confidence,
-                        match_basis=excluded.match_basis, observed_at=excluded.observed_at,
-                        expires_at=excluded.expires_at""",
-                               (alias, identity_id, record["confidence"], record["match_basis"], now, expires_at))
+                if advance_identity:
+                    conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
+                                          "WHERE alias=?", (alias,)).fetchone()
+                    if conflict and conflict[0] <= now:
+                        db.execute("DELETE FROM external_metadata_alias_conflicts_v1 WHERE alias=?", (alias,))
+                        conflict = None
+                    existing = db.execute("SELECT identity_id FROM external_metadata_aliases_v1 "
+                                          "WHERE alias=? AND expires_at>?", (alias, now)).fetchone()
+                    if existing and existing[0] != identity_id:
+                        db.execute("DELETE FROM external_metadata_aliases_v1 WHERE alias=?", (alias,))
+                        db.execute("""INSERT INTO external_metadata_alias_conflicts_v1 VALUES (?, ?, ?)
+                            ON CONFLICT(alias) DO UPDATE SET observed_at=excluded.observed_at,
+                            expires_at=excluded.expires_at""", (alias, now, expires_at))
+                        conflict = (expires_at,)
+                    if not conflict:
+                        db.execute("""INSERT INTO external_metadata_aliases_v1
+                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(alias) DO UPDATE SET
+                            identity_id=excluded.identity_id, confidence=excluded.confidence,
+                            match_basis=excluded.match_basis, observed_at=excluded.observed_at,
+                            expires_at=excluded.expires_at""",
+                                   (alias, identity_id, record["confidence"], record["match_basis"], now, expires_at))
                 if _has_fts(db):
                     db.execute("DELETE FROM external_metadata_fts WHERE identity_id=?", (identity_id,))
                     db.execute("""INSERT INTO external_metadata_fts
