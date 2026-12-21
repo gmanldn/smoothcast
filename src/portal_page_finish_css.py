@@ -488,7 +488,7 @@ CSS += r"""
  #dashboard>nav a{flex:1 0 89px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
  #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font:inherit;cursor:pointer}
  #dashboard>nav .sc-rail-toggle:hover{border-color:var(--entry-outline);box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
- #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
+ #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--button-focus);outline-offset:1px}
  #dashboard>nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
  #dashboard[data-room-rail-collapsed="true"]>nav{width:56px;max-width:56px;padding-inline:6px}
  #dashboard[data-room-rail-collapsed="true"]>nav a,#dashboard[data-room-rail-collapsed="true"]>nav .sc-rail-toggle{justify-content:center;padding-inline:0}
