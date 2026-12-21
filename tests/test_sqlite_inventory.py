@@ -50,7 +50,7 @@ def _scope(node, parents):
 
 def metadata_authority_violations(relative, source):
     """Static ownership ratchet, not an attempt at dynamic Python/SQL analysis."""
-    if "external_metadata_" not in source and _PROVIDER_ENTRY not in source:
+    if "external_metadata_" not in source.casefold() and _PROVIDER_ENTRY not in source:
         return []
     tree = ast.parse(source)
     nodes = list(ast.walk(tree))
@@ -109,6 +109,8 @@ def ingest(db):
     assert metadata_authority_violations("new_service.py", source) == [
         (3, "canonical metadata SQL ownership"), (4, "canonical metadata SQL ownership")]
     assert metadata_authority_violations("external_metadata_cache.py", source) == []
+    assert metadata_authority_violations("new_service.py", source.upper().replace("DEF ", "def ")) == [
+        (3, "canonical metadata SQL ownership"), (4, "canonical metadata SQL ownership")]
 
 
 def test_metadata_authority_ratchet_limits_existing_alias_bridge_to_known_reads():
