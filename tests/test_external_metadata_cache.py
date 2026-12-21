@@ -646,3 +646,20 @@ def test_provider_cannot_set_field_rank_and_invalid_stored_rank_is_hidden(tmp_pa
     result = cache.get(query)
     assert result["runtime"] is None
     assert result["refresh_required"] is True
+
+
+def test_direct_provider_ingest_never_creates_title_alias(tmp_path):
+    path = tmp_path / "metadata.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    query = ("film", "Night Crossing", 2024, 0)
+    for provider_id in (801, 802):
+        assert cache.put_identity(_film(provider_id, "Night Crossing") |
+                                  {"confidence": 0.93, "match_basis": "direct_provider_record"})
+    assert cache.get(query) is None
+    assert {row["identity_id"] for row in cache.search("night")} == {"apple:movie:801", "apple:movie:802"}
+    assert cache.put(query, _film(801, "Night Crossing") | {"runtime": 5400})
+    assert cache.get(query)["runtime"] == 5400
+    assert cache.put_identity(_film(801, "Night Crossing") |
+                              {"confidence": 0.93, "match_basis": "direct_provider_record",
+                               "runtime": 7200})
+    assert cache.get(query)["runtime"] == 5400
