@@ -1359,7 +1359,7 @@ async function actOnQueueLink(job){
   finally{linkInFlight.delete(id)}
   paintIncomingSoon();void refresh();
 }
-let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
+let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0,dismissedExternalQueueKey=null;
 const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
@@ -1369,10 +1369,13 @@ function renderRoomTransfers(state){
   if(signature!==roomTransferSignature){roomTransferSignature=signature;serverTransfers=rows}
   const active=state.active||state.preparing;
   const title=state.title||(state.active?"Media title unavailable":"Preparing playback…");
-  const key=active?[title,state.state,state.receiver,state.preparing].join("|"):"";
-  nowRow=active?{id:"now",cls:"now",title,
+  const dismissKey=state.active&&state.external_view&&state.state==="PAUSED"?
+    JSON.stringify([state.session_id,state.receiver,state.external_app,title]):null;
+  if(dismissKey!==dismissedExternalQueueKey)dismissedExternalQueueKey=null;
+  nowRow=active&&(!dismissKey||dismissKey!==dismissedExternalQueueKey)?{id:"now",cls:"now",title,
     stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
-    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,key}:null;
+    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
+    remove:dismissKey?{kind:"external",key:dismissKey}:null}:null;
   paintIncomingSoon();
 }
 function setLocalUploads(files){
@@ -1524,7 +1527,12 @@ function paintIncoming(){
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
       const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
-      remove.addEventListener("click",()=>{if(li._remove&&!remove.disabled)return actOnQueueLink(li._remove)});
+      remove.addEventListener("click",()=>{
+        const target=li._remove;if(!target||remove.disabled)return;
+        if(target.kind!=="external")return actOnQueueLink(target);
+        if(nowRow?.remove?.key!==target.key)return;
+        dismissedExternalQueueKey=target.key;nowRow=null;paintIncomingSoon();
+      });
       const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
       watch.target="_blank";watch.rel="noopener noreferrer";watch.textContent="Open in YouTube";
       watch.title="Open the official YouTube player on this device, including any adverts. This does not cast to the room.";
@@ -1591,7 +1599,11 @@ function paintIncoming(){
     }
     const remove=side.children[2];
     li._remove=row.remove||null;remove.hidden=!li._remove;
-    if(li._remove){
+    if(li._remove?.kind==="external"){
+      remove.textContent="Remove";remove.disabled=false;
+      remove.setAttribute("aria-label","Remove paused external playback from Queue: "+row.title);
+      remove.title="Hide this paused item from this Queue view without stopping playback.";
+    }else if(li._remove){
       const id=li._remove.id,busy=linkRemoving.has(id);
       remove.textContent=busy?"Removing…":"Remove";
       remove.disabled=busy||linkInFlight.has(id)||linkRetrying.has(id)||linkCancelling.has(id);
