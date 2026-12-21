@@ -745,7 +745,16 @@ function renderQueue(items,revision=queueRevision){
     empty.className="empty";
     empty.textContent="Queue is empty. Add media above.";
     nodes.push(empty);
-  }else rows.slice(0,queueLimit).forEach((item,index)=>{
+  }else {
+    // Display order only: current accepted media is always first. The real
+    // ordered queue, action indices and revision remain authoritative.
+    const visible=rows.slice(0,queueLimit).map((item,index)=>({item,index}));
+    if(playingIndex>=0){
+      const slot=visible.findIndex(entry=>entry.index===playingIndex);
+      if(slot>=0)visible.unshift(visible.splice(slot,1)[0]);
+      else visible.unshift({item:rows[playingIndex],index:playingIndex});
+    }
+    visible.forEach(({item,index})=>{
     const itemTitle=typeof item.title==="string"&&item.title?item.title:"Video";
     const id=String(item.id||"");
     let li=oldRows.get(id);
@@ -905,7 +914,8 @@ function renderQueue(items,revision=queueRevision){
       set(button,"hidden",playing&&(i===1||i===4));
     });
     nodes.push(li);
-  });
+    });
+  }
   if(rows.length>queueLimit){
     let more=Array.from(queue.children).find(row=>row.className==="queue-more");
     if(!more){
@@ -1358,10 +1368,11 @@ function renderRoomTransfers(state){
   const signature=JSON.stringify(rows);
   if(signature!==roomTransferSignature){roomTransferSignature=signature;serverTransfers=rows}
   const active=state.active||state.preparing;
-  const key=active?[state.title,state.state,state.receiver,state.preparing].join("|"):"";
-  nowRow=active?{id:"now",cls:"now",title:state.title||"Preparing playback…",
+  const title=state.title||(state.active?"Media title unavailable":"Preparing playback…");
+  const key=active?[title,state.state,state.receiver,state.preparing].join("|"):"";
+  nowRow=active?{id:"now",cls:"now",title,
     stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
-    note:state.receiver?"Playing on "+state.receiver:"",pos:Number(state.position)||0,dur:Number(state.duration)||0,key}:null;
+    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,key}:null;
   paintIncomingSoon();
 }
 function setLocalUploads(files){
@@ -1435,7 +1446,8 @@ function paintIncoming(){
   const rows=[];
   // A current queue entry already carries aria-current and its own playback label.
   // Match the authoritative queue identity, never a filename/title (repeats are valid).
-  if(nowRow&&!q.querySelector(':scope > li[data-queue-id][aria-current="true"]'))rows.push(nowRow);
+  const acceptedCurrent=q.querySelector(':scope > li[data-queue-id][aria-current="true"]');
+  if(nowRow&&!acceptedCurrent)rows.push(nowRow);
   for(const r of serverTransfers){
     const own=byId.get(r.id);
     const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
@@ -1564,6 +1576,7 @@ function paintIncoming(){
     chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
+    if(row.cls==="now")li.setAttribute("aria-current","true");
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
     const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing","receipt_pending"].includes(row.stage);
     li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
@@ -1592,7 +1605,7 @@ function paintIncoming(){
     else if(meter.hasAttribute("value"))meter.removeAttribute("value");
     const firstTail=rows.findIndex(r=>r.kind==="youtube");
     const position=row.kind==="youtube"
-      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index;
+      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index+(acceptedCurrent?1:0);
     const current=q.children[position]||null;
     if(current!==li)q.insertBefore(li,current);
   });
@@ -1798,7 +1811,8 @@ function applyStatus(d){
   if(!acceptRoomSnapshot(d))return true;
     const raw=d.state||{};
     if(!d.state||typeof d.state!=="object")return false;
-    // The Live card reads the normalised view (EXTERNAL casts included); queue, room, mesh and screens read the raw snapshot.
+    // Playback identity for both Live and the pinned current row uses the same
+    // normalised view. Queue admission, revisions and transfer receipts stay raw.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
     renderLevels(s.levels);
@@ -1809,7 +1823,7 @@ function applyStatus(d){
     syncExternalAcquire(raw);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
-    renderSharedQueue(raw);renderRoomTransfers(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
+    renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
