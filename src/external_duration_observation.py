@@ -87,6 +87,7 @@ class Observation:
                     seconds_source = "local_library"
             except (OSError, ValueError, TimeoutError):
                 pass
+        from link_acquisition import catalogue_title_metadata
         def lookup_metadata(title_query, is_cancelled):
             lookup = getattr(self.provider, "title_metadata", None)
             base = getattr(self.provider, "base", self.provider)
@@ -94,7 +95,6 @@ class Observation:
                 lookup = getattr(base, "title_metadata", None)
             if callable(lookup):
                 return lookup(title_query, is_cancelled)
-            from link_acquisition import catalogue_title_metadata
             return catalogue_title_metadata(title_query, is_cancelled, provider=base)
 
         from external_metadata_cache import resolve_public_catalogue
