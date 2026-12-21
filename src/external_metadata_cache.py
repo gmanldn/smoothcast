@@ -27,7 +27,7 @@ _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genr
                                "artist", "album", "artwork"})
 _MATCH_BASES = frozenset({"exact_title_year_unique", "exact_series_episode_unique",
                           "exact_title_unique_provider_id", "exact_title_artist_album",
-                          "exact_title_artist_unique_track"})
+                          "exact_title_artist_unique_track", "direct_provider_record"})
 
 
 def _identity(query):
@@ -531,8 +531,17 @@ class MetadataCache:
 
     def put(self, query, value, *, observed_at=None, metadata_revision=2):
         alias = _identity(query)
+        if alias is None:
+            return False
+        return self._put(alias, value, observed_at=observed_at, metadata_revision=metadata_revision)
+
+    def put_identity(self, value):
+        """Persist a validated public provider record without asserting a title alias."""
+        return self._put(None, value)
+
+    def _put(self, alias, value, *, observed_at=None, metadata_revision=2):
         record = clean_record(value)
-        if alias is None or record is None or self.path.is_symlink():
+        if record is None or self.path.is_symlink():
             return False
         identity_id = record["identity_id"]
         clock_now = self.clock()
@@ -593,7 +602,7 @@ class MetadataCache:
                 stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
                 if stored_record is None:
                     return False
-                if advance_identity:
+                if advance_identity and alias is not None:
                     conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
                                           "WHERE alias=?", (alias,)).fetchone()
                     if conflict and conflict[0] <= now:
