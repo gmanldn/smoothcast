@@ -72,9 +72,9 @@ def observe_ladder(media: object, model: object, *, direct: bool) -> dict | None
         return None
 
 
-def _ladder_fields(host: object, title: str) -> dict:
+def _ladder_fields(host: object, media: object) -> dict:
     ladder = getattr(host, "_decoder_ladder", None)
-    if isinstance(ladder, dict) and ladder.get("title") == title:
+    if isinstance(ladder, dict) and ladder.get("media") is media:
         return {"rung": ladder["rung"], "rung_reason": ladder["reason"]}
     return {}
 
@@ -419,7 +419,7 @@ class CastPathMixin:
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 ladder = observe_ladder(media, model, direct=direct_eligible)
                 if ladder is not None:
-                    self._decoder_ladder = {"title": title, **ladder}
+                    self._decoder_ladder = {"media": media, **ladder}
                     install_store.record_event(
                         "decoder_rung", {"result": ladder["rung"], "reason": "observed"})
                 if receiver_memory.should_try_direct(
@@ -560,7 +560,7 @@ class CastPathMixin:
                 return
             self._cast_feedback = {"receiver": device, "state": "confirmed",
                                    "message": "The TV or speaker confirmed playback.",
-                                   **_ladder_fields(self, title)}
+                                   **_ladder_fields(self, media)}
             self._cast_starting = False
             self._dlna_cancel = None
             if self._closing:

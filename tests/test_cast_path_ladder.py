@@ -34,8 +34,9 @@ def test_probe_failure_never_raises():
     assert cast_path.observe_ladder(Bad(), "x", direct=True) is None
 
 
-def test_ladder_fields_only_for_matching_title():
-    host = NS(_decoder_ladder={"title": "A", "rung": "direct", "reason": "r"})
-    assert cast_path._ladder_fields(host, "A") == {"rung": "direct", "rung_reason": "r"}
-    assert cast_path._ladder_fields(host, "B") == {}
-    assert cast_path._ladder_fields(NS(), "A") == {}
+def test_ladder_fields_only_for_matching_media():
+    a, b = object(), object()
+    host = NS(_decoder_ladder={"media": a, "rung": "direct", "reason": "r"})
+    assert cast_path._ladder_fields(host, a) == {"rung": "direct", "rung_reason": "r"}
+    assert cast_path._ladder_fields(host, b) == {}
+    assert cast_path._ladder_fields(NS(), a) == {}
