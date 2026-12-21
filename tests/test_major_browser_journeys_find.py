@@ -421,3 +421,35 @@ def test_find_work_categories_stay_visible_and_compact_when_film_lookup_fails(vi
             ann.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("viewport", [(1440, 900), (320, 640)])
+def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collapsed(viewport):
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", viewport)
+            ann.open("findPanel")
+            page = ann.page
+            works = [{"kind": "film", "title": "Example film", "year": 1999}]
+            page.route("**/api/search/magnets", lambda route: route.fulfill(json={
+                "results": FIXTURE, "works": works,
+                "metadata_coverage": {k: "searched" for k in ("film", "show", "music", "book")},
+            }))
+            page.locator("#findInput").fill("example")
+            page.locator("#magnetSearch").click()
+            catalogue = page.locator(".find-work-catalogue")
+            catalogue.wait_for()
+            assert catalogue.locator(".find-work-group>.find-group-head").count() == 4
+            assert catalogue.locator("details[data-kind=film]").evaluate("el => el.open") is True
+            for kind in ("show", "music", "book"):
+                assert catalogue.locator(f"details[data-kind={kind}]").evaluate("el => el.open") is False
+            row = catalogue.locator("details[data-kind=film] li.queue-item").first.bounding_box()
+            assert row["height"] <= 52
+            assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
+            ann.assert_clean()
+    finally:
+        room.close()
