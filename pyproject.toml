@@ -224,6 +224,7 @@ py-modules = [
     "federation_policy",
     "federation_port_lease",
     "federation_redact",
+    "federation_replay",
     "federation_wire",
     "ffmpeg_compat",
     "ffmpeg_version",
