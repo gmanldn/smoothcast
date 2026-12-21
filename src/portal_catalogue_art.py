@@ -282,12 +282,36 @@ def _cache():
     return PreparedCoverCache(paths.cache_dir() / "catalogue-art")
 
 
-def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None):
+def resolve_with_knowledge(query, provider, cancelled, knowledge):
+    """Reuse qualified public artwork before repeating a catalogue title search."""
+    if cancelled():
+        return None
+    path = getattr(knowledge, "path", None)
+    if path is not None and query:
+        from external_metadata_cache import MetadataCache
+        record = MetadataCache(path).get(query)
+        if cancelled():
+            return None
+        if isinstance(record, dict) and not record.get("refresh_required"):
+            url = image_url(record.get("artwork"))
+            if query[0] == "programme":
+                # Keep the existing stricter one-day bare-title policy.
+                age = time.time() - record["observed_at"]
+                art_age = time.time() - record["field_observed_at"].get("artwork", 0)
+                if not (0 <= age < 86400 and 0 <= art_age < 86400):
+                    url = None
+            if url:
+                return resolve(query, provider, cancelled, known_url=url)
+    return resolve(query, provider, cancelled)
+
+
+def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=None, known_url=None):
     """Run on the existing network lane with a bounded total budget."""
     if cancelled() or not query or query[0] not in {"film", "episode", "programme", "music"}:
         return None
     cache = cache if cache is not None else _cache()
-    key = hashlib.sha256(repr((1, query)).encode("utf-8")).hexdigest()
+    known_url = image_url(known_url)
+    key = hashlib.sha256(repr((2, query, known_url) if known_url else (1, query)).encode("utf-8")).hexdigest()
     target = cache.root / (key + ".art")
     hit = None if cache.root.is_symlink() else portal_cover._read(target)
     if hit is not None and query[0] == "programme":
@@ -337,7 +361,9 @@ def resolve(query, provider, cancelled, *, cache=None, fetch=None, fetch_image=N
             return _pinned_image(url, cancelled, end)
         metadata = fetch or get
         qualified = []
-        if query[0] == "episode":
+        if known_url:
+            urls = (known_url,)
+        elif query[0] == "episode":
             urls = _episode_urls(query, metadata, cancelled)
         else:
             url = catalogue_url(query, metadata, cancelled, film_fallback=film_image_url,
