@@ -1573,3 +1573,57 @@ def test_rejected_connection_disconnect_has_specific_failure_code(monkeypatch):
         assert logged == ["cast.receiver_disconnect_failed"]
     finally:
         backend.close()
+
+
+@pytest.mark.parametrize("change", ["app", "receiver-session"])
+@pytest.mark.parametrize("media_namespace", [True, False])
+def test_direct_cast_replacement_cannot_inherit_paused_media(change, media_namespace):
+    from headless_external import ExternalPlayback
+
+    cast = FakeCast()
+    cast.status.app_id = "OLD"
+    cast.status.session_id = "session-a"
+    cast.status.display_name = "Spotify"
+    cast.media_controller.status.player_state = "PAUSED"
+    cast.media_controller.status.media_metadata = {"title": "Old episode"}
+    backend, _ = discovered_backend([cast])
+    model = ExternalPlayback()
+    try:
+        backend.scan(timeout=0)
+        original = backend.info("Living Room")
+        model.observe("tv", original, ours=False)
+        assert model.active() and model.snapshot()["title"] == "Old episode"
+        # A receiver-only update within the SAME paused session is legitimate.
+        cast.status.volume_level = 0.4
+        cast.status_listener.new_cast_status(cast.status)
+        assert backend.info("Living Room")["player_state"] == "PAUSED"
+        assert backend.info("Living Room")["title"] == "Old episode"
+        cast.media_controller.calls.clear()
+        if not media_namespace:
+            cast.socket_client.app_namespaces = []
+        if change == "app":
+            cast.status.app_id = "NEW"
+            cast.status.display_name = "New app"
+        cast.status.session_id = "session-b" if change == "receiver-session" else "session-a"
+        cast.status_listener.new_cast_status(cast.status)
+        sample = backend.info("Living Room")
+        assert sample["player_state"] == "UNKNOWN"
+        assert sample["volume_level"] == 0.4
+        assert "content_id" not in sample and "title" not in sample
+        model.observe("tv", sample, ours=False)
+        assert not model.active() and model.snapshot() is None
+        assert cast.media_controller.calls == ([("update_status",)] if media_namespace else [])
+        # Repeated app/volume callbacks must not resurrect the stale controller.
+        cast.status_listener.new_cast_status(cast.status)
+        assert backend.info("Living Room")["player_state"] == "UNKNOWN"
+        assert cast.media_controller.calls == ([("update_status",)] if media_namespace else [])
+        if media_namespace:
+            cast.media_controller.status.player_state = "PLAYING"
+            cast.media_controller.status.media_metadata = {"title": "New episode"}
+            cast.media_controller.listener.new_media_status(cast.media_controller.status)
+            sample = backend.info("Living Room")
+            model.observe("tv", sample, ours=False)
+            assert model.active() and model.snapshot()["title"] == "New episode"
+            assert sample["player_state"] == "PLAYING"
+    finally:
+        backend.close()
