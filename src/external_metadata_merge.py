@@ -1,6 +1,7 @@
 """Field-by-field evidence merge for the external metadata cache."""
 from __future__ import annotations
 
+import json
 import re
 
 TIMED_FIELDS = ("runtime", "description", "genres", "artist", "album", "artwork")
@@ -31,6 +32,17 @@ def seed_field_evidence(record, stamp):
     return record
 
 
+def _field_rank(record, key):
+    stamp = record["field_observed_at"].get(key)
+    if stamp is None:
+        return None
+    # Values have passed the canonical validator. This final total-order key
+    # resolves otherwise indistinguishable evidence, not factual accuracy.
+    tie = json.dumps([record[key], record["provenance"].get(key)],
+                     ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    return record["field_confidence"][key], stamp, tie
+
+
 def merge_sparse_record(previous, incoming, validate, *, advance_identity):
     """Rank live descriptive evidence independently of the identity record.
 
@@ -51,19 +63,15 @@ def merge_sparse_record(previous, incoming, validate, *, advance_identity):
                 if key in previous["provenance"]:
                     provenance[key] = previous["provenance"][key]
     for key in TIMED_FIELDS:
-        old_time = previous["field_observed_at"].get(key)
-        new_time = incoming["field_observed_at"].get(key)
-        old_rank = (previous["field_confidence"][key], old_time) if old_time is not None else None
-        new_rank = (incoming["field_confidence"][key], new_time) if new_time is not None else None
-        use_new = (new_rank is not None and
-                   (old_rank is None or new_rank > old_rank or
-                    (advance_identity and new_rank == old_rank)))
+        old_rank = _field_rank(previous, key)
+        new_rank = _field_rank(incoming, key)
+        use_new = new_rank is not None and (old_rank is None or new_rank > old_rank)
         chosen = incoming if use_new else previous
         rank = new_rank if use_new else old_rank
         merged[key] = chosen[key]
         provenance.pop(key, None)
         if rank is not None:
-            confidence[key], times[key] = rank
+            confidence[key], times[key] = rank[:2]
             if key in chosen["provenance"]:
                 provenance[key] = chosen["provenance"][key]
         improved = improved or use_new
