@@ -437,3 +437,66 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 assert result["fits"] and result["overflow"] <= 1, case
         finally:
             browser.close()
+
+
+def test_room_home_uses_shared_electric_glass_without_repainting_status():
+    from portal_page_finish_css import CSS
+
+    rule = re.search(r"#appBar \.home-btn\{([^}]+)\}", CSS)
+    assert rule
+    assert "border-radius:var(--sc-radius-button)" in rule.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
+    assert "color:var(--button-glass-text)" in rule.group(1)
+    assert "#appBar .home-btn:focus-visible{outline:3px solid var(--button-focus)" in CSS
+    assert "#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    assert "#appBar .home-btn{background:var(--button-glass-from);box-shadow:none;filter:none}" in CSS
+    assert "html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}" in CSS
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_home_and_native_picker_share_electric_glass(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                // Inert picker fixture: no upload or input event is dispatched.
+                const picker=document.createElement('input');
+                picker.type='file'; picker.id='themeFileProbe';
+                document.body.append(picker);
+            }""")
+            for width in (320, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                for selector, pseudo in (("#homeButton", None), ("#themeFileProbe", "::file-selector-button")):
+                    style = page.locator(selector).evaluate(
+                        "(el,pseudo) => {const s=getComputedStyle(el,pseudo);return [s.backgroundImage,s.color,s.borderTopLeftRadius]}", pseudo)
+                    assert "rgb(16, 45, 73)" in style[0], (selector, style)
+                    assert "rgb(21, 63, 102)" in style[0], (selector, style)
+                    assert style[1:] == ["rgb(255, 255, 255)", "12px"], (selector, style)
+                page.locator("#themeFileProbe").evaluate("el => el.disabled=true")
+                assert page.locator("#themeFileProbe").evaluate(
+                    "el => getComputedStyle(el,'::file-selector-button').backgroundColor") == "rgb(64, 86, 107)"
+                page.locator("#themeFileProbe").evaluate("el => el.disabled=false")
+                assert page.locator("#videoFile").evaluate(
+                    "el => getComputedStyle(el,'::file-selector-button').display") == "none"
+            page.emulate_media(contrast="more")
+            assert page.locator("#homeButton").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+            assert page.locator("#themeFileProbe").evaluate(
+                "el => getComputedStyle(el,'::file-selector-button').backgroundImage") == "none"
+            page.emulate_media(forced_colors="active")
+            assert page.locator("#homeButton").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+            assert page.locator("#themeFileProbe").evaluate(
+                "el => getComputedStyle(el,'::file-selector-button').backgroundImage") == "none"
+        finally:
+            browser.close()
