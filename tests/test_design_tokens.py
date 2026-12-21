@@ -206,3 +206,16 @@ def test_shared_button_radius_and_motion_cascade():
     assert 'html[data-sc-reduce-motion] #dashboard :is([data-entry-action]' in finish_css
     assert 'html[data-sc-reduce-motion] #localFileRecovery [data-entry-action]:active' in finish_css
     assert "#playback .np-secondary button{min-height:44px;background:transparent" not in base_css
+
+
+def test_native_file_picker_uses_shared_secondary_palette():
+    from portal_page_css import CSS
+
+    rule = re.search(r'input\[type="file"\]::file-selector-button\{([^}]+)\}', CSS)
+    assert rule
+    assert "border-radius:var(--sc-radius-button)" in rule.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
+    assert "color:var(--button-glass-text)" in rule.group(1)
+    assert 'input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text)' in CSS
+    assert 'input[type="file"]::file-selector-button{background:var(--button-glass-from);filter:none}' in CSS
+    assert '#queuePanel #uploadCard #videoFile::file-selector-button{display:none}' in CSS
