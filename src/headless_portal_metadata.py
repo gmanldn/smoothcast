@@ -75,7 +75,7 @@ class HeadlessMetadataMixin:
 
     def _resolve_owned_cover(self, cover, server, cancelled):
         from mesh_prepared_art import peer_artwork
-        from portal_catalogue_art import resolve
+        from portal_catalogue_art import resolve_with_knowledge
         from settings import ExternalLookupSettings
 
         def stopped():
@@ -84,7 +84,9 @@ class HeadlessMetadataMixin:
         def catalogue(c, stale):
             def revoked():
                 return stopped() or stale() or not ExternalLookupSettings.from_config(self.cfg).title
-            return resolve(c.query, getattr(server, "link_readiness_provider", None), revoked)
+            knowledge = getattr(getattr(self.owner, "external", None), "duration_cache", None)
+            return resolve_with_knowledge(c.query, getattr(server, "link_readiness_provider", None),
+                                          revoked, knowledge)
 
         return self._prepared_covers.resolve(
             cover, cancelled=stopped, catalogue_art=catalogue,
