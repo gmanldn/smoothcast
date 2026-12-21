@@ -216,9 +216,26 @@ class _CastStatusListener:
     def new_cast_status(self, status: Any) -> None:
         with self.backend._lock:
             if (self.backend._closed
-                    or self.backend._casts.get(self.identifier) is not self.cast):
+                    or self.backend._casts.get(self.identifier) is not self.cast
+                    or self.backend._connection_state.get(self.identifier, "CONNECTED") != "CONNECTED"):
                 return
-            if hasattr(status, "app_id") and status.app_id in (None, ""):
+            previous = self.backend._status.get(self.identifier, {})
+            app = getattr(status, "app_id", None)
+            session = getattr(status, "session_id", None)
+            old_app = previous.get("app_id")
+            old_session = previous.get("receiver_session_id")
+            # Direct app replacement need not emit an intermediate IDLE/app-exit.
+            # The controller cache belongs to the previous receiver session,
+            # even when the new app happens to have the same app ID.
+            replaced = (
+                isinstance(app, str) and bool(app)
+                and isinstance(old_app, str) and app != old_app
+            ) or (
+                isinstance(session, str) and 0 < len(session) <= 128
+                and isinstance(old_session, str) and bool(old_session)
+                and session != old_session
+            )
+            if replaced or (hasattr(status, "app_id") and app in (None, "")):
                 self.backend._awaiting_media_status.add(self.identifier)
             awaiting_media = self.identifier in self.backend._awaiting_media_status
         cast = self.cast
@@ -228,6 +245,14 @@ class _CastStatusListener:
             self.identifier, self.backend._status_dict(media_status, status),
             connection=self.cast,
         )
+        if replaced:
+            # Ask the existing app for fresh evidence. Never launch an app
+            # merely to discover its playback, and never hold the registry lock.
+            try:
+                _request_passive_media_status(cast)
+            except Exception:  # noqa: BLE001 - status request is optional
+                error_log.log("Cast replacement status request failed", exc_info=True,
+                              code="cast.passive_status_failed")
 
 
 @dataclass
