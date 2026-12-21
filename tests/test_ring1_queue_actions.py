@@ -1953,3 +1953,30 @@ def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
     assert ".queue-actions>[data-entry-action]" not in CSS
     assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
     assert "background:var(--card);color:var(--danger);border:1px solid var(--danger)" in CSS
+
+
+def test_remove_paused_external_playback_is_view_only_and_session_scoped():
+    assert _run_client(r"""
+const paused={active:true,external_view:true,external_app:"Spotify",state:"PAUSED",
+  session_id:"one",title:"Episode",receiver:"TV"};
+const poll=state=>{renderRoomTransfers(state);paintIncoming()};
+const button=()=>queue.children[0].children[1].children[2];
+poll(paused);
+assert.equal(button().hidden,false);
+assert.equal(button().textContent,"Remove");
+button().click();
+poll({...paused,position:20});
+assert.equal(queue.children.length,0);
+poll({...paused,state:"PLAYING"});
+assert.equal(button().hidden,true);
+poll(paused);button().click();
+poll({...paused,session_id:"two"});
+assert.equal(button().hidden,false);
+button().click();
+poll({...paused,session_id:"two",title:"Next episode"});
+assert.equal(button().hidden,false);
+poll({...paused,external_view:false});
+assert.equal(button().hidden,true);
+assert.deepEqual(posts,[]);
+console.log(JSON.stringify(queue.children[0].getAttribute("aria-current")));
+""", []) == "true"
