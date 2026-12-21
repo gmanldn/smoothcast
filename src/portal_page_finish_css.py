@@ -52,7 +52,16 @@ header.app-bar::after{display:none}
 #appBar>.sc-cityscape{position:absolute;inset:0 0 0 auto;width:46%;height:100%;pointer-events:none;z-index:-1;opacity:.34;mask-image:linear-gradient(90deg,transparent,black 34%,black 84%,transparent)}
 #appBar .brand .site-mark{background:var(--media-surface);box-shadow:none}
 #appBar .brand h1{font-weight:800;letter-spacing:-.035em}
-#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
+#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
+#appBar .home-btn{border-radius:var(--sc-radius-button);border:1px solid var(--entry-outline);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);box-shadow:none;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease}
+#appBar .home-btn:hover{border-color:var(--entry-outline);filter:brightness(1.07);box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
+#appBar .home-btn:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+ #appBar .home-btn{background:var(--button-glass-from);box-shadow:none;filter:none}
+ #appBar .home-btn:hover,#appBar .home-btn:active{filter:none;box-shadow:none}
+}
+@media(prefers-reduced-motion:reduce){#appBar .home-btn:active{transform:none}}
+html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}
 #dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:min(8px,var(--sc-radius-sm));padding:var(--sc-space-sm);gap:var(--sc-space-sm);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
 #dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-button);background:var(--nav);color:var(--on-nav);box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
 #dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
