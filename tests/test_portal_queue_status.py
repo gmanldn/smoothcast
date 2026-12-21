@@ -116,6 +116,28 @@ renderRoomTransfers({room_transfers:[]});flush();
 assert.equal(queue.children.length,1);assert.equal(queue.children[0],empty);
 assert.equal(empty.hidden,false);
 
+// The external current row is read-only and shares the Live identity.
+// An identical waiting title is not an identity match.
+renderRoomTransfers({active:true,external_view:true,external_app:"Spotify",title:"Current episode",state:"PAUSED",receiver:"TV",room_transfers:[]});flush();
+const external=queue.children[0];
+assert.equal(external.dataset.incomingId,"now");
+assert.equal(external.getAttribute("aria-current"),"true");
+assert.equal(external.children[0].children[0].textContent,"Current episode");
+assert.match(external.children[0].children[1].textContent,/External · Spotify/);
+assert.equal(external.children[1].firstChild.textContent,"Paused");
+assert(external.children[1].children.slice(1).every(control=>control.hidden));
+renderRoomTransfers({active:true,external_view:true,external_app:"Spotify",title:"Next episode",state:"PLAYING",receiver:"TV",room_transfers:[]});flush();
+assert.equal(queue.children[0],external);
+assert.equal(external.children[0].children[0].textContent,"Next episode");
+renderRoomTransfers({active:false,state:"IDLE",title:"Next episode",room_transfers:[]});flush();
+assert.equal(queue.children.filter(row=>row.dataset.incomingId==="now").length,0);
+queue.append(current,repeat);queue.insertBefore(current,empty);
+renderRoomTransfers({active:true,title:"Current file",state:"PLAYING",room_transfers:[{id:"remote",title:"Waiting upload",stage:"receiving",size:20,received:10}]});flush();
+assert.equal(queue.children[0],current,"transfers cannot displace the accepted current item");
+assert.equal(queue.children[1].dataset.incomingId,"sremote");
+current.remove();repeat.remove();
+renderRoomTransfers({active:false,room_transfers:[]});flush();
+
 queueLinkJobs=[{id:"torrent",kind:"magnet",title:"Public fixture",stage:"downloading",received:50,total:100,
   catalogue_size:100,search_seeds:0,search_seeds_at:123,playable:20,tail_ready:true}];paintIncoming();
 let torrent=queue.children.find(row=>row.dataset.incomingId==="jtorrent");

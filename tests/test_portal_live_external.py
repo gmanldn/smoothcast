@@ -129,6 +129,8 @@ def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
     assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status
+    assert "renderRoomTransfers(s)" in status  # the same normalised playback identity
+    assert "renderRoomTransfers(raw)" not in status
     assert 'if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);' in SCRIPT
 
 
