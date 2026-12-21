@@ -6,11 +6,18 @@ import sqlite3
 DEEP = "[" * 200_000
 
 
-def test_external_metadata_cache_hot_row_nested_json_is_a_miss(tmp_path):
+def test_external_metadata_cache_durable_row_nested_json_is_a_miss(tmp_path):
     import external_metadata_cache as emc
-    cache = emc.MetadataCache(tmp_path / "m.db", clock=lambda: 100.0)
-    cache._hot["k"] = (100.0 + emc.TTL / 2, 100.0, DEEP)
-    assert cache._hot_get("k") is None
+    path = tmp_path / "m.db"
+    cache = emc.MetadataCache(path, clock=lambda: 100.0)
+    query = ("film", "Example", 2020, 0)
+    assert cache.put(query, {"kind": "film", "title": "Example", "year": 2020,
+                             "provider": "Apple", "provider_id": 1,
+                             "confidence": 0.99, "match_basis": "exact_title_year_unique"})
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (DEEP,))
+    assert cache.get(query) is None
+    assert cache.get_identity("apple:movie:1") is None
 
 
 def test_external_metadata_cache_legacy_row_nested_json_is_not_upgraded():
