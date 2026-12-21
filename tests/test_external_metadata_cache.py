@@ -663,3 +663,19 @@ def test_direct_provider_ingest_never_creates_title_alias(tmp_path):
                               {"confidence": 0.93, "match_basis": "direct_provider_record",
                                "runtime": 7200})
     assert cache.get(query)["runtime"] == 5400
+
+
+def test_direct_provider_record_cannot_claim_or_refresh_qualified_alias(tmp_path):
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "metadata.sqlite3", clock=lambda: now[0])
+    query = ("film", "Night Crossing", 2024, 0)
+    direct = _film(801, "Night Crossing") | {
+        "confidence": 0.93, "match_basis": "direct_provider_record", "runtime": 5400}
+    assert not cache.put(query, direct)
+    assert cache.put(query, _film(801, "Night Crossing") | {"confidence": 0.93})
+    now[0] += 60
+    assert cache.put_identity(direct)
+    result = cache.get(query)
+    assert result["runtime"] == 5400
+    assert result["match_basis"] == "exact_title_year_unique"
+    assert result["observed_at"] == NOW
