@@ -215,6 +215,7 @@ py-modules = [
     "external_rank",
     "failure_boundary",
     "federated_search",
+    "federation_access_view",
     "federation_handshake",
     "federation_invite",
     "federation_membership",
