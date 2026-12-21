@@ -747,6 +747,9 @@ assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"t
 queuePlayingId="b";
 renderQueue(rows,3);
 assert.equal(original[1].dataset.expanded,"true");
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["b","a","c"]);
+assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
+assert.equal(original[1].children[0].children[4].textContent,"02");
 assert.deepEqual(original[1].children[1].children.map(b=>b.hidden),[false,true,false,false,true,false]);
 assert.equal(original[2].children[1].children[4].disabled,true);
 rows[1].voted=false;rows[1].votes=0;queuePlayingId=null;
@@ -754,7 +757,14 @@ renderQueue(rows,4);
 assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
 assert.equal(original[1].children[1].children[1].hidden,false);
 assert.equal(original[1].dataset.expanded,"false");
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["a","b","c"]);
 assert.deepEqual(original[1].children[1].children.map(b=>b.getAttribute("data-entry-action")==="true"),[false,true,false,false,false,false]);
+queueLimit=1;queuePlayingId="c";renderQueue(rows,5);
+assert.deepEqual(queue.children.filter(row=>row.dataset.queueId).map(row=>row.dataset.queueId),["c","a"]);
+assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
+queueLimit=100;renderQueue(rows,6);
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["c","a","b"]);
+assert.equal(queue.children.filter(row=>row.dataset.queueId==="c").length,1);
 """
     result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
                             text=True, capture_output=True, check=False, timeout=60)
