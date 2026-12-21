@@ -42,6 +42,7 @@ HOST_CONTRACT = frozenset({
     "_cast_tried",
     "_closing",
     "_console",
+    "_decoder_ladder",
     "_deferred_seek",
     "_deferred_seek_attempt",
     "_deferred_seek_ticks",
