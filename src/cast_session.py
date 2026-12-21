@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
+import logging
 import pathlib
 import queue_successor
 import recency_map
@@ -628,8 +629,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                 # Preserve the startup failure; cleanup must not replace it.
                 try:
                     session.stop(device, send_stop=False)
-                except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
-                    pass
+                except Exception as cleanup_error:  # noqa: BLE001 - preserve startup failure
+                    logging.getLogger(__name__).warning(
+                        "Cast restart cleanup failed (%s)", type(cleanup_error).__name__)
                 raise
             if was_paused and restart_is_current():
                 # Preserve pause.
