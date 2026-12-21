@@ -189,3 +189,20 @@ def test_signature_sweep_and_electric_glass_button_contrast(scheme):
     assert dt.FORCED["button_disabled_text"] == "GrayText"
     assert dt.FORCED["button_glass_from"] == dt.FORCED["button_glass_to"] == "ButtonFace"
     assert dt.FORCED["button_glass_text"] == "ButtonText"
+
+
+def test_shared_button_radius_and_motion_cascade():
+    from portal_page_css import CSS as base_css
+    from portal_page_finish_css import CSS as finish_css
+
+    # The later generic typography rule must not reset the shared radius.
+    assert "button{border-radius:var(--sc-radius-button);font-weight:680}" in base_css
+    assert "button{border-radius:var(--sc-radius-sm);font-weight:680}" not in base_css
+    active = "button:active:not(:disabled)"
+    assert base_css.index(active + "{transform:scale(.98)}") < base_css.index(
+        "@media(prefers-reduced-motion:reduce){" + active + "{transform:none}}")
+    assert "html[data-sc-reduce-motion] " + active + "{transform:none}" in base_css
+    assert "button:hover:not(:disabled)," + active + "{filter:none;box-shadow:none}" in base_css
+    assert 'html[data-sc-reduce-motion] #dashboard :is([data-entry-action]' in finish_css
+    assert 'html[data-sc-reduce-motion] #localFileRecovery [data-entry-action]:active' in finish_css
+    assert "#playback .np-secondary button{min-height:44px;background:transparent" not in base_css

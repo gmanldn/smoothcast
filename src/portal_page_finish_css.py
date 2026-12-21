@@ -383,6 +383,7 @@ CSS += r"""
 @media(prefers-reduced-motion:reduce){
  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:none}
 }
+html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),html[data-sc-reduce-motion] #localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:none}
 /* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden],#localFileRecovery [data-entry-action][hidden]{display:none}
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible,#localFileRecovery [data-entry-action]:focus-visible{
@@ -399,6 +400,7 @@ CSS += r"""
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
     box-shadow:none;filter:none;
   }
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){filter:none;box-shadow:none}
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
     background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;
   }

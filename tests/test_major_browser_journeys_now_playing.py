@@ -116,3 +116,88 @@ def test_known_length_seek_moves_playback_and_the_timeline():
             ann.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("viewport", [(320, 800), (1440, 900)])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_live_transport_shares_primary_paint_and_respects_motion(viewport, scheme):
+    room = _room(True)
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Theme guest", viewport)
+            guest.open("homePanel")
+            page = guest.page
+            page.wait_for_function("() => document.getElementById('state').textContent.trim() === 'Playing'")
+            page.emulate_media(color_scheme=scheme, reduced_motion="no-preference")
+            page.locator("#npFine summary").click()
+            roles = page.evaluate("""() => {
+                const controls = [...document.querySelectorAll('#playback .np-transport button, #playback .np-secondary button')];
+                return controls.map(el => {
+                    const s = getComputedStyle(el);
+                    return {id: el.id || el.dataset.action, role: el.dataset.entryAction,
+                        disabled: el.disabled, gradient: s.backgroundImage, fill: s.backgroundColor,
+                        radius: s.borderTopLeftRadius, ink: s.color, shadow: s.boxShadow,
+                        width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height};
+                });
+            }""")
+            assert len(roles) == 8
+            for control in roles:
+                assert control["role"] == "true" and control["radius"] == "12px", control
+                assert control["height"] >= 44 and control["width"] >= 44, control
+                if control["disabled"]:
+                    assert control["gradient"] == "none" and control["shadow"] == "none", control
+                    assert control["fill"] == "rgb(64, 86, 107)", control
+                else:
+                    assert "rgb(36, 227, 237)" in control["gradient"], control
+                    assert "rgb(80, 173, 255)" in control["gradient"], control
+                    assert control["ink"] == "rgb(7, 27, 45)", control
+
+            # Test shared paint and press states using inert controls in the actual room DOM.
+            # No click can dispatch a playback or acquisition command.
+            page.evaluate("""() => {
+                const box = document.createElement('div');
+                box.id = 'themeMotionProbe';
+                for (const [id, primary] of [['themePrimaryProbe', true], ['themeSecondaryProbe', false]]) {
+                    const b = document.createElement('button');
+                    b.type = 'button'; b.id = id; b.textContent = id;
+                    if (primary) b.dataset.entryAction = 'true'; else b.className = 'secondary';
+                    box.append(b);
+                }
+                document.getElementById('playback').append(box);
+            }""")
+            secondary = page.locator("#themeSecondaryProbe")
+            assert secondary.evaluate("e => getComputedStyle(e).borderTopLeftRadius") == "12px"
+            assert "rgb(16, 45, 73)" in secondary.evaluate("e => getComputedStyle(e).backgroundImage")
+            # Chromium can report :active inconsistently during headless pointer input.
+            # Force CSS pseudo-states via CDP, without dispatching any commands.
+            cdp = page.context.new_cdp_session(page)
+            try:
+                cdp.send("DOM.enable")
+                cdp.send("CSS.enable")
+                root = cdp.send("DOM.getDocument")["root"]["nodeId"]
+                nodes = {selector: cdp.send("DOM.querySelector", {"nodeId": root, "selector": selector})["nodeId"]
+                         for selector in ("#themePrimaryProbe", "#themeSecondaryProbe")}
+                for motion in ("os", "user"):
+                    page.emulate_media(reduced_motion="reduce" if motion == "os" else "no-preference")
+                    page.evaluate("(user) => document.documentElement.toggleAttribute('data-sc-reduce-motion', user)",
+                                  motion == "user")
+                    for selector, node in nodes.items():
+                        cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": ["hover", "active"]})
+                        try:
+                            assert page.locator(selector).evaluate("e => getComputedStyle(e).transform === 'none'")
+                        finally:
+                            cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": []})
+                page.emulate_media(contrast="more")
+                for selector, node in nodes.items():
+                    cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": ["hover", "active"]})
+                    try:
+                        assert page.locator(selector).evaluate("e => getComputedStyle(e).filter === 'none' && getComputedStyle(e).boxShadow === 'none'")
+                    finally:
+                        cdp.send("CSS.forcePseudoState", {"nodeId": node, "forcedPseudoClasses": []})
+            finally:
+                cdp.detach()
+            page.evaluate("document.getElementById('themeMotionProbe').remove()")
+            assert room.app.now_playing == RELEASE and room.app.state == "PLAYING"
+            guest.assert_clean()
+    finally:
+        room.close()

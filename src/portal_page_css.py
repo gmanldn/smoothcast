@@ -317,8 +317,12 @@ button:not(.vote):not(.secondary):disabled,button.secondary:disabled{background:
  button.secondary{background:var(--button-glass-from);box-shadow:none}
  button:not(.vote):disabled{background:var(--button-disabled);color:var(--button-disabled-text)}
 }
-@media(prefers-reduced-motion:reduce){button:active:not(:disabled){transform:none}}
 button:hover:not(:disabled){filter:brightness(1.07)}button:active:not(:disabled){transform:scale(.98)}
+@media(prefers-reduced-motion:reduce){button:active:not(:disabled){transform:none}}
+html[data-sc-reduce-motion] button:active:not(:disabled){transform:none}
+@media(prefers-contrast:more),(forced-colors:active){
+ button:hover:not(:disabled),button:active:not(:disabled){filter:none;box-shadow:none}
+}
 .tiny{border-radius:var(--sc-radius-pill)}
 .welcome h2{font-size:1.45rem}
 .quick-links a{border-radius:var(--sc-radius-pill);border-color:var(--line);background:var(--card)}
@@ -566,7 +570,7 @@ body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;heigh
 #dashboard section h3{font-size:1rem;font-weight:720}
 .empty{border:1px dashed var(--border);border-radius:var(--r-md);padding:18px}
 /* Buttons: accent for the one primary action, tonal for the rest. */
-button{border-radius:var(--sc-radius-sm);font-weight:680}
+button{border-radius:var(--sc-radius-button);font-weight:680}
 /* Secondary controls retain the shared Electric Glass palette. */
 .tiny{border-radius:var(--sc-radius-sm)}
 #findPanel #findChips button{border-radius:var(--sc-radius-pill)}
@@ -600,7 +604,7 @@ input[type="file"]::file-selector-button{font:inherit;font-weight:650;min-height
 #playback .np-transport button[data-action="stop"]::before{clip-path:inset(10% round 2px)}
 #playback .np-transport button[data-action="next"]::before,#playback .np-transport button[data-action="previous"]::before{clip-path:polygon(4% 4%,66% 50%,4% 96%,4% 4%,76% 4%,96% 4%,96% 96%,76% 96%,76% 4%)}
 #playback .np-transport button[data-action="previous"]::before{transform:scaleX(-1)}
-#playback .np-secondary button{min-height:44px;background:transparent;font-size:.84rem}
+#playback .np-secondary button{min-height:44px;font-size:.84rem}
 #playback .np-audio{border-top:var(--hair)}
 #dashboard #homePanel #quickCastCard{padding:var(--sc-space-lg) 18px;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel #quickCastCard .actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm)}
