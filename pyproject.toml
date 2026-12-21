@@ -222,6 +222,7 @@ py-modules = [
     "federation_membership",
     "federation_pin",
     "federation_policy",
+    "federation_port_lease",
     "federation_redact",
     "federation_wire",
     "ffmpeg_compat",
