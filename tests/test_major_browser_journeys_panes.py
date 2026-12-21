@@ -174,3 +174,54 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
             guest.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1440])
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_navigation_blue_frames_preserve_selected_and_collapsed_state(width, scheme):
+    from playwright.sync_api import expect
+
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Navigation theme", (width, 900))
+            page = guest.page
+            page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+            links = page.locator("#dashboard > nav a")
+            toggle = page.locator("#dashboard > nav .sc-rail-toggle")
+            expect(links).to_have_count(len(PANE_IDS))
+            for target in PANE_IDS:
+                guest.open(target)
+                selected = page.locator('#dashboard > nav a[aria-current="page"]')
+                expect(selected).to_have_count(1)
+                expect(selected).to_have_attribute("href", "#" + target)
+                assert links.evaluate_all("els => els.every(e => getComputedStyle(e).borderTopLeftRadius === '12px')")
+                assert page.evaluate("""() => {
+                    const selected=document.querySelector('#dashboard > nav a[aria-current="page"]');
+                    const other=document.querySelector('#dashboard > nav a:not([aria-current="page"])');
+                    return getComputedStyle(selected).boxShadow !== getComputedStyle(other).boxShadow;
+                }""")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if width >= 1100:
+                expect(toggle).to_be_visible()
+                assert "rgb(16, 45, 73)" in toggle.evaluate("e => getComputedStyle(e).backgroundImage")
+                assert toggle.evaluate("e => getComputedStyle(e).color") == "rgb(255, 255, 255)"
+                assert toggle.evaluate("e => getComputedStyle(e).borderTopLeftRadius") == "12px"
+                assert toggle.bounding_box()["height"] >= 44
+                toggle.click()
+                expect(page.locator("#dashboard")).to_have_attribute("data-room-rail-collapsed", "true")
+                assert page.locator("#dashboard > nav").bounding_box()["width"] == 56
+                expect(links).to_have_count(len(PANE_IDS))
+                toggle.click()
+                assert page.locator("#dashboard > nav").bounding_box()["width"] == 136
+            else:
+                expect(toggle).to_be_hidden()
+            page.emulate_media(contrast="more")
+            assert links.evaluate_all("els => els.every(e => getComputedStyle(e).boxShadow === 'none')")
+            page.emulate_media(forced_colors="active")
+            assert links.evaluate_all("els => els.every(e => getComputedStyle(e).boxShadow === 'none')")
+            if width >= 1100:
+                assert toggle.evaluate("e => getComputedStyle(e).backgroundImage") == "none"
+            guest.assert_clean()
+    finally:
+        room.close()
