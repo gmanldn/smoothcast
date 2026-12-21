@@ -54,10 +54,11 @@ header.app-bar::after{display:none}
 #appBar .brand h1{font-weight:800;letter-spacing:-.035em}
 #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
 #dashboard nav{justify-self:stretch;width:100%;max-width:100%;border:var(--hair);border-radius:min(8px,var(--sc-radius-sm));padding:var(--sc-space-sm);gap:var(--sc-space-sm);background:var(--bg);overflow-x:auto;scrollbar-width:thin}
-#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-sm);background:var(--nav);color:var(--on-nav);box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--nav-active) 52%,transparent),inset 0 0 9px color-mix(in srgb,var(--nav-active) 14%,transparent)}
+#dashboard nav a{flex:1 0 auto;justify-content:center;gap:var(--sc-space-sm);min-height:44px;padding-inline:var(--sc-space-md);font-size:1.075rem;font-weight:800;letter-spacing:-.015em;line-height:1.2;border:1px solid var(--nav-outline);border-radius:var(--sc-radius-button);background:var(--nav);color:var(--on-nav);box-shadow:0 0 3px var(--nav-outline),0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
 #dashboard nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
 #dashboard nav a:hover{background:var(--nav-hover);color:var(--on-nav);border-color:var(--nav-active)}
-#dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),inset 0 0 14px color-mix(in srgb,var(--nav-active) 26%,transparent),0 0 5px var(--nav-active),0 0 15px color-mix(in srgb,var(--nav-active) 72%,transparent)}
+#dashboard nav a:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
+#dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),0 0 5px var(--nav-active),0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
 /* #5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
 :root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
@@ -485,9 +486,9 @@ CSS += r"""
  main:has(#dashboard:not([hidden])){padding-inline-start:calc(136px + clamp(var(--sc-space-md),2vw,28px))}
  #dashboard>nav{position:fixed;top:var(--bar-h);inset-inline-start:0;bottom:0;z-index:20;box-sizing:border-box;width:136px;max-width:136px;margin:0;display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;gap:var(--sc-space-xs);padding:var(--sc-space-sm);overflow-x:hidden;overflow-y:auto;border-radius:0;border-width:0 1px 0 0}
  #dashboard>nav a{flex:1 0 89px;justify-content:flex-start;align-items:center;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);font-size:1rem;white-space:normal;overflow-wrap:anywhere}
- #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:var(--card);color:var(--text);font:inherit;cursor:pointer}
- #dashboard>nav .sc-rail-toggle:hover{border-color:var(--nav-active);background:var(--nav-hover)}
- #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--focus);outline-offset:1px}
+ #dashboard>nav .sc-rail-toggle{display:flex;flex:none;align-items:center;justify-content:flex-start;gap:var(--sc-space-sm);min-width:0;min-height:44px;padding:var(--sc-space-xs) var(--sc-space-sm);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font:inherit;cursor:pointer}
+ #dashboard>nav .sc-rail-toggle:hover{border-color:var(--entry-outline);box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
+ #dashboard>nav .sc-rail-toggle:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
  #dashboard>nav .sc-nav-icon{width:1.12em;height:1.12em;flex:none}
  #dashboard[data-room-rail-collapsed="true"]>nav{width:56px;max-width:56px;padding-inline:6px}
  #dashboard[data-room-rail-collapsed="true"]>nav a,#dashboard[data-room-rail-collapsed="true"]>nav .sc-rail-toggle{justify-content:center;padding-inline:0}
@@ -495,6 +496,17 @@ CSS += r"""
  main:has(#dashboard[data-room-rail-collapsed="true"]:not([hidden])){padding-inline-start:calc(56px + clamp(var(--sc-space-md),2vw,28px))}
 }
 @media(max-width:1099px){#dashboard>nav .sc-rail-toggle{display:none}}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+ #dashboard>nav .sc-rail-toggle{background:var(--button-glass-from);box-shadow:none;filter:none}
+ #dashboard>nav .sc-rail-toggle:hover,#dashboard>nav .sc-rail-toggle:active{box-shadow:none;filter:none}
+}
+@media(prefers-reduced-transparency:reduce){
+ #dashboard nav a,#dashboard nav a[aria-current="page"]{box-shadow:none}
+ #dashboard nav a[aria-current="page"]{outline:2px solid var(--nav-active);outline-offset:-3px}
+ #dashboard nav a:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
+}
+@media(prefers-reduced-motion:reduce){#dashboard>nav .sc-rail-toggle:active:not(:disabled){transform:none}}
+html[data-sc-reduce-motion] #dashboard>nav .sc-rail-toggle:active:not(:disabled){transform:none}
 """
 
 # Queue consolidation: shared masthead blue, one framed list, no duplicate monitor.
