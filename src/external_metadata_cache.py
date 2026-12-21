@@ -12,6 +12,7 @@ import time
 import unicodedata
 
 import cache_privacy
+import external_metadata_merge as merge
 import sqlite_busy
 from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
@@ -21,7 +22,6 @@ LIMIT = 10_000
 MAX_PAYLOAD = 4096
 # Bounded internal timestamps are additional to the public payload budget.
 MAX_STORED_PAYLOAD = MAX_PAYLOAD + 512
-_TIMED_FIELDS = ("runtime", "description", "genres", "artist", "album", "artwork")
 _PROVIDERS = frozenset({"Apple", "TVmaze", "Wikidata"})
 _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genres", "imdb_id",
                                "artist", "album", "artwork"})
@@ -57,10 +57,6 @@ def _text(value, maximum):
     if not text or any(not ch.isprintable() for ch in text):
         return None
     return text
-
-
-def _search_text(value):
-    return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
 
 
 def clean_record(value):
@@ -242,74 +238,6 @@ def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
             event.set()
 
 
-def _same_edition(previous, incoming):
-    if any(previous.get(key) != incoming.get(key) for key in (
-            "identity_id", "kind", "provider", "provider_id", "season", "episode")):
-        return False
-    if _search_text(previous["title"]) != _search_text(incoming["title"]):
-        return False
-    return not any(previous.get(key) is not None and incoming.get(key) is not None
-                   and previous[key] != incoming[key]
-                   for key in ("year", "imdb_id", "collection_id"))
-
-
-def _seed_field_evidence(record, stamp):
-    record["field_observed_at"] = {
-        key: stamp for key in _TIMED_FIELDS if record[key] not in (None, [], "")
-    }
-    record["field_confidence"] = {
-        key: record["confidence"] for key in record["field_observed_at"]
-    }
-    return record
-
-
-def _merge_sparse_record(previous, incoming, *, advance_identity):
-    """Rank live descriptive evidence independently of the identity record.
-
-    Confidence here is the validated source's identity-match confidence, not
-    a separately measured probability of the field being factually correct.
-    """
-    if not _same_edition(previous, incoming):
-        return incoming if advance_identity else None
-    merged = dict(incoming if advance_identity else previous)
-    provenance = dict(merged["provenance"])
-    times, confidence = {}, {}
-    improved = False
-    if advance_identity:
-        for key in ("year", "imdb_id", "collection_id"):
-            if incoming[key] is None and previous[key] is not None:
-                merged[key] = previous[key]
-                provenance.pop(key, None)
-                if key in previous["provenance"]:
-                    provenance[key] = previous["provenance"][key]
-    for key in _TIMED_FIELDS:
-        old_time = previous["field_observed_at"].get(key)
-        new_time = incoming["field_observed_at"].get(key)
-        old_rank = (previous["field_confidence"][key], old_time) if old_time is not None else None
-        new_rank = (incoming["field_confidence"][key], new_time) if new_time is not None else None
-        use_new = (new_rank is not None and
-                   (old_rank is None or new_rank > old_rank or
-                    (advance_identity and new_rank == old_rank)))
-        chosen = incoming if use_new else previous
-        rank = new_rank if use_new else old_rank
-        merged[key] = chosen[key]
-        provenance.pop(key, None)
-        if rank is not None:
-            confidence[key], times[key] = rank
-            if key in chosen["provenance"]:
-                provenance[key] = chosen["provenance"][key]
-        improved = improved or use_new
-    if not advance_identity and not improved:
-        return None
-    merged["provenance"] = provenance
-    validated = clean_record(merged)
-    if validated is None:
-        return incoming if advance_identity else None
-    validated["field_observed_at"] = times
-    validated["field_confidence"] = confidence
-    return validated
-
-
 def _schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS external_metadata_v2 (
         identity_id TEXT PRIMARY KEY, metadata TEXT NOT NULL, title_key TEXT NOT NULL,
@@ -354,7 +282,7 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
     legacy = "field_observed_at" not in payload
     legacy_ranks = "field_confidence" not in payload
     live_times, live_ranks, expired = {}, {}, []
-    for key in _TIMED_FIELDS:
+    for key in merge.TIMED_FIELDS:
         if record[key] in (None, [], ""):
             continue
         stamp = observed_at if legacy else stamps.get(key) if isinstance(stamps, dict) else None
@@ -382,7 +310,7 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
 def _visible_search_match(record, tokens):
     """Reject FTS hits that match only fields expired since the last index write."""
     def folded(value):
-        return "".join(ch for ch in unicodedata.normalize("NFD", _search_text(value))
+        return "".join(ch for ch in unicodedata.normalize("NFD", merge.search_text(value))
                        if not unicodedata.combining(ch))
     fields = [record.get(key) for key in ("title", "artist", "album", "description",
                                          "provider", "imdb_id")]
@@ -458,27 +386,27 @@ class MetadataCache:
         basis = None
         record["artwork"] = None  # v1 discarded provider artwork; refresh it once
         if kind == "music" and row_kind == "music":
-            if (_search_text(record.get("title")) != _search_text(name)
-                    or _search_text(record.get("artist")) != _search_text(first)
-                    or (second and _search_text(record.get("album")) != _search_text(second))):
+            if (merge.search_text(record.get("title")) != merge.search_text(name)
+                    or merge.search_text(record.get("artist")) != merge.search_text(first)
+                    or (second and merge.search_text(record.get("album")) != merge.search_text(second))):
                 return None
             basis = "exact_title_artist_album" if second else "exact_title_artist_unique_track"
             record["confidence"] = 0.99
         elif kind == "film" and row_kind == "film":
-            if (_search_text(record.get("title")) != _search_text(name)
+            if (merge.search_text(record.get("title")) != merge.search_text(name)
                     or record.get("year") != first):
                 return None
             basis, record["confidence"] = "exact_title_year_unique", 0.99
         elif kind == "episode" and row_kind == "episode":
             match = re.fullmatch(r"(.+?)\s+S(\d{1,2})E(\d{1,3})", record.get("title", ""), re.I)
             series = re.sub(r"\s+\(\d{4}\)$", "", name) if isinstance(name, str) else ""
-            if (not match or _search_text(match[1]) != _search_text(series)
+            if (not match or merge.search_text(match[1]) != merge.search_text(series)
                     or int(match[2]) != first or int(match[3]) != second):
                 return None
             record["season"], record["episode"] = first, second
             basis, record["confidence"] = "exact_series_episode_unique", 0.99
         elif kind == "programme" and row_kind in {"film", "series"}:
-            if _search_text(record.get("title")) != _search_text(name):
+            if merge.search_text(record.get("title")) != merge.search_text(name):
                 return None
             basis = ("exact_title_year_unique" if record.get("year") is not None
                      else "exact_title_unique_provider_id")
@@ -501,7 +429,7 @@ class MetadataCache:
 
     def search(self, text, *, limit=20):
         """Search title, people, album, description, genres and public provider IDs."""
-        query = _search_text(text)
+        query = merge.search_text(text)
         if not query or not self.path.is_file() or self.path.is_symlink():
             return []
         limit = max(1, min(100, limit if type(limit) is int else 20))
@@ -542,7 +470,7 @@ class MetadataCache:
                 or type(metadata_revision) is not int or metadata_revision not in {1, 2}):
             return False
         expires_at = now + TTL
-        record = _seed_field_evidence(record, now)
+        record = merge.seed_field_evidence(record, now)
         advance_identity = True
         try:
             cache_privacy.ensure_private_directory(self.path.parent)
@@ -560,8 +488,8 @@ class MetadataCache:
                     if previous is not None:
                         advance_identity = (now >= previous_row[1]
                                             and record["confidence"] >= previous["confidence"])
-                        merged = _merge_sparse_record(previous, record,
-                                                      advance_identity=advance_identity)
+                        merged = merge.merge_sparse_record(previous, record, clean_record,
+                                                     advance_identity=advance_identity)
                         if merged is None:
                             return True
                         record = merged
@@ -585,7 +513,7 @@ class MetadataCache:
                     OR (external_metadata_v2.metadata_revision=excluded.metadata_revision
                         AND external_metadata_v2.observed_at<=excluded.observed_at
                         AND external_metadata_v2.confidence<=excluded.confidence)""",
-                           (identity_id, encoded, _search_text(record["title"]), record["provider"],
+                           (identity_id, encoded, merge.search_text(record["title"]), record["provider"],
                             str(record["provider_id"] or record["imdb_id"] or ""), record["kind"],
                             record["year"], record["confidence"], metadata_revision, now, expires_at))
                 stored_row = db.execute("SELECT metadata, observed_at, expires_at, metadata_revision "
