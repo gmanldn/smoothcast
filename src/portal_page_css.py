@@ -311,6 +311,9 @@ input,select{border-radius:var(--r-sm)}
 input:focus-visible{border-color:var(--accent)}
 button{border-radius:var(--sc-radius-button);transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease}
 button:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
+/* Compact queue actions sit on tinted rows, where the standard blue ring can lose contrast. */
+#queuePanel button.tiny:focus-visible{outline-color:var(--text)}
+@media (forced-colors:active){#queuePanel button.tiny:focus-visible{outline-color:Highlight}}
 button:not(.vote):not(.secondary):disabled,button.secondary:disabled{background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;filter:none;opacity:1}
 @media(prefers-contrast:more),(forced-colors:active){
  button:not(.secondary):not(.vote){background:var(--entry-fill);box-shadow:none}
