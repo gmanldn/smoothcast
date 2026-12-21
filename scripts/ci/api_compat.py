@@ -79,6 +79,16 @@ def _responses(doc, op):
     return result
 
 
+def _params(doc, path_item, op):
+    """Map (in, name) -> (required, schema) for path-level and operation-level parameters."""
+    result = {}
+    for item in list(path_item.get("parameters", [])) + list(op.get("parameters", [])):
+        item = _resolve(doc, item)
+        if isinstance(item, dict) and item.get("name"):
+            result[(item.get("in", "query"), item["name"])] = (bool(item.get("required")), item.get("schema") or {})
+    return result
+
+
 def compare(base: dict, head: dict) -> list[tuple[str, str, str]]:
     """Return sorted (severity, kind, location) findings; empty base is refused."""
     if not isinstance(base, dict) or not base.get("paths"):
@@ -105,6 +115,18 @@ def compare(base: dict, head: dict) -> list[tuple[str, str, str]]:
                 if bop.get("security") != hop.get("security"):
                     # Any auth change is reviewed; dropping a requirement is a silent access downgrade.
                     out.append(("breaking", "security-changed", where))
+                bp_, hp_ = _params(base, bpaths[path], bop), _params(head, hpaths[path], hop)
+                for key in sorted(set(bp_) | set(hp_)):
+                    label = f"{where} {key[0]}:{key[1]}"
+                    if key not in hp_:
+                        out.append(("breaking", "parameter-removed", label))
+                    elif key not in bp_:
+                        kind = "required-parameter-added" if hp_[key][0] else "parameter-added"
+                        out.append(("breaking" if hp_[key][0] else "additive", kind, label))
+                    else:
+                        if hp_[key][0] and not bp_[key][0]:
+                            out.append(("breaking", "parameter-now-required", label))
+                        _schema(base, head, bp_[key][1], hp_[key][1], label, "request", out)
                 bb, hb = _body(base, bop), _body(head, hop)
                 for mime in sorted(bb):
                     if mime not in hb:
