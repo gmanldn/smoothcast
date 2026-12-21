@@ -125,6 +125,9 @@ class ReceiverWatch:
         self._recovery_sample: RecoveryEvidence | None = None
         self._recovery_identity_seen = None
         self._recovery_invalidated = False
+        # Only the exact, confirmed stream may establish receiver-session evidence.
+        self._confirmed_receiver_app: str | None = None
+        self._confirmed_receiver_session: str | None = None
         self._misses = 0
         self._standby: bool | None = None
         self._active_input: bool | None = None
@@ -164,6 +167,15 @@ class ReceiverWatch:
             youtube = native_youtube.video_id(self._item)
             event = self._classify(info) if armed else None
             state = castctl.player_state(info)
+            if (armed and event is None and self._require_content and self._ours
+                    and isinstance(info, dict) and info.get("content_id") == self._ours
+                    and state in playback_state.PLAYING_STATES):
+                app, session = info.get("app_id"), info.get("receiver_session_id")
+                if self._confirmed_receiver_app is None and isinstance(app, str) and app:
+                    self._confirmed_receiver_app = app
+                if (self._confirmed_receiver_session is None and isinstance(session, str)
+                        and 0 < len(session) <= 128):
+                    self._confirmed_receiver_session = session
             evidence = self._observe_recovery(info, state, event) if armed else None
             if event is not None:
                 event = replace(event, generation=self._generation, recovery=evidence)
@@ -234,7 +246,19 @@ class ReceiverWatch:
             self._misses = 0
             return self._classify_youtube(youtube, info, state)
         if state == "UNKNOWN":
-            return None  # a partial payload proves neither life nor an outcome
+            # The backend deliberately omits cached media on an app/session
+            # replacement. Explicit receiver identity loss is not merely a
+            # sparse media update, but only after our exact LOAD was confirmed.
+            if self._require_content and self._ours and isinstance(info, dict):
+                app, session = info.get("app_id"), info.get("receiver_session_id")
+                app_changed = (self._confirmed_receiver_app is not None
+                               and isinstance(app, str) and app != self._confirmed_receiver_app)
+                session_changed = (self._confirmed_receiver_session is not None
+                                   and isinstance(session, str) and 0 < len(session) <= 128
+                                   and session != self._confirmed_receiver_session)
+                if app_changed or session_changed:
+                    return WatchEvent(LOST, item, "The receiver app or session changed.")
+            return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
         content = str((info or {}).get("content_id") or "")
         if self._ours is None:
