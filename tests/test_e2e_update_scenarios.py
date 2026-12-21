@@ -508,6 +508,7 @@ def test_concurrent_activations_are_serialised_by_the_lease(world):
                                                         runtime=world.runtime)
         except BaseException as exc:  # noqa: BLE001
             result["error"] = exc
+            raise  # asserted absent below; also surfaces through the thread excepthook
 
     thread = threading.Thread(target=first_launcher)
     thread.start()

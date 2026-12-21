@@ -156,6 +156,7 @@ const assert=require("node:assert/strict");
 const elements={glanceTitle:{textContent:""},glanceWhere:{textContent:""},glanceWho:{textContent:""},title:{textContent:"Movie"},receiver:{textContent:"Playing on: Lounge TV"}};
 const $=id=>elements[id]||null;
 const mediaKindLabel=()=>"";
+const appPresence="";
 const check=(ok,message)=>assert.ok(ok,message);
 """
     checks = r"""

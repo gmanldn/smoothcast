@@ -109,20 +109,29 @@ def test_repeated_floods_leak_no_fds_threads_or_unbounded_memory():
     def census():
         return len(os.listdir("/proc/self/fd")), threading.active_count()
 
+    def settled():
+        # Two equal censuses 50 ms apart, bounded at 5 s; no fixed guess at how long teardown takes.
+        deadline, last = time.monotonic() + 5.0, census()
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+            now = census()
+            if now == last:
+                return now
+            last = now
+        return last
+
     def run():
         with pytest.raises(mpr.StreamPreparationError):
             mpr._ffprobe_cancellable([sys.executable, "-c", flood], threading.Event(),
                                      timeout=10.0, max_stdout=256 * 1024, max_stderr=16 * 1024)
 
     run()  # warm-up: lazy runtime threads and imports settle first
-    time.sleep(0.2)
-    fds0, threads0 = census()
+    fds0, threads0 = settled()
     rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     started = time.monotonic()
     for _ in range(8):
         run()
-    time.sleep(0.3)
-    fds1, threads1 = census()
+    fds1, threads1 = settled()
     rss1 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     assert fds1 <= fds0, f"fd leak {fds0}->{fds1}"
     assert threads1 <= threads0, f"thread leak {threads0}->{threads1}"
