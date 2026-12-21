@@ -571,3 +571,78 @@ def test_malformed_stored_field_timestamp_fails_closed(tmp_path):
         payload["field_observed_at"]["runtime"] = -(10 ** 400)
         db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
     assert cache.get(query)["runtime"] is None
+
+
+def test_weaker_newer_evidence_fills_gap_without_advancing_identity_or_alias(tmp_path):
+    now = [NOW]
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "Night Crossing", 2024, 0)
+    cache = MetadataCache(path, clock=lambda: now[0])
+    assert cache.put(query, _film(801, "Night Crossing", description="Strong evidence."))
+    now[0] += 60
+    assert cache.put(query, _film(801, "Night Crossing", description="Weaker evidence.") |
+                     {"confidence": 0.93, "runtime": 5400,
+                      "provenance": {"runtime": "Wikidata"}})
+    result = MetadataCache(path, clock=lambda: now[0]).get(query)
+    assert result["description"] == "Strong evidence."
+    assert result["runtime"] == 5400
+    assert result["field_observed_at"]["runtime"] == now[0]
+    assert result["field_confidence"]["runtime"] == 0.93
+    assert result["provenance"]["runtime"] == "Wikidata"
+    assert result["confidence"] == 0.99
+    assert result["observed_at"] == NOW
+    assert result["expires_at"] == NOW + TTL
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT observed_at, expires_at FROM external_metadata_aliases_v1").fetchone() == (
+            NOW, NOW + TTL)
+
+
+def test_delayed_higher_field_rank_replaces_weaker_field_but_not_identity(tmp_path):
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing", description="Weak description.") |
+                     {"confidence": 0.93})
+    now[0] += 60
+    assert cache.put(query, _film(801, "Night Crossing", description=None) |
+                     {"runtime": 5400})
+    assert cache.get(query)["field_confidence"]["description"] == 0.93
+    assert cache.put(query, _film(801, "Night Crossing", description="Strong description.") |
+                     {"runtime": 7200}, observed_at=NOW + 30)
+    result = cache.get(query)
+    assert result["description"] == "Strong description."
+    assert result["runtime"] == 5400
+    assert result["field_observed_at"]["description"] == NOW + 30
+    assert result["field_confidence"]["description"] == 0.99
+    assert result["observed_at"] == NOW + 60
+
+
+def test_weaker_delayed_other_edition_does_not_contribute_fields(tmp_path):
+    now = [NOW]
+    cache = MetadataCache(tmp_path / "external.sqlite3", clock=lambda: now[0])
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing", description=None))
+    now[0] += 60
+    other = ("film", "Night Crossing", 1990, 0)
+    assert cache.put(other, _film(801, "Night Crossing", year=1990) |
+                     {"confidence": 0.93, "runtime": 5400})
+    assert cache.get(query)["runtime"] is None
+    assert cache.get(query)["description"] is None
+    assert cache.get(other) is None
+
+
+def test_provider_cannot_set_field_rank_and_invalid_stored_rank_is_hidden(tmp_path):
+    path = tmp_path / "external.sqlite3"
+    cache = MetadataCache(path, clock=lambda: NOW)
+    query = ("film", "Night Crossing", 2024, 0)
+    assert cache.put(query, _film(801, "Night Crossing") |
+                     {"confidence": 0.93, "runtime": 5400, "field_confidence": {"runtime": 1.0}})
+    assert cache.get(query)["field_confidence"]["runtime"] == 0.93
+    with sqlite3.connect(path) as db:
+        raw, = db.execute("SELECT metadata FROM external_metadata_v2").fetchone()
+        payload = json.loads(raw)
+        payload["field_confidence"]["runtime"] = 1.1
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (json.dumps(payload),))
+    result = cache.get(query)
+    assert result["runtime"] is None
+    assert result["refresh_required"] is True
