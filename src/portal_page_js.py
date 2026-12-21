@@ -3965,7 +3965,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let workBox=null;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false);syncPicks()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4001,7 +4001,31 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     void drain();
   }
   const groupOpen={};
-  let kindFilter="",lastStatus="",staleNote="";
+  let kindFilter="",lastStatus="",staleNote="",pickBar=null;
+  // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
+  const pickedRows=()=>[...out.querySelectorAll(".find-pick:checked")].filter(c=>!c.closest(".find-group")?.hidden);
+  function syncPicks(){
+    for(const g of groupItems.values()){
+      const all=[...g.list.querySelectorAll(".find-pick")],on=all.filter(c=>c.checked).length;
+      g.all.checked=Boolean(all.length)&&on===all.length;g.all.indeterminate=on>0&&on<all.length;
+    }
+    const n=pickedRows().length;
+    if(!pickBar){
+      if(!n||typeof out.after!=="function")return;
+      const bar=document.createElement("div"),text=document.createElement("span"),add=document.createElement("button"),clear=document.createElement("button");
+      bar.className="find-bar";bar.setAttribute("role","region");bar.setAttribute("aria-label","Selected results");
+      text.setAttribute("role","status");text.setAttribute("aria-live","polite");
+      add.type="button";add.className="tiny";add.textContent="Add to queue";
+      clear.type="button";clear.className="tiny secondary";clear.textContent="Clear selection";
+      add.addEventListener("click",()=>{
+        for(const c of pickedRows()){const b=c.closest("li")?.querySelector(".queue-actions button");if(b&&!b.disabled)b.click();c.checked=false}
+        syncPicks();
+      });
+      clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
+      bar.append(text,add,clear);out.after(bar);pickBar={bar,text};
+    }
+    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+  }
   function applyKind(){
     applyWorkKind();
     let shown=0;
@@ -4009,6 +4033,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
+    syncPicks();
     const total=out.querySelectorAll(".queue-item").length;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous results.":"";
@@ -4056,7 +4081,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         void refresh();
       }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
     });
-    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+    const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
+    pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",syncPicks);
+    row.append(info,actions,pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4328,8 +4355,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
           item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
           head.className="find-group-head";
+          const all=document.createElement("input"),name=document.createElement("span");
+          all.type="checkbox";all.className="find-pick-all";all.setAttribute("aria-label","Select all "+heads[kind]);
+          // The checkbox sits in the summary: stop it toggling the details.
+          all.addEventListener("click",e=>e.stopPropagation());
+          all.addEventListener("keydown",e=>e.stopPropagation());all.addEventListener("keyup",e=>e.stopPropagation());
+          all.addEventListener("change",()=>{for(const c of list.querySelectorAll(".find-pick"))c.checked=all.checked;syncPicks()});
+          head.append(all,name);
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
-          box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
+          box.append(head,list);item.append(box);group={item,head:name,list,all};groupItems.set(kind,group);
         }
         const label=heads[kind]+" ("+kindRows.length+")";if(group.head.textContent!==label)group.head.textContent=label;
         // Move nodes only when the seed order really changed; moving a focused node blurs it.
@@ -4339,6 +4373,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       }
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
