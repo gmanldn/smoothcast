@@ -96,3 +96,35 @@ def test_owned_descendant_is_killed_and_nothing_else_is_touched(tmp_path):
     finally:
         bystander.kill()
         bystander.wait()
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="needs /proc fd listing")
+def test_repeated_floods_leak_no_fds_threads_or_unbounded_memory():
+    """#8238 Ring2: flooding both streams past the caps leaves nothing behind."""
+    import resource
+
+    flood = ("import sys;b=b'x'*65536\n"
+             "while True:\n sys.stdout.buffer.write(b);sys.stderr.buffer.write(b)\n")
+
+    def census():
+        return len(os.listdir("/proc/self/fd")), threading.active_count()
+
+    def run():
+        with pytest.raises(mpr.StreamPreparationError):
+            mpr._ffprobe_cancellable([sys.executable, "-c", flood], threading.Event(),
+                                     timeout=10.0, max_stdout=256 * 1024, max_stderr=16 * 1024)
+
+    run()  # warm-up: lazy runtime threads and imports settle first
+    time.sleep(0.2)
+    fds0, threads0 = census()
+    rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    started = time.monotonic()
+    for _ in range(8):
+        run()
+    time.sleep(0.3)
+    fds1, threads1 = census()
+    rss1 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    assert fds1 <= fds0, f"fd leak {fds0}->{fds1}"
+    assert threads1 <= threads0, f"thread leak {threads0}->{threads1}"
+    assert (rss1 - rss0) < 64 * 1024, "peak RSS grew by more than 64 MiB (ru_maxrss KiB)"
+    assert time.monotonic() - started < 40
