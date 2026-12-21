@@ -183,3 +183,25 @@ def test_waiver_needs_a_valid_expiry_and_stops_excusing_after_it():
     assert api_compat.unwaived(found, api_compat.load_waivers(json.dumps([entry]), today=day)) == []
     expired = api_compat.load_waivers(json.dumps([entry]), today=day + datetime.timedelta(days=1))
     assert api_compat.unwaived(found, expired) == found                                            # blocks again
+
+
+def _with_param(doc, **param):
+    doc = copy.deepcopy(doc)
+    doc["paths"]["/api/room/access"]["post"]["parameters"] = [dict(name="room", **param)]
+    return doc
+
+
+def test_parameter_semantics_are_diffed():
+    base = _with_param(BASE, **{"in": "query", "schema": {"type": "string"}})
+    cases = {
+        "parameter-removed": copy.deepcopy(BASE),
+        "parameter-now-required": _with_param(BASE, **{"in": "query", "required": True, "schema": {"type": "string"}}),
+        "type-changed": _with_param(BASE, **{"in": "query", "schema": {"type": "integer"}}),
+    }
+    for kind, doc in cases.items():
+        assert kind in {k for _, k, _ in api_compat.compare(base, doc)}, kind
+    added = {(s, k) for s, k, _ in api_compat.compare(BASE, base)}
+    assert added == {("additive", "parameter-added")}
+    required = {k for _, k, _ in api_compat.compare(BASE, _with_param(BASE, **{"in": "query", "required": True, "schema": {}}))}
+    assert "required-parameter-added" in required
+    assert api_compat.compare(base, copy.deepcopy(base)) == []
