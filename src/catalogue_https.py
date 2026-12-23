@@ -74,7 +74,7 @@ def endpoint(url):
                      and params["limit"] == "20")
         elif params.get("action") == "wbgetentities":
             valid = (set(params) == {"format", "action", "ids", "props", "languages"}
-                     and params["format"] == "json" and params["languages"] == "en"
+                     and params["format"] == "json" and params["languages"] in ("en", "en|mul")
                      and params["props"] == "claims|labels|aliases"
                      and bool(re.fullmatch(r"Q[1-9]\d{0,11}(?:\|Q[1-9]\d{0,11}){0,4}", params["ids"])))
     elif host == "commons.wikimedia.org" and path == "/w/api.php":
