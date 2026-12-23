@@ -25,15 +25,20 @@ _COUNTER = re.compile(r"[\d\s.,:/#-]+|(?:ch|channel|input|hdmi)\s*\d+", re.I)
 def _seconds(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value) if math.isfinite(value) and value >= 0 else None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
 
 
 def _enrolled(enrollment, device_id, now):
-    return (isinstance(enrollment, dict) and enrollment.get("device_id") == device_id
-            and enrollment.get("revoked") is not True
-            and enrollment.get("audience") in {"household", "host"}
-            and isinstance(enrollment.get("expires_at"), (int, float))
-            and now < enrollment["expires_at"])
+    if not isinstance(enrollment, dict) or enrollment.get("device_id") != device_id:
+        return False
+    expires = _seconds(enrollment.get("expires_at"))
+    return (enrollment.get("revoked", False) is False
+            and enrollment.get("audience") in ("household", "host")
+            and expires is not None and now < expires)
 
 
 def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
@@ -42,8 +47,9 @@ def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
     None for unsupported adapters, unenrolled/revoked/expired devices, stale or
     malformed reports. Control flags are always False.
     """
-    spec = ADAPTERS.get(adapter)
-    if spec is None or not isinstance(raw, dict) or not _enrolled(enrollment, device_id, now):
+    now = _seconds(now)
+    spec = ADAPTERS.get(adapter) if isinstance(adapter, str) else None
+    if now is None or spec is None or not isinstance(raw, dict) or not _enrolled(enrollment, device_id, now):
         return None
     seen = _seconds(raw.get("observed_at"))
     if seen is None or not 0 <= now - seen <= MAX_AGE:
