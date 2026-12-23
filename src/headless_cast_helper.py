@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from cast_connect_retry import retry_while_connecting
+from cast_connect_retry import load_and_await, reply_data, retry_while_connecting
 from media_worker_reservation import canonical_cast_uuid
 import paths
 
@@ -63,10 +63,7 @@ def _request(socket, destination, namespace, payload, deadline):
     response = []
 
     def received(*args):
-        # 13 calls callback(data); 14 calls callback(success, data).
-        data = args[0] if len(args) == 1 else (
-            args[1] if len(args) == 2 and args[0] is True else None)
-        response.append(data)
+        response.append(reply_data(args))
         ready.set()
 
     if deadline <= time.monotonic():
@@ -232,13 +229,13 @@ def main(argv: list[str]) -> int:
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
 
-        def load():
+        def load(callback_function):
             if target is not None:
                 verify_target_uuid(host, target)
-            return controller.play_media(url, content_type, title=title, stream_type=stream_type)
+            return controller.play_media(url, content_type, title=title, stream_type=stream_type,
+                                         callback_function=callback_function)
 
-        retry_while_connecting(load, not_connected=NotConnected)
-        controller.block_until_active(timeout=10)
+        load_and_await(load, controller, not_connected=NotConnected)
         return 0
     except Exception as exc:  # noqa: BLE001 - the helper's contract is an exit status plus one line
         print(f"headless cast helper failed: {exc}", file=sys.stderr)
