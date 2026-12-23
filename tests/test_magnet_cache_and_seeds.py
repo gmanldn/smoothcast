@@ -1,6 +1,7 @@
 """#8137: measured seeders sort magnet results; repeat searches come from a bounded cache."""
 import hashlib
 
+import find_schema
 import magnet_cache
 import tracker_probe as tp
 
@@ -238,3 +239,19 @@ def test_cancelled_query_never_returns_or_caches_seed_results(monkeypatch):
         provider.search_magnets("Sintel", lambda: cancelled[0])
     assert exc.value.status == 403
     assert cache.lookup("a" * 40) is None
+
+
+def test_seed_observations_expire_independently_of_the_cached_answer():
+    # The entry's monotonic clock does not advance while the host is suspended.
+    wall = [1_000_000.0]
+    cache = magnet_cache.Cache(clock=lambda: 0.0, wall=lambda: wall[0])
+    rows = [{"id": "a" * 40, "seeders": 0, "seeders_observed_at": wall[0], "seed_provenance": "observed"},
+            {"id": "b" * 40, "seeders": 7, "seeders_observed_at": wall[0] + 60, "seed_provenance": "observed"}]
+    cache.put(("q",), rows)
+    wall[0] += find_schema.FRESH_SECONDS
+    assert cache.get(("q",)) == rows
+    assert cache.lookup("a" * 40) == rows[0]
+    wall[0] += 1
+    expired = {"id": "a" * 40, "seeders": None, "seeders_observed_at": None, "seed_provenance": "unknown"}
+    assert cache.get(("q",)) == [expired, rows[1]]
+    assert cache.lookup("a" * 40) == expired

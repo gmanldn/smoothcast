@@ -10,13 +10,16 @@ import threading
 import time
 from collections import OrderedDict
 
+import find_schema
+
 TTL = 600.0
 MAX_ENTRIES = 32
 
 
 class Cache:
-    def __init__(self, *, ttl: float = TTL, size: int = MAX_ENTRIES, clock=time.monotonic):
-        self.ttl, self.size, self.clock = ttl, size, clock
+    def __init__(self, *, ttl: float = TTL, size: int = MAX_ENTRIES, clock=time.monotonic, wall=time.time):
+        # Seed stamps are wall-clock: they age even while the monotonic TTL stands still (suspend).
+        self.ttl, self.size, self.clock, self.wall = ttl, size, clock, wall
         self._rows: OrderedDict[tuple, tuple[float, list]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -29,7 +32,8 @@ class Cache:
                 del self._rows[key]
                 return None
             self._rows.move_to_end(key)
-            return copy.deepcopy(hit[1])
+            now = self.wall()
+            return [find_schema.expire_seeds(row, now) for row in copy.deepcopy(hit[1])]
 
     def put(self, key: tuple, rows: list) -> None:
         if not rows:
@@ -49,7 +53,7 @@ class Cache:
                     continue
                 for row in rows:
                     if isinstance(row, dict) and row.get("id") == identity:
-                        return copy.deepcopy(row)
+                        return find_schema.expire_seeds(copy.deepcopy(row), self.wall())
         return None
 
     def clear(self) -> None:
