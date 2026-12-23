@@ -202,6 +202,8 @@ def test_replacement_cast_is_not_cancelled_by_old_session_controls():
     ("bytes 3-4/10", 2, 2, False, False, 409),
     ("bytes 0-1/10", 2, 0, True, False, 404),
     ("bytes 0-1/10", 2, 0, False, True, 409),
+    ("bytes 3-2/10", 0, 3, False, False, 400),
+    ("bytes 9-10/10", 2, 9, False, False, 400),
 ])
 def test_invalid_upload_chunk_never_opens_file_or_reads_body(
         byte_range, length, received, cancelled, complete, status):
@@ -259,6 +261,46 @@ def test_mp4_uuid_header_cannot_be_smaller_than_its_required_bytes():
             lambda offset, length, headers=headers: headers.get(offset), uuid_size + 16)
         assert (plan.kind == "tail") is (uuid_size >= 24)
         assert (result.state == "index") is (uuid_size >= 24)
+
+
+def test_oversized_upload_chunk_is_refused_before_the_body_is_read():
+    length = portal_uploads.CHUNK_SIZE + 1
+    manager = SimpleNamespace(_get=lambda owner, uid: SimpleNamespace(size=length))
+    with pytest.raises(portal_uploads.UploadError) as error:
+        portal_uploads.UploadManager.append(manager, "owner", "upload",
+                                            f"bytes 0-{length - 1}/{length}", length, None)
+    assert error.value.status == 400
+
+
+def _box(size, kind=b"free"):
+    return size.to_bytes(4, "big") + kind
+
+
+@pytest.mark.parametrize("headers,state", [
+    ({0: _box(16)[:7]}, "unusable"),
+    ({0: _box(7)}, "unusable"),
+    ({0: _box(65)}, "unusable"),
+    ({0: _box(1), 8: (65).to_bytes(8, "big")}, "unusable"),
+    ({0: _box(1), 8: (15).to_bytes(8, "big")}, "unusable"),
+    ({0: _box(1), 8: b"short"}, "unusable"),
+    ({0: _box(1, b"moov"), 8: (64).to_bytes(8, "big")}, "index"),
+    ({0: _box(0)}, "unusable"),
+])
+def test_mp4_malformed_headers_never_name_an_index(headers, state):
+    assert mp4_index.discover_index(lambda offset, _length: headers.get(offset), 64).state == state
+
+
+def test_mp4_box_map_must_tile_the_file_with_one_bounded_index():
+    huge = mp4_index.MAX_MOOV_BYTES + 1
+    for boxes, size in (
+        ([("moov", 0, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 16), ("mdat", 8, 16)], 24),
+        ([("moov", 0, 8), ("moov", 8, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 8), ("mdat", 8, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, huge), ("mdat", huge, 8)], huge + 8),
+        ([("moov", 0, 8), ("mdat", 8, 8)], 24),
+    ):
+        assert mp4_index.plan(boxes, size) == mp4_index.UNUSABLE
 
 
 def test_find_partial_catalogue_preserves_identity_and_source_coverage():
