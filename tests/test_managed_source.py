@@ -12,7 +12,10 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import managed_source
+import update_control
+import version
 
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
@@ -265,3 +268,28 @@ def test_prepare_generation_surfaces_busy_text(monkeypatch, tmp_path):
     logs = []
     assert auto_update.prepare_generation(tmp_path, tmp_path, "a" * 40, log=logs.append) is False
     assert "machine busy" in logs[0] and "could not be verified" not in logs[0]
+
+
+@pytest.mark.parametrize("path", ["provenance", "probe", "verified-update"])
+def test_tag_fetches_prune_deleted_remote_branches(tmp_path, origin, checkout, path):
+    before = run(checkout, "rev-parse", "HEAD").stdout.strip()
+    run(checkout, "checkout", "-q", "-b", "main")  # the updater only probes release branches
+    run(origin, "branch", "main", "develop")
+    run(origin, "branch", "gone", "develop")
+    run(checkout, "fetch", "-q", "origin")
+    run(origin, "branch", "-q", "-D", "gone")
+    if path == "provenance":
+        assert not managed_source.signed_provenance(checkout, before)  # unsigned
+    elif path == "probe":
+        work = tmp_path / "work"
+        (work / "src" / "version.py").write_text(
+            f"MAJOR = {version.MAJOR}\nMINOR = {version.MINOR}\nPATCH = {version.PATCH + 1}\n",
+            encoding="utf-8")
+        run(work, "commit", "-qam", "two")
+        run(work, "push", "-q", str(origin), "develop")
+        assert update_control.find_candidate(checkout, enabled=True, channel="develop")
+    else:
+        assert update_control.refresh_checkout(checkout, enabled=True, verify=True) is None
+    refs = run(checkout, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").stdout.split()
+    assert "refs/remotes/origin/gone" not in refs
+    assert "refs/remotes/origin/develop" in refs
