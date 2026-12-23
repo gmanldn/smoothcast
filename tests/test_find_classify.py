@@ -380,3 +380,27 @@ def test_duplicate_identity_only_adds_matching_catalogue_link():
         {**film, "catalogue_url": "https://itunes.apple.com/gb/movie/example/id123"}])
     assert len(works) == 1
     assert works[0]["catalogue_url"].endswith("/id123")
+
+
+def test_reviewed_publisher_match_settles_kind_only_without_other_signal():
+    import link_acquisition as la
+    title, _, digest = la._WEBTORRENT_FILMS[2]
+    rows = [{"id": digest, "title": title, "kind": "film"}]
+
+    def classified(query, kind=None, lookup=None, results=rows):
+        return la.magnet_search_response(results, query, kind, lookup or (lambda name: []))
+
+    payload = classified(title.upper())
+    assert payload["classification"] == {
+        "kind": "film", "confidence": 0.85, "reason": "exact title match in reviewed catalogue"}
+    assert "work" not in payload and "works" not in payload
+    # Unreviewed uploads and partial titles are not identity evidence.
+    assert classified(title, results=[{**rows[0], "id": "a" * 40}])["classification"]["kind"] == "unknown"
+    assert classified(title + " trailer")["classification"]["kind"] == "unknown"
+    # Overrides, ambiguity and metadata identity keep priority.
+    assert classified(title, "music")["classification"]["kind"] == "music"
+    ambiguous = classified(title, lookup=lambda name: [
+        {"kind": "series", "title": title}, {"kind": "music", "title": title}])
+    assert ambiguous["classification"]["kind"] == "unknown"
+    series = classified(title, lookup=lambda name: [{"kind": "series", "title": title}])
+    assert series["classification"]["kind"] == "show"

@@ -148,9 +148,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        coverage = {}
+        coverage, found = {}, {row.get("id") for row in results if isinstance(row, dict)}
         classification, work, works = find_classify.classify_with_works(
-            query, lookup, kind, coverage=coverage)
+            query, lookup, kind, coverage=coverage, vetted=[
+                {"kind": "film", "title": title} for title, _, digest in _WEBTORRENT_FILMS if digest in found])
         if coverage:
             payload["metadata_coverage"] = coverage
         if works:
