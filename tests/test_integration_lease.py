@@ -690,9 +690,36 @@ def test_only_memoised_conflicts_allow_idle_backoff(monkeypatch):
 
 
 
-def test_empty_watch_advertises_once_without_renewing(monkeypatch):
+@pytest.mark.parametrize("maintenance, expected_acquisitions", [
+    ("none", 1), ("dependabot", 1), ("stuck", 1), ("both", 2),
+    ("dependabot_deferred", 1),
+])
+def test_empty_watch_advertises_once_without_renewing(monkeypatch, tmp_path,
+                                                       maintenance, expected_acquisitions):
     from contextlib import nullcontext
 
+    monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
+    monkeypatch.delenv(q.promotion_boundary.ENV, raising=False)
+    monkeypatch.setattr(q, "_dependabot_due", float("-inf") if maintenance.startswith("dependabot")
+                        or maintenance == "both" else float("inf"))
+    monkeypatch.setattr(q, "_stuck_due", float("-inf") if maintenance in ("stuck", "both")
+                        else float("inf"))
+    monkeypatch.setattr(q, "_conflicts_path", lambda: tmp_path / "conflicts.json")
+    maintenance_calls = []
+
+    def adopt(**kwargs):
+        maintenance_calls.append("dependabot")
+        if maintenance == "dependabot_deferred":
+            raise q.Refused("simulated unavailable inventory")
+
+    def stuck(**kwargs):
+        maintenance_calls.append("stuck")
+        return {}
+
+    monkeypatch.setattr(q.dependabot_adopt, "adopt", adopt)
+    monkeypatch.setattr(q.stuck_prs, "check", stuck)
+    monkeypatch.setattr(q, "conflicts_store", lambda *args: None)
+    monkeypatch.setattr(q, "run", lambda *args, **kwargs: pytest.fail("unexpected subprocess"))
     monkeypatch.setattr(sys, "argv", ["integration_queue.py", "--apply", "--watch"])
     monkeypatch.setattr(q, "exclusive", nullcontext)
     monkeypatch.setattr(q, "resolve_state_path", lambda: None)
@@ -700,7 +727,7 @@ def test_empty_watch_advertises_once_without_renewing(monkeypatch):
     monkeypatch.setattr(q.os, "nice", lambda n: None, raising=False)
     monkeypatch.setattr(q, "pressure", lambda: "")
     monkeypatch.setattr(q, "queued_numbers", lambda: [])
-    monkeypatch.setattr(q, "conflicts_load", lambda: {})
+    monkeypatch.setattr(q, "conflicts_load", lambda *args: {})
     acquired, delays, released = [], [], []
     monkeypatch.setattr(q, "lease_acquire", lambda holder: acquired.append(holder) or True)
     monkeypatch.setattr(q, "lease_release", released.append)
@@ -713,8 +740,52 @@ def test_empty_watch_advertises_once_without_renewing(monkeypatch):
     monkeypatch.setattr(q.time, "sleep", sleep)
     with pytest.raises(KeyboardInterrupt):
         q.main()
-    assert len(acquired) == 1 and acquired == released
+    assert len(acquired) == expected_acquisitions
+    assert released == [acquired[0]]
+    assert all(holder == acquired[0] for holder in acquired)
+    expected_calls = (["dependabot"] if maintenance.startswith("dependabot")
+                      or maintenance == "both" else [])
+    if maintenance in ("stuck", "both"):
+        expected_calls.append("stuck")
+    assert maintenance_calls == expected_calls
     assert delays[0] < delays[1] < delays[2]
+
+
+@pytest.mark.parametrize("helper, due, interval, operation", [
+    ("adopt_dependabot", "_dependabot_due", "DEPENDABOT_INTERVAL", "adopt"),
+    ("watch_stuck", "_stuck_due", "STUCK_INTERVAL", "check"),
+])
+def test_periodic_maintenance_requires_live_lease_and_obeys_cadence(
+        monkeypatch, tmp_path, helper, due, interval, operation):
+    now = [1000.0]
+    leases, work = [], []
+    allowed = [False]
+    monkeypatch.setattr(q, due, float("-inf"))
+    monkeypatch.setattr(q, "_conflicts_path", lambda: tmp_path / "conflicts.json")
+    monkeypatch.setattr(q, "conflicts_load", lambda *args: {})
+    monkeypatch.setattr(q, "conflicts_store", lambda *args: None)
+    monkeypatch.setattr(q, "lease_acquire", lambda holder: leases.append(holder) or allowed[0])
+    monkeypatch.setattr(q, "run", lambda *args, **kwargs: pytest.fail("unexpected subprocess"))
+
+    def perform(**kwargs):
+        work.append(now[0])
+        return {}
+
+    module = q.dependabot_adopt if operation == "adopt" else q.stuck_prs
+    monkeypatch.setattr(module, operation, perform)
+    call = getattr(q, helper)
+    assert call("holder", clock=lambda: now[0]) is False
+    assert not work
+    allowed[0] = True
+    assert call("holder", clock=lambda: now[0]) is True
+    assert work == [1000.0]
+    now[0] += getattr(q, interval) - 1
+    assert call("holder", clock=lambda: now[0]) is False
+    assert len(leases) == 2
+    now[0] += 1
+    assert call("holder", clock=lambda: now[0]) is True
+    assert work == [1000.0, now[0]]
+    assert leases == ["holder"] * 3
 
 
 def test_supplied_queue_snapshot_is_not_refetched(monkeypatch):
@@ -1066,6 +1137,9 @@ def _service(monkeypatch, tmp_path, *, reload_first=False, reexeced=False, launc
         (root.parent / "launch.py").write_text("# launcher\n")
     monkeypatch.setattr(sys, "argv", ["integration_queue.py", "--apply", "--watch"])
     monkeypatch.setenv("SC_INTEGRATION_SERVICE_REFRESH", "1")
+    monkeypatch.delenv(q.promotion_boundary.ENV, raising=False)
+    monkeypatch.setattr(q, "_dependabot_due", float("inf"))
+    monkeypatch.setattr(q, "_stuck_due", float("inf"))
     monkeypatch.setenv(q.REEXEC_ENV, "1")  # registers restoration of whatever restart_in_place sets
     if not reexeced:
         monkeypatch.delenv(q.REEXEC_ENV)
