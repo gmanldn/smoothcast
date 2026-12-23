@@ -9,18 +9,26 @@ KEEP_NEWEST = 3
 _NAME = re.compile(r"hls-generation-[0-9a-f]{12}")
 
 
-def referenced_generations() -> set[str] | None:
-    """Generation names in any live process argv, or None if /proc is unreadable."""
-    proc = Path("/proc")
-    if not proc.is_dir():
-        return None
+def referenced_generations(proc: Path = Path("/proc")) -> set[str] | None:
+    """Observed generation names, or None if process inspection is incomplete."""
     found: set[str] = set()
-    for entry in proc.iterdir():
-        try:
-            found.update(_NAME.findall(
-                (entry / "cmdline").read_bytes().decode("utf-8", "replace")))
-        except OSError:
-            continue  # exited or unreadable: not a worker we can name
+    try:
+        for entry in proc.iterdir():
+            if not entry.name.isascii() or not entry.name.isdecimal():
+                continue
+            try:
+                found.update(_NAME.findall(
+                    (entry / "cmdline").read_bytes().decode("utf-8", "replace")))
+            except (FileNotFoundError, ProcessLookupError):
+                # Only a vanished PID is benign. A live PID with unavailable
+                # cmdline is not evidence that its generation is unused.
+                try:
+                    entry.stat()
+                except FileNotFoundError:
+                    continue
+                return None
+    except OSError:
+        return None
     return found
 
 
@@ -28,6 +36,7 @@ def prune_generations(cache_root: Path, keep: Path | None = None) -> list[str]:
     """Remove stale snapshots; never the current, a live-referenced or newest KEEP_NEWEST.
 
     Best effort, never raises; removes nothing if live processes cannot be inspected.
+    Process inspection alone cannot fence a pending worker launch.
     """
     try:
         live = referenced_generations()
@@ -38,8 +47,13 @@ def prune_generations(cache_root: Path, keep: Path | None = None) -> list[str]:
                       key=lambda d: d.stat().st_mtime, reverse=True)
         protected = live | {d.name for d in dirs[:KEEP_NEWEST]} | {Path(keep).name if keep else ""}
         stale = [d for d in dirs if d.name not in protected]
-        for d in stale:
-            shutil.rmtree(d, ignore_errors=True)
-        return [d.name for d in stale]
     except OSError:
         return []
+    removed = []
+    for d in stale:
+        try:
+            shutil.rmtree(d)
+        except OSError:
+            continue
+        removed.append(d.name)
+    return removed
