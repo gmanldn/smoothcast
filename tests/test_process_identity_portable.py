@@ -23,6 +23,7 @@ class FakeProcess:
         self.argv = tuple(argv)
         self.started = created
         self.owner = user
+        self.environment = {}
         self.actions = []
 
     def oneshot(self):
@@ -36,6 +37,9 @@ class FakeProcess:
 
     def username(self):
         return self.owner
+
+    def environ(self):
+        return dict(self.environment)
 
     def terminate(self):
         self.actions.append("TERM")
@@ -156,6 +160,23 @@ def test_direct_signal_refuses_foreign_user_reused_pid_and_argv_mutation(monkeyp
     assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
     p.argv = kwargs["expected_argv"]
     p.owner = "someone-else"
+    assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
+    assert p.actions == ["TERM"]
+
+
+def test_direct_signal_rechecks_media_worker_namespace_at_signal_boundary(monkeypatch):
+    p = ffmpeg()
+    p.environment = {"SMOOTHCAST_MEDIA_WORKER": "a" * 32}
+    monkeypatch.setattr(identity, "psutil", fake_psutil(p))
+    kwargs = dict(
+        expected_start=p.started, expected_argv=p.argv,
+        expected_environment={"SMOOTHCAST_MEDIA_WORKER": "a" * 32},
+        server_script=str(streamer.SERVER_SCRIPT),
+        progress_file=str(streamer.PROGRESS_FILE),
+    )
+    assert identity.signal_verified(p.pid, "encoder", **kwargs)
+    assert p.actions == ["TERM"]
+    p.environment["SMOOTHCAST_MEDIA_WORKER"] = "b" * 32
     assert not identity.signal_verified(p.pid, "encoder", force=True, **kwargs)
     assert p.actions == ["TERM"]
 

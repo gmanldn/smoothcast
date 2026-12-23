@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import startup_cleanup as cleanup
 import streamer
+import paths
 
 
 def process(pid, kind):
@@ -277,6 +278,10 @@ class StartupCleanupTests(unittest.TestCase):
         self.assertEqual(
             [call.kwargs["force"] for call in signal.call_args_list],
             [False, True],
+        )
+        self.assertEqual(
+            [call.kwargs["expected_environment"] for call in signal.call_args_list],
+            [{paths.MEDIA_WORKER_ENV: None}, {paths.MEDIA_WORKER_ENV: None}],
         )
 
     @unittest.skipIf(os.name == "nt", "POSIX user-id process ownership")
