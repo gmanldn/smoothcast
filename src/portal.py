@@ -103,6 +103,7 @@ import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_external_identify
+import find_classify
 import find_lookup
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
@@ -2527,6 +2528,11 @@ class _Handler(BaseHTTPRequestHandler):
             if not callable(search):
                 return self._error(503, unavailable)
             stream_gone = [False]
+            stream_lock = threading.Lock()  # #8820: early works and source events share the stream
+            def send_event(event, data):
+                with stream_lock:
+                    if not stream_gone[0] and not self._send_sse_event(event, data):
+                        stream_gone[0] = True
             def cancelled():
                 return stream_gone[0] or not self.server.session_key_active(owner)
             progressive = handler_name == "search_magnets_stream"
@@ -2536,9 +2542,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 def on_source(source, rows):
-                    if not cancelled() and not self._send_sse_event(
-                            "source", {"source": source, "results": rows}):
-                        stream_gone[0] = True
+                    if not cancelled():
+                        send_event("source", {"source": source, "results": rows})
 
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
@@ -2558,8 +2563,19 @@ class _Handler(BaseHTTPRequestHandler):
                             fetch = portal_external_identify._fetcher(provider, stopped, deadline)
                             return find_lookup.live_candidates(name, fetch, stopped, deadline)
                     lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
-                    payload = link_acquisition.magnet_discovery_response(
-                        discover, body.get("q"), body.get("kind"), lookup, cancelled)
+                    query, finish = body.get("q"), None
+                    if progressive and isinstance(query, str) and 3 <= len(query.strip()) <= 200:
+                        def classify(once, coverage):
+                            return find_classify.classify_with_works(
+                                query, once, body.get("kind"), coverage=coverage)[2]
+                        lookup, finish = find_lookup.publish_early(
+                            lookup, classify, lambda data: send_event("works", data))
+                    try:
+                        payload = link_acquisition.magnet_discovery_response(
+                            discover, query, body.get("kind"), lookup, cancelled)
+                    finally:
+                        if finish is not None:
+                            finish()
                 else:
                     results = discover()
                     if cancelled():

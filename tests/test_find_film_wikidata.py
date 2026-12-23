@@ -12,6 +12,8 @@ import catalogue_https
 import external_identify
 import find_classify
 import find_film_wikidata
+import find_lookup
+import link_acquisition
 import portal
 import portal_external_art
 
@@ -122,7 +124,6 @@ def test_reply_that_closes_its_socket_once_read_is_returned(monkeypatch):
 
 def test_sandboxed_fetch_identifies_itself_to_wikidata(monkeypatch):
     calls = []
-    import link_acquisition
     monkeypatch.setattr(link_acquisition, "_archive_fetch",
                         lambda *a, **k: calls.append(k) or b"{}")
     provider = type("P", (), {"launcher": "l", "archive_curl": "c",
@@ -159,3 +160,35 @@ global.setTimeout=(resolve)=>resolve();
 """
     subprocess.run(["node", "-"], input=harness + source + checks, text=True, check=True, timeout=30)
     assert "if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){" in html
+
+
+def test_identified_film_reaches_the_search_reply_and_is_published_early():
+    seen, published = [], []
+    films = _fetch(seen)
+
+    def fetch(url):
+        if url.startswith(("https://itunes.apple.com/", "https://www.wikidata.org/w/api.php?action=query")):
+            return films(url)
+        return []
+
+    def live(name, stopped, deadline):
+        return find_lookup.live_candidates(name, fetch, stopped, deadline)
+
+    lookup = find_lookup.with_live_fallback(None, live, lambda: False, broad=True)
+    calls = []
+
+    def counted(name):
+        calls.append(name)
+        return lookup(name)
+
+    def classify(once, coverage):
+        return find_classify.classify_with_works(
+            "robin hood kevin", once, None, coverage=coverage)[2]
+
+    once, finish = find_lookup.publish_early(counted, classify, published.append)
+    payload = link_acquisition.magnet_discovery_response(
+        lambda: [], "robin hood kevin", None, once, lambda: False)
+    finish()
+    assert [(w["title"], w["match_rank"]) for w in payload["works"] if w["kind"] == "film"] == [(FILM, 0)]
+    assert [w["title"] for w in published[0]["works"] if w["kind"] == "film"] == [FILM]
+    assert len(calls) == 1, "the final reply reuses the early observation"
