@@ -1188,3 +1188,24 @@ def test_mixed_restart_scope_does_not_forget_deferred_cast(monkeypatch):
     loaded["portal"] = scope.LoadedBaseline(c, view(c), lambda _: None)
     result = scope.plan_loaded(loaded, c, new_view=view(c), read_new=lambda _: None)
     assert result == scope.MixedServicePlan(("cast-agent",), ())
+
+
+def test_mixed_restart_plan_keeps_busy_cast_pinned_without_stalling_portal(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import restart_plan as planner
+    import service_restart_scope as scope
+
+    gens = {"portal": 7, "cast-agent": 3}
+    pending = scope.MixedServicePlan(("portal", "cast-agent"), ("mesh",))
+    for idle in (False, None):
+        result = planner.build_mixed(pending, gens, casting_idle=idle)
+        assert result.steps == (planner.RestartStep("portal", 7, 8),)
+        assert result.deferred == (planner.DeferredStep("mesh", "scope_unproven"),
+                                   planner.DeferredStep("cast-agent", "casting_not_idle"))
+        assert gens == {"portal": 7, "cast-agent": 3}
+    after = planner.build_mixed(scope.MixedServicePlan(("cast-agent",), ()),
+                                {"portal": 8, "cast-agent": 3}, casting_idle=True)
+    assert after.steps == (planner.RestartStep("cast-agent", 3, 4),)
+    assert after.deferred == ()
