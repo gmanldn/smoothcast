@@ -978,8 +978,10 @@ def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
     assert until(lambda: "boolean true" in property_value("CanSeek"), LOAD_WAIT), "loaded track cannot seek"
     command("Pause", "PAUSE")
     assert until(lambda: '"Paused"' in property_value("PlaybackStatus"))
+    # MPRIS Seek is relative: the offset is added to where the paused track stands.
+    paused_at = int(re.search(r"int64 (\d+)", property_value("Position"))[1]) / 1_000_000
     command("Seek", "SEEK", "int64:100000")
-    assert service.calls("SEEK")[-1]["currentTime"] == pytest.approx(0.1)
+    assert service.calls("SEEK")[-1]["currentTime"] == pytest.approx(paused_at + 0.1, abs=1e-5)
     metadata = property_value("Metadata")
     track = re.search(r'object path "(/org/mpris/MediaPlayer2/Track/[^\"]+)"', metadata)
     assert track is not None, metadata
