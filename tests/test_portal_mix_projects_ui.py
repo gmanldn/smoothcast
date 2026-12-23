@@ -123,3 +123,69 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix-projects.json")
+    portal_mix_projects._STORE.clear()
+    rig = PortalRig()
+    rig.server.pin_required = False
+    rig.server.is_host_client = lambda _address: True
+    rig.server.status_snapshot = lambda: {"queue": [], "queue_revision": 1}
+    browser = None
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            first = browser.new_context(service_workers="block")
+            page = first.new_page()
+            origin = f"http://{rig.host}"
+            allowed_origin = [origin]
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(allowed_origin[0] + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            page.locator('nav a[href="#projectsPanel"]').click()
+            page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+            for name in ("First project", "Second project"):
+                page.locator("#projectCreateName").fill(name)
+                page.locator("#projectCreateButton").click()
+                page.locator("#projectStatus").get_by_text(
+                    f"Saved “{name}” · revision 1.").wait_for()
+            before_restart = portal_mix_projects.shared_store()
+            ids = {project["name"]: project["id"] for project in before_restart.list()}
+            current_id = before_restart.current_id()
+            assert current_id == ids["Second project"]
+
+            first.close()
+            rig.close()
+            portal_mix_projects._STORE.clear()
+            rig = PortalRig()
+            rig.server.pin_required = False
+            rig.server.is_host_client = lambda _address: True
+            rig.server.status_snapshot = lambda: {"queue": [], "queue_revision": 1}
+
+            second = browser.new_context(service_workers="block")
+            page = second.new_page()
+            origin = f"http://{rig.host}"
+            allowed_origin[0] = origin
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            page.locator('nav a[href="#projectsPanel"]').click()
+            page.locator("#projectStatus").get_by_text("Opened “Second project”", exact=False).wait_for()
+            assert page.locator("#projectSelect").input_value() == current_id
+            for name in ("First project", "Second project"):
+                assert page.locator("#projectSelect option").filter(has_text=name).count() == 1
+            page.locator("#projectSelect").select_option(label="First project")
+            page.locator("#projectStatus").get_by_text("Opened “First project”", exact=False).wait_for()
+            assert page.locator("#projectSelect").input_value() == ids["First project"]
+            second.close()
+            browser.close()
+    finally:
+        rig.close()
