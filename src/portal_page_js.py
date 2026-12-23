@@ -1531,6 +1531,9 @@ function paintIncoming(){
         const target=li._remove;if(!target||remove.disabled)return;
         if(target.kind!=="external")return actOnQueueLink(target);
         if(nowRow?.remove?.key!==target.key)return;
+        if(document.activeElement===remove)$("openUploadEntry")?.focus({preventScroll:true});
+        const feedback=$("queueFeedback");
+        if(feedback)feedback.textContent="Paused external playback hidden from this Queue.";
         dismissedExternalQueueKey=target.key;nowRow=null;paintIncomingSoon();
       });
       const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
