@@ -4147,11 +4147,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     return Date.now()<seen.until?result.seeders+" seeds (tracker-reported)":"Seeds not measured";
   }
   function expireSeeds(){
-    const now=Date.now(),expired=id=>seedSeen.has(id)&&seedSeen.get(id).until<=now;
+    const now=Date.now(),due=new Set([...seedSeen].filter(([,seen])=>!seen.stripped&&seen.until<=now).map(([id])=>id));
     // Only the last match is the seed segment; a title or creator may look like one.
     const strip=text=>text.replace(/\d+ seeds \(tracker-reported\)(?![^]*seeds \(tracker-reported\))/,"Seeds not measured");
-    for(const [id,entry] of rows)if(expired(id)){entry.meta.textContent=strip(entry.meta.textContent);entry.freshMeta=strip(entry.freshMeta)}
-    for(const [id,row] of progressRows)if(expired(id))row._meta.textContent=strip(row._meta.textContent);
+    for(const [id,entry] of rows)if(due.has(id)){entry.meta.textContent=strip(entry.meta.textContent);entry.freshMeta=strip(entry.freshMeta)}
+    for(const [id,row] of progressRows)if(due.has(id))row._meta.textContent=strip(row._meta.textContent);
+    for(const id of due)seedSeen.get(id).stripped=true;
     const next=Math.min(...[...seedSeen.values()].map(seen=>seen.until).filter(until=>until>now));
     seedTimer=Number.isFinite(next)?setTimeout(expireSeeds,next-now):0;
   }

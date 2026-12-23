@@ -154,6 +154,7 @@ for(const text of [first.meta.textContent,first.freshMeta,metaText(a)]){
 assert.ok(later._meta.textContent.includes("0"+counted),"a later measurement keeps its own deadline");
 advance(FRESH/2);
 assert.ok(later._meta.textContent.includes("Seeds not measured"));
+assert.ok(first.meta.textContent.includes("9"+counted),"a later pass must not strip an already expired row again");
 assert.equal(timers.length,0,"no polling once everything has expired");
 assert.ok(metaText(row("a",4,70)).includes("4"+counted),"a new measurement is shown");
 """ % find_schema.FRESH_SECONDS
