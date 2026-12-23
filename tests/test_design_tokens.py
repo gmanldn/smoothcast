@@ -182,6 +182,7 @@ def test_signature_sweep_and_electric_glass_button_contrast(scheme):
     assert c["button_glass_from"] == "#102D49" and c["button_glass_to"] == "#153F66"
     for endpoint in ("button_glass_from", "button_glass_to"):
         assert dt.contrast_ratio(c["button_glass_text"], c[endpoint]) >= 7
+    assert c["button_disabled"] == "#285D8C"  # muted but recognisably blue
     assert dt.contrast_ratio(c["button_disabled_text"], c["button_disabled"]) >= 4.5
     for surface in ("bg", "card", "input"):
         assert dt.contrast_ratio(c["button_focus"], c[surface]) >= 3
