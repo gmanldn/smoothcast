@@ -39,19 +39,30 @@ def filter_for(media: object) -> str | None:
 
 
 @lru_cache(maxsize=1)
+def _listed_filters() -> frozenset[str]:
+    """Filter names from a completed listing; failures raise so they are not cached."""
+    result = subprocess.run(
+        [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-filters"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False,
+    )
+    if result.returncode:
+        raise OSError(f"ffmpeg -filters exited with {result.returncode}")
+    return frozenset(re.findall(r"(?m)^\s*[.A-Z|]{3}\s+(\w+)\s+", result.stdout))
+
+
 def filters_available() -> bool:
-    """Ask the selected FFmpeg once. No device or GUI access is involved."""
+    """Ask the selected FFmpeg once it answers. No device or GUI access is involved.
+
+    A timed-out or failed probe (busy host) is retried on the next call (#3035).
+    """
     try:
-        result = subprocess.run(
-            [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-filters"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=False,
-        )
+        names = _listed_filters()
     except (OSError, subprocess.TimeoutExpired):
         return False
-    if result.returncode:
-        return False
-    names = set(re.findall(r"(?m)^\s*[.A-Z|]{3}\s+(\w+)\s+", result.stdout))
     return {"zscale", "tonemap"}.issubset(names)
+
+
+filters_available.cache_clear = _listed_filters.cache_clear  # type: ignore[attr-defined]
 
 
 def require_available(media: object) -> None:
