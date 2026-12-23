@@ -29,9 +29,9 @@ SCRIPT = r"""
       const request=data.launch_refresh;
       if(!request||request===sessionStorage.getItem(ack))return;
       // An explicit relaunch refreshes the tab only when local drafts are safe.
-      if(uploading||casting||document.getElementById("videoFile")?.files?.length||window.scHasDrafts?.())return;
+      if(reloadBlocked())return;
       sessionStorage.setItem(ack,request);
-      window.scSaveDrafts?.();window.scBootShow?.();location.reload();
+      reloadWithGrace();
     }catch(_){}finally{clearTimeout(deadline);pending=false}
   }
   // A closed tab frees its lease at once. Reload and navigation also fire pagehide; the

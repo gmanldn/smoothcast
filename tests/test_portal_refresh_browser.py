@@ -320,8 +320,11 @@ def test_relaunch_refreshes_existing_tab_without_opening_another(tmp_path, monke
             page = opened[0]
             page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_tab')")
             page.evaluate("window.scLauncherTestSentinel = true")
+            page.add_init_script("""window.__launcherQuietAtNavigation =
+                sessionStorage.getItem("sc_silent_roll") === "1";""")
             assert guard(origin + "/")
             page.wait_for_function("() => !window.scLauncherTestSentinel", timeout=20000)
+            assert page.evaluate("window.__launcherQuietAtNavigation") is True
             assert len(context.pages) == 1 and len(opened) == 1
             page.wait_for_function("() => !!sessionStorage.getItem('sc_launcher_refresh')")
             browser.close()

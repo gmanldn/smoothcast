@@ -620,3 +620,50 @@ assert.equal(reloads,0); // preserve active upload/draft even for changed code
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
+
+
+def test_launcher_refresh_reuses_shared_reload_fences_and_grace():
+    """A launcher heartbeat cannot discard a local file or mask a live room."""
+    if not shutil.which("node"):
+        raise unittest.SkipTest("requires Node.js")
+    guard = JS[JS.index("function retainedLocalFile(){"):JS.index("function flipForward(){")]
+    launcher = runpy.run_path(str(ROOT / "src/portal_launcher_tab.py"))["SCRIPT"]
+    harness = r"""
+const assert=require("node:assert/strict");
+let uploading=false,casting=false,draft=false,preview=false,retained=false;
+let reloads=0,saves=0,splashes=0,request="request-1";
+const token="a".repeat(32),store=new Map([["sc_launcher_tab",token]]);
+const file={files:[]},dialog={open:false},nodes={videoFile:file,queueAddDialog:dialog,
+  openLocal:{get hidden(){return !retained}},
+  openLocalVideo:{getAttribute(){return retained?"blob:local-film":null}}};
+const document={getElementById:id=>nodes[id],addEventListener(){},hidden:false};
+const sessionStorage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
+const history={},location={hash:"",reload(){reloads++}};
+const window={addEventListener(){},scHasDrafts:()=>draft,scSaveDrafts:()=>saves++,
+  scBootShow:()=>splashes++,scLocalPreview:{active:()=>preview}};
+let pulse;
+function setInterval(fn){pulse=fn}
+async function fetch(){return {ok:true,json:async()=>({launch_refresh:request})}}
+"""
+    checks = r"""
+(async()=>{
+  retained=true;
+  // The immediate heartbeat has yielded at fetch; local media now owns the page.
+  await new Promise(setImmediate);
+  assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);
+  for(const set of [
+    v=>{retained=v},v=>{preview=v},v=>{uploading=v},v=>{casting=v},
+    v=>{draft=v},v=>{dialog.open=v},v=>{file.files=v?[{}]:[]}
+  ]){
+    retained=false;set(true);await pulse();set(false);
+    assert.equal(reloads,0);assert.equal(store.has("sc_launcher_refresh"),false);
+  }
+  await pulse();
+  assert.equal(reloads,1);assert.equal(saves,1);assert.equal(splashes,0);
+  assert.equal(store.get("sc_launcher_refresh"),request);
+  assert.equal(store.get("sc_silent_roll"),"1");
+  await pulse();assert.equal(reloads,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + guard + launcher + checks,
+                   text=True, check=True, timeout=10)
