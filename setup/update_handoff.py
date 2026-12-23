@@ -83,6 +83,11 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
     bad = _invalid_evidence(ev, now, need)
     if bad:
         return bad
+    # Validate the recorded proof at its own observation, not at the new
+    # receipt's time: a fresh receipt may renew expired receipt freshness.
+    if (_invalid_evidence(bound, observed_at, need)
+            or observed_at >= bound.expires_at):
+        return "bound_evidence_uncertain"
     if now < observed_at:
         return "clock_regressed"
     if bound.receipt_at is not None:
@@ -189,19 +194,24 @@ def _abort(h: Handoff, reason: str) -> Handoff:
     return replace(h, state=ABORTED, reason=reason, rollback_required=h.state != IDLE)
 
 
-def prepare(h: Handoff, ev: Evidence, now: float, min_buffer_s: float) -> Handoff:
+def prepare(h: Handoff, ev: Evidence | None, now: float, min_buffer_s: float) -> Handoff:
     """IDLE -> PREPARING, binding the process/lease/candidate/worker/epoch/receiver."""
     if h.state != IDLE:
         return h
-    if _invalid_evidence(ev, now, min_buffer_s) or now >= ev.expires_at:
+    if (not isinstance(ev, Evidence) or _invalid_evidence(ev, now, min_buffer_s)
+            or now >= ev.expires_at):
         return replace(h, state=ABORTED, reason="invalid_prepare")
     return Handoff(PREPARING, ev, min_buffer_s, observed_at=now)
 
 
-def ready(h: Handoff, ev: Evidence, now: float) -> Handoff:
+def ready(h: Handoff, ev: Evidence | None, now: float) -> Handoff:
     """PREPARING -> READY only when fresh evidence still matches and buffer suffices."""
     if h.state not in (PREPARING, READY):
         return h
+    if not isinstance(ev, Evidence):
+        return _abort(h, "evidence_missing")
+    if not isinstance(h.bound, Evidence):
+        return _abort(h, "bound_evidence_missing")
     bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
     if bad:
         return _abort(h, bad)
@@ -214,12 +224,16 @@ def ready(h: Handoff, ev: Evidence, now: float) -> Handoff:
     return replace(h, state=READY, bound=bound, observed_at=now)
 
 
-def commit(h: Handoff, ev: Evidence, now: float) -> Handoff:
+def commit(h: Handoff, ev: Evidence | None, now: float) -> Handoff:
     """READY -> COMMITTED after re-proving delivery; any doubt aborts."""
     if h.state == COMMITTED:
         return h
     if h.state != READY:
         return _abort(h, "not_ready")
+    if not isinstance(ev, Evidence):
+        return _abort(h, "evidence_missing")
+    if not isinstance(h.bound, Evidence):
+        return _abort(h, "bound_evidence_missing")
     bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
     if bad:
         return _abort(h, bad)
