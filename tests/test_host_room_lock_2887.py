@@ -122,4 +122,5 @@ let csrf="",lastRoom={can_rename:true};
   csrf="rejoined";await ticks[0]();assert.deepEqual(posts,["/api/room/access"]);
 })().catch(error=>{console.error(error);process.exit(1)});
 """
-    subprocess.run([node, "-"], input=harness + script + checks, check=True, text=True, timeout=60)
+    done = subprocess.run([node, "-"], input=harness + script + checks, text=True, timeout=60)
+    assert done.returncode == 0

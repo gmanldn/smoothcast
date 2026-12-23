@@ -95,8 +95,12 @@ def _cases(module):
             yield f"{name}[{i}]", fn, extra
 
 
-def run_tests(source: str | None) -> list[str]:
-    """Names of failing test cases against the real module (None) or a mutated source."""
+def run_tests(source: str | None, *, first_failure: bool = False) -> list[str]:
+    """Names of failing test cases against the real module (None) or a mutated source.
+
+    ``first_failure`` stops once one case fails: that already kills a mutant, and running the
+    rest of the git-backed cases for it pushed the gate past the per-test timeout on macOS (#8686).
+    """
     saved = {k: sys.modules.get(k) for k in ("selective_tree", "selective_plan")}
     sys.path.insert(0, str(SOURCE.parent))
     failures: list[str] = []
@@ -117,6 +121,8 @@ def run_tests(source: str | None) -> list[str]:
                         fn(**kwargs)
                     except BaseException:  # noqa: BLE001 - any failure kills the mutant
                         failures.append(f"{file}::{label}")
+                        if first_failure:
+                            return failures
     finally:
         sys.path.remove(str(SOURCE.parent))
         for k, v in saved.items():
@@ -135,7 +141,7 @@ def mutate(original: str, old: str, new: str) -> str:
 
 def survivors() -> list[str]:
     original = SOURCE.read_text(encoding="utf-8")
-    return [name for name, old, new in MUTANTS if not run_tests(mutate(original, old, new))]
+    return [name for name, old, new in MUTANTS if not run_tests(mutate(original, old, new), first_failure=True)]
 
 
 if __name__ == "__main__":

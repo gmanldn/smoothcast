@@ -10,8 +10,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import agent  # noqa: E402
-from ci import closure_evidence as E  # noqa: E402
+import agent
+from ci import closure_evidence as E
 
 SHA = "a" * 40
 OTHER = "b" * 40
