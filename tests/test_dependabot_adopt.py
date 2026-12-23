@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 
-import dependabot_adopt as adopter  # noqa: E402
+import dependabot_adopt as adopter
 
 HEAD = "a" * 40
 BOT = [{"login": "dependabot[bot]"}]
