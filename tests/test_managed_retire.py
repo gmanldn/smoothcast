@@ -325,3 +325,59 @@ def test_non_ascii_numeric_proc_entry_is_not_a_pid(tmp_path):
     proc = tmp_path / "proc"
     (proc / "²").mkdir(parents=True)
     assert mr.live_generations(tmp_path / "install", proc) == set()
+
+
+@pytest.mark.parametrize("source", ["cmdline", "cwd"])
+def test_live_process_referencing_renamed_generation_preserves_residue(tmp_path, monkeypatch, source):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    stale = root / "releases" / (".retired-" + C[0])
+    (root / "releases" / C[0]).rename(stale)
+    proc = tmp_path / "proc"
+    entry = proc / "42"
+    entry.mkdir(parents=True)
+    command = b"python\0" + (os.fsencode(stale / "src/worker.py") if source == "cmdline" else b"worker.py")
+    (entry / "cmdline").write_bytes(command)
+    readlink = os.readlink
+
+    def cwd(path):
+        if path == entry / "cwd":
+            return str(stale if source == "cwd" else tmp_path)
+        return readlink(path)
+
+    monkeypatch.setattr(mr.os, "readlink", cwd)
+    scan = mr.live_generations
+    assert scan(root, proc) == {C[0]}
+    monkeypatch.setattr(mr, "live_generations", lambda root: scan(root, proc))
+    mr.retire_generations(root, keep=0)
+    assert (stale / "f").read_text() == "x"
+
+
+@pytest.mark.parametrize("protection", ["live", "pin", "current", "previous"])
+def test_crash_residue_respects_generation_protection(tmp_path, protection):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    commit = {"current": C[8], "previous": C[7]}.get(protection, C[0])
+    stale = root / "releases" / (".retired-" + commit)
+    stale.mkdir()
+    (stale / "f").write_text("preserve")
+    if protection == "pin":
+        (root / mr.PIN_DIRECTORY).mkdir()
+        (root / mr.PIN_DIRECTORY / commit).touch()
+    live = {commit} if protection == "live" else set()
+    mr.retire_generations(root, keep=0, live=live)
+    assert (stale / "f").read_text() == "preserve"
+
+
+def test_residue_cleanup_only_accepts_exact_commit_and_does_not_overwrite(tmp_path):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    malformed = root / "releases" / ".retired-unrelated"
+    malformed.mkdir()
+    (malformed / "f").write_text("preserve")
+    stale = root / "releases" / (".retired-" + C[0])
+    stale.mkdir()
+    # A separate copy of the same commit may have been restaged. Do not
+    # overwrite the residue or retire the ordinary generation in this pass.
+    assert C[0] not in mr.retire_generations(root, keep=0, live=set())
+    assert not stale.exists()
+    assert (malformed / "f").read_text() == "preserve"
+    assert (root / "releases" / C[0] / "f").is_file()
+    assert C[0] in mr.retire_generations(root, keep=0, live=set())
