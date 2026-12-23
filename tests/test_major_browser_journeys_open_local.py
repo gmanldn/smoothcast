@@ -436,6 +436,10 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   const ids = ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle','identifyExternal'];
                   const identify = document.getElementById('identifyExternal');
                   const wasDisabled = identify.disabled;
+                  const paint = node => {
+                    const s = getComputedStyle(node);
+                    return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius];
+                  };
                   const disabled = getComputedStyle(identify);
                   const disabledAppearance = [disabled.boxShadow, disabled.opacity, disabled.backgroundColor, disabled.backgroundImage];
                   identify.disabled = false;
@@ -447,7 +451,35 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   });
                   const heights = ids.map(id => document.getElementById(id).getBoundingClientRect().height);
                   identify.disabled = wasDisabled;
-                  return {styles, heights, wasDisabled, disabledAppearance};
+                  // Enumerate controls independently of the styling hook, including hidden fine
+                  // controls. Exercise their CSS state without sending any playback commands.
+                  const selectors = [
+                    ...ids.map(id => '#' + id),
+                    ...['previous','play_pause','next','stop'].map(action =>
+                      '#playback .np-transport button[data-action="' + action + '"]'),
+                    ...['seekBackTen','seekForwardTen','toggleMute','pictureOpen','subtitlesOpen']
+                      .map(id => '#' + id)
+                  ];
+                  const category = selectors.map(selector => {
+                    const matches = document.querySelectorAll(selector);
+                    if (matches.length !== 1) return {selector,count:matches.length};
+                    const node = matches[0], original = node.disabled;
+                    try {
+                      if (node.tagName === 'BUTTON') node.disabled = false;
+                      const enabled = paint(node);
+                      let disabled = null;
+                      if (node.tagName === 'BUTTON') {
+                        node.disabled = true;
+                        disabled = paint(node);
+                        node.disabled = false;
+                      }
+                      return {selector,count:1,hook:node.getAttribute('data-entry-action'),
+                              enabled,disabled,restored:paint(node)};
+                    } finally {
+                      if (node.tagName === 'BUTTON') node.disabled = original;
+                    }
+                  });
+                  return {styles, heights, wasDisabled, disabledAppearance, category};
                 }""")
                 first = result["styles"][0]
                 # #7509: all five entry actions (identify included) share one invitation style.
@@ -457,6 +489,18 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "1", "rgb(40, 93, 140)", "none"]
                 assert "rgb(36, 227, 237)" in first[0] and "rgb(80, 173, 255)" in first[0]
                 assert first[1] == "rgb(7, 27, 45)"
+                disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none", "1", "12px"]
+                assert len(result["category"]) == 14
+                for control in result["category"]:
+                    assert control["count"] == 1 and control["hook"] == "true", control
+                    paint = control["enabled"]
+                    assert "linear-gradient(135deg" in paint[0], control
+                    assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], control
+                    assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", control
+                    assert paint[4:] == ["1", "12px"], control
+                    if control["disabled"] is not None:
+                        assert control["disabled"] == disabled_blue, control
+                    assert control["restored"] == paint, control
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")

@@ -1087,3 +1087,38 @@ assert.equal(synopsis.hidden,true);
 """
     subprocess.run(["node", "-"], input=_function("renderNowIdentity") + checks,
                    text=True, check=True, timeout=10)
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_external_id_paint_follows_real_status_reconciliation(external_page, scheme):
+    """A server-driven availability change must update capability and paint together."""
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+    identify = page.locator("#identifyExternal")
+    page.wait_for_function("() => document.getElementById('title').textContent === 'Big Buck Bunny'")
+    page.mouse.move(0, 0)
+    for width in (320, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        for available in (False, True, False, True):
+            room.external = available
+            page.evaluate("refresh()")
+            if available:
+                expect(identify).to_be_enabled()
+            else:
+                expect(identify).to_be_disabled()
+            expect(identify).to_be_visible()
+            expect(identify).to_have_attribute("data-entry-action", "true")
+            paint = identify.evaluate("""el => {
+                const s = getComputedStyle(el);
+                return [s.backgroundImage,s.backgroundColor,s.color,s.boxShadow,s.opacity,s.borderRadius];
+            }""")
+            assert paint[4:] == ["1", "12px"], (scheme, width, available, paint)
+            if available:
+                assert "linear-gradient(135deg" in paint[0], paint
+                assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], paint
+                assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", paint
+            else:
+                assert paint[:4] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none"], paint
+    assert room.actions == [], "observing status must not control playback"

@@ -403,3 +403,75 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
     assert surface < timeline
     for identity in ("timelineStart", "elapsed", "duration", "seek"):
         assert timeline in doc.ancestors(doc.one(id=identity)), identity
+
+
+# Independent owner-approved inventory: never discover membership by asking
+# for the very styling hook whose accidental removal we need to detect.
+_LIVE_ACTION_GROUPS = (
+    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeChooseScreen",
+                             "homeAddToggle", "identifyExternal")),
+    ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
+    ("actions np-secondary", "id", ("seekBackTen", "seekForwardTen", "toggleMute", "pictureOpen")),
+)
+_LIVE_BUTTON_PALETTE = {
+    "entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
+    "entry_text": "#071B2D", "button_disabled": "#285D8C",
+    "button_disabled_text": "#F4F7FB",
+}
+
+
+def _assert_live_action_membership(html):
+    doc = _Document(html)
+    for group, key, expected in _LIVE_ACTION_GROUPS:
+        scope = doc.one(**{"class": group}) if group.startswith("actions ") else doc.one(id=group)
+        controls = [node["attrs"] for i, node in enumerate(doc.nodes)
+                    if node["tag"] in ("button", "a") and scope in doc.ancestors(i)]
+        assert tuple(row.get(key) for row in controls) == expected, f"{group}: inventory"
+        for row in controls:
+            assert row.get("data-entry-action") == "true", f'{row[key]}: missing canonical action hook'
+    subtitles = doc.nodes[doc.one(id="subtitlesOpen")]["attrs"]
+    assert subtitles.get("data-entry-action") == "true", "subtitlesOpen: missing canonical action hook"
+    assert "disabled" in doc.nodes[doc.one(id="identifyExternal")]["attrs"], "ID unavailable initially"
+
+
+def _assert_live_button_palette(palette):
+    for role, expected in _LIVE_BUTTON_PALETTE.items():
+        assert palette[role] == expected, f"{role}: owner-approved colour"
+
+
+def test_live_action_category_inventory_including_unavailable_and_disclosed_controls(assembled_page):
+    _assert_live_action_membership(assembled_page)
+
+
+@pytest.mark.parametrize(("old", "replacement", "reason"), [
+    ('id="identifyExternal" data-entry-action="true"', 'id="identifyExternal"', "identifyExternal"),
+    ('data-entry-action="true" class="secondary" data-action="previous"',
+     'class="secondary" data-action="previous"', "previous"),
+    ('data-entry-action="true" id="seekBackTen"', 'id="seekBackTen"', "seekBackTen"),
+    ('id="subtitlesOpen" data-entry-action="true"', 'id="subtitlesOpen"', "subtitlesOpen"),
+])
+def test_live_category_guard_rejects_missing_style_hooks(assembled_page, old, replacement, reason):
+    assert old in assembled_page
+    with pytest.raises(AssertionError, match=reason):
+        _assert_live_action_membership(assembled_page.replace(old, replacement, 1))
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_live_button_category_pins_approved_enabled_and_disabled_colours(scheme):
+    import design_tokens as dt
+
+    _assert_live_button_palette(dt.SCHEMES[scheme])
+
+
+@pytest.mark.parametrize(("role", "wrong"), [
+    ("entry_fill", "#38B86B"),
+    ("entry_fill_end", "#38B86B"),
+    ("button_disabled", "#555555"),
+    ("button_disabled_text", "#40566B"),
+])
+def test_live_palette_guard_rejects_common_mode_and_disabled_drift(role, wrong):
+    import design_tokens as dt
+
+    palette = dict(dt.SCHEMES["dark"], **{role: wrong})
+    with pytest.raises(AssertionError, match=role):
+        _assert_live_button_palette(palette)
