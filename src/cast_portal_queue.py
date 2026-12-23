@@ -363,7 +363,7 @@ class PortalQueueController:
             if reason is not None:
                 w.toast(reason, error=True)
         except PortalRequestError as exc:
-            w.toast(f"Downloaded and queued, not cast: {exc}", error=True)
+            w.toast(f"Downloaded and queued, not cast: {exc.message}", error=True)
         except Exception:  # noqa: BLE001 - the delivery already succeeded; never report it as uncertain
             w.toast("Downloaded and queued; SmoothCast could not start it.", error=True)
 
