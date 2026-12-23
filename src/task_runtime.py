@@ -23,6 +23,8 @@ LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2,
           # Catalogue fan-out can be called from an ordinary network worker.
           "catalogue": 2,
+          # Optional tracker scrapes cannot occupy live title search workers.
+          "magnet_seed_probe": 2,
           # Independent Find metadata lanes must not wait behind torrent probes.
           "find_metadata": 4,
           # Slow library peers must not occupy the progressive-cast network lane.

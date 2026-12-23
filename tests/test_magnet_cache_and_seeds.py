@@ -199,6 +199,8 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
             return la.task_runtime.Scope()
 
         def submit(self, lane, scope, work):
+            assert lane == "magnet_seed_probe"
+            assert la.task_runtime.LIMITS[lane] == 2
             future = Future()
             future.set_result(work(scope))
             return future
