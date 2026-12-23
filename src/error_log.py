@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import sys
+import tempfile
 import threading
 import traceback
 from types import TracebackType
@@ -36,10 +37,21 @@ FILENAME = "errors.log"
 FORMAT_ENV = "SMOOTHCAST_LOG_FORMAT"
 
 
+def _default_path() -> pathlib.Path:
+    """The user's error log, except under ``python -m unittest``.
+
+    Only pytest loads tests/conftest.py, which swaps HOME. A unittest run would
+    otherwise file its injected failures in the real log and telemetry (#8844).
+    """
+    if sys.argv and sys.argv[0].endswith("-m unittest"):
+        return pathlib.Path(tempfile.mkdtemp(prefix="smoothcast-unittest-")) / FILENAME
+    return paths.config_dir() / FILENAME
+
+
 class ErrorLog:
     def __init__(self, path: Optional[pathlib.Path | str] = None) -> None:
         if path is None:
-            path = paths.config_dir() / FILENAME
+            path = _default_path()
         self._path = pathlib.Path(path)
         self._lock = threading.Lock()
         self._lines: deque[str] = deque()
