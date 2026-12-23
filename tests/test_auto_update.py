@@ -973,6 +973,55 @@ def test_install_build_runs_bootstrap_with_install_dir_and_verifies(monkeypatch,
     assert ["--yes", "--no-shortcuts", "--install-dir", str(tmp_path / "app")] == cmd[4:8]
 
 
+@pytest.mark.parametrize("pin_state", ["pinned", "malformed", "unreadable", "empty"])
+def test_install_build_preserves_shared_runtime_while_playback_pin_exists(
+        monkeypatch, tmp_path, pin_state):
+    import managed_retire
+
+    installed = tmp_path / "app"
+    pins = installed / managed_retire.PIN_DIRECTORY
+    pins.mkdir(parents=True)
+    if pin_state == "pinned":
+        (pins / ("b" * 40)).touch()
+    elif pin_state == "malformed":
+        (pins / "bad-pin").touch()
+    elif pin_state == "unreadable":
+        def unreadable(_):
+            raise PermissionError("pin directory unavailable")
+        monkeypatch.setattr(managed_retire, "pinned_generations", unreadable)
+
+    import checkout_refresh
+    calls, messages = [], []
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    monkeypatch.setattr(A, "is_forward", lambda *a: True)
+    monkeypatch.setattr(checkout_refresh, "installed_revision",
+                        lambda _: TIP if calls else "b" * 40)
+
+    def bootstrap(cmd, **kw):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    ok = A.install_build(installed, tmp_path / "stage", TIP,
+                         run=bootstrap, log=messages.append)
+    assert ok is (pin_state == "empty")
+    assert bool(calls) is ok
+    if not ok:
+        assert any("deferred" in line for line in messages)
+
+
+def test_pinned_runtime_does_not_block_already_installed_noop(monkeypatch, tmp_path):
+    import checkout_refresh
+    import managed_retire
+
+    pins = tmp_path / managed_retire.PIN_DIRECTORY
+    pins.mkdir()
+    (pins / ("b" * 40)).touch()
+    monkeypatch.setattr(A, "target_name", lambda: "linux")
+    monkeypatch.setattr(checkout_refresh, "installed_revision", lambda _: TIP)
+    assert A.install_build(tmp_path, tmp_path / "stage", TIP,
+                           run=lambda *a, **k: pytest.fail("no bootstrap for current build"))
+
+
 def test_background_work_runs_below_normal_priority():
     cmd, extra = A._lower(["git", "x"])
     if os.name == "nt":
