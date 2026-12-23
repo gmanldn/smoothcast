@@ -22,7 +22,7 @@ def row(**changes):
     made = {"number": 7, "title": "build(deps): bump x", "author": {"login": "app/dependabot"},
             "baseRefName": "develop", "headRefName": "dependabot/pip/x", "headRefOid": HEAD,
             "isCrossRepository": False, "isDraft": False,
-            "files": [{"path": "pyproject.toml"}], "commits": [{"authors": BOT}],
+            "files": [{"path": "pyproject.toml"}], "commits": [{"authors": BOT, "oid": HEAD}],
             "statusCheckRollup": [{"name": "ci", "conclusion": "SUCCESS"},
                                   {"name": adopter.UNALLOCATED_CHECK, "conclusion": "FAILURE"}]}
     return {**made, **changes}
@@ -32,7 +32,7 @@ def row(**changes):
     {"author": {"login": "someone"}},
     {"isCrossRepository": True},
     {"files": [{"path": "src/cast_path.py"}]},
-    {"commits": [{"authors": BOT}, {"authors": [{"login": "someone"}]}]},
+    {"commits": [{"authors": BOT, "oid": HEAD}, {"authors": [{"login": "someone"}]}]},
     {"statusCheckRollup": [{"name": "ci", "conclusion": "FAILURE"}]},
     {"statusCheckRollup": [{"name": "ci", "status": "IN_PROGRESS", "conclusion": ""}]},
     {"statusCheckRollup": []},
@@ -42,12 +42,36 @@ def test_untrusted_or_unfinished_prs_are_left_alone(changes):
     assert not adopter.eligible(row(**changes))
 
 
+def test_develop_merge_is_tolerated_but_only_the_bot_commit_is_carried():
+    merged = [{"authors": BOT, "oid": HEAD},
+              {"authors": [{"login": "someone"}], "oid": "d" * 40,
+               "messageHeadline": "Merge branch 'develop' into dependabot/pip/x"}]
+    assert adopter.eligible(row(commits=merged)) and adopter.bot_head(merged) == HEAD
+
+
+def test_merged_adoption_closes_the_original_and_its_ticket():
+    calls = []
+
+    def read(*args):
+        if args[:2] == ("issue", "list"):
+            return [{"number": 99, "title": "deps: adopt Dependabot PR #7"}]
+        return [{"number": 120, "headRefName": "sc/issue-99-dependabot-7"}]
+
+    waiting = {7}
+    adopter.settle(gh=lambda *a: calls.append(a), read=read, repo="o/r", waiting=waiting,
+                   log=lambda *a: None)
+    assert [c[:3] for c in calls] == [("pr", "close", "7"), ("issue", "close", "99")]
+    assert not waiting
+
+
 def run(adopted_heads=(), merge=lambda base, head: "tree"):
     calls = []
 
     def gh(*args):
         calls.append(args)
         if args[:2] == ("pr", "list"):
+            if "merged" in args:
+                return "[]"
             if "--author" in args:
                 return json.dumps([row()])
             return json.dumps([{"headRefName": name} for name in adopted_heads])

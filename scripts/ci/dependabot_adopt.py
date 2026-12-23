@@ -15,7 +15,9 @@ AUTHORS = {"app/dependabot", "dependabot[bot]"}
 # Expected to fail on every PR that has no PATCH allocation yet.
 UNALLOCATED_CHECK = "Fresh develop and release identity"
 MANIFEST = re.compile(r"\.github/workflows/[^/]+\.ya?ml|pyproject\.toml|requirements[^/]*\.txt")
-ADOPTED = re.compile(r"sc/issue-[1-9][0-9]*-dependabot-([1-9][0-9]*)")
+# What GitHub's "Update branch" button leaves behind; its content is never carried over.
+DEVELOP_MERGE = "Merge branch 'develop' into "
+ADOPTED = re.compile(r"sc/issue-([1-9][0-9]*)-dependabot-([1-9][0-9]*)")
 FIELDS = ("number,title,author,baseRefName,headRefName,headRefOid,isCrossRepository,"
           "isDraft,files,commits,statusCheckRollup")
 
@@ -36,10 +38,21 @@ def green(rollup) -> bool:
     return passed
 
 
+def bot_head(commits: list) -> str | None:
+    """Dependabot's newest commit, if the only others are merges of develop."""
+    newest = None
+    for commit in commits or []:
+        authors = commit.get("authors")
+        if authors and all(a.get("login") in AUTHORS for a in authors):
+            newest = commit.get("oid")
+        elif not str(commit.get("messageHeadline", "")).startswith(DEVELOP_MERGE):
+            return None  # someone else's work must not ride in on Dependabot's name
+    return newest
+
+
 def eligible(row: dict) -> bool:
     """A same-repository Dependabot bump of manifests only, untouched by anyone else."""
     files = [f.get("path", "") for f in row.get("files") or []]
-    commits = row.get("commits") or []
     return bool(
         (row.get("author") or {}).get("login") in AUTHORS
         and row.get("baseRefName") == "develop"
@@ -47,11 +60,31 @@ def eligible(row: dict) -> bool:
         and row.get("isDraft") is False
         and str(row.get("headRefName", "")).startswith("dependabot/")
         and files and all(MANIFEST.fullmatch(path) for path in files)
-        # A push by anyone else must not ride in on Dependabot's name.
-        and commits and all(
-            c.get("authors") and all(a.get("login") in AUTHORS for a in c["authors"])
-            for c in commits)
+        and bot_head(row.get("commits"))
         and green(row.get("statusCheckRollup")))
+
+
+def settle(*, gh, read, repo: str, waiting: set, log) -> None:
+    """Once an adopted bump has merged, close its original PR and its ticket."""
+    prefix = "deps: adopt Dependabot PR #"
+    tickets = {i["number"] for i in read("issue", "list", "--state", "open", "--search",
+                                          f'"{prefix.rstrip(" #")}" in:title', "--json", "number,title")
+               if str(i.get("title", "")).startswith(prefix)}
+    if not waiting and not tickets:
+        return
+    for row in read("pr", "list", "--state", "merged", "--limit", "100", "--search",
+                    "dependabot in:title,body", "--json", "number,headRefName"):
+        match = ADOPTED.fullmatch(row.get("headRefName", ""))
+        if not match:
+            continue
+        ticket, original = int(match[1]), int(match[2])
+        note = f"Landed on develop through #{row['number']}."
+        if original in waiting:
+            gh("pr", "close", str(original), "--repo", repo, "--comment", note)
+            waiting.discard(original)
+            log(f"Dependabot PR #{original}: closed; {note}")
+        if ticket in tickets:
+            gh("issue", "close", str(ticket), "--repo", repo, "--comment", note)
 
 
 def adopt(*, gh, git, merge_tree, commit_tree, repo: str, label: str, log=print) -> list[int]:
@@ -59,12 +92,14 @@ def adopt(*, gh, git, merge_tree, commit_tree, repo: str, label: str, log=print)
     def read(*args):
         return json.loads(gh(*args, "--repo", repo) or "[]")
 
-    candidates = [row for row in read("pr", "list", "--base", "develop", "--state", "open",
-                                      "--author", "app/dependabot", "--limit", "30",
-                                      "--json", FIELDS) if eligible(row)]
+    waiting = read("pr", "list", "--base", "develop", "--state", "open",
+                   "--author", "app/dependabot", "--limit", "30", "--json", FIELDS)
+    still_open = {row["number"] for row in waiting}
+    settle(gh=gh, read=read, repo=repo, waiting=still_open, log=log)
+    candidates = [row for row in waiting if row["number"] in still_open and eligible(row)]
     if not candidates:
         return []
-    done = {int(m[1]) for row in read("pr", "list", "--state", "all", "--limit", "200",
+    done = {int(m[2]) for row in read("pr", "list", "--state", "all", "--limit", "200",
                                       "--search", "dependabot in:title,body",
                                       "--json", "headRefName")
             if (m := ADOPTED.fullmatch(row.get("headRefName", "")))}
@@ -73,7 +108,7 @@ def adopt(*, gh, git, merge_tree, commit_tree, repo: str, label: str, log=print)
         number = row["number"]
         if number in done:
             continue
-        head = row["headRefOid"]
+        head = bot_head(row["commits"])
         git("fetch", "--no-tags", "origin", "+refs/heads/develop:refs/remotes/origin/develop",
             f"refs/pull/{number}/head")
         base = git("rev-parse", "origin/develop")

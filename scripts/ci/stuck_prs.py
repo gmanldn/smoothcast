@@ -1,6 +1,6 @@
 """Stop ready PRs sitting unnoticed (#8746). Owner decisions, 2026-12-23.
 
-A ready PR older than two hours raises one desktop notification per head and
+Any open PR to develop older than two hours raises one desktop notification per head and
 reason. One that has conflicted with develop for two hours is closed, so any
 agent can redo the ticket on a fresh branch. Its branch is kept; nothing is
 force-pushed. A PR waiting for the owner's visual approval is never closed.
@@ -37,8 +37,8 @@ def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: 
           now: float, tell=notify, log=print) -> dict:
     """Notify and release stuck PRs; return the updated once-only memo."""
     rows = json.loads(gh("pr", "list", "--repo", repo, "--base", "develop", "--state", "open",
-                         "--label", label, "--limit", "100", "--json",
-                         "number,headRefOid,headRefName,createdAt") or "[]")
+                         "--limit", "100", "--json",
+                         "number,headRefOid,headRefName,createdAt,labels") or "[]")
     kept = {}
     for row in rows:
         number, head = row["number"], row["headRefOid"]
@@ -46,6 +46,8 @@ def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: 
         if now - created < STUCK_AFTER:
             continue
         reason = reason_for(number, head, conflicts, approvals)
+        if label not in {entry.get("name") for entry in row.get("labels") or []}:
+            reason = f"has no {label} label, so it will never merge by itself"
         since = (conflicts.get(str(number)) or {}).get("since")
         if reason == "conflicts with develop" and since and now - since >= STUCK_AFTER:
             ticket = _TICKET.match(row["headRefName"])
