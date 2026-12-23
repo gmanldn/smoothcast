@@ -1122,3 +1122,61 @@ def test_external_id_paint_follows_real_status_reconciliation(external_page, sch
             else:
                 assert paint[:4] == ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none"], paint
     assert room.actions == [], "observing status must not control playback"
+
+
+def test_live_button_palette_refreshes_across_two_css_only_generations(external_page, monkeypatch):
+    """An unchanged pane fingerprint must not retain an obsolete stylesheet."""
+    from playwright.sync_api import expect
+
+    page, room = external_page.page, external_page.room
+    page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+    room.external = False
+    page.evaluate("refresh()")
+    identify = page.locator("#identifyExternal")
+    expect(identify).to_be_disabled()
+    page.evaluate("location.hash = '#homePanel'")
+    template = portal._page_template()
+    original_build = portal.page_build()
+    original_css = "--button-disabled:#285D8C;"
+    assert original_css in template
+    altered = template.replace(original_css, "--button-disabled:#315D90;")
+    initial_panes = page.evaluate("PAGE_PANES")
+    writes = []
+
+    def update(route):
+        if route.request.method != "GET":
+            writes.append(route.request.method)
+        route.fulfill(json={"ok": True, "state": "current", "can_start": False,
+                            "build": portal.page_build(), "client_schema": portal.CLIENT_SCHEMA,
+                            "pane_builds": initial_panes})
+
+    page.route("**/api/update", update)
+
+    def assert_generation(build, colour):
+        page.evaluate("window.dispatchEvent(new Event('online'))")
+        page.wait_for_function("build => typeof PAGE_BUILD !== 'undefined' && PAGE_BUILD === build",
+                               arg=build, timeout=20000)
+        expect(page.locator("#dashboard")).to_be_visible(timeout=20000)
+        expect(identify).to_be_visible()
+        expect(identify).to_be_disabled()
+        expect(page.locator("#scBoot")).to_be_hidden()
+        expect(page.locator("#updateNotice")).to_be_hidden()
+        assert page.url.endswith("#homePanel")
+        assert page.evaluate("PAGE_PANES") == initial_panes
+        assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == colour
+        assert identify.evaluate("el => getComputedStyle(el).boxShadow") == "none"
+
+    assert identify.evaluate("el => getComputedStyle(el).backgroundColor") == "rgb(40, 93, 140)"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(portal, "_HTML_BUILT", altered)
+            portal.page_build.cache_clear()
+            changed_build = portal.page_build()
+            assert changed_build != original_build
+            assert_generation(changed_build, "rgb(49, 93, 144)")
+        portal.page_build.cache_clear()
+        assert portal.page_build() == original_build
+        assert_generation(original_build, "rgb(40, 93, 140)")
+    finally:
+        portal.page_build.cache_clear()
+    assert not writes and not room.actions
