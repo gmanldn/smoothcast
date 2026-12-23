@@ -302,6 +302,26 @@ def shared() -> Runtime:
         return _SHARED
 
 
+def alongside(name: str, fn: Callable[[], object], *, timeout: float = 5.0) -> Callable[[], bool]:
+    """Start the cleanup ``fn`` now on an owned thread; call the result to wait for it.
+
+    The wait is bounded and returns False if ``fn`` is still running. When the
+    runtime no longer admits threads, ``fn`` runs here before this returns.
+    """
+    runtime = shared()
+    worker = runtime.spawn_daemon(name, runtime.scope(), lambda _scope: fn(),
+                                  thread_name=f"smoothcast-{name}", run_after_cancel=True)
+    if worker is None:
+        fn()
+        return lambda: True
+
+    def wait() -> bool:
+        worker.join(timeout)
+        return not worker.is_alive()
+
+    return wait
+
+
 def configure(deliver: Callable[[Callable[[], None]], None]) -> Runtime:
     """Install or update the process runtime's result dispatcher."""
     global _SHARED
