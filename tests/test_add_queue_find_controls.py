@@ -39,7 +39,7 @@ class Net:
         self.page = page
         self.calls: list[tuple[str, dict]] = []
         self.replies: dict[str, object] = {}
-        page.route(re.compile(r".*/api/(action|link-jobs|search/youtube|search/magnets)$"), self._post)
+        page.route(re.compile(r".*/api/(action|link-jobs|search/youtube|search/magnets(/stream)?)$"), self._post)
         page.route(re.compile(r".*/api/search/stream\?.*"), self._stream)
         self.library_groups: list[dict] = []
 
@@ -54,6 +54,8 @@ class Net:
         request = route.request
         path = request.url.split("/api", 1)[1]
         path = "/api" + path
+        stream = path == "/api/search/magnets/stream"  # progressive search (#8679)
+        path = path.removesuffix("/stream")
         body = request.post_data_json or {}
         if path == "/api/action" and body.get("action") not in {"queue_add_key", "play_key"}:
             return route.fallback()
@@ -62,6 +64,9 @@ class Net:
         if value == "abort":
             return route.abort()
         status, payload = value if isinstance(value, tuple) else (200, value)
+        if stream and status == 200:
+            return route.fulfill(content_type="text/event-stream",
+                                 body=f"event: final\ndata: {json.dumps(payload)}\n\nevent: done\ndata: {{}}\n\n")
         return _json(route, payload, status)
 
     def _stream(self, route):

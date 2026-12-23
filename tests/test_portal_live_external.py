@@ -693,12 +693,14 @@ def test_explicit_find_retains_all_three_source_stages(external_page, local_hit,
 
     def magnets(route):
         requests.append("magnets")
-        route.fulfill(json={"results": [{"id": "a" * 40, "title": "Sintel open film",
-                                        "kind": "film", "source": "WebTorrent · Blender Foundation"}]})
+        final = json.dumps({"results": [{"id": "a" * 40, "title": "Sintel open film",
+                                         "kind": "film", "source": "WebTorrent · Blender Foundation"}]})
+        route.fulfill(content_type="text/event-stream",  # progressive search (#8679)
+                      body=f"event: final\ndata: {final}\n\nevent: done\ndata: {{}}\n\n")
 
     page.route("**/api/search/stream?*", local)
     page.route("**/api/search/youtube", youtube)
-    page.route("**/api/search/magnets", magnets)
+    page.route("**/api/search/magnets/stream", magnets)
     def submit(route):
         submissions.append(route.request.post_data_json)
         route.fulfill(status=202, json={"ok": True, "message": "Download accepted"})
@@ -779,7 +781,7 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
                 fill:css(el).backgroundImage,color:css(el).color,
                 glow:css(el).boxShadow,height:el.getBoundingClientRect().height});
               return {cardRadius:parseFloat(css(card).borderTopLeftRadius),
-                entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-md')),
+                entryRadius:parseFloat(css(entries[0]).getPropertyValue('--sc-radius-button')),
                 entries:entries.map(style),
                 quickHeight:quick.getBoundingClientRect().height,
                 navRadius:parseFloat(css(nav).borderTopLeftRadius),shadow:css(card).boxShadow,
@@ -1145,7 +1147,13 @@ def test_live_button_palette_refreshes_across_two_css_only_generations(external_
 
     def update(route):
         if route.request.method != "GET":
-            writes.append(route.request.method)
+            body = route.request.post_data_json
+            # Host panels read their state over POST; anything else is a write.
+            if not (body.get("action") == "store_notice"
+                    or (body.get("action") == "failures" and set(body) == {"action", "since"})
+                    or body in ({"action": "threads"}, {"action": "folders", "op": "state"},
+                                {"action": "playback", "op": "state"})):
+                writes.append(body)
         route.fulfill(json={"ok": True, "state": "current", "can_start": False,
                             "build": portal.page_build(), "client_schema": portal.CLIENT_SCHEMA,
                             "pane_builds": initial_panes})
