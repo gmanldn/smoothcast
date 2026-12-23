@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import difflib
 import re
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
+
+import task_runtime
 
 _FILM = "haswbstatement:P31=Q11424"
 _DESCRIBED = re.compile(r"((?:18|19|20|21)\d{2})\b.*\bfilm\b")
 _ADULT = re.compile(r"\b(?:porn\w*|erotic)\b", re.IGNORECASE)
 
 
+_PAIR_SECONDS = 8.0  # longer than any one bounded read
 _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 
 
@@ -38,9 +40,16 @@ def _pages(data) -> dict:
 
 def _both(first, second) -> tuple:
     """Run two reads together: each costs about a second through the sandbox."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        later = pool.submit(second)
-        return first(), later.result()
+    done = []
+    runtime = task_runtime.shared()
+    # A runtime-owned thread, not a pool slot: this already runs inside one.
+    thread = runtime.spawn_daemon("find-film-read", runtime.scope(), lambda _: done.append(second()),
+                                  thread_name="find-film-read")
+    one = first()
+    if thread is None:  # the runtime is shutting down
+        return one, second()
+    thread.join(_PAIR_SECONDS)
+    return one, done[0] if done else None
 
 
 def _search(text: str, fetch) -> dict:
@@ -104,6 +113,7 @@ def find_films(name: str, fetch, cancelled) -> list[dict]:
         return _rows(_search(fuzzy, fetch), wanted, _close)
 
     rows, close = _both(shortened, near)
+    close = close or []
     if rows:
         return rows
     # A plain misspelling of one title should name that title alone.
