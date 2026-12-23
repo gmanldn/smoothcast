@@ -4254,8 +4254,16 @@ def cmd_finish(a: argparse.Namespace) -> int:
     if not isinstance(comments, list):
         raise td.DigestError("cannot verify prior handovers; refusing duplicate")
     already_recorded = (deferred_candidate(number, comments) if defer else None)
-    exists = (bool(already_recorded and receipt in already_recorded[2]) if defer else
-              any(receipt in str(c.get("body") or "") for c in comments))
+    if defer:
+        # A receipt naming other tests is a correction, not a retry (#8734).
+        exists = bool(already_recorded and receipt in already_recorded[2]
+                      and f"Required tests: {a.tests.strip()}" in already_recorded[2].splitlines())
+    else:
+        exists = any(receipt in str(c.get("body") or "") for c in comments)
+        # A later partial handover must supersede a live deferred receipt,
+        # which quotes the same sc-finish marker at this SHA.
+        if not a.close and deferred_candidate(number, comments):
+            exists = False
     if not exists:
         body = (f"Progress: {a.done.strip()}\n"
                 f"Handover: {a.next.strip()}\n"
