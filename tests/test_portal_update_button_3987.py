@@ -207,7 +207,8 @@ def test_no_restart_scope_and_other_states_report_no_restart(gate):
     assert current.snapshot()["needs_restart"] is False and current.snapshot()["casting"] is False
 
 
-def test_update_control_has_one_stable_blue_geometry_contract():
+# Retain historical test identity for CI2; owner superseded the orange shell/glow.
+def test_glow_uses_warn_token_and_honours_motion_and_contrast():
     css = portal_page_css.CSS
     assert "scUpdateGlow" not in css
     assert '#appBar #updateBtn[data-status-tone="warn"]::after' in css
