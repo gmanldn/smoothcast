@@ -348,7 +348,7 @@ def _real_agent(tmp_path):
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="real IPC owner proof is Linux-only")
 def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
     from cast_agent_client import AgentUnavailable, observe_sessions, session_command
-    from cast_agent_port import RealAgentReceiverPort
+    from cast_agent_port import RealAgentReceiverPort, load_checkpoint, save_checkpoint
     import copy
     import ipc_platform
     import owner_arbitration
@@ -391,7 +391,9 @@ def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
         assert not port.has_volume_control() and not port.uncertain
         assert port.refresh()["state"] == "playing"
         assert port.pause() and port.resume()
-        replacement = RealAgentReceiverPort(port.checkpoint(), path=sandbox.socket)
+        saved = tmp_path / "state" / "reattach.json"
+        save_checkpoint(saved, port.checkpoint())
+        replacement = RealAgentReceiverPort(load_checkpoint(saved), path=sandbox.socket)
         port.close()
         assert not port.pause()
         assert replacement.pause()
@@ -404,6 +406,56 @@ def test_real_port_reattaches_exact_worker_without_load_or_stop(tmp_path):
             if fd is not None:
                 ipc_platform.release_lock(fd)
         sandbox.close()
+
+
+SAVED = {"agent": {"agent_pid": 42}, "seq": 3, "receiver": "cast:" + TARGET,
+         "session": "s1", "generation": 1, "stream_url": URL}
+
+
+def test_reattach_checkpoint_file_round_trips_privately(tmp_path):
+    from cast_agent_port import load_checkpoint, save_checkpoint
+
+    path = tmp_path / "state" / "reattach.json"
+    save_checkpoint(path, SAVED)
+    assert load_checkpoint(path) == SAVED
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o777 == 0o600
+    for bad in ({**SAVED, "extra": 1}, {"seq": 1}, {**SAVED, "session": "s" * 20000}):
+        with pytest.raises(ValueError):
+            save_checkpoint(path, bad)
+    assert load_checkpoint(path) == SAVED
+
+
+@pytest.mark.parametrize("content", [None, b"", b"{", b"\xff", b"[]", b'{"seq": 1}',
+                                     b"[" * 10000, b" " * 20000])
+def test_reattach_checkpoint_file_refuses_missing_or_damaged(tmp_path, content):
+    from cast_agent_client import AgentUnavailable
+    from cast_agent_port import load_checkpoint
+
+    path = tmp_path / "reattach.json"
+    if content is not None:
+        path.write_bytes(content)
+        path.chmod(0o600)
+    with pytest.raises(AgentUnavailable):
+        load_checkpoint(path)
+
+
+def test_reattach_checkpoint_file_refuses_exposed_or_linked(tmp_path):
+    from cast_agent_client import AgentUnavailable
+    from cast_agent_port import load_checkpoint, save_checkpoint
+
+    path = tmp_path / "reattach.json"
+    save_checkpoint(path, SAVED)
+    if os.name == "nt":  # POSIX modes and O_NOFOLLOW do not exist there
+        assert load_checkpoint(path) == SAVED
+        return
+    link = tmp_path / "link.json"
+    link.symlink_to(path)
+    with pytest.raises(AgentUnavailable):
+        load_checkpoint(link)
+    path.chmod(0o644)
+    with pytest.raises(AgentUnavailable):
+        load_checkpoint(path)
 
 
 def test_real_worker_fenced_after_reservation_loss_never_acts_again(tmp_path):
