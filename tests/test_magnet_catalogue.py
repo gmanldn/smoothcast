@@ -1,7 +1,7 @@
 """Durable public magnet catalogue storage, using no network."""
 import base64
 
-from magnet_catalogue import Catalogue, identity
+from magnet_catalogue import Catalogue, has_observation, identity
 
 
 def test_identity_deduplicates_v1_encodings():
@@ -316,3 +316,19 @@ def test_old_catalogue_schema_remains_readable_without_inventing_metadata(tmp_pa
                     "https://creativecommons.org/licenses/by/4.0/", 42, 100, 100))
     result = Catalogue(path).search("open film")[0]
     assert result["kind"] == "unknown" and "archive_id" not in result
+
+
+def test_reviewed_publisher_observation_expires_and_future_timestamps_refuse_freshness(
+        tmp_path, monkeypatch):
+    import magnet_catalogue as mc
+
+    monkeypatch.setattr(mc.paths, "state_dir", lambda: tmp_path)
+    row = {"id": "ab" * 20, "title": "Open film", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/3.0/"}
+    db = Catalogue(tmp_path / "magnet-catalogue" / "catalogue.sqlite", clock=lambda: 1000)
+    assert db.observe("webtorrent", [row]) == 1
+    assert has_observation("webtorrent", row["id"], max_age=100, now=1000)
+    assert has_observation("webtorrent", row["id"], max_age=100, now=1100)
+    assert not has_observation("webtorrent", row["id"], max_age=100, now=1101)
+    assert not has_observation("webtorrent", row["id"], max_age=100, now=999)
+    assert not has_observation("webtorrent", "cd" * 20, max_age=100, now=1000)

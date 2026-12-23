@@ -339,13 +339,22 @@ def cached_results(text: str, policy: dict) -> list[dict]:
         return []
 
 
-def has_observation(provider: str, digest: str) -> bool | None:
-    """Exact durable publisher receipt; None means storage could not be checked."""
+def has_observation(provider: str, digest: str, *, max_age: float | None = None,
+                    now: float | None = None) -> bool | None:
+    """Exact durable publisher receipt; None means storage could not be checked.
+
+    With ``max_age``, an expired or future-dated receipt is False, so the bounded
+    catalogue worker revalidates it; the last-good row stays until that succeeds.
+    """
     if provider not in _PROVIDERS or identity(digest) is None:
         return None
     try:
         catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
                               timeout=0.15)
-        return any(row["provider"] == provider for row in catalogue.lookup(digest))
+        seen = [row["last_seen"] for row in catalogue.lookup(digest) if row["provider"] == provider]
     except (OSError, sqlite3.Error):
         return None
+    if max_age is None:
+        return bool(seen)
+    now = time.time() if now is None else now
+    return any(type(value) is int and 0 <= now - value <= max_age for value in seen)

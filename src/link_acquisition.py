@@ -806,6 +806,7 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
 _WEBTORRENT_WARM_LOCK = threading.Lock()
 _WEBTORRENT_WARM_NEXT = 0.0
 _WEBTORRENT_WARM_INTERVAL = 3600.0
+_WEBTORRENT_OBSERVATION_MAX_AGE = 24 * 60 * 60
 
 
 def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
@@ -827,10 +828,11 @@ def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
         for title, _slug, digest in _WEBTORRENT_FILMS:
             if scope.cancelled or not enabled() or time.monotonic() >= deadline:
                 return
-            known = magnet_catalogue.has_observation("webtorrent", digest)
-            if known is None:
+            fresh = magnet_catalogue.has_observation(
+                "webtorrent", digest, max_age=_WEBTORRENT_OBSERVATION_MAX_AGE)
+            if fresh is None:
                 return
-            if known:
+            if fresh:
                 continue
             try:
                 rows = _webtorrent_results(launcher, curl, title, lambda: scope.cancelled, deadline)
