@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import pr_ratchets  # noqa: E402
+import pr_ratchets
 
 RATCHET = '''from pathlib import Path
 

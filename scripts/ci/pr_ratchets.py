@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import regression_attribution as attribution  # noqa: E402
+import regression_attribution as attribution
 
 LIST = "tests/static_ratchets.txt"
 RUN_TIMEOUT = 420
