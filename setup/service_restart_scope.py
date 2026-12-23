@@ -137,3 +137,43 @@ def plan(old: Mapping, new: Mapping, *, old_view: DependencyView | None,
         affected.update(owners)
     return ServicePlan(tuple(service for service in SERVICES if service in affected),
                        "dependency_diff")
+
+@dataclass(frozen=True)
+class LoadedBaseline:
+    """Caller-verified manifest and reader for the actual loaded service."""
+    manifest: Mapping
+    view: DependencyView | None
+    read: rs.ReadBytes
+
+
+@dataclass(frozen=True)
+class MixedServicePlan:
+    """Advisory partition: changed, unproven, or proven unaffected (remainder)."""
+    affected: tuple[str, ...]
+    unproven: tuple[str, ...]
+
+
+def plan_loaded(loaded: Mapping[str, LoadedBaseline], new: Mapping, *,
+                new_view: DependencyView | None, read_new: rs.ReadBytes) -> MixedServicePlan:
+    """Compare each service's loaded generation, not the last applied app build.
+
+    A service omitted from both outputs needs no restart on this evidence.
+    Unproven services must not be treated as unchanged or as authorised to bounce.
+    The caller must verify live process identity, pin generation data, and apply
+    the independent compatibility, ownership and health gates before activation.
+    """
+    if not isinstance(loaded, Mapping) or set(loaded) - set(SERVICES):
+        return MixedServicePlan((), SERVICES)
+    affected, unproven = [], []
+    for service in SERVICES:
+        baseline = loaded.get(service)
+        if not isinstance(baseline, LoadedBaseline) or not callable(baseline.read):
+            unproven.append(service)
+            continue
+        verdict = plan(baseline.manifest, new, old_view=baseline.view,
+                       new_view=new_view, read_old=baseline.read, read_new=read_new)
+        if verdict.reason not in ("dependency_diff", "non_loaded_only"):
+            unproven.append(service)
+        elif service in verdict.affected:
+            affected.append(service)
+    return MixedServicePlan(tuple(affected), tuple(unproven))

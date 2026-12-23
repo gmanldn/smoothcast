@@ -1163,3 +1163,28 @@ def test_kept_observer_fences_receiver_session_before_using_cached_media(app_id,
     else:
         assert result["content_id"] == "old" and result["title"] == "Old film"
         assert result["current_time"] == 42.0
+
+def test_mixed_restart_scope_does_not_forget_deferred_cast(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import service_restart_scope as scope
+
+    roots = {service: (f"src/{service}.py",) for service in scope.SERVICES}
+    edges = {root[0]: () for root in roots.values()}
+    a = {path: {"size": 1, "sha256": "a" * 64} for path in edges}
+    b = {**a, "src/cast-agent.py": {"size": 1, "sha256": "b" * 64}}
+    c = {**b, "src/portal.py": {"size": 1, "sha256": "c" * 64}}
+
+    def view(files):
+        signatures = {p: (e["size"], e["sha256"]) for p, e in files.items()}
+        return scope.DependencyView(scope.manifest_digest(signatures), roots, edges)
+
+    loaded = {service: scope.LoadedBaseline(b, view(b), lambda _: None)
+              for service in scope.SERVICES}
+    loaded["cast-agent"] = scope.LoadedBaseline(a, view(a), lambda _: None)
+    result = scope.plan_loaded(loaded, c, new_view=view(c), read_new=lambda _: None)
+    assert result == scope.MixedServicePlan(("portal", "cast-agent"), ())
+    loaded["portal"] = scope.LoadedBaseline(c, view(c), lambda _: None)
+    result = scope.plan_loaded(loaded, c, new_view=view(c), read_new=lambda _: None)
+    assert result == scope.MixedServicePlan(("cast-agent",), ())

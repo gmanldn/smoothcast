@@ -454,3 +454,56 @@ def test_version_equivalence_requires_bytes_matching_both_manifests():
     verdict = _service_plan(old, new, None, None, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
     assert verdict.affected == ss.SERVICES
     assert not verdict.selective
+
+@pytest.mark.parametrize("revert_cast", [False, True])
+def test_mixed_loaded_generations_keep_deferred_cast_change_visible(revert_cast):
+    import service_restart_scope as ss
+
+    a, av = _service_views()
+    b = {**a, "src/cast-agent.py": entry(DIG_B), "src/portal.py": entry(DIG_B)}
+    bv = _bind_service_view(av, b)
+    c = {**b, "src/deep.py": entry(DIG_B)}
+    if revert_cast:
+        c["src/cast-agent.py"] = a["src/cast-agent.py"]
+    cv = _bind_service_view(av, c)
+    loaded = {service: ss.LoadedBaseline(b, bv, lambda _: None)
+              for service in ss.SERVICES}
+    loaded["cast-agent"] = ss.LoadedBaseline(a, av, lambda _: None)
+    result = ss.plan_loaded(loaded, c, new_view=cv, read_new=lambda _: None)
+    assert result.affected == (("portal",) if revert_cast else ("portal", "cast-agent"))
+    assert result.unproven == ()
+    # A service already running C must not bounce again on the next attempt.
+    loaded["portal"] = ss.LoadedBaseline(c, cv, lambda _: None)
+    result = ss.plan_loaded(loaded, c, new_view=cv, read_new=lambda _: None)
+    assert result.affected == (() if revert_cast else ("cast-agent",))
+
+
+def test_mixed_scope_missing_and_stale_baselines_are_unproven_independently():
+    import service_restart_scope as ss
+
+    a, av = _service_views(shared=True)
+    b = {**a, "src/deep.py": entry(DIG_B)}
+    bv = _bind_service_view(av, b)
+    loaded = {service: ss.LoadedBaseline(a, av, lambda _: None)
+              for service in ss.SERVICES}
+    del loaded["mesh"]
+    loaded["cast-agent"] = ss.LoadedBaseline(a, bv, lambda _: None)
+    result = ss.plan_loaded(loaded, b, new_view=bv, read_new=lambda _: None)
+    assert result.affected == ("portal",)
+    assert result.unproven == ("mesh", "cast-agent")
+
+
+def test_mixed_scope_shared_dependency_and_invalid_candidate():
+    import service_restart_scope as ss
+
+    a, av = _service_views(shared=True)
+    b = {**a, "src/deep.py": entry(DIG_B)}
+    bv = _bind_service_view(av, b)
+    loaded = {service: ss.LoadedBaseline(a, av, lambda _: None)
+              for service in ss.SERVICES}
+    assert ss.plan_loaded(loaded, b, new_view=bv, read_new=lambda _: None) == \
+        ss.MixedServicePlan(("portal", "cast-agent"), ())
+    assert ss.plan_loaded(loaded, a, new_view=av, read_new=lambda _: None) == \
+        ss.MixedServicePlan((), ())
+    assert ss.plan_loaded(loaded, {}, new_view=None, read_new=lambda _: None) == \
+        ss.MixedServicePlan((), ss.SERVICES)
