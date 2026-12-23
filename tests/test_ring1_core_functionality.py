@@ -462,6 +462,16 @@ def test_link_aliases_join_one_durable_admission_and_request_conflicts_fail(monk
     assert len(records) == len(scheduled) == 1
 
 
+def test_link_replay_identifier_is_scoped_to_its_owner(monkeypatch):
+    monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
+    room, records, scheduled = _link_room()
+    first = room.submit("owner", "magnet:?xt=urn:btih:" + "a" * 40, "request-one")
+    second = room.submit("guest", "magnet:?xt=urn:btih:" + "b" * 40, "request-one")
+    assert first != second
+    assert len(records) == len(scheduled) == len(room._jobs) == 2
+    assert room.submit("owner", "magnet:?xt=urn:btih:" + "a" * 40, "request-one") == first
+
+
 def test_link_journal_failure_never_schedules_or_leaves_replay_alias(monkeypatch):
     monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
     room, records, scheduled = _link_room(fail_save=True)
