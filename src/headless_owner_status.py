@@ -5,8 +5,8 @@ once the port connects (before the LOAD), and acts on outcomes here, on its work
 finished follows the desktop finish plan (``cast_session._on_finished``: autonext,
 loop, loop_all) or leaves the room idle with the receiver kept; failed and lost are
 reported in ``last_error`` and release the receiver. The stream is retired without a
-STOP, as the desktop never stops after a confirmed IDLE. A failed LOAD or a failed /
-lost playback leaves one ``headless_recovery`` offer for the room page (#3579, #3062);
+STOP, as the desktop never stops after a confirmed IDLE. A failed LOAD or a recoverable
+failure / loss leaves one ``headless_recovery`` offer for the room page (#3579, #3062);
 ``recover`` runs it through the normal play path. Kept apart from ``headless_owner``
 so the command seam stays small.
 """
@@ -125,7 +125,13 @@ class ReceiverStatusMixin:
                     _record_failure()
                 self._send("stop")
                 self._send("release")
-                self._offer_recovery(port, event.item, evidence=getattr(event, "recovery", None))
+                if event.allow_recovery:
+                    self._offer_recovery(port, event.item, evidence=event.recovery)
+                else:
+                    # The receiver's explicit relinquishment is authoritative,
+                    # even before external playback observation catches up.
+                    self.recovery.clear()
+                    self._recovery_evidence = None
             # Keep cleanup ordered with the next LOAD: Session.stop clears
             # shared HLS state, so retiring outside this fence could erase it.
             retire = getattr(port, "retire", None)
