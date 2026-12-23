@@ -499,7 +499,10 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                     assert paint[2] == "rgb(7, 27, 45)" and paint[3] != "none", control
                     assert paint[4:] == ["1", "12px"], control
                     if control["disabled"] is not None:
-                        assert control["disabled"] == disabled_blue, control
+                        # Independent transport inventory: these four retain
+                        # primary paint even when playback is unavailable.
+                        expected_disabled = paint if ".np-transport " in control["selector"] else disabled_blue
+                        assert control["disabled"] == expected_disabled, control
                     assert control["restored"] == paint, control
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
