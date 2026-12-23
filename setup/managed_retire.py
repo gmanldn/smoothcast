@@ -100,7 +100,7 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
         except OSError:
             return None
         for text in texts:
-            for match in re.finditer(re.escape(prefix) + r"([0-9a-f]{40}|[0-9a-f]{64})\b", text):
+            for match in re.finditer(re.escape(prefix) + r"(?:\.retired-)?([0-9a-f]{40}|[0-9a-f]{64})\b", text):
                 live.add(match.group(1))
     return live
 
@@ -238,6 +238,7 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
     except ma.ActivationError:
         return []
     removed: list[str] = []
+    cleanup: list[Path] = []
     try:
         if fd is None and (root / PIN_DIRECTORY).exists():
             return []  # no concurrent pin/retirement exclusion on this platform
@@ -245,20 +246,39 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
             return []
         candidates = retirement_candidates(
             root, live=live, keep=keep, now=(clock or time.time)())
+        # A previous interrupted retirement may still have a process whose cwd
+        # now names the retired directory. Apply the same positive protections
+        # before selecting crash residue; never delete an arbitrary prefix match.
+        active = ma.read_active(root)
+        protected = live | pinned_generations(root) | {active["current"], active["previous"]}
+        for stale in releases.glob(".retired-*"):
+            commit = stale.name.removeprefix(".retired-")
+            if not _COMMIT.fullmatch(commit) or commit in protected:
+                continue
+            try:
+                info = stale.lstat()
+            except OSError:
+                continue
+            if stat.S_ISDIR(info.st_mode) and not ma._is_reparse(info):
+                cleanup.append(stale)
         for commit in candidates:
             source = releases / commit
             doomed = releases / f".retired-{commit}"
             try:
+                # Never replace an existing residue (possibly still in use).
+                if doomed.exists() or doomed.is_symlink():
+                    continue
                 os.replace(source, doomed)
             except OSError:
                 continue
+            cleanup.append(doomed)
             removed.append(commit)
     except (OSError, ma.ActivationError):
         return removed
     finally:
         if fd is not None:
             os.close(fd)
-    for stale in releases.glob(".retired-*"):  # a crash between rename and delete
+    for stale in cleanup:
         if not stale.is_symlink():
             shutil.rmtree(stale, ignore_errors=True)
     return removed
