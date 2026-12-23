@@ -54,6 +54,29 @@ def _collect_local(module: Path, src_dir: Path, found: dict[str, bytes]) -> None
             _collect_local(src_dir / f"{dotted.split('.')[0]}.py", src_dir, found)
 
 
+def _matches_snapshot(target: Path, modules: dict[str, bytes]) -> bool:
+    """Check the exact flat source closure without modifying a live snapshot."""
+    try:
+        if target.is_symlink() or not target.is_dir():
+            return False
+        entries = {entry.name: entry for entry in target.iterdir()}
+        bytecode = entries.pop("__pycache__", None)
+        if bytecode is not None and (bytecode.is_symlink() or not bytecode.is_dir()):
+            return False
+        if entries.keys() != modules.keys():
+            return False
+        for name, expected in modules.items():
+            path = entries[name]
+            if path.is_symlink() or not path.is_file():
+                return False
+            with path.open("rb") as source:
+                if source.read(len(expected) + 1) != expected:
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def freeze_worker(script: Path, cache_root: Path) -> Path:
     """Return a stable ``server.py`` path for the generation loaded now.
 
@@ -74,11 +97,15 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
         digest.update(modules[name])
     target = cache_root / f"{GENERATION_PREFIX}{digest.hexdigest()[:12]}"
     snapshot = target / script.name
-    if snapshot.is_file():
-        prune_generations(cache_root, target)
-        return snapshot
     staging = None
     try:
+        if target.exists() or target.is_symlink():
+            if not _matches_snapshot(target, modules):
+                # Another process may still own this generation. Never
+                # repair, replace or prune it on uncertain evidence.
+                return script
+            prune_generations(cache_root, target)
+            return snapshot
         cache_root.mkdir(parents=True, exist_ok=True)
         # Calls can overlap even within one process. Each owns its staging
         # directory exclusively; publication remains on the same filesystem.
@@ -90,11 +117,12 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
             os.replace(staging, target)
             staging = None
         except OSError:
-            # A concurrent publisher may have won the same generation.
-            if not snapshot.is_file():
-                return script
-        if snapshot.is_file():
-            prune_generations(cache_root, target)
+            # A concurrent publisher may have won; existence alone is not
+            # sufficient proof that its source closure is complete.
+            pass
+        if not _matches_snapshot(target, modules):
+            return script
+        prune_generations(cache_root, target)
         return snapshot if snapshot.is_file() else script
     except OSError:
         return script
