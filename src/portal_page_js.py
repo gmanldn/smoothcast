@@ -4451,7 +4451,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           row._title.textContent=result.title||"Open media";
           row._meta.textContent=metaText(result);
         }
-        searchNote=progressRows.size+" results found; checking remaining sources…";
+        searchNote=progressRows.size?progressRows.size+" results found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        applyKind();
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
         activeMagnetController.signal,showProgress);
