@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import owner_loop  # the state owner's timers: GLib on the desktop, OwnerLoop headless (#2007)
+import logging
 import pathlib
+import queue_successor
+import recency_map
 
 from cast_ab_repeat_ui import AbRepeatUiMixin
 from cast_path import CastPathMixin
-from cast_remote_url import RemoteUrlCastMixin
+from remote_url_handoff import RemoteUrlHandoffMixin
 from cast_session_controls import SessionControlsMixin
 
 import secrets
@@ -37,8 +40,10 @@ import stream_watchdog
 
 import hls_pause_recovery
 import picture_adjustments
+import picture_probe
 
 import reliability_metrics
+import session_plan
 
 import cast_failure_code
 
@@ -47,7 +52,42 @@ from config_persistence import save_config
 from ui_async import Async
 
 
-class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlCastMixin):
+class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteUrlHandoffMixin):
+    # Engine-owned state, not a host dependency: a GTK-free HeadlessHost inherits this default.
+    _supervised_encoder_session = None
+
+    def _sync_encoder_supervision(self, session) -> None:
+        """Expose the current HLS encoder to the app supervisor (#2901).
+
+        The session remains the owner of recovery and shutdown. The supervisor
+        observes the process and reports an exit; it does not invent a second
+        cast restart path.
+        """
+        previous = getattr(self, "_supervised_encoder_session", None)
+        if previous is session:
+            return
+        if previous is not None:
+            import app_supervisor
+            app_supervisor.release(self, "encoder")
+        self._supervised_encoder_session = None
+        if (session is None or getattr(session, "mode", None) != "transcode"
+                or getattr(session, "ffmpeg", None) is None):
+            return
+        import app_supervisor
+        from encoder_supervised import EncoderSupervised
+
+        def restart() -> None:
+            raise RuntimeError("encoder restart is owned by the cast session")
+
+        adapter = EncoderSupervised(
+            start=restart,
+            stop=lambda: None,
+            process=lambda: getattr(session, "ffmpeg", None),
+        )
+        app_supervisor.adopt(self, "encoder", adapter)
+        self._supervised_encoder_session = session
+
+
     def cast_selected(self) -> None:
         path = None
         if self.selected_index is not None and self.selected_index < len(self.queue):
@@ -74,7 +114,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             self._reset_ab_repeat()
         pos = self.tracker.value()
         if self.media is not None and pos is not None:
-            self.cfg.setdefault("positions", {})[str(self.media.path)] = pos
+            recency_map.remember(self.cfg, "positions", self.media.path, pos)
             save_config(self.cfg)
         if self.busy:
             restart_token = getattr(self, "_restart_token", None)
@@ -113,6 +153,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         stop_context = (attempt, state)
         self._stop_context = stop_context
         self.session = None
+        self._sync_encoder_supervision(None)
 
         renderer = self._dlna_renderer(device)
 
@@ -435,6 +476,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
     def _restart_at(self, session, target: float, *, speed_override: float | None = None,
                     audio_track_override: int | None = None,
                     embedded_subtitle_override: int | None = None,
+                    uploaded_subtitle: tuple[bytes, str] | None = None,
                     resume_after_pause: bool = False,
                     feedback_label: str | None = None) -> None:
         if getattr(self, "external", False):
@@ -443,6 +485,10 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             return
         if session.mode == "dlna":
             self.busy = False
+            if uploaded_subtitle is not None:
+                self.toast("This receiver does not support uploaded subtitles", error=True)
+                self._refresh_controls()
+                return
             self._cast_path(pathlib.Path(session.state.file), target)
             return
         restart_token = object()
@@ -479,6 +525,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         cfg = dict(self.cfg)  # frozen before background restart
         typed = settings.Settings.from_config(cfg)
         picture_config = picture_adjustments.for_path(cfg, file_path)
+        enhancement = picture_adjustments.enhancement_preset(cfg, file_path)
         audio = self.cfg["audio"]
         speed = (
             float(speed_override) if speed_override is not None
@@ -498,19 +545,63 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                       (self.device_state == "PAUSED" or
                        (self.tracker.known and not self.tracker.playing)))
 
+        import subtitle_encoding
+        sidecars = getattr(session, "uploaded_sidecars", None)
+        if not isinstance(sidecars, subtitle_encoding.CastSidecars):
+            sidecars = None
+
         def work():
+            if not restart_is_current():
+                return None
+            if uploaded_subtitle is None:
+                return restart_work(None)
+            if sidecars is None or embedded_subtitle_override is not None or state is None:
+                raise streamer.StreamError("Uploaded subtitles require an active cast and one selection")
+            pending = sidecars.stage(*uploaded_subtitle)
+            try:
+                return restart_work(pending)
+            finally:
+                sidecars.discard_pending(pending)
+
+        def restart_work(pending):
             nonlocal media
             if not restart_is_current():
                 return None
             if media is None:
                 media = streamer.ffprobe(file_path)
+            if pending is not None and (media.is_audio_only or not media.has_video):
+                raise streamer.StreamError("Uploaded captions require video playback")
             captions = subtitle_restart.validate_restart(
-                state, media, delay, embedded_subtitle_override)
+                state, media, delay, embedded_subtitle_override,
+                **({"uploaded_override": pending} if pending is not None else {}))
+            retained = captions.external if sidecars is not None and sidecars.owns(captions.external) else None
+            if retained is not None:
+                subtitle_encoding.validate_staged_upload(retained)
             streamer.require_compatible_ffmpeg()
+            enhancement_filters: tuple[str, ...] = ()
+            if enhancement != "off":
+                plan = picture_probe.enhancement_plan(
+                    enhancement, streamer.media_tools.resolve_media_tool("ffmpeg"))
+                if plan.reason:
+                    raise streamer.StreamPreparationError(
+                        f"{plan.reason} Keep the current playback unchanged, or choose Off.",
+                        code="ffmpeg.enhancement_unavailable",
+                    )
+                enhancement_filters = plan.filters
             if not restart_is_current():
                 return None
-            session.stop(device, send_stop=False)
+            if retained is None:
+                session.stop(device, send_stop=False)
+            else:
+                try:
+                    session.stop(device, send_stop=False, preserve_uploaded_subtitle=retained)
+                except Exception:  # noqa: BLE001 - preserve primary teardown failure
+                    if session.state is None:
+                        sidecars.discard_active(retained)
+                    raise
             if not restart_is_current():
+                if retained is not None:
+                    sidecars.discard_active(retained)
                 return None
             try:
                 session.start_transcode(
@@ -528,16 +619,19 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
                     audio_track_index=audio_track,
                     subtitle_delay_ms=captions.delay_ms,
                     subtitle_preset=subtitle_style.from_config(self.cfg),
-                    audio_delay_ms=audio_delay.get(self.cfg, file_path),
+                    audio_delay_ms=audio_delay.get(self.cfg, file_path, typed.audio.audio_sync_ms),
                     music_autogain=settings.AudioSettings.from_config(self.cfg).music_autogain,
                     picture_config=picture_config,
+                    picture_enhancement_filters=enhancement_filters,
+                    **({"master_strip": typed.audio} if streamer.master_audio_active(typed.audio) else {}),
                 )
             except Exception:  # noqa: BLE001 - preserve the primary restart-startup failure after best-effort teardown
                 # Preserve the startup failure; cleanup must not replace it.
                 try:
                     session.stop(device, send_stop=False)
-                except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
-                    pass
+                except Exception as cleanup_error:  # noqa: BLE001 - preserve startup failure
+                    logging.getLogger(__name__).warning(
+                        "Cast restart cleanup failed (%s)", type(cleanup_error).__name__)
                 raise
             if was_paused and restart_is_current():
                 # Preserve pause.
@@ -558,12 +652,24 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if getattr(self, "_restart_token", None) is restart_token:
                 self._restart_token = None
             _session, media_result = result
+            self._sync_encoder_supervision(_session)
             self.media = media_result
             self._update_audio_choices(media_result)
             self.busy = False
             gain = _session.state.audio_gain_db if _session.state else 0.0
             chain, hint = streamer.monitor_summary(
                 audio, gain, streamer.state_loudness(_session.state))
+            if streamer.master_audio_active(typed.audio):
+                master_filters = (streamer.eq_filters(typed.audio)
+                                  + streamer.master_strip_filters(typed.audio))
+                emitted = getattr(_session, "audio_chain", None)
+                if isinstance(emitted, list) and emitted:
+                    chain = list(emitted)
+                elif master_filters:
+                    chain = chain + master_filters
+                if master_filters:
+                    hint += (" · Manual master EQ" if typed.audio.strip_mode == "manual"
+                             else " · Saved EQ")
             self._start_monitor(media_result.path, target, chain)
             self._set_levels_hint(hint)
             self.tracker.start(target, media_result.duration, not was_paused, rate=speed)
@@ -597,20 +703,17 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def on_next(self) -> None:
-        if self.now_playing in self.queue:
-            index = self.queue.index(self.now_playing)
-            if index + 1 < len(self.queue):
-                self._cast_path(pathlib.Path(self.queue[index + 1]), 0.0)
+        target = session_plan.next_target(self.queue, self.now_playing)
+        if target is not None:
+            self._cast_path(target, 0.0)
 
 
     def on_prev(self) -> None:
-        if self.now_playing in self.queue:
-            index = self.queue.index(self.now_playing)
-            if index > 0:
-                # Keep now_playing unchanged until cast acceptance.
-                self._cast_path(pathlib.Path(self.queue[index - 1]), 0.0)
-                return
-        if self.now_playing:
+        plan = session_plan.prev_plan(self.queue, self.now_playing)
+        if plan.path is not None:
+            # Keep now_playing unchanged until cast acceptance.
+            self._cast_path(plan.path, 0.0)
+        elif plan.restart:
             self.seek_to(0.0)
 
 
@@ -622,7 +725,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
 
 
     def _set_speed(self, speed: float) -> None:
-        speed = max(0.05, min(40.0, float(speed)))
+        speed = session_plan.clamp_speed(speed)
         session = self.session
         if session is not None and session.state is not None:
             if self.busy:
@@ -655,26 +758,27 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         self._set_levels_hint("")
         item = self.now_playing
         session, self.session = self.session, None
+        self._sync_encoder_supervision(None)
         # Block new commands until the old HLS server and media are cleaned up.
         self.busy = session is not None
         self._refresh_controls()
         playback = settings.PlaybackSettings.from_config(self.cfg)
-        following = playback_state.next_media(
+        following = session_plan.finish_plan(
             item, self.queue, repeat_current=playback.loop,
             auto_next=bool(self.cfg.get("autonext")),
             repeat_all=playback.loop_all,
+            successor=queue_successor.removed_successor(self, item),
         )
-        if following:
-            next_path = pathlib.Path(following)
+        if following.next_path is not None:
+            next_path = following.next_path
             self.now_playing = str(next_path)
-            self.toast(
-                f"Repeating: {next_path.name}" if following == item
-                else f"Up next: {next_path.name}"
-            )
+            self.toast(following.toast)
 
             def advance(_result=None):
                 # Release the guard only after old stream cleanup.
                 self.busy = False
+                if getattr(self, "_closing", False):
+                    return  # quitting: do not start another cast after shutdown began
                 self._cast_path(next_path, 0.0)
 
             if session is not None:
@@ -914,6 +1018,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if session.mode == "direct":
                 session._smoothcast_direct_content_id = state.direct_content_id
             self.session = session
+            self._sync_encoder_supervision(session)
             self.external = False
             self.now_playing = state.file
             if state.file not in self.queue:
@@ -950,6 +1055,14 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
             if session.mode == "transcode":
                 chain, hint = streamer.monitor_summary(
                     state.audio, gain, streamer.state_loudness(state))
+                saved_audio = streamer.state_master_strip(state)
+                master_filters = (streamer.eq_filters(saved_audio)
+                                  + (streamer.master_strip_filters(saved_audio)
+                                     if getattr(state, "strip_mode", "autogain") == "manual" else []))
+                if master_filters:
+                    chain += master_filters
+                    hint += (" · Manual master EQ" if getattr(state, "strip_mode", "autogain") == "manual"
+                             else " · Saved EQ")
             else:
                 chain = []
                 hint = "Original audio (direct play)"
@@ -988,8 +1101,9 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         # Observe before the tracker is cleared; never alters the failure path.
         self._recovery_plan = cast_recovery.plan_for_window(self, message)
         try:  # remember this failed (receiver, mode) so the planner never re-offers it
-            self._cast_tried = [*getattr(self, "_cast_tried", [])[-15:],
-                                (self._device(), getattr(self, "_attempt_mode", "direct"))]
+            self._cast_tried = session_plan.record_attempt(
+                getattr(self, "_cast_tried", []), self._device(),
+                getattr(self, "_attempt_mode", "direct"))
         except Exception:  # noqa: BLE001 - bookkeeping must never break failure handling
             self._cast_tried = list(getattr(self, "_cast_tried", []))  # keep prior attempts
         self._dlna_cancel = None

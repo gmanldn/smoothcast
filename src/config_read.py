@@ -19,6 +19,6 @@ def read_config(path: Path | str, max_bytes: int = MAX_CONFIG_BYTES) -> Any | No
             data = fh.read(max_bytes + 1)
         if len(data) > max_bytes:
             return None
-        return json.loads(data.decode("utf-8"))
+        return json.loads(data.decode("utf-8-sig"))  # a hand-edited file may carry a BOM, as config_control tolerates
     except (OSError, ValueError, RecursionError, OverflowError, TypeError, MemoryError):
         return None

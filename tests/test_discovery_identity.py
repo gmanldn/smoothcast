@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 import castctl
 import cast_targets
 import dlna
@@ -167,6 +167,7 @@ def window(name="Old TV", uuid="uuid-a"):
     return FakeWindow(), saved
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_discovery_starts_both_protocols_before_waiting_and_keeps_partial_success():
     w, _ = window()
     old_cast = device("Old TV", "uuid-a")
@@ -216,6 +217,7 @@ def test_unique_uuid_resolves_only_one_physical_receiver():
     assert castctl.uniquely_named_device("id-a", [one, device("Living Room", "id-b")]) is None
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_idle_scan_recovers_renamed_device_and_persists_user_selection():
     w, saves = window()
     w._volume_job = 41  # pending write for previous receiver
@@ -231,6 +233,7 @@ def test_idle_scan_recovers_renamed_device_and_persists_user_selection():
     assert "Reconnected renamed Cast receiver" in w.toasts[0]
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_identical_scans_preserve_dropdown_model_and_refresh_status():
     w, _ = window()
     snapshot = [device("Old TV", "uuid-a"), device("Bedroom", "uuid-b")]
@@ -253,6 +256,7 @@ def test_identical_scans_preserve_dropdown_model_and_refresh_status():
             w.device_dropdown.get_selected()) == "New TV"
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_same_names_with_changed_selection_reuses_dropdown_model():
     w, _ = window()
     snapshot = [device("Old TV", "uuid-a"), device("Bedroom", "uuid-b")]
@@ -264,6 +268,7 @@ def test_same_names_with_changed_selection_reuses_dropdown_model():
     assert original.get_string(w.device_dropdown.get_selected()) == "Bedroom"
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_reused_name_migrates_only_to_saved_uuid_not_the_impostor():
     w, saves = window(name="Living Room", uuid="uuid-a")
     w._scan_done([
@@ -274,6 +279,7 @@ def test_reused_name_migrates_only_to_saved_uuid_not_the_impostor():
     assert len(saves) == 1
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_ambiguous_or_missing_uuid_never_silently_retargets():
     """INV-001: Ambiguous or missing UUID never retargets a selected receiver."""
     for found in (
@@ -288,6 +294,7 @@ def test_ambiguous_or_missing_uuid_never_silently_retargets():
         assert saves == []
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_busy_or_owned_receiver_never_retargets_from_late_scan():
     for field in ("session", "busy", "_cast_starting", "external"):
         w, saves = window()
@@ -297,6 +304,7 @@ def test_busy_or_owned_receiver_never_retargets_from_late_scan():
         assert saves == []
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_old_config_learns_uuid_only_from_unique_current_name():
     w, saves = window(name="Living Room", uuid="")
     w._scan_done([device("Living Room", "uuid-a")])
@@ -309,6 +317,7 @@ def test_old_config_learns_uuid_only_from_unique_current_name():
     assert not changes
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_explicit_selection_updates_uuid_and_manual_target_clears_it():
     w, saves = window(name="Old TV", uuid="uuid-a")
     w._scan_done([device("Old TV", "uuid-a"), device("Bedroom", "uuid-b")])
@@ -323,6 +332,7 @@ def test_explicit_selection_updates_uuid_and_manual_target_clears_it():
     assert saves[-1]["device_uuid"] == ""
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_discovered_host_requires_one_current_name_match():
     w, _ = window(name="Living Room", uuid="")
     w.devices = [device("Living Room", "uuid-a", "192.168.1.41")]
@@ -347,6 +357,7 @@ def test_discovered_host_requires_one_current_name_match():
     assert w._device_host("Living Room") == "192.168.1.41"
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_queued_refresh_publishes_scan_a_before_scan_b():
     """A completed scan's result is published before a queued refresh starts,
     even when refresh is requested repeatedly while the scan is in flight."""
@@ -402,6 +413,7 @@ def test_queued_refresh_publishes_scan_a_before_scan_b():
         assert len(scan_starts) == 2  # both scans started
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_late_completion_after_close_does_not_update_ui():
     """A late scan completion after the window is closing makes zero UI updates."""
     w, _ = window()

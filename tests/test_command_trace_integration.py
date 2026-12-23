@@ -130,7 +130,7 @@ def test_receiver_confirmation_error_log_and_diagnostics_share_one_command_id(tm
 def test_cross_context_wiring_and_desktop_handler_boundaries_are_explicit():
     files = {name: (ROOT / "src" / name).read_text(encoding="utf-8")
              for name in ("portal_dispatch.py", "async_jobs.py", "cast_session.py",
-                          "cast_av.py", "cli_control.py", "control_api.py")}
+                          "sc_core_steps.py", "cli_control.py", "control_api.py")}
     # The portal's GTK-marshalling dispatch moved out of cast_portal.py (#700);
     # trace propagation must travel with it across the portal boundary.
     assert "command_trace.propagate(run)" in files["portal_dispatch.py"]
@@ -138,9 +138,52 @@ def test_cross_context_wiring_and_desktop_handler_boundaries_are_explicit():
     assert '@command_trace.traced("desktop", "stop")' in files["cast_session.py"]
     assert '@command_trace.traced("desktop", "play_pause")' in files["cast_session.py"]
     assert '@command_trace.traced("desktop", "seek")' in files["cast_session.py"]
-    assert '@command_trace.traced("desktop", "mute")' in files["cast_av.py"]
+    # Audio controls now belong to the daemon; exercise the real owner boundary below.
     assert 'command_trace.scope("cli", args.command)' in files["cli_control.py"]
     assert 'command_trace.scope("control_api", command)' in files["control_api.py"]
+    assert 'command_trace.scope("control_api", command)' in files["sc_core_steps.py"]
+
+
+
+@pytest.mark.parametrize(("action", "value", "expected"), [
+    ("mute", True, True),
+    ("volume", 42, 0.42),
+])
+def test_headless_audio_crosses_owner_scheduler_with_same_trace(action, value, expected):
+    import headless_owner
+    import headless_portal
+    import portal_dispatch
+
+    calls = []
+
+    class Receiver:
+        name = "Private receiver name"
+
+        def set_volume(self, level):
+            calls.append(("volume", level, command_trace.current_id()))
+            return True
+
+        def set_muted(self, muted):
+            calls.append(("mute", muted, command_trace.current_id()))
+            return True
+
+    host = headless_portal.HeadlessPortalHost(
+        headless_owner.HeadlessOwner(port=Receiver()), cfg={}, save=lambda cfg: None)
+    scheduler = portal_dispatch.BoundedOwnerScheduler()
+    try:
+        dispatch = host.dispatch(scheduler)
+        with command_trace.scope("portal", action) as trace:
+            command_trace.stage("dispatched")
+            assert dispatch(action, {"value": value})
+        assert calls == [(action, expected, trace.id)]
+        row = next(row for row in command_trace.recent() if row["id"] == trace.id)
+        assert row["source"] == "portal" and row["action"] == action
+        assert {"received", "dispatched", "completed"}.issubset(
+            {event["stage"] for event in row["stages"]})
+        assert "Private receiver name" not in str(row)
+    finally:
+        scheduler.shutdown()
+
 
 
 def test_legacy_queue_request_and_replay_share_one_privacy_safe_trace():

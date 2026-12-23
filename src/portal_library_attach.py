@@ -34,6 +34,14 @@ def ensure_indexer(cfg: dict, server: object | None, handles: LibraryHandles,
             indexer = library_index_v2.LibraryIndexer(busy=busy)
         except Exception:  # noqa: BLE001 - library indexing is optional; run without it
             return
+        try:
+            import sqlite_housekeeping
+            indexer.extra_databases = sqlite_housekeeping.default_targets()
+        except Exception:  # noqa: BLE001 - extra upkeep is optional
+            import error_log
+            error_log.log_throttled("library.housekeep_targets", error_log.site_tag("other")
+                                    + "Library extra database backup targets unavailable",
+                                    code="runtime.background_job_failed")
         handles.indexer = indexer
         indexer.start()
     if indexer is not None:
@@ -42,7 +50,14 @@ def ensure_indexer(cfg: dict, server: object | None, handles: LibraryHandles,
             server.library_search = indexer.search
             ensure_mesh(server, handles, indexer, busy=busy)
             if server.library_replication is None:
-                server.library_replication = library_replication.Replication(indexer)
+                server.library_replication = library_replication.Replication(
+                    indexer, rendition=lambda path, key: _offer(server, path, key))
+
+
+def _offer(server: object, path: object, key: str) -> dict | None:
+    """A peer's rendition question, answered by the local preview cache if it is running (#5065)."""
+    renditions = getattr(server, "local_renditions", None)
+    return None if renditions is None else renditions.offer(path, key)
 
 
 def ensure_mesh(server: object, handles: LibraryHandles, indexer: object, *,

@@ -219,4 +219,4 @@ if __name__ == "__main__":
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
         print(f"Installed artifact verification failed: {exc}",
               file=sys.stderr, flush=True)
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

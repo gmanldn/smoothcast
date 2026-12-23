@@ -175,7 +175,7 @@ class FakeMesh:
     def remote_source(self, key):
         return self.source
 
-    def fetch_remote(self, key, source, cancelled=lambda: False, keep=None):
+    def fetch_remote(self, key, source, cancelled=lambda: False, keep=None, progress=None):
         self.fetched.append(key)
         if source.get("fail"):
             raise hf.FetchError("The other computer no longer has that file.")

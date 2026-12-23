@@ -280,7 +280,11 @@ def test_two_guests_see_the_same_queue_next_and_replay_is_idempotent():
         assert bob.action({**body, "queue_command_id": "next-2"})[0] == 409
         a, b = (guest.status()[1]["state"] for guest in (alice, bob))
         assert a["queue"] == b["queue"]
-        assert [item["title"] for item in b["queue"]] == ["one.mkv", "three.mkv", "two.mkv"]
+        # Up Next uses cleaned media titles (#3568); assert identity/order separately.
+        assert [item["id"] for item in b["queue"]] == [
+            state["queue"][i]["id"] for i in (0, 2, 1)
+        ]
+        assert [item["title"] for item in b["queue"]] == ["one", "three", "two"]
         assert a["queue_revision"] == b["queue_revision"] == state["queue_revision"] + 1
         assert [action for action, _ in room.calls].count("queue_next") == 2
     finally:
@@ -303,9 +307,11 @@ def test_local_library_queue_add_preserves_receiver_and_reports_real_acceptance(
 
     host._enqueue = enqueue
     before = list(host.queue)
-    for _ in range(2):
+    for attempt in range(2):
         if accept:
-            assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Added to the queue."
+            # A repeat is still idempotent, and now says so truthfully (#4459).
+            assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == (
+                "Already in Up Next." if attempt else "Added to the queue.")
         else:
             with pytest.raises(portal.PortalRequestError) as error:
                 host._portal_queue_action("queue_add_key", {"key": "opaque"})
@@ -342,8 +348,9 @@ def test_queue_add_key_is_revision_fenced_for_http_clients():
     assert host.queue == before + [path]
 
     # In-process callers (GTK Find, CLI helpers) send no revision and own the
-    # live queue they already hold, so their behaviour is unchanged.
-    assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Added to the queue."
+    # live queue they already hold: no fence, and a repeat is named (#4459).
+    assert host._portal_queue_action("queue_add_key", {"key": "opaque"}) == "Already in Up Next."
+    assert host.queue == before + [path]
 
 
 def test_queue_only_contribution_preserves_active_source_time_and_track_choices(tmp_path):
@@ -399,21 +406,21 @@ def test_portal_queue_id_survives_non_utf8_filename():
     assert portal_queue_id("/music/ok.mp3") == portal_queue_id("/music/ok.mp3")
 
 
-def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths():
+def test_play_key_enqueues_then_plays_the_local_result_and_hides_paths(tmp_path):
     host = QueueHost()
-    path = "/shared/film.mp4"
+    path = str(tmp_path / "film.mp4")
     cast = []
     host._portal_library_path = lambda key: Path(path)
     host._portal_contributor = lambda payload: "Guest"
     host._enqueue = lambda paths: host.queue.extend(paths)
     host._cast_path = lambda p, start: cast.append((str(p), start)) or None
     message = host._portal_queue_action("play_key", {"key": "opaque"})
-    assert message == "Playback requested; waiting for the room receiver."
+    assert message == "Playback requested; waiting for the TV or speaker."
+    assert "receiver" not in message.lower()  # guests see this text (#599)
     assert path in host.queue and cast == [(path, 0.0)]
 
 
 def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
-    from play_from_search import UNAVAILABLE
     host = QueueHost()
     cast, before = [], list(host.queue)
 
@@ -424,14 +431,16 @@ def test_play_key_without_a_local_copy_reports_unavailable_and_does_not_play():
     host._cast_path = lambda p, start: cast.append(p)
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "opaque"})
-    assert (error.value.status, error.value.message) == (409, UNAVAILABLE)
+    assert (error.value.status, error.value.message) == (
+        404, "That item isn't available right now; its computer may be asleep.")  # #7893 remote path
     assert cast == [] and host.queue == before
 
 
-def test_play_key_is_revision_fenced_and_refuses_while_busy():
+def test_play_key_is_revision_fenced_and_refuses_while_busy(tmp_path):
     host = QueueHost()
     host._portal_queue_status()
-    host._portal_library_path = lambda key: Path("/shared/film.mp4")
+    path = tmp_path / "film.mp4"
+    host._portal_library_path = lambda key: path
     host._cast_path = lambda p, start: None
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "k", "queue_revision": host._portal_queue_revision - 1})
@@ -439,4 +448,153 @@ def test_play_key_is_revision_fenced_and_refuses_while_busy():
     host.busy = True
     with pytest.raises(portal.PortalRequestError) as error:
         host._portal_queue_action("play_key", {"key": "k"})
-    assert error.value.status == 409 and "/shared/film.mp4" not in host.queue
+    assert error.value.status == 409 and str(path) not in host.queue
+
+
+class NextHost(QueueHost):
+    """A host whose enqueue reaches the shared store, so placement is durable."""
+
+    def __init__(self):
+        super().__init__(with_room_service=True)
+
+    def _enqueue(self, paths, *, position=None, expected_revision=None):
+        service = self._room_service
+        args = (paths,) if position is None else (paths, position)
+        service.submit_queue(secrets.token_hex(8), "add" if position is None else "add_at",
+                             *args, expected_revision=expected_revision)
+
+    def _rebuild_queue(self):
+        pass
+
+
+def _uploaded(root: Path, name: str) -> Path:
+    root.mkdir(exist_ok=True)
+    path = root / f"{name}.mkv"
+    path.write_bytes(b"validated media")
+    return path
+
+
+def _next_host(tmp_path: Path) -> "NextHost":
+    host = NextHost()
+    host._portal = SimpleNamespace(server=SimpleNamespace(
+        uploads=SimpleNamespace(root=tmp_path / "uploads")))
+    host.busy = False
+    (tmp_path / "uploads").mkdir(exist_ok=True)
+    return host
+
+
+def test_queue_add_next_places_a_new_upload_after_the_current_item(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "a" * 32)
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "name": "guest.mkv", "placement": "next",
+        "queue_revision": revision,
+    }) == "Queued next."
+
+    resolved = str(upload.resolve())
+    assert host.queue == ["/private/one.mkv", resolved, "/private/two.mkv"]
+    assert room_events.replay(host._room_service.queue.log).items == host.queue
+
+
+def test_queue_add_next_places_at_front_when_nothing_playing_is_queued(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "b" * 32)
+    host.now_playing = "/private/unlisted.mkv"   # playing media is not in Up Next
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "placement": "next", "queue_revision": revision,
+    }) == "Queued next."
+    assert host.queue[0] == str(upload.resolve())
+
+
+def test_queue_add_still_appends_without_the_placement_field(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "c" * 32)
+
+    assert host._portal_queue_action("queue_add", {"path": str(upload)}) == "Added to the queue."
+    assert host.queue[-1] == str(upload.resolve())
+
+
+def test_two_guests_adding_next_cannot_reorder_a_stale_queue(tmp_path):
+    host = _next_host(tmp_path)
+    first = _uploaded(tmp_path / "uploads", "d" * 32)
+    second = _uploaded(tmp_path / "uploads", "e" * 32)
+    stale = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(first), "placement": "next", "queue_revision": stale,
+    }) == "Queued next."   # the accepted edit advances the revision
+
+    with pytest.raises(portal.PortalRequestError) as error:
+        host._portal_queue_action("queue_add", {
+            "path": str(second), "placement": "next", "queue_revision": stale,
+        })
+    assert error.value.status == 409
+    assert str(second.resolve()) not in host.queue
+
+
+def test_add_to_up_next_on_an_already_queued_upload_moves_it(tmp_path):
+    host = _next_host(tmp_path)
+    upload = _uploaded(tmp_path / "uploads", "f" * 32)
+    resolved = str(upload.resolve())
+    host._enqueue([resolved])                     # already in Up Next, at the end
+    revision = host._portal_observe_queue()
+
+    assert host._portal_queue_action("queue_add", {
+        "path": str(upload), "placement": "next", "queue_revision": revision,
+    }) == "Queued next."
+    assert host.queue == ["/private/one.mkv", resolved, "/private/two.mkv"]
+    assert host.queue.count(resolved) == 1
+
+
+
+@pytest.mark.parametrize("placement", ["next", "append"])
+@pytest.mark.parametrize("already_queued", [False, True])
+def test_remote_copy_retains_placement_after_queue_changes(tmp_path, placement, already_queued):
+    host = _next_host(tmp_path)
+    copied = str(tmp_path / "remote.mkv")
+    host._mesh_library = SimpleNamespace(
+        remote_source=lambda key: {"title": "Remote film", "name": "Peer"},
+        fetch_remote=lambda *args, **kwargs: copied,
+    )
+
+    def hold(work, done, failed):
+        host.copy_work, host.copy_done = work, done
+
+    host._portal_run_async = hold
+    revision = host._portal_observe_queue()
+    assert "Copying" in host._portal_queue_action("queue_add_key", {
+        "key": "qh:" + "a" * 32, "placement": placement, "queue_revision": revision,
+    })
+    assert copied not in host.queue
+    # Another guest adds an item and playback advances during the transfer.
+    host._enqueue(["/private/three.mkv"])
+    if already_queued:
+        host._enqueue([copied])
+    host.now_playing = "/private/two.mkv"
+    host.copy_done(host.copy_work())
+    expected = ["/private/one.mkv", "/private/two.mkv"]
+    expected += ([copied, "/private/three.mkv"] if placement == "next"
+                 else ["/private/three.mkv", copied])
+    assert host.queue == expected
+    assert host.now_playing == "/private/two.mkv"
+    assert host._portal_copy_status()[0]["stage"] == "ready"
+    assert room_events.replay(host._room_service.queue.log).items == expected
+
+
+def test_every_playback_requested_reply_uses_plain_guest_words():
+    """#599: the cached-source reply (not reached by the host fakes above) is plain too.
+
+    Source-text guard (tight to the literal layout) because that branch needs a
+    mesh cache fake to reach through the action.
+    """
+    import re
+    import cast_portal_queue
+
+    source = Path(cast_portal_queue.__file__).read_text(encoding="utf-8")
+    replies = re.findall(r'f?"Playback requested[^"]*"', source)
+    assert len(replies) >= 3
+    assert not [r for r in replies if "receiver" in r.lower()]

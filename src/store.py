@@ -25,6 +25,7 @@ import os
 import tempfile
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -39,6 +40,23 @@ def classify_error(exc: OSError) -> str:
     if code in (errno.EACCES, errno.EPERM, errno.EROFS):
         return "permission_denied"
     return "io_error"
+
+
+def is_sqlite_corruption(exc: BaseException) -> bool:
+    """Positive corruption evidence only; never mistake admission/I/O for damage.
+
+    Python 3.10 lacks sqlite_errorcode. Recognise only SQLite's precise legacy
+    corruption messages there. Result codes (including extended codes) take
+    precedence when present. The caller decides whether its domain is rebuildable.
+    """
+    import sqlite3
+
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        return code & 0xff in (11, 26)  # SQLITE_CORRUPT, SQLITE_NOTADB
+    return str(exc).lower() in ("database disk image is malformed", "file is not a database")
 
 
 QUARANTINED: list[str] = []  # names of corrupt records set aside this run (#701)
@@ -56,7 +74,8 @@ def set_aside_notice() -> str | None:
                      "were used: " + ", ".join(FUTURE_SET_ASIDE[:3]))
     return " ".join(parts) or None
 
-_PATH_LOCKS: dict[str, threading.RLock] = {}
+# Each live Store owns its lock strongly. Retired records need no registry entry.
+_PATH_LOCKS: weakref.WeakValueDictionary[str, threading.RLock] = weakref.WeakValueDictionary()
 _PATH_LOCKS_GUARD = threading.Lock()
 
 
@@ -64,7 +83,11 @@ def _thread_lock(path: Path) -> threading.RLock:
     """Serialize this process' Store instances that point at one record."""
     key = os.path.normcase(os.path.abspath(os.fspath(path)))
     with _PATH_LOCKS_GUARD:
-        return _PATH_LOCKS.setdefault(key, threading.RLock())
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
 
 
 def _replace(src: Path | str, dst: Path | str) -> None:
@@ -127,7 +150,7 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
         if mode is not None:
             os.chmod(source, mode)
         _replace(source, target)
-    except BaseException:  # noqa: BLE001 - clean up the partial, then re-raise unchanged
+    except BaseException:  # noqa: BLE001, RUF100 - clean up the partial, then re-raise unchanged
         if not keep_source:
             try:
                 os.unlink(source)
@@ -136,6 +159,21 @@ def promote_file(src: Path | str, dst: Path | str, *, durable: bool = True,
         raise
     if durable:
         _fsync_dir(target.parent)
+    return target
+
+
+def move_file(src: Path | str, dst: Path | str) -> Path:
+    """Atomically move an already-complete file to *dst* in another directory.
+
+    ``promote_file`` publishes within one directory; this is the cross-directory
+    form for a verified file handed to a cache that owns its own job directory.
+    Same-filesystem only (raises ``OSError`` otherwise, so the caller can copy),
+    keeps the source on failure, retries a transient Windows sharing violation
+    and fsyncs the destination directory afterwards.
+    """
+    target = Path(dst)
+    _replace(src, target)
+    _fsync_dir(target.parent)
     return target
 
 
@@ -174,7 +212,7 @@ def replace_bytes(path: Path | str, payload: bytes, *, durable: bool = True,
         if before_replace is not None:
             before_replace()
         _replace(name, target)
-    except BaseException:  # noqa: BLE001 - remove the temp file, then re-raise unchanged
+    except BaseException:  # noqa: BLE001, RUF100 - remove the temp file, then re-raise unchanged
         try:
             os.unlink(name)
         except OSError:
@@ -216,8 +254,18 @@ def create_exclusive(path: Path | str, payload: bytes, *, mode: int = 0o600,
             if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS):
                 raise
             out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
-            with os.fdopen(out, "wb") as handle:
-                handle.write(payload)
+            try:
+                with os.fdopen(out, "wb") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    if durable:
+                        os.fsync(handle.fileno())
+            except BaseException:  # noqa: BLE001, RUF100 - never leave a torn target for the next creator
+                try:
+                    os.unlink(target)
+                except OSError:
+                    pass
+                raise
     finally:
         try:
             os.unlink(name)
@@ -239,6 +287,7 @@ def quarantine(path: Path | str, suffix: str) -> bool:
 
 def _report_write_error(store: "Store", exc: OSError) -> None:
     store.last_error = classify_error(exc)
+    store.last_detail = f"{type(exc).__name__}: {exc}"[:200]  # diagnosable cause (#6463)
     try:
         import errors
         errors.record("app.save_failed", {"file": store.path.name, "reason": store.last_error})
@@ -254,6 +303,7 @@ class Store:
         self._migrate = migrate
         self._lock = _thread_lock(self.path)
         self.last_error: str | None = None  # reason for the latest failed write
+        self.last_detail: str | None = None  # underlying exception text of that failure
 
     @contextmanager
     def _advisory_lock(self) -> Iterator[None]:
@@ -316,7 +366,7 @@ class Store:
                 raw = json.load(handle)
         except OSError:
             return fallback
-        except ValueError:
+        except (ValueError, RecursionError):  # nested-too-deep JSON is corrupt too
             self._quarantine()  # unparseable: keep it for the owner, start clean
             return fallback
         if not isinstance(raw, dict):
@@ -346,7 +396,7 @@ class Store:
                 import errors
                 errors.record("app.store_future_schema",
                               {"file": self.path.name, "found": str(found)[:16], "supported": self.schema})
-            except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+            except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
                 logging.getLogger(__name__).debug("could not record app.store_future_schema", exc_info=True)
 
     def _quarantine(self) -> None:
@@ -360,7 +410,7 @@ class Store:
         try:
             import errors
             errors.record("app.store_corrupt_set_aside", {"file": self.path.name})
-        except Exception:  # noqa: BLE001 - diagnostics must never block start-up
+        except Exception:  # noqa: BLE001, RUF100 - diagnostics must never block start-up
             logging.getLogger(__name__).debug("could not record app.store_corrupt_set_aside", exc_info=True)
 
     def write(self, data: dict[str, Any], *, raise_errors: bool = False) -> bool:

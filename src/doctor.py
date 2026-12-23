@@ -187,6 +187,10 @@ def main(argv: list[str] | None = None) -> int:
     checks: list[Callable[[], Result]] = [
         python_version, lambda: ffmpeg(filters=probe_filters), lambda: disk_space(cache), temp_writable, listener,
         default_route, multicast, clock]
+    from doctor_codecs import check as check_codecs
+    checks.append(lambda: check_codecs(_find_tool))
+    from legacy_codec_gap import check as check_legacy
+    checks.append(lambda: check_legacy(_find_tool))
     from doctor_firewall import firewall  # lazy: doctor_firewall imports this module
     checks.append(firewall)
     from doctor_ssdp import ssdp

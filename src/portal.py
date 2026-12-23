@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from functools import lru_cache, wraps
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import guest_messages
 import hashlib
 import errno
@@ -19,7 +19,9 @@ import json
 import math
 import re
 import secrets
+import select
 import socket
+import sys
 import threading
 import time
 from typing import Callable
@@ -28,7 +30,11 @@ from urllib.parse import parse_qs, urlsplit
 import actions
 import api_spec
 import lan_guard
+import lan_interfaces
 import latency_stats
+import cast_first_paint
+import portal_upload_reuse
+import portal_command_ack
 import portal_commands
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
@@ -40,48 +46,77 @@ import smoothcast_assets
 import error_log
 import exporters
 import failure_boundary
+from http_listener import ThreadingHTTPServer
 import task_runtime
 import peer_discovery
 import participant_panel
 import paths
 import portal_room
+import portal_find_watch
 import portal_host_receivers
 import portal_live_poster
+import portal_local_preview
+import portal_open_local
+import portal_brand_scene
+import portal_toasts
 import portal_page_css
 import portal_page_js
+import portal_mix_project_ui
 import portal_update_reload
 import portal_room_access
+import portal_reduce_motion
 import activity_feed
+import room_presence
+from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
 import room_activity
 import room_event_replay
 import portal_screen_page
 import portal_library_http
+import mesh_upload_cache
+import upload_probe
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
+import portal_host_welcome
+import portal_accents
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
+import portal_share_http
+import portal_flows
+import portal_survey
+import portal_survey_panel
+import portal_audio_panel
+import portal_page_template
+import portal_pane_builds
+import portal_video_panel
 import portal_pool_panel
 import portal_queue_http
+import queue_duplicate
 import portal_browser_ranges
+import portal_cover
 import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
 import settings_catalog
+import portal_route_label
 import portal_routing
 import portal_screens_http
+import portal_external_identify
+import find_lookup
+from portal_external_memory import ConfirmedMatches
+import portal_identify_panel
+import portal_sender_http
+import sender_companion_files
 import portal_uploads
 import link_acquisition
 import magnet_sources
-import tracker_book
 import shortcut_map
 import version
 
 
 PIN_DIGITS = "0123456789"
 PIN_LENGTH = 6
-FRIENDLY_NAME_MAX = 32
 MAX_BODY = 2048
 IMPORT_MAX_BODY = 12 * 1024 * 1024  # base64 of a watched-state export (#2094)
 SESSION_SECONDS = 8 * 60 * 60
@@ -94,22 +129,34 @@ UPLOAD_CHUNK_TIMEOUT = 30  # Larger chunks from slower Wi-Fi clients.
 EVENT_STREAMS_TOTAL = 64
 MAX_HTTP_CONNECTIONS = 64
 EVENT_STREAMS_PER_PARTICIPANT = 4
+SEARCH_STREAMS_TOTAL = 16  # each stream fans out to every mesh peer
+SEARCH_STREAMS_PER_PARTICIPANT = 2
 EVENT_POLL_SECONDS = 0.25
 EVENT_PING_SECONDS = 15.0
 EVENT_RESEND_SECONDS = 10.0
+# #4000: transport changes reach each open page at once, coalesced to at most ten
+# state frames a second; a playhead off its projection by more than this is a seek.
+EVENT_MIN_FRAME_SECONDS = 0.1
+EVENT_SEEK_TOLERANCE_SECONDS = 1.0
 QUEUE_COMMAND_TTL = 120.0
 QUEUE_COMMAND_CAPACITY = 512
 CLIENT_SCHEMA = 1
 MIN_PORT = 49152
 MAX_PORT = 65535
+DEFAULT_ROOM_PORT = 666
+FALLBACK_ROOM_PORT = 8080
+NODE_HELPER_BUDGET_S = 2.5
+# A restart can overlap the previous generation still releasing the preferred port (#4076).
+PREFERRED_PORT_WAIT_S = 3.0
+PREFERRED_PORT_POLL_S = 0.25
 
 
 def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
-    """First install chooses a high-range port; later installs reuse saved port."""
+    """Automatic startup uses the canonical port; fixed high ports remain supported."""
     if type(value) is not int:
         raise ValueError("Room port must be an integer")
     if value == 0:
-        return MIN_PORT + pick(MAX_PORT - MIN_PORT + 1)
+        return DEFAULT_ROOM_PORT
     if not MIN_PORT <= value <= MAX_PORT:
         raise ValueError("Room port must be between 49152 and 65535")
     return value
@@ -121,18 +168,108 @@ def preferred_room_port(value: int, *, pick=secrets.randbelow) -> int:
 _WINDOWS_PORT_TAKEN = frozenset({10013, 10048})
 
 
+# The loopback mirror's own addresses (portal_loopback.LOOPBACK_ADDRESSES).
+LOOPBACK_HOST_PEERS = frozenset({"127.0.0.1", "::1"})
+
+
 def _port_is_taken(exc: OSError) -> bool:
     return exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in _WINDOWS_PORT_TAKEN
 
 
 def bind_room_server(address, pin, dispatch, **kwargs):
-    """Bind preferred port; fall back only on an actual port collision."""
-    try:
-        return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
-    except OSError as exc:
-        if not _port_is_taken(exc):
-            raise
-        return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
+    """Atomic automatic bind from 666; preserve the explicit high-port path.
+
+    Privileged ports on Linux use the fixed-ABI descriptor helper only when
+    ordinary bind is denied. Never elevate the daemon or change global policy.
+    """
+    if address[1] != DEFAULT_ROOM_PORT:
+        try:
+            return _PortalHTTPServer(address, pin, dispatch, **kwargs), False
+        except OSError as exc:
+            if not _port_is_taken(exc):
+                raise
+            return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
+
+    room, fallback = _scan_node_ports(address, pin, dispatch, **kwargs)
+    if fallback and PREFERRED_PORT_WAIT_S > 0:
+        preferred = _await_preferred_port(address, pin, dispatch, **kwargs)
+        if preferred is not None:
+            room.server_close()
+            return preferred, False
+    return room, fallback
+
+
+def _await_preferred_port(address, pin, dispatch, **kwargs):
+    """Briefly retry only the preferred port; None leaves the stand-in listener serving.
+
+    Start-up only: the old generation is releasing it, so adopt it as soon as it frees
+    rather than staying on a fallback until the next launch. Never elevates or changes policy.
+    """
+    from lan80_provider import bind_private_port, node_helper_available
+    deadline = time.monotonic() + PREFERRED_PORT_WAIT_S
+    while True:
+        try:
+            return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch, **kwargs)
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EPERM) and node_helper_available(address[0]):
+                listener = bind_private_port(address[0], DEFAULT_ROOM_PORT,
+                                             timeout=min(NODE_HELPER_BUDGET_S, deadline - time.monotonic()))
+                if listener is not None:
+                    try:
+                        return _PortalHTTPServer((address[0], DEFAULT_ROOM_PORT), pin, dispatch,
+                                                 listener=listener, **kwargs)
+                    except BaseException:  # noqa: BLE001 - close helper listener before re-raising
+                        listener.close()
+                        raise
+            elif not _port_is_taken(exc) and exc.errno not in (errno.EACCES, errno.EPERM):
+                raise
+        if time.monotonic() + PREFERRED_PORT_POLL_S >= deadline:
+            return None
+        time.sleep(PREFERRED_PORT_POLL_S)
+
+
+def _scan_node_ports(address, pin, dispatch, **kwargs):
+    from lan80_provider import bind_private_port, node_helper_available
+    denied = False
+    helper_deadline = None
+    helper_available = None
+    for port in range(DEFAULT_ROOM_PORT, DEFAULT_ROOM_PORT + 10):
+        try:
+            return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), port != DEFAULT_ROOM_PORT
+        except OSError as exc:
+            if _port_is_taken(exc):
+                continue
+            if exc.errno not in (errno.EACCES, errno.EPERM):
+                raise
+            denied = True
+            # A missing v2 helper cannot bind any of the ten node ports.
+            # A slow or wedged helper must not multiply startup delay by ten.
+            if helper_available is None:
+                helper_available = node_helper_available(address[0])
+                helper_deadline = time.monotonic() + NODE_HELPER_BUDGET_S
+            if not helper_available:
+                continue
+            remaining = helper_deadline - time.monotonic()
+            if remaining <= 0:
+                continue
+            listener = bind_private_port(address[0], port, timeout=remaining)
+            if listener is not None:
+                try:
+                    return _PortalHTTPServer((address[0], port), pin, dispatch,
+                                             listener=listener, **kwargs), port != DEFAULT_ROOM_PORT
+                except BaseException:  # noqa: BLE001 - close helper listener before re-raising
+                    listener.close()
+                    raise
+    if denied:
+        error_log.log("Automatic node ports 666–675 require LAN listener setup; using an unprivileged fallback.",
+                      code="entry.node_port_needs_setup")
+    for port in range(FALLBACK_ROOM_PORT, FALLBACK_ROOM_PORT + 10):
+        try:
+            return _PortalHTTPServer((address[0], port), pin, dispatch, **kwargs), True
+        except OSError as exc:
+            if not _port_is_taken(exc):
+                raise
+    return _PortalHTTPServer((address[0], 0), pin, dispatch, **kwargs), True
 
 
 
@@ -149,64 +286,68 @@ def new_pin(*, choice=secrets.choice) -> str:
     return "".join(choice(PIN_DIGITS) for _ in range(PIN_LENGTH))
 
 
-def _dns_label(value: str) -> str:
-    """Reduce arbitrary text to a short, lowercase DNS label."""
-    label = re.sub(r"[^a-z0-9-]+", "-", value.strip().lower())
-    label = re.sub(r"-{2,}", "-", label).strip("-")
-    return label[:FRIENDLY_NAME_MAX].strip("-")
-
-
-def friendly_name(hostname: str | None = None) -> str:
-    """Return a short, human-friendly mDNS name for this machine.
-
-    The system hostname is sanitised and prefixed with ``smoothcast`` so the
-    name is memorable and unlikely to collide with another device. A caller may
-    pass an explicit hostname to keep the helper deterministic in tests.
-    """
-    raw = hostname if hostname is not None else socket.gethostname()
-    label = _dns_label((raw or "").split(".")[0])
-    if not label:
-        return "smoothcast"
-    if label.startswith("smoothcast"):
-        return label
-    return _dns_label(f"smoothcast-{label}") or "smoothcast"
-
-
-def valid_friendly_name(value: str) -> bool:
-    """Return whether ``value`` is safe as a single mDNS hostname label."""
-    return bool(value) and len(value) <= FRIENDLY_NAME_MAX and bool(
-        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", value)
-    )
-
-
 @lru_cache(maxsize=1)
 def page_build() -> str:
     """Version plus the served page's hash, never a duplicated release constant."""
     return version.__version__ + "-" + hashlib.sha256(
-        (_HTML + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
+        (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
-         + shortcut_map.browser_json()).encode("utf-8")
+         + portal_audio_panel.panel_html() + portal_video_panel.panel_html()
+         + portal_survey_panel.panel_html() + shortcut_map.browser_json()
+         + portal_pwa.REGISTER_HEAD + portal_accents.literal()
+         + sender_companion_files.OFFER_SCRIPT).encode("utf-8")
     ).hexdigest()[:12]
 
 
-def _page(*, room_name: object = None, pin_required: bool | None = None) -> bytes:
+def _same_page_build(client: str | None, current: str) -> bool:
+    """Same executable document across release-only bumps; schema is checked by caller."""
+    if client == current:
+        return True
+    pattern = r"[0-9]+\.[0-9]+\.[0-9]+-([0-9a-f]{12})"
+    old = re.fullmatch(pattern, client) if isinstance(client, str) else None
+    new = re.fullmatch(pattern, current)
+    return bool(old and new and old[1] == new[1])
+
+
+def _display_version() -> str:
+    import applied_identity
+    return applied_identity.public_identity()["label"]
+
+
+def _build_label() -> str:
+    """Room update-button build line: version and codename, no commit date."""
+    import commit_identity
+    return commit_identity.without_date(_display_version())
+
+
+def _page(*, room_name: object = None, pin_required: bool | None = None,
+          host_client: bool = False) -> bytes:
     # Keep optional panels inside #dashboard: their grid placement and login
     # visibility must follow the rest of the authenticated room controls.
     dashboard_close = '</div>\n<dialog id="shortcutsHelp"'
-    markup = _HTML.replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
+    markup = _page_template().replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
-    markup = markup.replace(dashboard_close, portal_screen_page.panel_html()
-                            + portal_pool_panel.panel_html() + dashboard_close, 1)
+    markup = markup.replace("<!--SC_SCREENS_PANEL-->", portal_screen_page.panel_html(), 1)
+    markup = markup.replace(dashboard_close, portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
+                            + portal_video_panel.panel_html() + portal_survey_panel.panel_html()
+                            + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
+    # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
+    if host_client and not pin_required and sender_companion_files.offer_pending():
+        markup = markup.replace("</head><body>", sender_companion_files.OFFER_SCRIPT + "</head><body>", 1)
     markup = (markup.replace("__SC_BUILD__", page_build())
-            .replace("__SC_VERSION__", version.identity_label())
+            .replace("__SC_PANES__", json.dumps(portal_pane_builds.pane_builds()))
+            .replace("__SC_VERSION__", _build_label())
             .replace("<!--SC_DEMO-->", _demo_badge())
             .replace("__SC_SCHEMA__", str(CLIENT_SCHEMA))
             .replace("__SC_SHORTCUTS__", shortcut_map.browser_json())
-            .replace("__SC_ACCENTS__", json.dumps(json.dumps(design_tokens.web_accents(), separators=(",", ":"))))
+            .replace("__SC_ACCENTS__", portal_accents.literal())
             )
     if pin_required is not None:
         markup = markup.replace("__PIN_REQUIRED__", "1" if pin_required else "0")
+    # Copy only: the same address check login() uses picks the owner's first-run screen (#3421).
+    # With a House PIN the owner keeps the PIN form: this page cannot show them the PIN.
+    markup = portal_host_welcome.apply(markup, host_client=bool(host_client and not pin_required))
     # Insert user text last, after build/PIN substitutions. It is text in HTML,
     # never script source, an attribute, or a DNS identity.
     from html import escape
@@ -220,7 +361,15 @@ def _page(*, room_name: object = None, pin_required: bool | None = None) -> byte
 class _PortalHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
-    allow_reuse_address = True
+    # Winsock SO_REUSEADDR allows a second listener to steal/share a live
+    # port. Room ownership and authentication require exclusive binding.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     request_queue_size = MAX_HTTP_CONNECTIONS
 
     def __init__(self, address, pin: str, dispatch: Callable, *, clock=time.monotonic,
@@ -230,18 +379,32 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                  hostname: str | None = None,
                  commands: portal_commands.CommandDispatcher | None = None,
                  fence: portal_commands.CommandFence | None = None,
+                 ack: portal_command_ack.PortalCommandAck | None = None,
                  peer_directory: peer_discovery.PeerDirectory | None = None,
-                 room: portal_room.PortalRoom | None = None) -> None:
+                 room: portal_room.PortalRoom | None = None, room_name: object = None,
+                 listener=None) -> None:
         # Bound accepted sockets before ThreadingHTTPServer allocates a worker,
         # including clients that stall while sending request headers.
         self._connection_slots = threading.BoundedSemaphore(MAX_HTTP_CONNECTIONS)
-        super().__init__(address, _Handler)
+        if listener is None:
+            super().__init__(address, _Handler)
+        else:
+            # The provider has already checked family, address and SO_ACCEPTCONN.
+            # Adopt the open socket; never rebind or reserve then release the port.
+            super().__init__(address, _Handler, bind_and_activate=False)
+            self.socket.close()
+            self.socket = listener
+            self.server_address = listener.getsockname()
+            self.server_name, self.server_port = self.server_address
         self.pin = pin
         self.dispatch = dispatch
         self.uploads = uploads
         self.link_jobs = None
+        self.youtube_queue_enabled: Callable[[], bool] | None = None
         self.mesh_acquisition_activity = None
         self.room = room or portal_room.PortalRoom(clock=clock)
+        if room_name is not None:  # the saved name; a host without a status publish relies on it (#3148)
+            self.room.set_name(room_name)
         # Re-read per guest join so a host lock takes effect at once (#2840).
         self.guest_policy_path = paths.config_dir() / "room_policy.json"
         self.capability_policy_path = paths.config_dir() / room_policy.FILE_NAME
@@ -249,11 +412,16 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.clock = clock
         self.fence = fence or portal_commands.CommandFence(clock=clock)
         self.commands = commands or portal_commands.CommandDispatcher(
-            self._apply_default_command, fence=self.fence, clock=clock)
+            self._apply_default_command, fence=self.fence, clock=clock, ack=ack)
         self.request_limiter = portal_commands.ParticipantRateLimiter(clock=clock)
         self.pin_required = bool(pin_required)
         self.status_snapshot = status_snapshot
         self.status_peek: Callable[[], tuple[int, dict] | None] | None = None
+        # Optional ``PublishedStatus.wait_newer``: wakes event streams on a new revision.
+        self.status_wait: Callable[[int, float], int] | None = None
+        # Republishes the status after a command rotated the fence (headless host), so the next
+        # status read carries the new session id and revision, not the pre-command ones.
+        self.after_command: Callable[[], object] | None = None
         self.stopping = threading.Event()
         self._early_cast_slot = threading.BoundedSemaphore(1)
         self.browser_ranges = RangeRegistry()
@@ -261,7 +429,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
+        self._search_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
+        self.external_matches = ConfirmedMatches()
+        self.external_candidates = {}
+        self.external_candidates_lock = threading.RLock()
         self.library_search: Callable | None = None
         self.library_search_stream: Callable | None = None
         self.library_browser = None
@@ -273,11 +445,20 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._queue_command_lock = threading.Lock()
         self._queue_command_cache: OrderedDict[tuple[str, str], tuple] = OrderedDict()
         self._sessions: OrderedDict[str, _Session] = OrderedDict()
+        # Keys of cookies the host ended, so a tab can tell revocation from idle expiry (#7029).
+        self._revoked_keys: OrderedDict[str, None] = OrderedDict()
         self.queue_ids: set[str] = set()
         portal_screens_http.attach(self)
         self.update_runner = None   # UpdateRunner, attached by the app (#711)
         self.update_allow_remote = False
         self.mesh_feed = None       # set by the app when the mesh runs (#402/#405)
+        self.survey_receivers = None  # callable -> (cast, dlna) from the app's discovery (#710)
+        self.room_survey = None
+        self.survey_sweeper = None   # lan_sweep.Sweeper (host-toggled light scan)
+        self.survey_prefs_save = None
+        # Installed host supplies an off-owner-thread durable config receipt.
+        self.confirm_room_name: Callable[[str], bool] | None = None
+        self._room_rename_lock = threading.Lock()
         self._attempts: dict[str, deque[float]] = {}
         self._lockouts: dict[str, float] = {}
         self.failures = failure_boundary.Notifier()
@@ -286,6 +467,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             f"{self.server_address[0]}:{port}".lower(),
             f"127.0.0.1:{port}",
             f"localhost:{port}",
+            f"[::1]:{port}",  # the loopback mirror (#4075) serves this room on ::1 too
         }
         if hostname:
             self._allowed_hosts.update({f"{hostname}.local:{port}", f"{hostname}.local"})
@@ -318,6 +500,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             raise portal_commands.CommandError(
                 503, "SmoothCast could not accept that command") from exc
         session_id, revision, _owner = self.fence.rotate()
+        if self.after_command is not None:
+            try:
+                self.after_command()
+            except Exception:  # noqa: BLE001 - the status publish is best-effort after an applied command
+                pass
         return portal_commands.CommandReceipt(
             envelope.command_id, session_id, revision, result or "Command received; checking receiver state.")
 
@@ -348,6 +535,21 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self._upload_indexes[upload_id] = session.id
             return session.id
 
+    def include_upload_index(self, owner: str, upload_id: str, result: dict) -> None:
+        """Recover an existing range source on authenticated upload receipts.
+
+        A lost chunk acknowledgement or a paused browser must not strand an
+        active decoder. Never allocate a new source or replay Cast Now here.
+        """
+        if (result.get("queue_only") or result.get("early_cast_state") not in {"requested", "active", "awaiting_index"}
+                or result["received"] >= result["size"]):
+            return
+        key = self._session_key(owner)
+        with self._upload_index_lock:
+            source_id = self._upload_indexes.get(upload_id)
+            if source_id is not None and self.browser_ranges.get(key, source_id) is not None:
+                result["index_source"] = source_id
+
     def close_upload_index(self, upload_id: str) -> None:
         with self._upload_index_lock:
             source_id = self._upload_indexes.pop(upload_id, None)
@@ -366,6 +568,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         # Copy request data before the HTTP handler returns; never retain its socket.
         payload = {"path": result["cast_path"], "name": result["name"],
                    "upload_id": upload_id, "early": True,
+                   "duration": cast_first_paint.upload_seconds(self, upload_id),
                    "client": result.get("client", ""), "_portal_auth_key": key}
 
         started = []
@@ -381,6 +584,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             except Exception as exc:  # noqa: BLE001 - leave completion eligible
                 transient = isinstance(exc, PortalRequestError) and exc.status in (409, 503)
             finally:
+                if not accepted:
+                    with command_trace.scope("portal", "early_cast"):
+                        command_trace.stage("early_cast_declined")
                 try:
                     uploads.mark_early_cast(upload_id, accepted=accepted, transient=transient)
                 finally:
@@ -418,6 +624,23 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             else:
                 self._event_streams.pop(participant_id, None)
 
+    def acquire_search_stream(self, participant_id: str) -> bool:
+        """Admit one more house-search stream: at most 16 in total and 2 per participant."""
+        with self._event_lock:
+            if (sum(self._search_streams.values()) >= SEARCH_STREAMS_TOTAL
+                    or self._search_streams.get(participant_id, 0) >= SEARCH_STREAMS_PER_PARTICIPANT):
+                return False
+            self._search_streams[participant_id] = self._search_streams.get(participant_id, 0) + 1
+            return True
+
+    def release_search_stream(self, participant_id: str) -> None:
+        with self._event_lock:
+            left = self._search_streams.get(participant_id, 0) - 1
+            if left > 0:
+                self._search_streams[participant_id] = left
+            else:
+                self._search_streams.pop(participant_id, None)
+
     def server_close(self) -> None:
         # TCPServer.__init__ calls this when the bind fails, before the fields
         # below exist. Guard them all, or the AttributeError replaces the
@@ -435,6 +658,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             screens = getattr(self, "screens", None)
             if screens is not None:
                 screens.close()
+            renditions = getattr(self, "local_renditions", None)
+            if renditions is not None:
+                renditions.close()
             commands = getattr(self, "commands", None)
             if commands is not None:
                 commands.close()
@@ -482,7 +708,12 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         """
         with self._lock:
             if self.pin_required and not self.pin_allowed(client, pin):
-                raise PortalRequestError(401, "Incorrect PIN or too many attempts")
+                wait = self.lockout_remaining(client)
+                if wait > 0:
+                    raise PortalRequestError(
+                        401, f"Too many incorrect PINs. Wait {wait} second{'' if wait == 1 else 's'}, "
+                             "then enter the House PIN again.")
+                raise PortalRequestError(401, "Incorrect PIN. Check the House PIN on the SmoothCast computer.")
             is_host = self.is_host_client(client)
             token, csrf, participant = (self.create_session(name, is_host=True) if is_host
                                          else self.create_session(name))
@@ -490,7 +721,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             return token, csrf, participant
 
     def is_host_client(self, client: str) -> bool:
-        """Only a browser connecting from this host's bound address is the host."""
+        """Use the accepted TCP peer and current local OS interface ownership."""
         try:
             remote = ipaddress.ip_address(client.split("%", 1)[0])
             bound = ipaddress.ip_address(str(self.server_address[0]).split("%", 1)[0])
@@ -498,13 +729,34 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 remote = remote.ipv4_mapped
             if isinstance(bound, ipaddress.IPv6Address) and bound.ipv4_mapped:
                 bound = bound.ipv4_mapped
-            return not bound.is_unspecified and remote == bound
+            if bound.is_unspecified:
+                return False
+            if remote == bound:
+                return True
+            # Only the two actual mirror addresses; never all of 127/8.
+            if str(remote) in LOOPBACK_HOST_PEERS:
+                return True
+            # On multihomed pnodes, the browser can use another live local
+            # interface as its source. No hostname or HTTP header is authority.
+            return lan_interfaces.owns_live_peer_address(client)
         except ValueError:
             return False
 
     def session_is_host(self, token: str | None) -> bool:
         """Whether this live session was authenticated by a browser on this host."""
         return self.session_key_is_host(self._session_key(token) if token else None)
+
+    def host_session_key(self) -> str | None:
+        """Key of one live host-computer session, or None; owner of host-initiated prefetch."""
+        with self._lock:
+            self._expire_sessions(self.clock())
+            return next((key for key, s in self._sessions.items() if s.is_host), None)
+
+    def host_participant_ids(self) -> set[str]:
+        """Participant ids of live sessions opened from the host computer."""
+        with self._lock:
+            self._expire_sessions(self.clock())
+            return {s.participant_id for s in self._sessions.values() if s.is_host}
 
     def session_key_is_host(self, key: str | None) -> bool:
         if not isinstance(key, str) or len(key) != 64:
@@ -514,6 +766,17 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             session = self._sessions.get(key)
             return bool(session and session.is_host)
 
+    def _note_revoked(self, keys) -> None:
+        for key in keys:
+            self._revoked_keys[key] = None
+        while len(self._revoked_keys) > 256:
+            self._revoked_keys.popitem(last=False)
+
+    def was_revoked(self, token: str | None) -> bool:
+        """True when the host ended this cookie; false for idle expiry or a restart."""
+        with self._lock:
+            return bool(token) and self._session_key(token) in self._revoked_keys
+
     def revoke_participant(self, participant_id: str) -> int:
         """Host-only: drop every session for one room identity, not playback."""
         with self._queue_command_lock, self._lock:
@@ -521,6 +784,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     if value.participant_id == participant_id]
             for key in keys:
                 self._sessions.pop(key, None)
+            self._note_revoked(keys)
             if keys:
                 self.room.leave(participant_id)
                 self.room_events.forget(participant_id)
@@ -543,9 +807,13 @@ class _PortalHTTPServer(ThreadingHTTPServer):
     def revoke_all(self) -> str:
         """Host-only: sign out everyone and rotate the room PIN atomically."""
         with self._queue_command_lock, self._lock:
+            with self.external_candidates_lock:
+                self.external_matches.reset()
+                self.external_candidates.clear()
             owner_keys = set(self._sessions)
             participants = {session.participant_id for session in self._sessions.values()}
             self._sessions.clear()
+            self._note_revoked(owner_keys)
             self.room_events.clear()
             for participant_id in participants:
                 self.room.leave(participant_id)
@@ -586,7 +854,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             self.room.expire_inactive(now)
             participant = self.room.join(name, now=now)
             self._sessions[self._session_key(token)] = _Session(
-                csrf, now + SESSION_SECONDS, participant.id,
+                csrf, now + SESSION_SECONDS, participant.id, is_host=is_host,
             )
             return participant
 
@@ -614,6 +882,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         with self._lock:
             self._expire_sessions(self.clock())
             return key in self._sessions
+
+    def session_key_has_capability(self, key: object, capability: str) -> bool:
+        """Recheck a live session's capability at the owner execution boundary."""
+        if not isinstance(key, str) or len(key) != 64:
+            return False
+        with self._lock:
+            self._expire_sessions(self.clock())
+            session = self._sessions.get(key)
+            if session is None:
+                return False
+            return capability in self.participant_capabilities(
+                session.participant_id, host=session.is_host)
 
     def session_display_name(self, key: object) -> str | None:
         """Resolve a contributor from an internal authenticated session key."""
@@ -732,7 +1012,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                     payload = ({**body, "_portal_auth_key": session_key}
                                if session_key is not None else body)
                     message = self.dispatch(action, payload)
-                    status, result = 202, str(message or "Queue updated")
+                    status, result = 202, (
+                        message if isinstance(message, queue_duplicate.QueueNotice)
+                        else str(message or "Queue updated"))
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
                 except Exception:  # noqa: BLE001 - any queue edit failure becomes a 503
@@ -752,6 +1034,11 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             while len(self._queue_command_cache) > QUEUE_COMMAND_CAPACITY:
                 self._queue_command_cache.popitem(last=False)
             return status, result
+
+    def lockout_remaining(self, client: str) -> int:
+        """Whole seconds left on this address's PIN lockout; 0 when not locked out."""
+        with self._lock:
+            return max(0, math.ceil(self._lockouts.get(client, 0.0) - self.clock()))
 
     def pin_allowed(self, client: str, pin: str) -> bool:
         now = self.clock()
@@ -778,6 +1065,43 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 return True
             attempts.append(now)
             return False
+
+
+def _playhead_motion(state: object, sent_at: float) -> tuple[float, float, float] | None:
+    """(position, rate, anchor time) of a sent frame's playhead; rate 0 while it stands still.
+
+    The anchor is when the published position was read, so the snapshot's age is
+    taken off the send time; another app's cast moves only while neither paused
+    nor buffering."""
+    if not isinstance(state, dict):
+        return None
+    position = state.get("position")
+    if not isinstance(position, (int, float)) or isinstance(position, bool):
+        return None
+    try:
+        if not math.isfinite(position):
+            return None
+    except OverflowError:  # a huge integer cannot be a playhead
+        return None
+    external = state.get("external") if state.get("state") == "EXTERNAL" else None
+    moving = (state.get("state") == "PLAYING" if external is None else
+              isinstance(external, dict) and not external.get("paused") and not external.get("buffering"))
+    rate = state.get("rate") if external is None else (external.get("rate") if isinstance(external, dict) else None)
+    speed = rate if isinstance(rate, (int, float)) and 0.05 <= rate <= 4 else 1.0
+    age = state.get("snapshot_age_ms")
+    age = age / 1000 if isinstance(age, (int, float)) and age >= 0 else 0.0
+    return float(position), (float(speed) if moving else 0.0), sent_at - age
+
+
+def _playhead_jumped(motion: tuple[float, float, float] | None, state: object, now: float) -> bool:
+    """True when the published playhead left the sent frame's projection: a seek,
+    a restart or a receiver correcting the clock, not ordinary playback."""
+    current = _playhead_motion(state, now)
+    if motion is None or current is None:
+        return False
+    position, rate, at = motion
+    expected = position + max(0.0, now - at) * rate
+    return abs(current[0] - expected) > EVENT_SEEK_TOLERANCE_SECONDS
 
 
 def _secret_equal(supplied: str, expected: str) -> bool:
@@ -865,10 +1189,7 @@ class _Handler(BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         uploads = getattr(self.server, "uploads", None)
         if uploads is not None:
-            try:
-                uploads.sweep_stale()
-            except Exception:  # noqa: BLE001 - retention never blocks a request
-                pass
+            uploads.sweep_stale_soon()  # hourly directory scan runs off the request thread
         self._req_t0 = None
         self._is_stream = False
         try:
@@ -877,7 +1198,8 @@ class _Handler(BaseHTTPRequestHandler):
             t0 = self._req_t0
             if t0 is not None:   # skip idle keep-alive timeouts; numbers only, no path/peer
                 name = "portal.stream" if self._is_stream else "portal.request"
-                latency_stats.shared().record(name, (time.monotonic() - t0) * 1000.0)
+                portal_route_label.record(latency_stats.shared(), name, getattr(self, "command", None),
+                                          getattr(self, "path", None), (time.monotonic() - t0) * 1000.0)
 
     def log_message(self, _format: str, *_args: object) -> None:
         # Request paths, cookies, PINs, and remote addresses can contain secrets
@@ -896,7 +1218,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; style-src 'unsafe-inline'; "
-                         "script-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; "
+                         "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
+                         # A file opened on this device plays from an object URL (#5586): media only.
+                         "media-src 'self' blob:; "
                          "base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         if cookie:
             self.send_header("Set-Cookie", cookie)
@@ -909,6 +1233,27 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             return
         self.close_connection = True
+        self._settle_unread_request()
+
+    def _settle_unread_request(self, limit: int = 65536) -> None:
+        """Close after a reply without resetting the peer when its body went unread.
+
+        Windows turns a close with unread request bytes into a reset, so a client that
+        posted a refused request sees ``ConnectionAbortedError`` instead of the 4xx.
+        Send FIN, then swallow what is already queued (bounded, never waits long).
+        """
+        try:
+            self.wfile.flush()
+            conn = self.connection
+            conn.shutdown(socket.SHUT_WR)
+            left = limit
+            while left > 0 and select.select([conn], [], [], 0.05)[0]:
+                chunk = conn.recv(min(left, 8192))
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            return
 
     def _error(self, status: int, message: str, **extra: object) -> None:
         payload = {"ok": False, "error": message}
@@ -956,8 +1301,10 @@ class _Handler(BaseHTTPRequestHandler):
             for n in nodes if isinstance(n, dict) and str(n.get("url", "")).startswith("http://"))
         mine = html.escape(self.server.hostname_label or "This computer")
         body = (_NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                .replace("/*STANDALONE_BUTTONS*/", portal_screen_page.STANDALONE_BUTTON_CSS)
+                .replace("__SC_NODES_BRAND__", smoothcast_assets.brand_svg("scNodes"))
                 .replace("__MINE__", mine).replace("__ROWS__", rows)
-                .replace("__SC_VERSION__", version.identity_label())
+                .replace("__SC_VERSION__", _display_version())
                 .replace("<!--SC_DEMO-->", _demo_badge()))
         return self._send(200, body.encode("utf-8"), content_type="text/html; charset=utf-8")
 
@@ -993,8 +1340,25 @@ class _Handler(BaseHTTPRequestHandler):
         state["queue"] = merged
         uploads = self.server.uploads
         state["room_transfers"] = uploads.room_transfers() if uploads is not None else []
+        receipts = uploads.room_queue_receipts(live_ids) if uploads is not None else {}
+        for copy in state.get("library_copies") or []:
+            if (isinstance(copy, dict) and copy.get("stage") == "ready"
+                    and isinstance(copy.get("queue_id"), str) and copy["queue_id"] in live_ids):
+                receipts.setdefault(copy["queue_id"], {
+                    "stage": "ready", "size": copy.get("size"),
+                    "received": copy.get("received"), "source": copy.get("origin"),
+                })
+        for item in merged:
+            if item["id"] in receipts:
+                item["transfer_receipt"] = receipts[item["id"]]
         state["room"] = self.server.room.snapshot(participant_id)
         state["room"]["can_rename"] = host
+        capabilities = self.server.participant_capabilities(participant_id, host=host)
+        state["room"]["can_manage_receivers"] = "room:write" in capabilities
+        # Role only (#708): which people are the host computer's own browser, never an address.
+        host_ids = self.server.host_participant_ids()
+        for person in state["room"].get("participants", []):
+            person["host"] = person.get("id") in host_ids
         feed = getattr(self.server, "activity_feed", None)
         if feed is None:
             feed = self.server.activity_feed = activity_feed.ActivityFeed()
@@ -1003,6 +1367,8 @@ class _Handler(BaseHTTPRequestHandler):
         state["activity"] = feed.snapshot()[-25:]
         jobs = self.server.link_jobs
         state["link_capabilities"] = jobs.capabilities() if jobs is not None else {"youtube": False, "magnet": False}
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        state["youtube_playback_available"] = bool("link:acquire" in capabilities and callable(native) and native())
         discovery = jobs if jobs is not None else getattr(self.server, "link_readiness_provider", None)
         state["link_search_available"] = (discovery.search_available() if discovery is not None
                                           and callable(getattr(discovery, "search_available", None))
@@ -1021,7 +1387,8 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
-        state["link_jobs"] = jobs.snapshot(self.server._session_key(self._cookie_token() or "")) if jobs is not None else []
+        state["link_jobs"] = portal_queue_http.acquisition_rows(
+            jobs, self.server._session_key(self._cookie_token() or ""), capabilities, host=host)
         activity = getattr(self.server, "mesh_acquisition_activity", None)
         state["mesh_link_activity"] = (activity.snapshot() if activity is not None else
                                        {"available": False, "nodes": [], "omitted_jobs": 0})
@@ -1030,7 +1397,16 @@ class _Handler(BaseHTTPRequestHandler):
         state["peers"] = directory.snapshot() if directory is not None else []
         state["peer_discovery_available"] = directory is not None
         return {"ok": True, "state": state, "build": page_build(),
-                "client_schema": CLIENT_SCHEMA, "stream_epoch": self.server.room_events.epoch}
+                "client_schema": CLIENT_SCHEMA, "pane_builds": portal_pane_builds.pane_builds(),
+                "stream_epoch": self.server.room_events.epoch}
+
+    def _peeked_state(self) -> dict | None:
+        peeked = self.server.status_peek() if self.server.status_peek is not None else None
+        return peeked[1] if peeked is not None else None
+
+    def _status_version(self) -> int | None:
+        peeked = self.server.status_peek() if self.server.status_peek is not None else None
+        return peeked[0] if peeked is not None else None
 
     def _event_key(self) -> tuple | None:
         """Cheap change detector over the published snapshot; ignores the moving playhead."""
@@ -1043,16 +1419,25 @@ class _Handler(BaseHTTPRequestHandler):
         state = peeked[1] if peeked is not None else {}
         items = state.get("queue")
         fields = tuple(state.get(k) for k in (
-            "title", "state", "receiver", "duration", "volume", "can_seek", "active", "busy",
+            "title", "state", "receiver", "duration", "volume", "muted", "can_seek", "active", "busy",
+            "duration_provisional", "starting",
             "session_id", "revision", "queue_revision", "queue_total", "music_autogain",
-            "preview_id", "can_preview",
+            "preview_id", "can_preview", "cover_id", "cover_title", "cover_year",
             "can_delay_subtitles", "can_toggle_subtitles",
-            "length_label", "media_size", "media_details", "media_kind",
-            "preparing", "cast_feedback", "library_copies",
+            "length_label", "media_size", "media_details", "media_kind", "rich_metadata", "industry_links",
+            "preparing", "cast_feedback", "cast_recovery", "library_copies",
             "can_stop", "can_play_pause", "audio_tracks", "selected_audio_track",
             "can_select_audio_track", "subtitle_tracks", "selected_subtitle_track",
             "can_select_subtitle_track", "picture", "picture_bounds",
             "can_adjust_picture", "accent"))
+        # Rate and another app's transport (paused, buffering, seekable...) are
+        # transport changes too; only the moving playhead itself is left out.
+        rate = state.get("rate")
+        external = state.get("external")
+        fields += (state.get("external_app_presence"),)
+        fields += (round(rate, 2) if isinstance(rate, (int, float)) else rate,
+                   {k: v for k, v in external.items() if k != "position"}
+                   if isinstance(external, dict) else external)
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
@@ -1062,8 +1447,18 @@ class _Handler(BaseHTTPRequestHandler):
         # moving playhead is ignored like the room's own.
         screen_rows = tuple(tuple((k, v) for k, v in row.items() if k != "position")
                             for row in screens.snapshot()) if screens is not None else ()
+        # PeerDirectory snapshots are part of /api/status and /api/events too.
+        # Include their bounded public records so joins, endpoint/capability
+        # changes and departures wake SSE without waiting for the resend timer.
+        directory = getattr(self.server, "peer_directory", None)
+        peer_rows = tuple(
+            tuple((name, tuple(value) if isinstance(value, list) else value)
+                  for name, value in sorted(row.items()))
+            for row in (directory.snapshot() if directory is not None else ())
+            if isinstance(row, dict))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
-                activity.revision() if activity is not None else 0, transfers, screen_rows)
+                activity.revision() if activity is not None else 0, transfers, screen_rows,
+                directory is not None, peer_rows)
 
     def _events(self) -> None:
         """GET /api/events: server-sent room state, one event per change (#316 slice 1)."""
@@ -1076,12 +1471,34 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.server.acquire_event_stream(participant_id):
             return self._send(429, {"ok": False, "error": "Too many room streams are open. Close one and retry.",
                                     "code": "room.rate_limited"}, extra_headers={"Retry-After": "5"})
+        # The admitted slot is returned exactly once, on every exit below.
+        try:
+            return self._serve_events(session_token, participant_id)
+        finally:
+            self.server.release_event_stream(participant_id)
+
+    def _client_gone(self) -> bool:
+        """Has the event-stream client closed its end? A stream sends nothing after its request.
+
+        Without this a vanished phone holds its slot until the next ping write fails
+        (EVENT_PING_SECONDS), and its immediate reconnect is refused with 429.
+        """
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
+    def _serve_events(self, session_token: str | None, participant_id: str) -> None:
+        # Capture the wake cursor BEFORE building the first payload. A newer
+        # publication during enrichment must wake the stream after first paint,
+        # not be mistaken for a revision already delivered to the browser.
+        version = self._status_version()
         key = self._event_key()
         try:
             is_host = self.server.session_is_host(session_token)
             first = self._room_payload(participant_id, host=is_host)
         except PortalRequestError as exc:
-            self.server.release_event_stream(participant_id)
             return self._error(exc.status, exc.message)
         # Last-Event-ID is an untrusted hint; authentication has already passed.
         # Replay is scoped to the participant, then a full current snapshot
@@ -1099,6 +1516,8 @@ class _Handler(BaseHTTPRequestHandler):
         clock, server = self.server.clock, self.server
         last_write = last_state = clock()
         payload = first
+        wait = getattr(server, "status_wait", None)
+        motion = None
         try:
             for frame in replay:
                 self.wfile.write(frame)
@@ -1111,14 +1530,30 @@ class _Handler(BaseHTTPRequestHandler):
                     resync = None
                     self.wfile.flush()
                     last_write = last_state = clock()
+                    motion = _playhead_motion(payload.get("state"), last_state)
                     payload = None
-                if server.stopping.wait(EVENT_POLL_SECONDS):
+                if wait is not None and version is not None:
+                    # A new published revision wakes this stream at once (#4000).
+                    wait(version, EVENT_POLL_SECONDS)
+                    if server.stopping.is_set():
+                        return
+                elif server.stopping.wait(EVENT_POLL_SECONDS):
                     return
-                if server.session_participant(self._cookie_token()) is None:
+                if server.session_participant(self._cookie_token()) is None or self._client_gone():
                     return
                 now = clock()
+                seen, version = version, self._status_version()
                 current = self._event_key()
-                if current != key or now - last_state >= EVENT_RESEND_SECONDS:
+                moved = seen != version and _playhead_jumped(motion, self._peeked_state(), now)
+                if current != key or moved or now - last_state >= EVENT_RESEND_SECONDS:
+                    # Coalesce bursts: never more than one state frame per
+                    # EVENT_MIN_FRAME_SECONDS; the frame then carries the latest state.
+                    gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
+                    if gap > 0:
+                        if server.stopping.wait(gap):
+                            return
+                        version = self._status_version()
+                        current = self._event_key()
                     try:
                         payload = self._room_payload(participant_id, host=is_host)
                         key = current
@@ -1130,8 +1565,6 @@ class _Handler(BaseHTTPRequestHandler):
                     last_write = now
         except (OSError, ValueError):
             pass
-        finally:
-            server.release_event_stream(participant_id)
 
     def _search_stream(self) -> None:
         """Server-sent events: cached results at once, late origins as they answer."""
@@ -1143,6 +1576,18 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(400, "Type something to search.")
         if stream is None:
             return self._error(404, "House search is not enabled")
+        if self._throttle("read"):
+            return
+        participant = self.server.session_participant(self._cookie_token())
+        if participant is None or not self.server.acquire_search_stream(participant):
+            return self._send(429, {"ok": False, "error": "Too many searches are running. Try again shortly.",
+                                    "code": "room.rate_limited"}, extra_headers={"Retry-After": "2"})
+        try:
+            self._serve_search_stream(stream, text)
+        finally:
+            self.server.release_search_stream(participant)
+
+    def _serve_search_stream(self, stream: Callable, text: str) -> None:
         self.send_response(200)
         self._is_stream = True
         self.send_header("Content-Type", "text/event-stream")
@@ -1150,12 +1595,19 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("Connection", "close")
         self.end_headers()
+        events = stream(text, 50)
         try:
-            for event, payload in stream(text, 50):
+            for event, payload in events:
                 self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8"))
                 self.wfile.flush()
+                if self.server.stopping.is_set():
+                    break
         except (OSError, ValueError):
             pass
+        finally:
+            close = getattr(events, "close", None)
+            if close is not None:
+                close()
         self.close_connection = True
 
     def _search(self) -> None:
@@ -1193,7 +1645,7 @@ class _Handler(BaseHTTPRequestHandler):
             raise PortalRequestError(413, "Request is too large")
         try:
             value = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
-        except (ValueError, UnicodeDecodeError) as exc:
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise PortalRequestError(400, "Request must be JSON") from exc
         if not isinstance(value, dict):
             raise PortalRequestError(400, "Request must be a JSON object")
@@ -1231,6 +1683,38 @@ class _Handler(BaseHTTPRequestHandler):
             return _secret_equal(supplied, expected)
         return True
 
+    def _discard_denied_body(self) -> None:
+        """Drain only a small fixed-length body before closing a denied request.
+
+        Unread TCP payload can reset the connection on Windows and lose the
+        403. Never parse or dispatch it; bound both bytes and total wait.
+        """
+        lengths = self.headers.get_all("Content-Length", [])
+        if self.headers.get("Transfer-Encoding") or len(lengths) != 1:
+            return
+        try:
+            remaining = int(lengths[0])
+        except ValueError:
+            return
+        if not 0 < remaining <= MAX_BODY:
+            return
+        deadline = time.monotonic() + 0.25
+        previous = self.connection.gettimeout()
+        try:
+            while remaining:
+                budget = deadline - time.monotonic()
+                if budget <= 0:
+                    break
+                self.connection.settimeout(budget)
+                data = self.rfile.read1(remaining)
+                if not data:
+                    break
+                remaining -= len(data)
+        except OSError:
+            return  # incomplete/misbehaving clients still get a denial if writable
+        finally:
+            self.connection.settimeout(previous)
+
     def _authorized(self, path: str, method: str, *, csrf: bool = False) -> bool:
         """Authorize a request against the route's declared capability.
 
@@ -1251,6 +1735,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return False
             if capability not in self.server.participant_capabilities(
                     participant, host=self.server.session_is_host(self._cookie_token())):
+                self._discard_denied_body()
                 self._error(403, f"This action requires the {capability} capability",
                             code="portal.missing_capability")
                 return False
@@ -1273,6 +1758,11 @@ class _Handler(BaseHTTPRequestHandler):
         delay = self.server.request_limiter.retry_after(participant, route_class)
         if delay <= 0:
             return False
+        # The rate gate precedes body parsing. A small unread POST body can
+        # reset TCP on Windows and discard the 429, just as for denied 403s.
+        # Reuse the bounded drain; large/chunked bodies are never consumed.
+        if self.command in {"POST", "PUT", "DELETE"}:
+            self._discard_denied_body()
         self._send(
             429, {"ok": False, "error": "Too many room requests. Try again shortly.",
                   "code": "room.rate_limited"},
@@ -1289,23 +1779,32 @@ class _Handler(BaseHTTPRequestHandler):
         browser_fetch = bool(self.headers.get("Sec-Fetch-Mode"))
         if schema is None and build is None and not browser_fetch:
             return True
-        if schema == str(CLIENT_SCHEMA) and build == page_build():
+        if schema == str(CLIENT_SCHEMA) and _same_page_build(build, page_build()):
             return True
         self._error(
             409, "SmoothCast was updated. Reload this page to continue.",
             code="client_reload_required",
-            build=page_build(), client_schema=CLIENT_SCHEMA,
+            build=page_build(), client_schema=CLIENT_SCHEMA, pane_builds=portal_pane_builds.pane_builds(),
         )
         return False
 
     def _public_page(self) -> None:
-        page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required)
+        page = _page(room_name=self.server.room.name, pin_required=self.server.pin_required,
+                     host_client=self.server.is_host_client(self.client_address[0]))
         return self._send(200, page, content_type="text/html; charset=utf-8")
 
     def _public_config(self) -> None:
-        return self._send(200, {"pin_required": self.server.pin_required,
-                                "name": self.server.hostname_label,
-                                "build": page_build(), "client_schema": CLIENT_SCHEMA})
+        payload = {"pin_required": self.server.pin_required,
+                   "name": self.server.hostname_label,
+                   "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                   "pane_builds": portal_pane_builds.pane_builds()}
+        token = self.headers.get("X-SmoothCast-Launch-Tab", "")
+        if token and self.server.is_host_client(self.client_address[0]):
+            from browser_single_open import heartbeat
+            request = heartbeat(token)
+            if request is not None:
+                payload["launch_refresh"] = request
+        return self._send(200, payload)
 
     _PUBLIC_GET = {
         "page": _public_page,
@@ -1320,7 +1819,8 @@ class _Handler(BaseHTTPRequestHandler):
         if resumed is None:
             # The stream epoch is new per server run, so a tab can tell a restart from an expiry (#2279).
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA,
-                               stream_epoch=self.server.room_events.epoch)
+                               stream_epoch=self.server.room_events.epoch,
+                               revoked=self.server.was_revoked(self._cookie_token()))
         if self._throttle("read"):
             return
         csrf, participant = resumed
@@ -1329,7 +1829,9 @@ class _Handler(BaseHTTPRequestHandler):
             "participant": participant.public(self.server.clock()),
             "room": {"name": self.server.room.name,
                      "can_rename": self.server.session_is_host(self._cookie_token())},
+            "local_host": self.server.is_host_client(self.client_address[0]),
             "build": page_build(), "client_schema": CLIENT_SCHEMA,
+            "stream_epoch": self.server.room_events.epoch,
         })
 
     def _get_status(self) -> None:
@@ -1368,10 +1870,29 @@ class _Handler(BaseHTTPRequestHandler):
             result = {**result, "storage_folder": str(upload_root)}
         return self._send(200, {"ok": True, "settings": result})
 
+    def _get_shared_settings(self) -> None:
+        """Guest-readable shared media settings; admin keys stay on the host route (#7615)."""
+        if not self._authorized("/api/settings/shared", "GET") or self._throttle("read"):
+            return
+        try:
+            result = self.server.dispatch("settings_shared_read", {
+                "_portal_auth_key": self.server._session_key(self._cookie_token() or ""),
+            })
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if not isinstance(result, dict):
+            return self._error(503, "Shared settings are unavailable")
+        return self._send(200, {"ok": True, "settings": result})
+
     def _get_magnet_settings(self) -> None:
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+
+    def _get_tmdb_settings(self) -> None:
+        if not self._authorized("/api/settings/tmdb", "GET") or self._throttle("read"):
+            return
+        return portal_find_watch.read_key(self)
 
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
@@ -1405,6 +1926,11 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "files": files})
 
     _ROUTED_GET = {
+        "share_download": lambda self, path: portal_share_http.route(self, "GET", path),
+        "link_jobs_watch": lambda self, path: self._watch_link(path),
+        "youtube_queue_image": lambda self, path: self._youtube_queue_image(path),
+        "external_candidate_art": lambda self, path: portal_external_identify.get_art(self, path),
+        "share_pull_status": lambda self, path: portal_share_http.pull_status(self, path),
         "export_bundle": lambda self, path: self._get_export(),
         "libraries": lambda self, path: portal_library_http.libraries(self),
         "search_stream": lambda self, path: self._search_stream(),
@@ -1413,11 +1939,111 @@ class _Handler(BaseHTTPRequestHandler):
         "mesh_file": lambda self, path: portal_library_http.mesh_file(self, path, head=False),
         "session": lambda self, path: self._get_session(),
         "settings": lambda self, path: self._get_host_settings(),
+        "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
+        "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
+        "survey": lambda self, path: self._survey_read(path),
+        "flows": lambda self, path: self._flows_read(path),
     }
+
+    def _youtube_queue_image(self, path: str) -> None:
+        """Serve prepared image bytes only, never accept a remote URL from a client."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        try:
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4)
+        except ValueError:
+            return self._error(400, "Invalid queue artwork identity.")
+        ids, tokens = fields.get("id", []), fields.get("v", [])
+        if (len(ids) != 1 or len(tokens) != 1 or not re.fullmatch(r"[0-9a-f]{12}", ids[0])
+                or not re.fullmatch(r"[0-9a-f]{16}", tokens[0])):
+            return self._error(400, "Invalid queue artwork identity.")
+        lookup = getattr(self.server, "youtube_queue_image", None)
+        art = lookup(ids[0], tokens[0]) if callable(lookup) else None
+        if art is None:
+            return self._error(404, "Queue artwork is no longer available.")
+        return self._send(200, art.data, content_type=art.mime)
+
+    def _watch_link(self, path: str) -> None:
+        """Navigate only to a canonical YouTube watch page after an explicit click."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        owner = self.server._session_key(self._cookie_token() or "")
+        try:
+            fields = parse_qs(urlsplit(self.path).query, max_num_fields=4, keep_blank_values=True)
+            ids, queued = fields.get("id", []), fields.get("queue_id", [])
+            reveal = "format" in fields
+            if reveal and (set(fields) != {"queue_id", "format"} or fields["format"] != ["url"]
+                           or len(queued) != 1 or not re.fullmatch(r"[0-9a-f]{12}", queued[0])):
+                return self._error(400, "Invalid queue link request.")
+            if queued and not ids and len(queued) == 1 and re.fullmatch(r"[0-9a-f]{12}", queued[0]):
+                url = self.server.dispatch("youtube_watch", {"id": queued[0], "_portal_auth_key": owner})
+            else:
+                if queued or len(ids) != 1 or not link_acquisition.JOB_ID.fullmatch(ids[0]):
+                    return self._error(400, "Invalid download identifier.")
+                jobs = self.server.link_jobs
+                if jobs is None:
+                    return self._error(404, "That YouTube playback link is no longer available.")
+                url = jobs.watch_url(owner, ids[0])
+            source = link_acquisition.parse_link(url)
+            if source.kind != "youtube":
+                return self._error(404, "That YouTube playback link is no longer available.")
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        except ValueError:
+            return self._error(400, "Invalid download identifier.")
+        if reveal:
+            return self._send(200, {"url": source.url})
+        return self._send(303, b"", extra_headers={"Location": source.url})
+
+    def _queue_native_youtube(self, body: dict) -> None:
+        native = getattr(self.server, "youtube_queue_enabled", None)
+        if not callable(native) or not native():
+            return self._error(409, "Select a compatible Cast TV and enable YouTube in room settings.")
+        request = body.get("request_id")
+        if not isinstance(request, str) or not link_acquisition.REQUEST_ID.fullmatch(request):
+            return self._error(400, "Submission identifier is invalid.")
+        if ("url" in body) == ("id" in body):
+            return self._error(400, "Choose one YouTube link or failed download.")
+        owner = self.server._session_key(self._cookie_token() or "")
+        jobs, ident = self.server.link_jobs, body.get("id")
+        try:
+            if "id" in body:
+                if jobs is None:
+                    return self._error(404, "That failed download is no longer available.")
+                url = jobs.watch_url(owner, ident)
+            else:
+                url = body.get("url")
+            message = self.server.dispatch("queue_youtube", {
+                "url": url, "title": body.get("title"), "_portal_auth_key": owner})
+        except link_acquisition.LinkError as exc:
+            return self._error(exc.status, exc.message)
+        except PortalRequestError as exc:
+            return self._exception_error(exc)
+        if ident is not None and jobs is not None:
+            # Only retire the failed receipt after the queue owner confirms durability.
+            try:
+                jobs.remove_failed(owner, ident, host=self.server.session_key_is_host(owner))
+            except link_acquisition.LinkError:
+                message += " The old failed download receipt may remain."
+        return self._send(200, {"ok": True, "message": message})
+
+    def _survey_read(self, path: str) -> None:
+        """Passive site survey, redacted by role (#710)."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        portal_survey.get(self, path)
+
+    def _flows_read(self, path: str) -> None:
+        """Host-only recent media-flow summary (#8096)."""
+        if not self._authorized(path, "GET") or self._throttle("read"):
+            return
+        portal_flows.get(self, path)
 
     def _pool_read(self, path: str) -> None:
         """Media pool and network facts for paired room members (#2093)."""
@@ -1427,6 +2053,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         path = self._path()
+        # The companion extension has its own origin rule; see portal_sender_http.
+        if portal_sender_http.route(self, "GET", path):
+            return
         if not self._safe_origin(required=False):
             return self._error(400, "Invalid host")
         public = portal_routing.match("GET", path)
@@ -1459,13 +2088,43 @@ class _Handler(BaseHTTPRequestHandler):
             if self.server.uploads is None:
                 return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
             try:
-                return self._send(200, {"ok": True, **self.server.uploads.status(
-                    self._cookie_token() or "", upload_id)})
+                owner = self._cookie_token() or ""
+                result = self.server.uploads.status(owner, upload_id)
+                self.server.include_upload_index(owner, upload_id, result)
+                return self._send(200, {"ok": True, **result})
             except portal_uploads.UploadError as exc:
                 return self._exception_error(exc)
         return self._error(404, "Not found")
 
+    def _room_rename_reply(self, token, participant_id, name):
+        """Run the rename and return the reply to send; never sends while the save lock is held."""
+        try:
+            renamed = self.server.dispatch("room_rename", {
+                "name": name, "_portal_auth_key": self.server._session_key(token or ""),
+            })
+            if isinstance(renamed, dict):
+                saved_name = renamed.get("name")
+                confirm = self.server.confirm_room_name
+                if confirm is not None:
+                    # Wait here on the HTTP worker, never on the owner loop.
+                    if not isinstance(saved_name, str) or not confirm(saved_name):
+                        return lambda: self._error(503, "Room name save not confirmed. Retry before restarting.")
+                    # A concurrently superseded rename is not a success.
+                    if not self.server.session_is_host(token):
+                        return lambda: self._error(401, "Session expired")
+                self.server.room.set_name(saved_name)
+        except (PortalRequestError, portal_room.RoomError) as exc:
+            return lambda exc=exc: self._exception_error(exc)
+        except OSError:
+            return lambda: self._error(500, "Could not save the room name")
+        room = self.server.room.snapshot(participant_id)
+        room["can_rename"] = True
+        return lambda: self._send(200, {"ok": True, "room": room})
+
     def do_POST(self) -> None:  # noqa: N802
+        # The companion extension has its own origin rule; see portal_sender_http.
+        if portal_sender_http.route(self, "POST", self._path()):
+            return
         if not self._safe_origin(required=True):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         path = self._path()
@@ -1476,14 +2135,19 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "preview":
             portal_preview.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "magnet_settings_update",
+        if handler_name == "cover":
+            portal_cover.route(self, "POST", path)
+            return
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
         # The route declaration is the policy source for local POST handlers.
-        # Delegated modules retain their own guard until they accept this boundary.
-        delegated_guards = {"update_apply", "screen_create", "screen_command"}
+        # Delegated modules retain their own guard until they accept this boundary. /api/update
+        # re-checks itself but is authorized here too, so a request without the session's CSRF
+        # token is refused (403) before it can spend the host's mutation budget (#3148).
+        delegated_guards = {"screen_create", "screen_command"}
         if route.auth and handler_name not in delegated_guards:
             if not self._authorized(path, "POST", csrf=route.csrf):
                 return
@@ -1502,6 +2166,32 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, **target})
             except PortalRequestError as exc:
                 return self._exception_error(exc)
+        if handler_name == "share_create":
+            try:
+                return portal_share_http.create(self, self._body())
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
+        if handler_name == "share_pull":
+            try:
+                return portal_share_http.pull_start(self, self._body())
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
+        if handler_name == "share_pull_pause":
+            return portal_share_http.pull_pause(self, path)
+        if handler_name == "upload_probe":
+            try:
+                body = self._body()
+                token = self._cookie_token() or ""
+                participant = self.server.session_participant(token)
+                caps = self.server.participant_capabilities(
+                    participant, host=self.server.session_is_host(token)) if participant else set()
+                answer = upload_probe.for_server(self.server).probe(
+                    token, body.get("key"), body.get("size"), can_read_library="media:read" in caps)
+                return self._send(200, {"ok": True, **answer})
+            except upload_probe.ProbeError as exc:
+                return self._error(400, str(exc))
+            except PortalRequestError as exc:
+                return self._exception_error(exc)
         if handler_name == "upload_announce":
             try:
                 if self.server.uploads is None:
@@ -1517,6 +2207,17 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
                 body = self._body()
                 token = self._cookie_token() or ""
+                storage_only = body.get("storage_only", False)
+                digest = body.get("expected_sha256")
+                if (type(storage_only) is not bool
+                        or (not storage_only and "expected_sha256" in body)
+                        or (storage_only and (any(field in body for field in
+                            ("queue", "cast_target", "fingerprint"))
+                            or not isinstance(digest, str)
+                            or not re.fullmatch(r"[0-9a-f]{64}", digest)))):
+                    raise PortalRequestError(400, "Invalid storage-only upload intent or checksum")
+                if storage_only and not self.server.session_key_active(self.server._session_key(token)):
+                    return self._error(403, guest_messages.ACCESS_REMOVED)
                 queue_only = bool(body.get("queue", True))
                 cast_target = body.get("cast_target")
                 if cast_target is not None and not queue_only:
@@ -1527,17 +2228,35 @@ class _Handler(BaseHTTPRequestHandler):
                     })
                     if target.get("target_id") != cast_target:
                         raise PortalRequestError(409, "Casting target changed. Confirm the current receiver again.")
+                if not storage_only:
+                    existing = portal_upload_reuse.reuse_existing(
+                        self.server, token, body, queue_only=queue_only,
+                        cast_target=cast_target if not queue_only else None,
+                        client=self.client_address[0])
+                    if existing is not None:
+                        return self._send(200, {"ok": True, **existing})
                 bi, bt = body.get("batch_index"), body.get("batch_total")
                 batch = (bi, bt) if type(bi) is int and type(bt) is int else None
                 created = self.server.uploads.create(
                     token, body.get("name"), body.get("size"),
                     self.client_address[0], queue_only=queue_only, cast_target=cast_target if not queue_only else None,
-                    batch=batch, supersede_pending=bool(cast_target and not queue_only))
+                    batch=batch, supersede_pending=bool(cast_target and not queue_only),
+                    storage_only=storage_only, expected_sha256=digest,
+                    mp4_boxes=body.get("mp4_boxes"))
                 key = self.server._session_key(token)
                 if not self.server.session_key_active(key):
                     self.server.uploads.revoke_owner_keys({key})
                     return self._error(403, guest_messages.ACCESS_REMOVED)
+                if created.get("reused") or created.get("resumed"):
+                    return self._send(200, {"ok": True, **created})
+                with command_trace.scope("portal", "upload_create"):
+                    command_trace.stage(
+                        "upload_lane_busy" if created.get("queue_reason") == "cast_lane_busy"
+                        else "upload_queue_requested" if created.get("queue_only")
+                        else "upload_cast_lane")
                 portal_pool.note_started(self.server, created.get("id"), token)
+                # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
+                cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
                 return self._exception_error(exc)
             except portal_uploads.UploadError as exc:
@@ -1551,6 +2270,34 @@ class _Handler(BaseHTTPRequestHandler):
                 if self.server.uploads is None:
                     return self._error(503, guest_messages.UPLOAD_STORAGE_UNAVAILABLE)
                 body = self._body()
+                storage_only = body.get("storage_only", False)
+                if (type(storage_only) is not bool
+                        or (storage_only and any(field in body for field in
+                            ("queue", "cast_target", "fingerprint", "expected_sha256")))):
+                    raise PortalRequestError(400, "Invalid storage-only completion intent")
+                if storage_only:
+                    token = self._cookie_token() or ""
+                    key = self.server._session_key(token)
+                    if not self.server.session_key_active(key):
+                        return self._error(403, guest_messages.ACCESS_REMOVED)
+                    media_path, _, dispatch = self.server.uploads.finalize(
+                        token, upload_id, storage_only=True)
+                    if dispatch:
+                        raise PortalRequestError(503, "Storage-only upload cannot dispatch")
+                    if not self.server.session_key_active(key):
+                        self.server.uploads.revoke_owner_keys({key})
+                        return self._error(403, guest_messages.ACCESS_REMOVED)
+                    receipt = self.server.uploads.status(token, upload_id)
+                    if (receipt.get("storage_only") is not True
+                            or receipt.get("complete") is not True
+                            or receipt.get("receipt_saved") is not True
+                            or receipt.get("dispatch_state") != "stored"):
+                        raise PortalRequestError(503, "Storage receipt is not committed")
+                    portal_pool.note_finished(self.server, upload_id, complete=True)
+                    upload_probe.for_server(self.server).warm(media_path)
+                    return self._send(202, {"ok": True, "storage_only": True,
+                                            "receipt_saved": True, "dispatch_state": "stored",
+                                            "message": "Media stored and verified."})
                 try:
                     default_queue = self.server.uploads.is_queue_only(
                         self._cookie_token() or "", upload_id)
@@ -1575,6 +2322,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.server.dispatch("queue_add" if queue_only else "cast_upload", {
                             "path": str(media_path), "name": name,
                             "upload_id": upload_id, "early": False,
+                            "duration": cast_first_paint.upload_seconds(self.server, upload_id),
                             "cast_target": self.server.uploads.cast_target(token, upload_id),
                             "_portal_source": "upload",
                             "client": self.client_address[0],
@@ -1589,6 +2337,11 @@ class _Handler(BaseHTTPRequestHandler):
                             self._cookie_token() or "", upload_id, accepted=False)
                         raise PortalRequestError(503, "SmoothCast could not start this upload") from exc
                     self.server.uploads.finish_dispatch(token, upload_id, accepted=True)
+                upload_probe.for_server(self.server).warm(media_path)
+                mesh_upload_cache.offer(
+                    self.server, media_path,
+                    on_outcome=lambda outcome, _s=self.server, _u=upload_id:
+                    mesh_upload_cache.note_outcome(_s, _u, outcome))
                 portal_pool.note_finished(self.server, upload_id, complete=True)
                 message = ("Added to the shared queue." if queue_only else
                            "Upload received; playback request accepted.")
@@ -1603,11 +2356,39 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(403, guest_messages.WRONG_ORIGIN)
         try:
             body = self._body(allow_queue_batch=handler_name == "action",
-                              max_bytes=IMPORT_MAX_BODY if handler_name == "state_import" else None)
+                              max_bytes=(IMPORT_MAX_BODY if handler_name == "state_import" else
+                                         magnet_sources.SETTINGS_MAX_BODY
+                                         if handler_name == "magnet_settings_update" else None))
         except PortalRequestError as exc:
             return self._exception_error(exc)
+        if handler_name in portal_external_identify.HANDLERS:
+            return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
             return portal_pool.post(self, body)
+        if handler_name == "launch_tab_release":
+            from browser_single_open import release
+            if self.server.is_host_client(self.client_address[0]):
+                release(body.get("token"))
+            return self._send(200, {"ok": True})
+        if handler_name == "mix_projects":
+            import portal_mix_projects
+            def apply_project_choices(sections):
+                token = self._cookie_token()
+                return self.server.dispatch("settings_update", {
+                    "settings": sections,
+                    "_portal_auth_key": self.server._session_key(token or ""),
+                })
+            queue = portal_screens_http._cached_queue(self)
+            available = (None if queue is None else
+                         [item["id"] for item in queue
+                          if isinstance(item, dict) and isinstance(item.get("id"), str)
+                          and item["id"]])
+            code, answer = portal_mix_projects.handle(
+                portal_mix_projects.shared_store(), body,
+                host=self.server.session_is_host(self._cookie_token()),
+                available=available,
+                apply_choices=apply_project_choices)
+            return self._send(code, answer)
         if handler_name == "login":
             pin = body.get("pin")
             if not isinstance(pin, str):
@@ -1620,15 +2401,19 @@ class _Handler(BaseHTTPRequestHandler):
             previous_token = token
             resumed = self.server.resume_session(token)
             try:
-                if resumed is not None:
+                # Explicit login on the recognised host may replace a guest
+                # cookie, but it must pass the ordinary PIN check and mint a
+                # fresh session. Never upgrade a guest's existing credential.
+                local_reauth = (resumed is not None and self.server.is_host_client(client)
+                                and not self.server.session_is_host(token))
+                if resumed is not None and not local_reauth:
                     csrf, participant = resumed
                     assert token is not None
                 else:
                     token, csrf, participant = self.server.login(client, pin, name)
-                    # The old browser cookie proves ownership of queue-only
-                    # checkpoints after a process restart, but only after this
-                    # request has successfully authenticated a fresh session.
-                    if previous_token and self.server.uploads is not None:
+                    # Rebind only expired-session checkpoints, not a live guest
+                    # credential being replaced by local host authentication.
+                    if resumed is None and previous_token and self.server.uploads is not None:
                         self.server.uploads.rebind_recovered_owner(previous_token, token)
             except (portal_room.RoomError, PortalRequestError) as exc:
                 return self._exception_error(exc)
@@ -1640,6 +2425,9 @@ class _Handler(BaseHTTPRequestHandler):
                 "room": {**self.server.room.snapshot(participant.id),
                          "can_rename": self.server.session_is_host(token)},
                 "build": page_build(), "client_schema": CLIENT_SCHEMA,
+                "pane_builds": portal_pane_builds.pane_builds(),
+                "stream_epoch": self.server.room_events.epoch,
+                "local_host": self.server.session_is_host(token),
             }, cookie=cookie)
         if handler_name == "room_rename":
             name = body.get("name")
@@ -1649,36 +2437,36 @@ class _Handler(BaseHTTPRequestHandler):
             participant_id = self.server.session_participant(token)
             if participant_id is None:
                 return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+            # A slow disk receipt must not let concurrent HTTP renames
+            # publish an earlier label over a newer one.
+            if not self.server._room_rename_lock.acquire(blocking=False):
+                return self._error(409, "Another room name save is in progress. Retry shortly.")
+            # Decide under the lock, reply after releasing it: the client sees the
+            # response the moment it is sent, and an immediate retry must not find
+            # the lock still held by this handler (409).
             try:
-                self.server.dispatch("room_rename", {
-                    "name": name, "_portal_auth_key": self.server._session_key(token or ""),
-                })
-            except (PortalRequestError, portal_room.RoomError) as exc:
-                return self._exception_error(exc)
-            except OSError:
-                return self._error(500, "Could not save the room name")
-            room = self.server.room.snapshot(participant_id)
-            room["can_rename"] = True
-            return self._send(200, {"ok": True, "room": room})
+                reply = self._room_rename_reply(token, participant_id, name)
+            finally:
+                self.server._room_rename_lock.release()
+            return reply()
         if handler_name == "host_receivers":
             return portal_host_receivers.respond(self, body)
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
+        if handler_name == "survey_prefs":
+            return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
             try:
-                body = dict(body) if isinstance(body, dict) else body
-                harvested = body.pop("use_harvested_trackers", None) if isinstance(body, dict) else None
-                clean = magnet_sources.validate_policy(body)
-                if harvested is not None and type(harvested) is not bool:
-                    raise ValueError("Harvested trackers must be on or off.")
-                magnet_sources.Policy().save(clean)
-                if harvested is not None and not tracker_book.Book().set_enabled(harvested):
-                    raise OSError("tracker book")
+                magnet_sources.save_settings(body)
             except ValueError as exc:
                 return self._error(400, str(exc))
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
             return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+        if handler_name == "find_watch":
+            return portal_find_watch.lookup(self, body)
+        if handler_name == "tmdb_settings_update":
+            return portal_find_watch.save_key(self, body)
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
@@ -1715,14 +2503,39 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
-                results = (search(owner, body.get("q")) if jobs is not None
-                           else search(body.get("q"), cancelled))
+                def discover():
+                    return (search(owner, body.get("q")) if jobs is not None
+                            else search(body.get("q"), cancelled))
+
+                if handler_name == "search_magnets":
+                    lookup = getattr(self.server, "find_lookup", None)
+                    verified = getattr(provider, "_read_only_verified", None)
+                    live_identity = None
+                    if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
+                        def live_identity(name, stopped, deadline):
+                            fetch = portal_external_identify._fetcher(provider, stopped, deadline)
+                            return find_lookup.live_candidates(name, fetch, stopped, deadline)
+                    lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
+                    payload = link_acquisition.magnet_discovery_response(
+                        discover, body.get("q"), body.get("kind"), lookup, cancelled)
+                else:
+                    results = discover()
+                    if cancelled():
+                        raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                    seed = getattr(self.server, "youtube_metadata_seed", None)
+                    if callable(seed):
+                        seed(results)
+                    payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                return self._send(200, {"results": results})
+                if handler_name == "search_magnets" and portal_find_watch.available(self.server):
+                    payload["watch_available"] = True
+                return self._send(200, payload)
             except link_acquisition.LinkError as exc:
                 return self._error(exc.status, exc.message)
-        if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry"}:
+        if handler_name == "link_jobs_playback":
+            return self._queue_native_youtube(body)
+        if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
@@ -1731,12 +2544,13 @@ class _Handler(BaseHTTPRequestHandler):
                 if handler_name == "link_jobs_cancel":
                     jobs.cancel(owner, body.get("id"))
                     return self._send(202, {"ok": True, "message": "Cancellation requested"})
+                if handler_name == "link_jobs_remove":
+                    jobs.remove_failed(owner, body.get("id"), host=self.server.session_key_is_host(owner))
+                    return self._send(200, {"ok": True, "message": "Failed download removed"})
                 if handler_name == "link_jobs_retry":
-                    job_id = jobs.retry(owner, body.get("id"))
+                    job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
-                if body.get("authorised") is not True:
-                    return self._error(400, "Confirm that you are authorised to download this media")
                 job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
@@ -1809,6 +2623,8 @@ class _Handler(BaseHTTPRequestHandler):
                         return self._send(queue_reply.status, {
                             "ok": True, "message": queue_reply.message,
                             "queue_command_id": queue_reply.queue_command_id,
+                            **({"duplicate": queue_reply.duplicate}
+                               if queue_reply.duplicate else {}),
                         })
                     if action in {"next", "previous", "queue_play"}:
                         try:
@@ -1930,18 +2746,23 @@ class _Handler(BaseHTTPRequestHandler):
         # on congested Wi-Fi; never extend the timeout for unrelated routes.
         self.connection.settimeout(UPLOAD_CHUNK_TIMEOUT)
         try:
+            owner = self._cookie_token() or ""
             result = self.server.uploads.append(
-                self._cookie_token() or "", upload_id,
-                self.headers.get("Content-Range", ""), length, self.rfile)
-            if result.get("ready_to_cast"):
-                index_id = self.server.open_upload_index(
-                    self._cookie_token() or "", upload_id, result["size"])
-                if index_id is not None:
-                    result["index_source"] = index_id
-                result["early_cast_pending"] = self.server.schedule_early_cast(
-                    self._cookie_token() or "", upload_id, result)
+                owner, upload_id, self.headers.get("Content-Range", ""), length, self.rfile)
+            if result.get("ready_to_cast") or result.get("early_cast_state") == "awaiting_index":
+                source_id = self.server.open_upload_index(owner, upload_id, result["size"])
+                if not result.get("ready_to_cast"):
+                    pass  # holding for the uploader's range channel; the next chunk re-checks it
+                elif result.get("tail_index") and source_id is None:
+                    # The index sits after mdat: without the uploader's range session it cannot start.
+                    self.server.uploads.mark_early_cast(upload_id, accepted=False)
+                    result["ready_to_cast"] = False
+                    result["early_cast_pending"] = False
+                else:
+                    result["early_cast_pending"] = self.server.schedule_early_cast(owner, upload_id, result)
             if result.get("complete"):
                 self.server.close_upload_index(upload_id)
+            self.server.include_upload_index(owner, upload_id, result)
             # The staged path is an internal dispatch detail, never part of
             # the browser's diagnostic or transfer receipt.
             result.pop("cast_path", None)
@@ -2101,53 +2922,30 @@ class Portal:
         return self.pin
 
     def _advertise(self) -> None:
-        """Best-effort mDNS advertisement so the friendly name resolves."""
-        try:
-            from zeroconf import ServiceInfo, Zeroconf
-        except ImportError:
-            return
-        zeroconf = None
-        try:
-            info = ServiceInfo(
-                "_http._tcp.local.",
-                f"SmoothCast on {self.name}._http._tcp.local.",
-                addresses=[socket.inet_aton(self.bind_ip)],
-                port=self.port,
-                properties={"path": "/", "name": self.name},
-                server=f"{self.name}.local.",
-            )
-            zeroconf = Zeroconf(interfaces=[self.bind_ip])
-            zeroconf.register_service(info)
-        except Exception:  # noqa: BLE001 - service registration is optional; close what opened
-            if zeroconf is not None:
-                try:
-                    zeroconf.close()
-                except Exception:  # noqa: BLE001 - best-effort close
-                    pass
-            return
-        self._zeroconf = zeroconf
-        self._service_info = info
+        """Best-effort mDNS advertisement so the friendly name resolves (``room_presence``)."""
+        self._zeroconf, self._service_info = room_presence.advertise(self.name, self.bind_ip, self.port)
 
     def _unadvertise(self) -> None:
         zeroconf, info = self._zeroconf, self._service_info
         self._zeroconf = self._service_info = None
-        if zeroconf is None:
-            return
-        try:
-            if info is not None:
-                zeroconf.unregister_service(info)
-        except Exception:  # noqa: BLE001 - best-effort unregister
-            pass
-        try:
-            zeroconf.close()
-        except Exception:  # noqa: BLE001 - best-effort close
-            pass
+        room_presence.unadvertise(zeroconf, info)
 
     def stop(self) -> None:
         peers, self.peers = self.peers, None
         if peers is not None:
             peers.close()
-        self._unadvertise()
+        # The mDNS goodbye waits for its broadcasts (~250 ms); run it beside the server stop (#5955).
+        goodbye = None
+        if self._zeroconf is not None:
+            try:
+                goodbye = task_runtime.shared().submit(
+                    "network", task_runtime.shared().scope(deadline=10.0), lambda _scope: self._unadvertise())
+            except Exception:  # noqa: BLE001 - fall back to the serial goodbye
+                error_log.log_throttled("portal.goodbye.submit", "Portal mDNS goodbye could not start",
+                                        code="discovery.cleanup_failed")
+                goodbye = None
+            if goodbye is None:
+                self._unadvertise()
         if self.thread.is_alive():
             self.server.shutdown()
         scope = getattr(self, "_server_scope", None)
@@ -2158,6 +2956,12 @@ class Portal:
         self.server.server_close()
         if self.server.uploads is not None:
             self.server.uploads.close()
+        if goodbye is not None:
+            try:
+                goodbye.result(timeout=1.0)
+            except Exception:  # noqa: BLE001 - the goodbye is a courtesy; never block or fail exit
+                error_log.log_throttled("portal.goodbye.wait", "Portal mDNS goodbye did not finish",
+                                        code="discovery.cleanup_failed")
 
 
 # Fallback computer list (#591): same tokens and permanent Home control as the room.
@@ -2167,68 +2971,140 @@ def _demo_badge() -> str:
         return ""
     return ('<span class="sc-demo" role="status" aria-label="Demo mode: no real receivers" '
             'style="font-size:.74rem;font-weight:700;letter-spacing:.06em;color:#fff;'
-            'background:#b45309;border-radius:999px;padding:2px 9px;margin-left:6px">DEMO</span>')
+            'background:#b45309;border-radius:var(--sc-radius-pill);padding:2px 9px;margin-left:6px">DEMO</span>')
 
 
 _NODES_HTML = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
 <meta name="color-scheme" content="light dark"><title>SmoothCast computers</title>
 <style>/*TOKENS*/
 :root{font:16px ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text)}
-.update-btn{margin-left:auto;min-height:44px;padding:0 16px;border-radius:999px;border:2px solid var(--accent);background:var(--bg);color:var(--accent);font-weight:750;cursor:pointer}.update-btn:disabled{opacity:.7;cursor:progress}
-.app-bar{position:sticky;top:0;display:flex;align-items:center;gap:12px;height:64px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--bg)}
-.home-btn{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px 0 13px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none}
+.update-btn{margin-left:auto;min-height:44px;padding:0 var(--sc-space-lg);border-radius:var(--sc-radius-pill);border:2px solid var(--accent);background:var(--bg);color:var(--accent);font-weight:750;cursor:pointer}.update-btn:disabled{opacity:.7;cursor:progress}
+.app-bar{position:sticky;top:0;display:flex;align-items:center;gap:var(--sc-space-md);height:64px;padding:0 var(--sc-space-lg);border-bottom:1px solid var(--line);background:var(--bg)}
+.home-btn{display:inline-flex;align-items:center;gap:var(--sc-space-sm);min-height:44px;padding:0 18px 0 13px;border-radius:var(--sc-radius-pill);background:var(--accent);color:var(--on-accent);font-weight:750;text-decoration:none}
 .home-btn svg{width:22px;height:22px;fill:currentColor}
-.app-bar strong{font-size:1.1rem;letter-spacing:-.02em}
-.sc-version{font-size:.74rem;font-weight:650;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:normal;line-height:1.2;text-align:center}
-main{max-width:640px;margin:auto;padding:24px 16px}
-h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.025em;margin:8px 0}p{color:var(--muted);line-height:1.5}
+.app-bar strong{font-size:1.2rem;letter-spacing:-.02em;font-weight:800}
+.nodes-mark{display:grid;place-items:center;width:38px;height:38px;flex:none;background:var(--media-surface);border-radius:var(--sc-radius-sm)}
+.nodes-mark svg{width:28px;height:28px}
+@media(max-width:360px){.nodes-mark{display:none}}
+.sc-version{font-size:.74rem;font-weight:650;color:var(--muted);border:1px solid var(--line);border-radius:var(--sc-radius-pill);padding:2px var(--sc-space-sm);white-space:normal;line-height:1.2;text-align:center}
+main{max-width:640px;margin:auto;padding:24px var(--sc-space-lg)}
+h1{font-size:clamp(1.5rem,5vw,2rem);letter-spacing:-.025em;margin:var(--sc-space-sm) 0}p{color:var(--muted);line-height:1.5}
 ul{list-style:none;padding:0;display:grid;gap:10px}
-li a{display:flex;align-items:center;min-height:56px;padding:0 18px;border-radius:16px;border:1px solid var(--line);background:var(--card);color:var(--text);font-weight:650;text-decoration:none;overflow-wrap:anywhere}
+li a{display:flex;align-items:center;min-height:56px;padding:0 18px;border-radius:var(--sc-radius-md);border:1px solid var(--line);background:var(--card);color:var(--text);font-weight:650;text-decoration:none;overflow-wrap:anywhere}
 li a:hover{border-color:var(--accent)}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-@media(max-width:560px){.app-bar{gap:8px;padding:0 12px}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
+@media(max-width:560px){.app-bar{gap:var(--sc-space-sm);padding:0 var(--sc-space-md)}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
 @media(forced-colors:active){.home-btn{border:2px solid ButtonText}}
+/*STANDALONE_BUTTONS*/
 </style></head><body>
-<header class="app-bar"><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
+<header class="app-bar"><span class="nodes-mark" aria-hidden="true">__SC_NODES_BRAND__</span><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
 <main><h1>SmoothCast in this house</h1><p>Open any computer to join its room.</p>
 <ul><li><a href="/">__MINE__ (this one)</a></li>__ROWS__</ul></main></body></html>"""
 
 
-_HTML = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101722" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#f4f7fb" media="(prefers-color-scheme: light)">
-<meta name="color-scheme" content="light dark"><title>SmoothCast</title>
+_HTML_RAW = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#141A21" media="(prefers-color-scheme: dark)"><meta name="theme-color" content="#F5F7F8" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="light dark"><meta name="smoothcast-portal" content="1"><title>SmoothCast</title>
 <style>
 __SC_PAGE_CSS__
 </style><script id="scBootInit">
 (function(){
-  const nav=typeof performance.getEntriesByType==="function"?performance.getEntriesByType("navigation")[0]:null;
-  if(!nav||nav.type!=="reload")return;
-  document.documentElement.classList.add("sc-boot");
-  const start=performance.now();
-  let done=false,timer;
-  window.scBootPending=()=>!done;
-  window.scBootReady=()=>{
-    if(done||timer)return;
-    timer=setTimeout(reveal,Math.max(0,1000-(performance.now()-start)));
-  };
-  function reveal(){
-    if(done)return;
-    done=true;clearTimeout(timer);clearTimeout(watchdog);
-    const splash=document.getElementById("scBoot");
-    if(splash)splash.hidden=true;
-    document.documentElement.classList.remove("sc-boot");
-    if(window.scBootRoute)window.scBootRoute();
+  const root=document.documentElement;
+  // #4445: apply an explicit per-browser "Reduce motion" choice before first paint,
+  // so the splash, meters and playhead are calm even when the OS does not ask.
+  // Guarded: storage can throw (private mode) and the attribute is optional.
+  try{if(root.setAttribute&&localStorage.getItem("sc_reduce_motion")==="1")root.setAttribute("data-sc-reduce-motion","1")}catch(_){}
+  let pending=false,noticeTimer=null,recoveryTimer=null,fadeTimer=null,tickTimer=null,revealTimer=null,updateAt=0,routed=false,quiet=false;
+  const UPDATE_SPLASH_GRACE_MS=350;
+  // #6927: a silent build roll keeps the splash hidden; a slow load still shows it.
+  try{quiet=sessionStorage.getItem("sc_silent_roll")==="1";sessionStorage.removeItem("sc_silent_roll")}catch(_){}
+  const node=id=>document.getElementById(id);
+  const clear=()=>{clearTimeout(noticeTimer);clearTimeout(recoveryTimer);clearTimeout(fadeTimer);clearTimeout(tickTimer);clearTimeout(revealTimer);tickTimer=null;updateAt=0};
+  function paint(){
+    const splash=node("scBoot");
+    if(splash){splash.hidden=quiet;splash.classList.remove("sc-boot-fade");splash.classList.remove("sc-boot-late")}
+    const state=node("scBootState");
+    if(state)state.textContent=routed?"Reconnecting to your room":"Connecting to your room";
+    const hint=node("scBootHint"),retry=node("scBootRetry");
+    if(hint){hint.hidden=true;hint.textContent=""}
+    if(retry)retry.hidden=true;
+    const reload=node("scBootReload");if(reload)reload.hidden=true;
   }
-  const watchdog=setTimeout(()=>{
-    const login=document.getElementById("login"),dash=document.getElementById("dashboard"),error=document.getElementById("error");
-    if(login&&dash&&dash.hidden){login.hidden=false;if(error&&!error.textContent)error.textContent="Room is taking longer than expected. Reload to retry or join again.";}
-    reveal();
-  },8000);
+  window.scBootPending=()=>pending;
+  window.scBootQuiet=()=>quiet;
+  window.scBootShow=()=>{
+    if(pending)return;
+    // The readiness barrier is only for a document without a usable surface.
+    // A live room or an explicit sign-in must not be covered by background work.
+    if(routed&&(node("dashboard")?.hidden===false||node("login")?.hidden===false))return;
+    pending=true;clear();root.classList.add("sc-boot");paint();
+    if(quiet)revealTimer=setTimeout(()=>{
+      if(!pending)return;
+      quiet=false;
+      const splash=node("scBoot");if(splash)splash.hidden=false;
+    },UPDATE_SPLASH_GRACE_MS);
+    noticeTimer=setTimeout(()=>{
+      if(!pending||tickTimer)return;
+      const hint=node("scBootHint");
+      if(hint){hint.textContent="This page reconnects automatically.";hint.hidden=false}
+    },3000);
+    recoveryTimer=setTimeout(()=>{
+      if(!pending)return;
+      quiet=false;
+      const hint=node("scBootHint"),retry=node("scBootRetry"),state=node("scBootState"),splash=node("scBoot");
+      if(splash){splash.hidden=false;splash.classList.add("sc-boot-late")}
+      if(!tickTimer){
+        if(state)state.textContent="Taking a little longer";
+        if(hint){hint.textContent="Still trying to reach your room. You can retry or check the connection below.";hint.hidden=false}
+      }
+      if(retry)retry.hidden=false;
+      const reload=node("scBootReload");if(reload)reload.hidden=false;
+    },30000);
+  };
+  // #3932: an update restart says so and counts up, so the wait is never an unexplained spinner.
+  // The caller's reload-when-back loop is bounded and ends the splash through scBootReady.
+  function paintUpdate(){
+    const hint=node("scBootHint");
+    if(hint){hint.textContent=Math.max(0,Math.floor((Date.now()-updateAt)/1000))+" s elapsed · Reconnecting automatically";hint.hidden=false}
+    tickTimer=setTimeout(paintUpdate,1000);
+  }
+  window.scBootUpdate=()=>{
+    if(!pending)window.scBootShow();
+    if(!pending||tickTimer)return;
+    updateAt=Date.now();clearTimeout(noticeTimer);
+    const state=node("scBootState");if(state)state.textContent="Applying an update";
+    paintUpdate();
+  };
+  window.scBootReady=()=>{
+    if(!pending)return;
+    pending=false;quiet=false;clear();
+    // Select the correct pane and restore its scroll before revealing the room.
+    if(!routed){
+      routed=true;
+      try{if(window.scBootRoute)window.scBootRoute()}catch(_){/* Optional navigation must never trap the room behind the splash. */}
+    }
+    root.classList.remove("sc-boot");
+    const splash=node("scBoot");
+    if(!splash||splash.hidden)return;
+    if(root.hasAttribute?.("data-sc-reduce-motion")||(typeof matchMedia==="function"&&matchMedia("(prefers-reduced-motion: reduce)").matches)){splash.hidden=true;return}
+    splash.classList.add("sc-boot-fade");
+    fadeTimer=setTimeout(()=>{if(!pending)splash.hidden=true},150);
+  };
+  window.scBootShow();
 })();
-</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span></div><script id="scBootPaint">if(window.scBootPending&&window.scBootPending())document.getElementById("scBoot").hidden=false;</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar"><a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span></div><!--SC_DEMO--></div><button type="button" class="update-btn" id="updateBtn" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-tagline">__SC_TAGLINE__</p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
-<div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>Reload to reconnect safely.</p><button id="reloadNow" type="button">Reload page</button></div>
+</script></head><body><div id="scBoot" hidden role="status" aria-label="Loading SmoothCast">__SC_BOOT_SCENE____SC_BOOT_BRAND__<strong>SmoothCast</strong><span>__SC_TAGLINE__</span><div class="sc-boot-status"><div class="sc-boot-track" aria-hidden="true"><i></i></div><p id="scBootState" aria-live="polite">Connecting to your room</p><p id="scBootHint" hidden></p></div><button id="scBootRetry" type="button" hidden>Retry connection</button><a id="scBootReload" href="/" style="position:relative;color:inherit;margin:12px auto" hidden>Reload SmoothCast</a><div id="recoveryStrip" class="recovery-strip" role="status" aria-live="polite" hidden><div class="recovery-row"><p id="recoveryLine"></p><button id="recoveryRetry" type="button" class="secondary">Try again now</button></div><details class="help"><summary>What is happening</summary><div class="help-body"><p id="recoveryDetail"></p><a id="recoveryDirect" hidden>Open direct address</a></div></details></div></div><script id="scBootPaint">(function(){
+  var splash=document.getElementById("scBoot"),retry=document.getElementById("scBootRetry"),reload=document.getElementById("scBootReload");
+  if(window.scBootPending&&window.scBootPending()&&!(window.scBootQuiet&&window.scBootQuiet()))splash.hidden=false;
+  retry.addEventListener("click",function(){if(typeof window.scRetrySession!=="function")location.reload()});
+  window.addEventListener("error",function(){
+    if(!window.scBootPending||!window.scBootPending())return;
+    splash.hidden=false;
+    reload.hidden=false;
+  });
+})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1></div><span class="site-tagline">__SC_TAGLINE__</span><!--SC_DEMO--></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" data-build="__SC_VERSION__" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+<div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>This page reloads by itself once your upload or unsaved changes are finished.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
 <ol class="steps" aria-label="How SmoothCast works"><li><strong>1. Join</strong>Enter a name so everyone knows who's here.</li><li><strong>2. Add or find</strong>Choose something from the house or upload a file.</li><li><strong>3. Share the queue</strong>Vote, move items and control the room together.</li></ol>
@@ -2240,17 +3116,22 @@ __SC_PAGE_CSS__
 <p id="error" role="alert" aria-live="polite"></p><button type="submit">Join</button></form>
 <details class="help"><summary>Room privacy and what guests can do</summary><div class="help-body"><p>Everyone who joins can control playback and contribute to the same Up Next queue. Playback actions affect the selected TV or speaker, not just your phone.</p><p>The room runs on a computer in this home, not in the cloud. Only join rooms you trust, and ask the person who runs SmoothCast if you are unsure.</p></div></details>
 </section>
+<section id="localFileRecovery" aria-label="Independent local playback during room reconnection" hidden><p class="field-hint" role="status">Your local file stays on this device. Keep watching or use its controls while reconnecting to the room.</p></section>
 <section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
+<p id="errorDash" role="status" aria-live="polite"></p>
+__SC_PROJECT_PANEL__
 <section id="homePanel" aria-labelledby="homeHeading">
-<div class="room-heading"><div class="home-room-title"><h2 id="homeHeading" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" hidden>Rename</a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
-__SC_ROOM_GLANCE__
+<div class="room-heading"><div class="home-room-title" id="roomIdentityBox"><span id="roomIdentityPrefix">In Room:</span><h2 id="homeHeading" class="pane-title" tabindex="-1">Your room</h2><a id="roomRenameLink" href="#roomNameForm" title="Rename this room" hidden><span class="sr-only">Rename room</span></a></div><span class="home-lead"><span id="joinedAs" aria-live="polite"></span> · <a href="#nameForm">Change my display name</a></span></div>
 <dialog id="subtitlesDialog" aria-labelledby="subtitlesHeading">
-<h2 id="subtitlesHeading">Subtitles</h2>
-<div class="actions"><button id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
+<h2 id="subtitlesHeading">Smart Subtitles</h2>
+<p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
+<div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div>
+<p class="field-hint">Loading new subtitle files on a cast, burn-in changes, caption appearance and automatic transcription are not available from this dialog yet.</p>
+<div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
-<div class="actions"><button type="button" data-subtitle-delay="-1" disabled>Earlier</button><button type="button" data-subtitle-delay="1" disabled>Later</button><button type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
+<div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
 <p id="subtitleFeedback" role="status"></p>
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
@@ -2266,35 +3147,53 @@ __SC_ROOM_GLANCE__
 </dialog>
 <div class="home-workspace"><div class="home-player-column">
 <section id="playback" aria-labelledby="playbackHeading">
-<div class="room-heading"><h2 id="playbackHeading" tabindex="-1">Now Playing</h2><span id="state" class="muted">—</span></div>
-<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><p id="title" class="big">Nothing playing</p><p id="idleHint" class="field-hint">Nothing is playing yet. Choose something under Find something to play.</p><p id="nowDetails" class="muted" hidden></p><p id="receiver">Playing on: —</p>
-<figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__
-<div class="np-timeline">
-<div class="row np-time-labels"><span id="elapsed">0:00</span><span id="duration">—</span></div>
-<progress id="progress" max="1" value="0" aria-label="Playback progress"></progress>
-<input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
-<p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
-<details id="scrubPreview" hidden><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
+<div class="room-heading"><h2 id="playbackHeading" class="pane-title" tabindex="-1">Now Playing</h2><span id="state" class="muted" title="Playback state reported by the TV or speaker; other apps may support only limited controls.">—</span><button id="subtitlesOpen" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="subtitlesDialog" title="Open caption controls for the current cast" hidden>Smart Subtitles…</button></div>
+<p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
+<div id="quickCastCard" role="group" aria-label="Cast and add media">
+<div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
+<p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
+<p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
-<div class="actions np-transport" role="group" aria-label="Playback controls"><button data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button><button class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button></div>
-<div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds">−10 s</button><button id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds">+10 s</button><button id="toggleMute" type="button" class="secondary" disabled>Toggle mute</button><button id="subtitlesOpen" type="button" class="secondary">Subtitles</button><button id="pictureOpen" type="button" class="secondary" disabled>Picture</button></div>
-<div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
-<input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
-<details class="help np-diagnostics"><summary>Playback activity</summary><ol id="activityLog" aria-label="Activity" aria-live="off"></ol></details>
-<details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that.</p></div></details>
-</section>
-<section id="quickCastCard" aria-labelledby="quickCastHeading">
-<h2 id="quickCastHeading">Cast or add media</h2>
-<div class="actions"><button id="uploadCastNow" class="primary-action" type="button" aria-describedby="quickCastStatus">Choose a file to cast</button><a href="#screensPanel" id="homeChooseScreen">Choose a TV or speaker</a><a href="#uploadCard" id="quickQueueUpload">Add media to Up Next</a></div>
-<p id="quickCastStatus" class="field-hint" role="status" aria-live="polite">Choose a file first. SmoothCast asks you to confirm a screen before sending it.</p>
-</section>
-<div class="home-actions" role="group" aria-label="Quick actions">
+<div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
 <a class="home-action" id="homeUpload" href="#uploadCard" title="Send a file from this phone or computer to the room"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 20h16"/></svg></span><strong>Upload or transfer</strong><span>Send a file from this device</span></a>
 <a class="home-action" id="homeYoutube" href="#queuePanel" data-home-link="youtube" title="Open the add-link box to paste a YouTube video URL"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="m10 9 5 3-5 3z"/></svg></span><strong>Cast a YouTube link</strong><span>Paste a YouTube video URL</span></a>
 <a class="home-action" id="homeMagnet" href="#queuePanel" data-home-link="magnet" title="Open the add-link box to paste a magnet link"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></svg></span><strong>Cast a magnet link</strong><span>Paste a torrent magnet link</span></a>
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
-</div></div>
 </div>
+__SC_OPEN_LOCAL__
+<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
+<div class="np-timeline">
+<div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">Length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
+<progress id="progress" max="1" value="0" aria-label="Playback progress" title="Playback position relative to a known duration."></progress>
+<input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
+<p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
+<p id="sourceTabHint" class="field-hint" hidden><span id="sourceTabText"></span> <a id="sourceTabLink" href="/companion" target="_blank" rel="noopener">Show the real title, artwork and length</a></p>
+<!--SC_IDENTIFY--><details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
+</div>
+<div class="np-control-deck"><div class="actions np-transport" role="group" aria-label="Playback controls"><button data-entry-action="true" class="secondary" data-action="previous" title="Go to the previous item for everyone">Previous</button><button data-entry-action="true" data-action="play_pause" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button data-entry-action="true" class="secondary" data-action="next" title="Skip to the next item for everyone">Next</button><button data-entry-action="true" class="secondary" data-action="stop" title="Stop playing on the TV or speaker">Stop</button></div>
+
+<div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted" title="Volume reported by the TV or speaker; unavailable volume is shown as unknown, not zero.">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
+<input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
+<div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
+</div>
+<details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
+<details id="nowMore" class="help np-diagnostics np-more"><summary title="Inspect measured streaming performance, recent playback activity and control guidance.">Stream info, activity and help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
+<details id="streamHealth" class="help np-diagnostics" title="Inspect measured server throughput, latency, decoder evidence and recovery counts."><summary>Stream health</summary><div class="help-body">
+<p class="field-hint">Recent measurements from the SmoothCast streaming server. Direct or external playback may not produce these measurements.</p>
+<dl aria-label="Stream measurements">
+<div class="row"><dt>Throughput</dt><dd id="healthThroughput">Not measured</dd></div>
+<div class="row"><dt>HLS request latency</dt><dd id="healthLatency">Not measured</dd></div>
+<div class="row"><dt>TV or speaker decoder</dt><dd id="healthDecoder">Not measured</dd></div>
+<div class="row"><dt>Segments served / failed</dt><dd id="healthSegments">Not measured</dd></div>
+<div class="row"><dt>Recoveries</dt><dd id="healthRecoveries">Not measured</dd></div>
+</dl></div></details>
+<details class="help np-diagnostics"><summary>Playback activity</summary><ol id="activityLog" aria-label="Activity" aria-live="off"></ol></details>
+<details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>
+</div></details>
+</section>
+</div>
+</div>
+__SC_ROOM_GLANCE__
 <div id="homeInviteSlot"></div>
 <div class="home-grid">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
@@ -2303,29 +3202,34 @@ __SC_ROOM_GLANCE__
 <details id="castEntry" class="help"><summary id="castEntryHeading">Casting compatibility</summary><div class="help-body"><p>Use SmoothCast room controls to send media to the selected TV or speaker. Chrome’s own Cast button is not yet supported. If simultaneous Play now requests overlap, the first takes priority; other files go to Up Next.</p></div></details>
 </section>
 
-<section id="queuePanel" aria-labelledby="queueHeading"><div class="room-heading"><h2 id="queueHeading" tabindex="-1">Shared Up Next</h2><span id="queueCount" class="muted"></span></div>
-<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden>Mesh targets</a></div>
-<p id="queueFeedback" class="field-hint" role="status" aria-live="polite">Queue changes appear here once the SmoothCast computer accepts them.</p>
-<div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
-<span id="queueSelectionCount" role="status" aria-live="polite">No items selected</span>
-<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled>Select all shown</button>
-<button id="clearQueueSelection" class="secondary tiny" type="button" disabled>Clear selection</button>
-<button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled>↑ Move selected</button>
-<button id="moveSelectedLater" class="secondary tiny" type="button" disabled>↓ Move selected</button>
-<button id="removeSelectedQueue" class="secondary tiny" type="button" disabled>Remove selected (0)</button>
-<button id="clearQueue" class="secondary tiny" type="button" title="Remove waiting items without stopping what is playing" disabled>Clear Up Next</button>
+<section id="queuePanel" aria-labelledby="queueHeading">
+<div class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2></div>
+<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
+<h3 id="queueAddTitle">Add To Queue</h3>
+<p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
+<div class="queue-add-options">
+<div class="queue-add-option">
+<a href="#uploadCard" id="queueAddNext" data-entry-action="true" aria-describedby="queueAddFilesHelp" title="Choose or review local audio and video files without interrupting playback."><strong>Choose or review files</strong></a>
+<p id="queueAddFilesHelp">Upload audio or video from this device. Add to Up Next keeps current playback uninterrupted; you can choose Play now for video during review. Audio always joins the queue. Already selected files stay in review; replace them or clear the selection before sending.</p>
 </div>
-<ul id="queue" aria-label="Shared Up Next queue" tabindex="-1"><li class="empty">Up Next is empty. Find something to play and add it; everyone in the room will see it.</li></ul>
-<section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
-<section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
-<div class="contribute" aria-labelledby="contributeHeading"><h3 id="contributeHeading">Add something to play</h3><p class="field-hint">Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.</p><div class="queue-add-links"><a href="#uploadCard" id="openUploadEntry"><strong>Choose files</strong><span>From your phone or computer</span></a><a href="#linkAcquisition" id="openLinkAcquisition"><strong>Paste a video link</strong><span>YouTube or magnet</span></a><a href="#findPanel" id="openFindEntry"><strong>Find media</strong><span>Shared libraries and YouTube</span></a></div></div>
-<section id="uploadCard" aria-labelledby="uploadHeading" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
+<div class="queue-add-option">
+<a href="#linkAcquisition" id="openLinkAcquisition" data-entry-action="true" aria-expanded="false" aria-controls="linkAcquisition" aria-describedby="queueAddLinkHelp" title="Open the link form to add media you have permission to use to Up Next."><strong>Paste A Link</strong></a>
+<p id="queueAddLinkHelp">Add a supported media URL (such as YouTube) or magnet link. SmoothCast checks availability and shows playback or download options before you submit. Only add media you have permission to access.</p>
+</div>
+</div>
+<button type="button" id="queueAddCancel" class="secondary" title="Close this dialog without changing the queue.">Cancel</button>
+</dialog>
+<div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
+<section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
-<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif" multiple title="Choose media stored on this device">
-<p id="uploadSelectionHint" class="field-hint">Choose files, or drop them anywhere in this panel. Submitted filenames and transfer progress are visible to everyone in this room. Audio always goes to Up Next. You can pause safely and resume while this browser still has the file.</p>
+<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" multiple title="Choose media stored on this device">
+<p id="uploadSelectionHint" class="field-hint">Choose files or drop them anywhere in Queue. Filenames and transfer progress are visible to the room.</p>
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
-<label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked><span><strong>Add to Up Next</strong><span class="field-hint" style="display:block">Default. Files transfer with smart buffering and join Up Next without interrupting what's playing. Untick to request Play now for video.</span></span></label>
-<div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
+<label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video. Audio always goes into Up Next."><span><strong>Add to Up Next</strong><span class="field-hint"> · untick for Play now (video only)</span></span></label>
+<p id="uploadStatus" role="status" aria-live="polite"></p>
+<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="clearUploadSelection" class="secondary" type="button" hidden title="Discard only the files selected on this device before upload. Does not remove any queued media or cancel transfers.">Clear selection</button><button id="pauseUpload" class="secondary" type="button" hidden title="Pause sending bytes while retaining the current resumable transfer.">Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden title="Cancel your current upload or remaining batch; already accepted media is not removed here.">Cancel upload</button></div>
+
+<details id="queueTransferDiagnostics" class="help" hidden aria-hidden="true"><summary>Internal transfer monitor</summary><div id="transferJourney" class="transfer-journey" aria-label="File transfer stages">
 <ol id="transferSteps" class="transfer-steps" aria-label="Transfer stages">
 <li data-stage="choose" class="done"><span class="stage-dot">1</span><span>Choose file</span></li>
 <li data-stage="prepare"><span class="stage-dot">2</span><span>Prepare</span></li>
@@ -2334,10 +3238,10 @@ __SC_ROOM_GLANCE__
 <li data-stage="deliver"><span class="stage-dot">5</span><span>Queue / play</span></li>
 </ol>
 <div class="transfer-route" aria-label="Current file route"><span>Your device</span><span aria-hidden="true">→</span><strong id="transferHost">SmoothCast computer</strong><span aria-hidden="true">→</span><strong id="transferDestination">Up Next</strong></div>
-<div class="transfer-meter"><strong id="transferStage" aria-live="polite">Ready to choose</strong><span id="transferPercent">0%</span></div>
-<progress id="uploadProgress" max="1" value="0" aria-label="File transfer bytes received"></progress>
-<div class="transfer-stats"><span id="transferBytes">0 B of 0 B</span><span id="transferRate">—</span><span id="transferEta">—</span></div>
-<details class="tech-details" id="transferTech"><summary>Technical details</summary><div class="transfer-live" aria-labelledby="transferLiveHeading">
+<div class="transfer-meter"><strong id="transferStage" aria-live="polite">Ready to choose</strong><span id="transferPercent" title="Percentage of the selected file received by the SmoothCast computer.">0%</span></div>
+<progress id="uploadProgress" max="1" value="0" aria-label="File transfer bytes received" title="Bytes received by the SmoothCast computer; this is not proof that the file has been verified or added to the queue."></progress>
+<div class="transfer-stats"><span id="transferBytes" title="Confirmed bytes received versus the selected file size.">0 B of 0 B</span><span id="transferRate" title="Estimated transfer rate from recent confirmed progress.">—</span><span id="transferEta" title="Estimated remaining transfer time; may change with network conditions.">—</span></div>
+<details class="tech-details" id="transferTech" title="Inspect transfer stages, durable offsets and delivery confirmation."><summary>Technical details</summary><div class="transfer-live" aria-labelledby="transferLiveHeading">
 <h3 id="transferLiveHeading">Live transfer monitor</h3>
 <p id="transferFileName" class="transfer-live-file">No active file</p>
 <dl class="transfer-live-grid">
@@ -2352,82 +3256,138 @@ __SC_ROOM_GLANCE__
 <details open><summary>Transfer activity · newest first</summary><pre id="transferEvents" aria-label="Recent transfer activity" tabindex="0">Choose a file to begin. Events appear here as they happen.</pre></details>
 </div>
 <p id="transferExplanation" class="field-hint">A percentage measures bytes received by this host. Bytes sent by the browser are not yet confirmed on disk. Media checks and queue or playback confirmation follow afterwards. Cross-node routing will appear only when a mesh transfer session confirms it.</p></details>
-</div><p id="uploadStatus" role="status" aria-live="polite"></p>
-<div class="actions"><button id="uploadButton" type="button" title="Transfer the selected files to the room" aria-describedby="uploadSelectionHint" disabled>Upload and add</button><button id="pauseUpload" class="secondary" type="button" hidden>Pause transfer</button><button id="cancelUpload" class="secondary" type="button" hidden>Cancel upload</button><a class="upload-view-queue" href="#queuePanel">View shared Up Next</a></div>
-<details class="help"><summary>How uploads and Play now work</summary><div class="help-body"><p><strong>With Add to Up Next selected:</strong> media goes into the shared waiting queue when it is ready; current playback is not replaced.</p><p><strong>With it unticked:</strong> compatible video may start playing on the TV or speaker as it transfers. <strong>Audio always goes into Up Next</strong>, even when this option is unticked.</p><p>Transfers happen on the local network and may resume after a brief interruption. Keep this page open until the transfer has finished.</p></div></details>
+</div></details>
 </section>
-<details id="linkAcquisition"><summary id="linkHeading">Add a YouTube or magnet link</summary>
+<section id="linkAcquisition" aria-labelledby="linkHeading" hidden>
+<h3 id="linkHeading" tabindex="-1">Paste a link</h3>
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
-<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required>
-<label class="toggle" for="linkAuthorised"><input id="linkAuthorised" type="checkbox" required><span>I have permission to download this media.</span></label>
-<button id="linkSubmit" type="submit" disabled>Download and add to Up Next</button>
+<input id="linkInput" type="text" inputmode="url" maxlength="1500" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/… or magnet:…" aria-describedby="linkAvailability" required title="Paste a supported YouTube URL or magnet link.">
+
+<button id="linkSubmit" type="submit" disabled title="Resolve the link, check the downloaded media and request addition to Up Next.">Download and add to Up Next</button>
 </form>
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
-<section id="linkJobPanel" aria-labelledby="linkJobsHeading" hidden><h4 id="linkJobsHeading">Downloads</h4><ul id="linkJobs" aria-label="Room downloads"></ul></section>
-</details>
-<div class="queue-transfer-summary" aria-label="Room file transfers">
-<div><strong>File transfers</strong><p id="queueTransferSummary" class="field-hint" role="status" aria-live="polite">No active uploads</p></div><a href="#uploadCard">Upload controls</a></div>
-<details class="help"><summary>What do the queue buttons mean?</summary><div class="help-body"><p><strong>Vote</strong> shows you want this item played; it does not automatically reorder the queue. <strong>Play now</strong> starts the item on the TV or speaker; <strong>Next</strong> moves it to be played after the current item.</p><p><strong>↑ / ↓</strong> move a waiting item earlier or later. <strong>×</strong> removes it from Up Next. <strong>Clear Up Next</strong> empties waiting items without stopping the currently playing item.</p><p>Drag a queued title to reorder it, and drop media files anywhere in this pane to choose them for upload. Everyone here can reorder or remove waiting items.</p><p>If someone else edits the queue at the same time, SmoothCast refreshes before letting you retry.</p></div></details>
 </section>
-<p id="errorDash" role="status" aria-live="polite"></p>
-<section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" tabindex="-1">Find something to play</h2><a href="#queuePanel">View Up Next</a></div>
-<p class="section-desc">Search your house instantly, then discover YouTube or openly licensed torrent media.</p>
+<p id="queueTransferSummary" class="sr-only" role="status" aria-live="polite">No pending items</p>
+<details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details>
+</div>
+<ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
+<div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
+<div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
+<span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
+<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
+<button id="clearQueueSelection" class="secondary tiny" type="button" disabled title="Deselect the items without changing playback or queue order.">Clear selection</button>
+<button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled title="Move selected items one place earlier together, preserving their relative order.">↑ Move selected</button>
+<button id="moveSelectedLater" class="secondary tiny" type="button" disabled title="Move selected items one place later together, preserving their relative order.">↓ Move selected</button>
+<button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
+<button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
+</div>
+<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
+</div>
+<p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</div>
+
+<section id="queueIncomingPanel" aria-labelledby="queueIncomingHeading" hidden><h3 id="queueIncomingHeading">Incoming media</h3><ul id="queueIncomingRows" aria-label="Files arriving before queue acceptance"></ul><p class="field-hint">Files appear here immediately, then move into playback or Up Next when accepted.</p></section>
+<section id="libraryCopiesPanel" aria-labelledby="libraryCopiesHeading" hidden><h3 id="libraryCopiesHeading">Shared-library transfers</h3><ul id="libraryCopyRows" aria-label="Shared library transfer activity"></ul></section>
+
+</section>
+<section id="findPanel" aria-labelledby="findHeading"><div class="find-intro"><h2 id="findHeading" class="pane-title" tabindex="-1">Find &amp; Play</h2><a href="#queuePanel">View Up Next</a></div>
 <div class="find-search">
 <form id="findForm" role="search" aria-label="Search shared libraries">
-<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist, album or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button type="submit" id="findSubmit">Find</button><button id="findClear" type="button" class="secondary">Clear</button></div>
-<div class="find-sources"><div class="find-source"><p class="field-hint">Searches your house first, then YouTube, then magnets if enabled. Press Find or Enter to search external providers; typing stays local.</p></div><div class="find-source"><button id="youtubeSearch" type="button" aria-describedby="youtubeAvailability">Search YouTube</button><p id="youtubeAvailability" class="field-hint">Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" aria-describedby="magnetAvailability">Magnet search</button><p id="magnetAvailability" class="field-hint">Checking magnet search availability…</p><label class="toggle"><input id="magnetAuto" type="checkbox" checked><span>Magnet auto: if local and YouTube searches have no available match (sends search terms to external providers)</span></label></div></div>
+<label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
+<div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability">YouTube</button><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" aria-describedby="magnetAvailability">Magnet</button><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p></div></div>
+<p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel. External searches send your query to those providers.</p>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
 <div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
-<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty" class="empty"><strong>Find something you want to play</strong><p class="field-hint">Search by title or artist, select a media type, or browse the shared folders below.</p><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a></div></div><div id="findResults" aria-label="House search results"></div>
+<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a></div></div><div id="findResults" aria-label="House search results"></div>
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
-<p id="youtubeSearchStatus" role="status" aria-live="polite"></p><label class="toggle" for="youtubeAuthorised"><input id="youtubeAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label>
+<p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><label class="toggle"><input id="magnetAuthorised" type="checkbox"><span>I am authorised to download the selected media.</span></label><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
-<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>Search YouTube</strong> to send your query to YouTube. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
+<details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
-<section id="peoplePanel" aria-labelledby="peopleHeading"><h2 id="peopleHeading">People in the room</h2>
-<p class="section-desc">See who is connected. <a href="#advancedPanel">Change your name in Settings</a> or <a href="#localLivePanel">follow room activity</a>.</p>
-<div id="people" class="participants"></div>
-<details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name.</p></div></details>
+<section id="peoplePanel" aria-labelledby="peopleHeading"><div class="room-heading"><h2 id="peopleHeading" class="pane-title" tabindex="-1">Room</h2><span id="roomLive" class="room-live muted" role="status" aria-live="polite"></span></div>
+<p class="section-desc">Who is here right now. This list updates by itself. <a href="#advancedPanel">Change your name in Settings</a>.</p>
+<ul id="people" class="room-cards" aria-label="Who is in the room"></ul>
+<p id="peopleEmpty" class="empty muted" hidden>Just you so far. Share the room link and people will appear here.</p>
+<section id="roomRecentBox" aria-labelledby="roomRecentHeading"><h3 id="roomRecentHeading">Recent</h3><ol id="roomRecent" class="room-recent" aria-label="Recent room activity"></ol><p id="roomRecentEmpty" class="muted" hidden>Nothing has happened yet. Adds, votes and joins show up here.</p><a href="#localLivePanel">Full activity</a></section>
+__SC_PEOPLE_ACCESS__
+<!-- Survey slot (lane T, #3756): the network site survey renders into this empty container; Room never writes to it. -->
+<div id="roomSurvey" class="room-survey" data-owner="site-survey"></div>
+<details class="help"><summary>Who can see my name and actions?</summary><div class="help-body"><p>Your display name and activity such as joining, voting and queue changes can be seen by people in this shared room. Only you can change your display name. Addresses, PINs and file locations are never shown here.</p></div></details>
 </section>
-<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" tabindex="-1">Settings</h2><div class="advanced-grid">
+<section id="advancedPanel" aria-labelledby="roomSettingsHeading"><h2 id="roomSettingsHeading" class="pane-title" tabindex="-1">Settings</h2>__SC_SETTINGS_NAV__<div id="settingsYou" class="advanced-grid">
 <section aria-labelledby="profileHeading"><h3 id="profileHeading">Your profile</h3><p class="field-hint">Your display name is shown to people in this room. Changing it does not change the room name.</p><form id="nameForm"><label for="displayName">Your display name</label><div class="actions"><input id="displayName" maxlength="40" autocomplete="nickname" aria-describedby="profileStatus" required><button id="saveDisplayName" class="secondary" type="submit">Update name</button></div><p id="profileStatus" class="field-hint" role="status" aria-live="polite"></p></form></section>
 <section aria-labelledby="phoneHeading"><h3 id="phoneHeading">This browser only</h3>
-<label class="toggle"><input id="lockControls" type="checkbox" checked><span><strong>Lock-screen controls</strong><span class="field-hint" style="display:block">Use play, pause and skip from your phone's lock screen or headphones while this page is open.</span></span></label>
-<label class="toggle"><input id="keepScreenOn" type="checkbox"><span><strong>Keep screen on</strong><span class="field-hint" style="display:block">Ask your browser to keep the display awake while you use this remote. Your device may not support it.</span></span></label>
+<label class="host-setting" for="lockControls"><strong>Lock-screen controls</strong><input id="lockControls" type="checkbox" checked aria-describedby="lockControlsHelp"><span id="lockControlsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: pause, skip and play from your phone's lock screen or headphone buttons without unlocking. Applies while this page is open.</span></label>
+<label class="host-setting" for="keepScreenOn"><strong>Keep screen on</strong><input id="keepScreenOn" type="checkbox" aria-describedby="keepScreenOnHelp"><span id="keepScreenOnHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: stops the display sleeping while this device is your remote, for example an iPad on a stand. Your browser or device may not support it.</span></label>
+<label class="host-setting" for="reduceMotion"><strong>Reduce motion</strong><input id="reduceMotion" type="checkbox" aria-describedby="reduceMotionHelp"><span id="reduceMotionHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: calms the splash, level meters and playhead animation if motion is uncomfortable or distracting. It never changes what plays.</span></label>
 <p id="remoteDimHint" role="status" hidden>Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.</p>
 </section>
 <section aria-labelledby="roomNameHeading"><h3 id="roomNameHeading">Shared room</h3>
 <form id="roomNameForm" hidden><label for="roomNameInput">Room name</label><p class="field-hint">This name appears to everyone in the room. Rename is available only in a browser on the computer running SmoothCast.</p><div class="actions"><input id="roomNameInput" maxlength="40" autocomplete="off" aria-describedby="roomNameStatus" required><button id="saveRoomName" class="secondary" type="submit">Save room name</button></div><p id="roomNameStatus" class="field-hint" role="status" aria-live="polite"></p></form>
 <section aria-labelledby="musicHeading"><h3 id="musicHeading">Shared room audio</h3>
-<label class="toggle"><input id="musicAutogain" type="checkbox"><span><strong>Normalise audio-only tracks</strong><span class="field-hint" style="display:block">Reduce big volume differences between tracks. Existing programme or album normalisation takes precedence.</span></span></label>
+<label class="host-setting" for="musicAutogain"><strong>Normalise audio-only tracks</strong><input id="musicAutogain" type="checkbox" aria-describedby="musicAutogainHelp"><span id="musicAutogainHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: evens out big volume differences between songs so you are not adjusting volume. Existing programme or album normalisation takes precedence.</span></label>
 <details class="help"><summary>Audio normalisation details</summary><div class="help-body"><p>Targets -16 LUFS with a -1.5 dBTP true-peak ceiling. This applies to music and other audio-only playback when the SmoothCast computer supports it.</p></div></details>
 </section>
 </section></div>
-<section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><p class="preference-note">Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
-<section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">People</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
+<section id="hostStorageReadout" aria-labelledby="hostStorageHeading" hidden><h3 id="hostStorageHeading">Upload storage on this computer</h3><p>New room uploads are saved in <code id="hostStoragePath"></code>.</p></section><section id="hostAccessRecovery" aria-labelledby="hostAccessHeading" hidden><h3 id="hostAccessHeading">Host settings are locked in this guest session</h3><p class="field-hint">Host access is granted only to a browser recognised on this room's computer. If this connection is not recognised, check which SmoothCast node is serving the room.</p><p id="hostAccessLocal" hidden class="field-hint">This connection is not recognised as local to this node. Open the installed application on the room host; no redirect is required.</p><form id="hostAccessLogin" hidden><p class="field-hint">This computer is recognised. Sign in again to recover host access. This reloads this tab and may stop browser-local playback; room playback is not stopped.</p><label id="hostAccessPinLabel" for="hostAccessPin">House PIN</label><input id="hostAccessPin" type="password" autocomplete="off" inputmode="numeric" maxlength="12"><button id="hostAccessSubmit" type="submit" class="secondary">Unlock host settings</button><p id="hostAccessStatus" role="status" class="field-hint"></p></form></section><p class="preference-note">Every desktop Preference is available to the room host; guests see this read-only map. Host file locations stay on the computer.</p><div class="preference-catalog">__SC_SETTINGS_CATALOG__</div></section>
+<section id="meshPanel" aria-labelledby="meshTitle"><h2 id="meshTitle" class="pane-title" tabindex="-1">Mesh</h2><p class="section-desc">Live room and network activity, transfers, playback targets, connected computers and mesh health in one place.</p><p id="meshAvailability" class="field-hint" role="status">Checking mesh availability…</p><!--SC_SCREENS_PANEL--><!--SC_NETWORK_PANEL--><section id="localLivePanel" aria-labelledby="localLiveHeading"><h2 id="localLiveHeading" tabindex="-1">This room · live activity</h2><p class="section-desc">Local activity remains available even when the mesh service is offline.</p><div class="advanced-grid"><section aria-labelledby="livePlaybackHeading"><h3 id="livePlaybackHeading">Current playback</h3><p id="liveRoomTarget">TV or speaker status unavailable</p><p id="liveRoomPlayback">Playback state unavailable</p><div class="quick-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Shared queue</a><a href="#uploadCard">Transfer monitor</a></div></section><section aria-label="Recent room activity"><h3 style="margin:18px 0 8px;font-size:1rem">Recent activity</h3><label for="activityFilter" class="muted">Show</label> <select id="activityFilter" aria-controls="activity"><option value="all">Everything</option><option value="playback">Playback</option><option value="queue">Up Next</option><option value="people">Room</option><option value="problems">Problems</option></select><p id="activityEmpty" class="muted" hidden>Nothing here yet for this filter.</p><div id="activity" class="activity" role="log" aria-live="polite" aria-relevant="additions" aria-label="Room activity"></div></section><section aria-labelledby="peerHeading"><h3 id="peerHeading">Other SmoothCast computers</h3><p class="section-desc">Open another SmoothCast computer's room to switch to it. It has its own House PIN and settings; seeing it here does not give you access.</p><ul id="peers"><li class="empty">No other SmoothCast computers found</li></ul></section>
 <section id="networkActivity" aria-labelledby="networkHeading"><h3 id="networkHeading">On your network</h3><p class="section-desc">Shows what is playing on other TVs and speakers in your home, updated every 15 seconds. Nothing here controls them.</p><p id="networkActivitySummary" class="muted" role="status" aria-live="polite">Looking for other TVs and speakers…</p><ul id="networkActivityRows"><li>Nothing is playing on other TVs or speakers</li></ul></section>
 </div></section><!--SC_MESH_DETAILS--></section></div>
 <dialog id="shortcutsHelp" aria-labelledby="shortcutsHeading"><h2 id="shortcutsHeading">Keyboard shortcuts</h2><p>Available when you are not typing in a field.</p><ul id="shortcutsList"></ul><button id="shortcutsClose" type="button">Close</button></dialog></main>
 <script>
 __SC_PAGE_JS__
 
-</script><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
-_HTML = (_HTML.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
-         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n"))
-         .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
-         .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
-         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
-                  + portal_room_access.panel_html() + portal_host_receivers.panel_html())
-         .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
-         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html())
-         .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
-         .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
-         .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
-         .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
-         .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
+</script><!--SC_REDUCE_MOTION--><script>__SC_RELOAD_WHEN_BACK__</script></body></html>"""
+_HTML_BUILT: str | None = None
+_HTML_LOCK = threading.Lock()
+
+
+def _page_template() -> str:
+    """The assembled page template, built on first use rather than at import (#5675)."""
+    global _HTML_BUILT
+    if _HTML_BUILT is None:
+        with _HTML_LOCK:
+            if _HTML_BUILT is None:
+                template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
+                         # Its own classic script after the page script: same globals, separate source slice.
+                         .replace("</script><!--SC_REDUCE_MOTION-->",
+                                  "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS + "</script><!--SC_REDUCE_MOTION-->")
+                         .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
+                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS)
+                         .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
+                         .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                         .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
+                         .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
+                                  + portal_room_access.panel_html() + portal_host_receivers.panel_html()
+                                  + portal_find_watch.panel_html())
+                         .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
+                         .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
+                         .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())
+                         .replace("__SC_LOCAL_PREVIEW__", portal_local_preview.panel_html())
+                         .replace("__SC_OPEN_LOCAL_BUTTON__", portal_open_local.BUTTON)
+                         .replace("__SC_OPEN_LOCAL__", portal_open_local.panel_html())
+                         .replace("<!--SC_REDUCE_MOTION-->", portal_reduce_motion.panel_html())
+                         .replace("__SC_ROOM_NAV__", ui_tokens.web_room_nav_html())
+                         .replace("__SC_PROJECT_PANEL__", portal_mix_project_ui.HTML)
+                         .replace("__SC_ROOM_GLANCE__", ui_tokens.web_glance_html())
+                         .replace("__SC_TAGLINE__", smoothcast_assets.TAGLINE)
+                         .replace("__SC_BOOT_SCENE__", portal_brand_scene.city_svg("boot"))
+                         .replace("__SC_HEADER_SCENE__", portal_brand_scene.city_svg("header"))
+                         .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
+                         .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
+                _HTML_BUILT = template
+    return _HTML_BUILT
+
+portal_page_template.register(_page_template)
+
+
+def __getattr__(name: str):
+    if name == "_HTML":
+        return _page_template()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

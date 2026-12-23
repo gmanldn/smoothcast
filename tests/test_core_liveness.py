@@ -117,6 +117,28 @@ def test_mirror_file_is_bounded_atomic_and_owner_only(tmp_path):
     assert leftovers == [], "an atomic publish must not leave temp files behind"
 
 
+def test_idle_mirror_is_throttled_to_one_write_per_ten_seconds(monkeypatch, tmp_path):
+    """#3626: the in-memory beat is 1 Hz but the disk mirror is at most 0.1 Hz."""
+    path = tmp_path / "state" / core_liveness.FILE_NAME
+    writes = []
+    monkeypatch.setattr(core_liveness, "_replace_atomically",
+                        lambda target, payload: writes.append(json.loads(payload)))
+    now = [1000.0]
+    beat = core_liveness.CoreLiveness(path=path, interval_s=0.05,
+                                      clock=lambda: now[0], wall=lambda: now[0])
+    beat.beat()                                   # the first beat mirrors at once
+    assert len(writes) == 1
+    assert writes[0]["interval_s"] == core_liveness.MIRROR_INTERVAL_S
+    for step in range(1, 200):                    # up to +9.95 s of 1 Hz idle beats
+        now[0] = 1000.0 + step / 20.0
+        beat.beat()
+    assert len(writes) == 1, "an idle run must not rewrite once per beat"
+    now[0] = 1000.0 + 200 / 20.0                  # exactly +10 s: the mirror point
+    beat.beat()
+    assert len(writes) == 2
+    assert beat.seq == 201                        # the in-memory beat still advanced
+
+
 def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     path = tmp_path / core_liveness.FILE_NAME
     assert core_liveness.read_beat(path)["reason"] == "missing"
@@ -127,8 +149,12 @@ def test_stale_missing_and_corrupt_reads_report_not_alive(tmp_path):
     fresh = core_liveness.read_beat(path, now=1_700_000_000.4)
     assert (fresh["alive"], fresh["reason"], fresh["seq"]) == (True, "current", 1)
     assert fresh["age_ms"] == 400
+    assert fresh["interval_s"] == core_liveness.MIRROR_INTERVAL_S
 
-    stale = core_liveness.read_beat(path, now=1_700_000_030.0)
+    # The mirror interval, not the 1 s in-memory beat, sets the cycle length, so
+    # the staleness window is 3 x 10 s; a just-beaten record is live at +29 s.
+    assert core_liveness.read_beat(path, now=1_700_000_029.0)["alive"] is True
+    stale = core_liveness.read_beat(path, now=1_700_000_030.5)
     assert stale["alive"] is False and stale["reason"] == "stale"
     assert stale["seq"] == 1                      # reported, but never as alive
 
@@ -221,6 +247,47 @@ def test_sc_core_retains_the_beat_while_a_generation_cannot_stop(monkeypatch):
 def test_the_module_is_gtk_and_transport_free_and_declared_core():
     from import_purity import modules_loaded_by_import
     banned = {"gi", "socket", "subprocess", "http", "urllib", "ssl", "asyncio"}
-    loaded = modules_loaded_by_import("core_liveness")
+    # Python <= 3.11's pathlib itself imports urllib.parse (string helpers, no transport), so
+    # judge only what core_liveness adds above pathlib's own floor in the same interpreter.
+    loaded = modules_loaded_by_import("core_liveness") - modules_loaded_by_import("pathlib")
     assert not loaded & banned, sorted(loaded & banned)
     assert "core_liveness" in CORE, "declare the new core module in the purity ratchet"
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("schema", True), ("schema", 2), ("seq", False), ("seq", 0),
+    ("seq", core_liveness.MAX_SEQ + 1), ("seq", "1"), ("pid", 0),
+    ("pid", True), ("epoch", "nothex!!"), ("epoch", ""), ("at", "100"),
+    ("at", float("nan")), ("at", float("inf")), ("at", 10 ** 350),
+    ("interval_s", False), ("interval_s", -1), ("interval_s", 3601),
+    ("interval_s", float("nan")), ("interval_s", float("inf")),
+])
+def test_malformed_mirror_never_reports_alive(tmp_path, key, value):
+    path = tmp_path / core_liveness.FILE_NAME
+    record = {"schema": core_liveness.FILE_SCHEMA, "epoch": "abcdef01",
+              "seq": 1, "pid": os.getpid(), "at": 100.0, "interval_s": 1.0}
+    record[key] = value
+    path.write_text(json.dumps(record), encoding="utf-8")
+    result = core_liveness.read_beat(path, now=100.1)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), 10 ** 350, True])
+def test_invalid_reader_clock_is_not_alive(tmp_path, now):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=now)
+    assert result["alive"] is False
+    assert result["reason"] == "corrupt"
+
+
+def test_extreme_finite_age_is_bounded(tmp_path):
+    path = tmp_path / core_liveness.FILE_NAME
+    beat = core_liveness.CoreLiveness(path=path, wall=lambda: 100.0)
+    beat.beat()
+    result = core_liveness.read_beat(path, now=1e300)
+    assert result["alive"] is False
+    assert result["reason"] == "stale"
+    assert result["age_ms"] == core_liveness.MAX_AGE_MS

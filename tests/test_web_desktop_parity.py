@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-import ast
 import sys
 import textwrap
 from types import SimpleNamespace
 from unittest.mock import patch
+
+import source_scan
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "WEB_DESKTOP_PARITY.md"
@@ -58,9 +59,19 @@ def test_the_matrix_covers_every_area_and_state():
 
 
 def test_desktop_markers_still_exist():
+    """A row's desktop source must still hold its marker, unless that native module was retired.
+
+    The GTK window and its modules were deleted at the cutover (#2007); such rows keep their
+    desktop cell as history (the browser column is what the ratchet below enforces), while a
+    desktop cell naming a surviving module is still checked in full.
+    """
+    import gui_source
+    retired = gui_source.absent_modules()
     for area, desktop, _browser, _state in _rows():
         path, _, marker = desktop.partition("::")
         marker = marker.strip("`")
+        if Path(path.strip("`")).name in retired:
+            continue
         source = ROOT / path.strip("`")
         assert source.is_file(), (area, path)
         if marker:
@@ -78,13 +89,23 @@ def _browser_controls(cell: str) -> list[str]:
 
 
 def test_browser_controls_still_exist_and_gaps_are_referenced():
-    portal = PORTAL.read_text(encoding="utf-8")
+    # Check the page the room actually serves, not a hand-kept list of source files:
+    # panels injected by helper modules (#3060, #3063, #3187, #3403) are part of it.
+    import portal
+    page = portal._HTML
+    checked = {c for _a, _d, browser, _s in _rows() for c in _browser_controls(browser)}
+    # Injected helper panels must be rows checked here, not skipped (#3187, #3403).
+    assert {'id="hostThreads"', 'id="hostStoreNotice"'} <= checked
     for area, _desktop, browser, state in _rows():
         controls = _browser_controls(browser)
         if state.startswith(("present", "partial")):
             assert controls, (area, "a present/partial row needs a browser control")
             for control in controls:
-                assert control in portal, (area, control)
+                # Script-built elements are served too: #3358 builds the music-folder
+                # controls with el(..., {id:"x"}) and the A-B row assigns .id="x".
+                name = control[len('id="'):-1] if control.startswith('id="') else None
+                forms = [control] + ([f'id:"{name}"', f'.id="{name}"'] if name else [])
+                assert any(form in page for form in forms), (area, control)
         if state.startswith(("gap", "partial")):
             assert re.search(r"#\d+", state), (area, state)
 
@@ -103,20 +124,17 @@ def test_the_matrix_is_the_only_parity_document():
 
 
 def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
-    source = (ROOT / "src" / "cast_portal_room.py").read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    method = next(node for node in ast.walk(tree)
-                  if isinstance(node, ast.FunctionDef) and node.name == "_publish_portal_status")
-    code = textwrap.dedent(ast.get_source_segment(source, method))
+    # The publish logic moved to the GTK-free portal_room_core (#3070); same checks.
+    code = textwrap.dedent(source_scan.function("publish_status", containing="stream_health").segment())
     import settings
     scope = {
         "RoomSettings": settings.RoomSettings,
         "paths": SimpleNamespace(cache_dir=lambda: tmp_path),
         "portal_room": SimpleNamespace(clean_room_name=lambda value: str(value or "Room")),
+        "Async": SimpleNamespace(run=lambda *_args, **_kw: None),
     }
-    exec(compile("class Controller:\n" + textwrap.indent(code, "    "),
-                 "<chapter-status-test>", "exec"), scope)
-    controller = scope["Controller"]()
+    exec(compile(code, "<chapter-status-test>", "exec"), scope)
+    publish = scope["publish_status"]
     published = []
     chapters = tuple(SimpleNamespace(start=float(index), title="t" * 100)
                      for index in range(140))
@@ -127,17 +145,15 @@ def test_chapter_metadata_is_bounded_and_absent_for_external_playback(tmp_path):
         _portal_handle=lambda *_args: {"active": True, "can_seek": True},
         _portal_status=SimpleNamespace(publish=lambda state: published.append(state)),
     )
-    window.w = window
-    controller.w = window
     health = SimpleNamespace(
         SnapshotReader=lambda: SimpleNamespace(get=lambda *_args: None))
     with patch.dict(sys.modules, {"stream_health": health}):
-        controller._publish_portal_status()
+        publish(window)
         assert len(published[-1]["chapters"]) == 128
         assert published[-1]["chapters"][-1] == {"start": 127.0, "title": "t" * 80}
 
         window.external = True
-        controller._publish_portal_status()
+        publish(window)
         assert "chapters" not in published[-1]
 
 
@@ -171,10 +187,7 @@ STATUS_EXEMPT = {
     "state_description": "presentation variant of state_label for GTK accessibility",
     "state_icon": "GTK icon name; the web draws its own status styling",
 }
-STATUS_KNOWN_GAPS = {
-    "stream_health": "desktop stream health rows (throughput, HLS latency, segments) "
-                     "have no web display yet (#635)",
-}
+STATUS_KNOWN_GAPS = {}
 
 
 def _unread_status_fields() -> set[str]:
@@ -203,3 +216,75 @@ def test_status_gaps_are_rows_in_the_parity_matrix():
     gap_rows = {row[0] for row in _rows() if row[3].startswith("gap")}
     for field in STATUS_KNOWN_GAPS:
         assert field.replace("_", " ").capitalize() in gap_rows, field
+
+
+def test_stream_health_is_wired_to_the_primary_player():
+    import portal_page_js
+
+    page = PORTAL.read_text(encoding="utf-8")
+    assert page.index('id="playback"') < page.index('id="quickCastCard"') < page.index('id="streamHealth"')
+    player = page[page.index('id="playback"'):page.index("</section>", page.index('id="playback"'))]
+    assert 'id="streamHealth"' in player and 'id="quickCastCard"' in player
+    script = portal_page_js.JS
+    assert "renderStreamHealth(s.stream_health);" in script
+    for ident in ("healthThroughput", "healthLatency", "healthDecoder", "healthSegments",
+                  "healthRecoveries"):
+        assert f'id="{ident}">Not measured' in page
+        assert f'monitorText("{ident}",' in script
+
+
+def test_unified_live_console_controls_are_named_and_contained():
+    """#4351: every static control in the single Live console has a name or hint."""
+    import re
+
+    page = PORTAL.read_text(encoding="utf-8")
+    start = page.index('<section id="playback"')
+    player = page[start:page.index("</section>", start)]
+    # recoverCast is filled by the status renderer; every other control is static.
+    dynamic = {"recoverCast"}
+    unnamed = []
+    for m in re.finditer(r"<(button|input|select)\b([^>]*)>", player):
+        attrs = m.group(2)
+        ident = re.search(r'id="(\w+)"', attrs)
+        if 'type="hidden"' in attrs or (ident and ident.group(1) in dynamic):
+            continue
+        if not re.search(r"\b(title|aria-label|aria-labelledby)=", attrs):
+            unnamed.append(ident.group(1) if ident else attrs[:40])
+    assert not unnamed, unnamed
+    for ident in ("uploadCastNow", "homeAddToggle", "identifyExternal", "seek", "volume",
+                  "toggleMute", "subtitlesOpen", "pictureOpen"):
+        assert f'id="{ident}"' in player, ident
+
+
+def test_stream_health_browser_renderer_clears_missing_measurements():
+    import shutil
+    import subprocess
+    import pytest
+    import portal_page_js
+
+    if not shutil.which("node"):
+        pytest.skip("Node.js not installed")
+    source = portal_page_js.JS
+    start = source.index("function renderStreamHealth(")
+    end = source.index("function applyStatus(", start)
+    harness = """
+const assert=require("node:assert/strict"), fields={};
+const monitorText=(id,value)=>fields[id]=value;
+""" + source[start:end] + """
+renderStreamHealth({
+  throughput_kbps:{last:2500,median:2000,p95:3000,samples:5},
+  latency_ms:{last:11,median:10,p95:20,samples:8},
+  decoder:"playing",segments_ok:8,segments_failed:2,recoveries:0
+});
+assert.match(fields.healthThroughput,/2.5 Mbit/);
+assert.match(fields.healthLatency,/11 ms/);
+assert.equal(fields.healthDecoder,"playing");
+assert.equal(fields.healthSegments,"8 served / 2 failed");
+assert.equal(fields.healthRecoveries,"0");
+renderStreamHealth(null);
+assert.ok(Object.values(fields).every(x=>x==="Not measured"));
+renderStreamHealth({throughput_kbps:{last:-1,median:0,p95:0,samples:0}, decoder:"private"});
+assert.equal(fields.healthThroughput,"Not measured");
+assert.equal(fields.healthDecoder,"Not measured");
+"""
+    subprocess.run(["node", "-e", harness], check=True, timeout=10)

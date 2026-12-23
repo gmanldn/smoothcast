@@ -28,6 +28,8 @@ class Presence:
 
     def _load(self) -> None:
         """Load defensively: a bad file is ignored, never fatal and never unbounded."""
+        if self.path is None:
+            return
         try:
             with self.path.open("rb") as fh:
                 payload = fh.read(MAX_FILE_BYTES + 1)

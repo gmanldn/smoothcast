@@ -34,6 +34,7 @@ def _scope_expansion_never_reaches_github(monkeypatch):
     """Lifecycle tests model pushes and handovers; the live-lease scope check is covered in
     test_agent_coordination.py and would otherwise call load_issue() on a half-faked payload."""
     monkeypatch.setattr(agent, "ensure_task_scope", lambda task, changed: True)
+    monkeypatch.setattr(agent, "begin_ship_lease", lambda task, changed: True)
 
 
 @pytest.fixture(autouse=True)
@@ -47,6 +48,13 @@ def _clones_act_as_private_worktrees(request, monkeypatch):
     """Push-race tests model agents as plain clones; only the #688 test checks the guard."""
     if "primary_checkout" not in request.node.name:
         monkeypatch.setattr(agent, "primary_checkout_refusal", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def local_ship_tests(monkeypatch):
+    """This file exercises ship's local test-run path (selection, attribution, deferral on a
+    permit wait). Since #5669 that path is opt-in; the central default has its own file."""
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
 
 
 def run(cwd: Path, *args: str) -> str:
@@ -99,71 +107,84 @@ def ticket(clone: Path, number: int = 584, suffix: str = "aaaa1111") -> dict:
     return {"issue": number, "files": [], "branch": branch}
 
 
-def github_pr(monkeypatch, repo: Path, remote: Path, *, merge_message: str = "") -> dict:
-    """Offline `gh` PR seam for `complete_ticket_pr`.
+def github_pr(monkeypatch, repo: Path, remote: Path, *, merge_message: str = ""):
+    """Model queue admission and a *separate*, explicit coordinator merge.
 
-    Mirrors the real sequence: list open PRs by head branch, create one, then
-    complete it by integrating the pushed ticket branch into the bare remote's
-    develop (fast-forward when the branch is ahead, a real merge commit when a
-    competing change landed first). No network call is made.
+    No GitHub operation from the worker integrates develop. The test calls the
+    returned coordinator action only after the source-only PR is labelled.
+    All Git objects and ancestry checks use the temporary bare remote.
     """
-    state: dict = {"prs": {}, "next": 1}
+    task = agent.private_task()
+    assert task is not None
+    state = queue_pr(monkeypatch, remote, task)
 
-    def integrate(branch: str) -> None:
-        run(repo, "fetch", "-q", "origin", "develop", branch)
-        ahead = subprocess.run(
-            ["git", "-C", str(repo), "merge-base", "--is-ancestor",
-             "refs/remotes/origin/develop", f"refs/remotes/origin/{branch}"],
-            capture_output=True)
-        if ahead.returncode == 0 and not merge_message:
-            run(remote, "update-ref", "refs/heads/develop", f"refs/heads/{branch}")
-        else:
-            merge_clone = repo.parent / f"merge-{branch.replace('/', '-')}"
-            subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote),
-                            str(merge_clone)], check=True)
-            run(merge_clone, "config", "user.email", "merge@example.invalid")
-            run(merge_clone, "config", "user.name", "SmoothCast Merge")
-            run(merge_clone, "fetch", "-q", "origin", branch)
-            run(merge_clone, "merge", "--no-ff", "-q", "-m", merge_message or "Merge ticket PR",
-                f"origin/{branch}")
-            run(merge_clone, "push", "-q", "origin", "HEAD:develop")
-        run(repo, "fetch", "-q", "origin", "develop")
+    def integrate():
+        assert state["creates"] == state["labels"] == 1
+        assert state.get("merge") is None
+        source = state["source"]
+        branch = task["branch"]
+        assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
+        coordinator = repo.parent / f"coordinator-{branch.replace('/', '-')}"
+        subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote),
+                        str(coordinator)], check=True)
+        run(coordinator, "config", "user.email", "merge@example.invalid")
+        run(coordinator, "config", "user.name", "SmoothCast Coordinator")
+        base = run(coordinator, "rev-parse", "HEAD")
+        run(coordinator, "fetch", "-q", "origin", branch)
+        run(coordinator, "checkout", "-qb", "allocation", base)
+        run(coordinator, "merge", "--no-ff", "-qm", agent.INTEGRATION_MERGE, "FETCH_HEAD")
+        head = agent.ship_patch.assign_shipment_patch(coordinator, base)
+        run(coordinator, "push", "-q", "origin", f"HEAD:{branch}")
+        run(coordinator, "checkout", "-q", "develop")
+        run(coordinator, "merge", "--no-ff", "-qm",
+            merge_message or f"Merge queued PR (Refs #{task['issue']})", head)
+        merge = run(coordinator, "rev-parse", "HEAD")
+        run(coordinator, "push", "-q", "origin", "develop")
+        state.update(head=head, merge=merge)
+        return merge
+
+    return integrate
+
+
+def queue_pr(monkeypatch, remote, task):
+    """Offline GitHub queue seam; never allocate PATCH or merge develop."""
+    state = {"creates": 0, "labels": 0, "source": None}
+    branch = task["branch"]
 
     def fake(*args):
-        argv = list(args)
-        if argv[:2] == ["pr", "list"]:
-            branch = argv[argv.index("--head") + 1]
-            open_prs = [{"number": n, "url": p["url"]} for n, p in state["prs"].items()
-                        if p["branch"] == branch and p["state"] == "OPEN"]
-            return subprocess.CompletedProcess(argv, 0, json.dumps(open_prs), "")
-        if argv[:2] == ["pr", "create"]:
-            branch = argv[argv.index("--head") + 1]
-            number = state["next"]
-            state["next"] += 1
-            url = f"https://example.invalid/pull/{number}"
-            state["prs"][number] = {"branch": branch, "state": "OPEN", "url": url}
-            integrate(branch)
-            state["prs"][number]["state"] = "MERGED"
-            return subprocess.CompletedProcess(argv, 0, url + "\n", "")
-        if argv[:2] == ["pr", "merge"]:
-            number = int(argv[2])
-            assert "--match-head-commit" in argv
-            expected = argv[argv.index("--match-head-commit") + 1]
-            assert expected == run(remote, "rev-parse", "refs/heads/" + state["prs"][number]["branch"])
-            if state["prs"][number]["state"] != "MERGED":
-                integrate(state["prs"][number]["branch"])
-                state["prs"][number]["state"] = "MERGED"
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[:2] == ["pr", "view"]:
-            pr = state["prs"][int(argv[2])]
-            payload = {"state": pr["state"], "url": pr["url"],
-                       "baseRefName": "develop", "headRefName": pr["branch"],
-                       "headRefOid": run(remote, "rev-parse", "refs/heads/" + pr["branch"]),
-                       "mergedAt": "2026-11-29T00:00:00Z" if pr["state"] == "MERGED" else None}
-            return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
-        raise AssertionError(f"unexpected gh PR operation: {argv!r}")
+        cmd = args[:2]
+        if cmd == ("pr", "list"):
+            payload = ([{"number": 9, "headRefOid": state["source"]}]
+                       if state["creates"] else [])
+        elif cmd == ("pr", "create"):
+            receipt = agent.private_task()["pending_pr"]
+            source = receipt["sha"]
+            assert receipt["queued"] is True
+            assert run(remote, "rev-parse", f"refs/heads/{branch}") == source
+            state.update(creates=state["creates"] + 1, source=source)
+            # The label is applied atomically by create; the edit stays a fallback.
+            if "--label" in args and args[args.index("--label") + 1] == agent.QUEUE_LABEL:
+                state["labels"] += 1
+                state["label_on_create"] = True
+            return subprocess.CompletedProcess(args, 0, "https://example.invalid/pull/9", "")
+        elif cmd == ("pr", "view"):
+            payload = {"number": 9, "headRefName": branch, "headRefOid": state["source"],
+                       "baseRefName": "develop", "isCrossRepository": False, "isDraft": False,
+                       "state": "MERGED" if state.get("merge") else "OPEN", "autoMergeRequest": None,
+                       "labels": [{"name": agent.QUEUE_LABEL}] if state["labels"] else []}
+            if state.get("merge"):
+                payload.update(headRefOid=state["head"], mergeCommit={"oid": state["merge"]})
+        elif cmd == ("pr", "edit"):
+            assert agent.private_task()["pending_pr"]["pr"] == 9
+            state["labels"] += 1
+            state["edits"] = state.get("edits", 0) + 1
+            return subprocess.CompletedProcess(args, 0, "", "")
+        else:
+            pytest.fail(f"unexpected queue operation: {args}")
+        return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
 
     monkeypatch.setattr(agent, "gh_cli", fake)
+    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *a: pytest.fail("classic merge"))
     return state
 
 
@@ -268,6 +289,70 @@ def _ticket_worktree_with_unpushed_work(first: Path, pool: Path, name: str) -> P
     run(target, "add", "carry.txt")
     run(target, "commit", "-qm", "test: carry (Refs #584)")
     return target
+
+
+def _coordinator_patch_tail(remote: Path, first: Path, worker: Path, branch: str,
+                           merge_subject: str) -> tuple[str, str]:
+    """Advance a queued source with a coordinator merge and generated PATCH."""
+    source = run(worker, "rev-parse", "HEAD")
+    run(worker, "push", "-q", "origin", f"HEAD:{branch}")
+    coordinator = remote.parent / "serial-coordinator"
+    subprocess.run(["git", "clone", "-q", "-b", "develop", str(remote), str(coordinator)], check=True)
+    run(coordinator, "config", "user.email", "coordinator@example.invalid")
+    run(coordinator, "config", "user.name", "SmoothCast Coordinator")
+    run(coordinator, "fetch", "-q", "origin", branch)
+    run(coordinator, "merge", "--no-ff", "-m", merge_subject, f"origin/{branch}")
+    version = coordinator / "src/version.py"
+    version.write_text(version.read_text(encoding="utf-8").replace(
+        "PATCH = 51", "PATCH = 52"), encoding="utf-8")
+    run(coordinator, "add", "src/version.py")
+    run(coordinator, "commit", "-qm", f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+    head = run(coordinator, "rev-parse", "HEAD")
+    run(coordinator, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    run(first, "fetch", "-q", "origin", branch)
+    run(worker, "fetch", "-q", "origin", branch)
+    run(worker, "merge", "--ff-only", "FETCH_HEAD")
+    return source, head
+
+
+def _write_queued_receipt(worker: Path, branch: str, source: str) -> None:
+    admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
+    marker = admin / "sc-agent-task.json"
+    marker.write_text(json.dumps({
+        "issue": 584, "branch": branch, "files": ["carry.txt"],
+        "pending_pr": {"queued": True, "sha": source, "pr": 90,
+                       "files": ["carry.txt"], "verification": "compile, ruff"},
+    }), encoding="utf-8")
+
+
+def test_start_resumes_a_queued_receipt_on_exact_coordinator_patch_tail(monkeypatch, tmp_path):
+    remote, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    worker = _ticket_worktree_with_unpushed_work(first, pool, "coordinator")
+    branch = run(worker, "branch", "--show-current")
+    source, head = _coordinator_patch_tail(remote, first, worker, branch, agent.INTEGRATION_MERGE)
+    _write_queued_receipt(worker, branch, source)
+
+    assert agent.coordinator_tail(source, head)
+    assert agent.resumable_worktree(584, "origin/develop") == (worker, branch)
+
+
+def test_start_refuses_generated_patch_tail_without_coordinator_merge_proof(monkeypatch, tmp_path):
+    remote, first, _ = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", first)
+    pool = tmp_path / "worktrees"
+    pool.mkdir()
+    worker = _ticket_worktree_with_unpushed_work(first, pool, "forged-tail")
+    branch = run(worker, "branch", "--show-current")
+    source, head = _coordinator_patch_tail(remote, first, worker, branch, "Manual develop merge")
+    _write_queued_receipt(worker, branch, source)
+
+    assert agent.ship_patch.is_generated_head(worker)
+    assert not agent.coordinator_tail(source, head)
+    with pytest.raises(agent.td.DigestError, match="pending delivery journal needs manual review"):
+        agent.resumable_worktree(584, "origin/develop")
 
 
 def test_start_resumes_an_existing_unmerged_worktree(monkeypatch, tmp_path):
@@ -597,45 +682,48 @@ def test_claim_freshness_rejects_rival_and_reclaims_expired(monkeypatch):
     assert reclaimed == [584]
 
 
-def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
-    remote, first, successor = seed_git(tmp_path)
-    monkeypatch.setattr(agent, "ROOT", successor)
-    task = ticket(successor)
+def test_queue_pr_is_created_with_label_and_needs_no_edit(monkeypatch, tmp_path):
+    remote, first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
-    deliveries = []
-    monkeypatch.setattr(agent, "publish_ship_handover",
-                        lambda *args: deliveries.append(args) or True)
-    github_pr(monkeypatch, successor, remote)
-    args = agent.build_parser().parse_args(
-        ["ship", "--assign-patch", "--next", "none", "--skip-checks"])
-    assert agent.cmd_ship(args) == 0
+    state = queue_pr(monkeypatch, remote, task)
+    commit(worker, "native_result.txt", "finished\n")
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    agent.cmd_ship(args)
+    assert state["creates"] == 1
+    assert state.get("label_on_create") is True
+    assert state.get("edits", 0) == 0
+
+
+def test_legacy_assign_patch_flag_does_not_allocate(monkeypatch, tmp_path):
+    remote, first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *a: pytest.fail("not integrated"))
+    state = queue_pr(monkeypatch, remote, task)
     commit(first, "connector_result.txt", "delivered\n")
-    run(first, "push", "-q", "origin", "HEAD:develop")
-    assert agent.cmd_ship(args) == 0
-    tip = run(successor, "rev-parse", "origin/develop")
-    assert run(successor, "show", "HEAD:src/version.py").endswith("PATCH = 51")
-    assert run(successor, "show", "HEAD:connector_result.txt") == "delivered"
-    assert len(deliveries) == 0
-    commit(successor, "native_result.txt", "finished\n")
-    assert agent.cmd_ship(args) == 0
-    shipped = run(successor, "rev-parse", "origin/develop")
-    assert shipped != tip
-    # The legacy --assign-patch flag is inert: the shipment advances exactly one
-    # PATCH (never a second allocation), bound to that source, with no changelog edit.
-    content = run(successor, "show", "HEAD:src/version.py").splitlines()
-    assert "PATCH = 52" in content
-    assert any(line.startswith('BUILD_ALLOCATION = "') for line in content)
-    recent = run(successor, "log", "--format=%s", f"{tip}..HEAD").splitlines()
-    assert sum("[sc-auto-patch]" in subject for subject in recent) == 1
-    assert not any("[sc-auto-changelog]" in subject for subject in recent)
-    assert "native_result.txt" in run(successor, "log", "--format=", "--name-only", f"{tip}..HEAD")
-    assert len(deliveries) == 1
-    assert agent.cmd_ship(args) == 0
-    assert run(successor, "rev-parse", "origin/develop") == shipped
-    assert len(deliveries) == 1
+    run(first, "push", "-q", "origin", "develop")
+    tip = run(remote, "rev-parse", "develop")
+    commit(worker, "native_result.txt", "finished\n")
+    source = run(worker, "rev-parse", "HEAD")
+    args = agent.build_parser().parse_args(["ship", "--assign-patch", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    assert agent.cmd_ship(args) == 7
+    assert state["creates"] == state["labels"] == 1
+    assert task["pending_pr"]["sha"] == source
+    assert run(remote, "rev-parse", "develop") == tip
+    assert run(worker, "rev-parse", "HEAD") == source
+    assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
+    assert run(worker, "show", "HEAD:native_result.txt") == "finished"
+    assert not run(worker, "log", "--format=%s", "--grep=sc-auto-patch", "HEAD")
 
 
 def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypatch, tmp_path):
@@ -649,10 +737,11 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     outcome = {"code": 1}
 
     def check(cmd, timeout=180):
@@ -661,23 +750,34 @@ def test_failed_gate_discards_generated_commits_so_a_fix_can_ship_next(monkeypat
             stderr="")
         return done, ""
 
-    monkeypatch.setattr(agent, "plan_checks", lambda changed, tests: [("pytest (1 files)", ["pytest"])])
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (1 files)", ["pytest"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
     monkeypatch.setattr(agent, "run_headless_check", check)
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: set())  # the failure is ours
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {  # the failure is ours
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
     args = agent.build_parser().parse_args(["ship", "--next", "none"])
 
     commit(worker, "feature.txt", "needs a fix\n")
     assert agent.cmd_ship(args) == 1
+    assert state["creates"] == 0 and "pending_pr" not in task
+    assert run(remote, "rev-parse", "develop") == develop
     stranded = run(worker, "log", "--format=%s", "origin/develop..HEAD")
     assert "[sc-auto-patch]" not in stranded and "[sc-auto-changelog]" not in stranded
     assert run(worker, "status", "--porcelain") == ""
 
     commit(worker, "fix.txt", "now green\n")
     outcome["code"] = 0
-    assert agent.cmd_ship(args) == 0
-    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
-    assert run(worker, "show", "origin/develop:feature.txt") == "needs a fix"
-    assert run(worker, "show", "origin/develop:fix.txt") == "now green"
+    assert agent.cmd_ship(args) == 7
+    assert state["creates"] == state["labels"] == 1
+    source = run(worker, "rev-parse", "HEAD")
+    assert task["pending_pr"]["sha"] == source
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert run(worker, "show", "HEAD:feature.txt") == "needs a fix"
+    assert run(worker, "show", "HEAD:fix.txt") == "now green"
 
 
 def test_private_auto_commit_only_tracks_known_files(monkeypatch, tmp_path):
@@ -813,14 +913,24 @@ def test_push_success_handover_failure_is_partial_success_not_zero(monkeypatch, 
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: False)
-    github_pr(monkeypatch, worker, remote)
+    integrate = github_pr(monkeypatch, worker, remote)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    source = run(worker, "rev-parse", "HEAD")
+    base = run(remote, "rev-parse", "develop")
     assert agent.cmd_ship(args) == 7
-    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
-    assert task["pending_handover"]["sha"] == run(worker, "rev-parse", "HEAD")
+    assert run(remote, "rev-parse", "develop") == base
+    assert task["pending_pr"]["sha"] == source
+    merge = integrate()
+    assert agent.cmd_ship(args) == 7
+    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop") == merge
+    assert task["pending_pr"]["sha"] == source
+    assert task["pending_pr"]["merge_sha"] == merge
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    assert agent.cmd_ship(args) == 0
+    assert "pending_pr" not in task
 
 
 @pytest.mark.parametrize("later_ticket_work", [False, True])
@@ -864,14 +974,22 @@ def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path, later_
     assert len(trees) == 1
     worktree = trees[0]
     monkeypatch.setattr(agent, "ROOT", worktree)
-    github_pr(monkeypatch, worktree, remote, merge_message="Merge ticket PR (Refs #584)")
+    integrate = github_pr(monkeypatch, worktree, remote, merge_message="Merge ticket PR (Refs #584)")
     (worktree / "src/new_feature.py").write_text("VALUE = 42\n", encoding="utf-8")
     ship = agent.build_parser().parse_args([
         "ship", "--message", "feat: add source", "--files", "src/new_feature.py",
         "--next", "Review acceptance", "--skip-checks"])
+    base = run(remote, "rev-parse", "develop")
+    assert agent.cmd_ship(ship) == 7
+    source = run(worktree, "rev-parse", "HEAD")
+    assert run(remote, "rev-parse", "develop") == base
+    assert agent.private_task()["pending_pr"]["sha"] == source
+    assert not any("sc-ship v1 sha=" in c["body"] for c in comments)
+    commit_sha = integrate()
     assert agent.cmd_ship(ship) == 0
-    commit_sha = run(worktree, "rev-parse", "HEAD")
-    assert commit_sha == run(worktree, "rev-parse", "origin/develop^2")
+    assert commit_sha == run(worktree, "rev-parse", "HEAD") == run(remote, "rev-parse", "develop")
+    assert subprocess.run(["git", "merge-base", "--is-ancestor", source, commit_sha],
+                          cwd=worktree, capture_output=True).returncode == 0
     if later_ticket_work:
         run(first, "pull", "--ff-only", "-q", "origin", "develop")
         commit(first, "successor.txt", "newer ticket work")
@@ -886,8 +1004,8 @@ def test_start_ship_finish_complete_headless_cycle(monkeypatch, tmp_path, later_
         "--verification", "not run (unverified)"])
     if later_ticket_work:
         assert agent.cmd_finish(finish) == 3
-        # ship released its own lease after the merge; a refused finish must not re-take it.
-        assert not agent.active_claims(agent.parse_events(comments), agent.utcnow())
+        # Refusal must never emit a successful finish receipt for unreviewed successor work.
+        assert not any("sc-finish v1" in c["body"] for c in comments)
         return
     assert agent.cmd_finish(finish) == 0
     bodies = "\n".join(c["body"] for c in comments)
@@ -907,14 +1025,18 @@ def test_two_independent_agents_rebase_without_losing_a_commit(monkeypatch, tmp_
     task = ticket(b)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, b, remote)
+    integrate = github_pr(monkeypatch, b, remote)
     commit(b, "b.txt", "B\n")
     commit(a, "a.txt", "A\n")
     run(a, "push", "-q", "origin", "HEAD:develop")
+    base = run(remote, "rev-parse", "develop")
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    assert run(remote, "rev-parse", "develop") == base
+    integrate()
     assert agent.cmd_ship(args) == 0
     run(b, "fetch", "-q", "origin", "develop")
     assert (b / "a.txt").read_text() == "A\n"
@@ -930,10 +1052,12 @@ def test_lost_push_ack_is_not_a_failed_or_duplicated_commit(monkeypatch, tmp_pat
     task = ticket(b)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, b, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
+    source = run(b, "rev-parse", "HEAD")
     real_run = subprocess.run
     pushes = []
     def lost_ack(command, **kwargs):
@@ -945,9 +1069,15 @@ def test_lost_push_ack_is_not_a_failed_or_duplicated_commit(monkeypatch, tmp_pat
         return real_run(command, **kwargs)
     monkeypatch.setattr(agent.subprocess, "run", lost_ack)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 0
+    assert agent.cmd_ship(args) == 7
+    assert task["pending_pr"]["sha"] == source
+    assert state["creates"] == 0
+    assert agent.cmd_ship(args) == 7
     assert len(pushes) == 1
-    assert run(b, "rev-parse", "HEAD") == run(b, "rev-parse", "origin/develop")
+    assert state["creates"] == state["labels"] == 1
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(b, "rev-parse", "HEAD") == source
 
 
 def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tmp_path, capsys):
@@ -958,11 +1088,12 @@ def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tm
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     pushes = []
     failed_fetch = []
@@ -982,30 +1113,27 @@ def test_lost_push_ack_and_failed_fetch_replays_exact_remote_sha(monkeypatch, tm
 
     monkeypatch.setattr(agent.subprocess, "run", lost_ack_and_fetch)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 5
+    assert agent.cmd_ship(args) == 7
     sha = run(worker, "rev-parse", "HEAD")
     admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
-    assert task["pending_push"]["sha"] == sha
-    assert "pending_push" in (admin / "sc-agent-task.json").read_text()
+    assert task["pending_pr"]["sha"] == sha
+    journal = admin / "sc-agent-task.json"
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == sha
     assert handovers == []
-
-    # The first retry also fails before reconciliation: preserve the same
-    # journal and exit 5 rather than reporting success or losing attribution.
-    assert agent.cmd_ship(args) == 5
-    assert task["pending_push"]["sha"] == sha
-    assert len(pushes) == 1
+    for _ in range(2):
+        assert agent.cmd_ship(args) == 7
+        assert task["pending_pr"]["sha"] == sha
+        assert len(pushes) == 1 and state["creates"] == 0
     output = capsys.readouterr()
     assert "Native Git fetch failed (dns)" in output.out
     assert "secret" not in output.out + output.err
-    # Connectivity returns. Remote ancestry confirms the exact SHA and
-    # delivery evidence is replayed. The branch push is idempotent: it republishes
-    # the same commit (no new code), then the PR integrates it.
-    assert agent.cmd_ship(args) == 0
-    assert [item[1] for item in handovers] == [sha]
-    assert len(pushes) == 2
-    assert run(worker, "rev-parse", "origin/develop") == sha
-    assert "pending_push" not in task and "pending_handover" not in task
-    assert "pending_push" not in (admin / "sc-agent-task.json").read_text()
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == sha
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == sha
 
 
 def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp_path):
@@ -1018,11 +1146,12 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     feature = run(worker, "rev-parse", "HEAD")
     admin = Path(run(worker, "rev-parse", "--absolute-git-dir"))
@@ -1036,7 +1165,8 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
             if not pushes:
                 # The write-ahead receipt names the exact tip before crossing
                 # the push boundary, so a process death cannot lose attribution.
-                assert json.loads(journal.read_text())["pending_push"]["sha"] == tip
+                assert json.loads(journal.read_text())["pending_pr"]["sha"] == tip
+                assert json.loads(journal.read_text())["pending_pr"]["queued"] is True
             pushes.append(1)
             pushed_tips.append(tip)
             result = real_run(command, **kwargs)
@@ -1054,15 +1184,15 @@ def test_write_ahead_receipt_survives_process_death_during_push(monkeypatch, tmp
 
     # Reconstruct memory from disk as a fresh agent process would.
     task = json.loads(journal.read_text())
-    assert agent.cmd_ship(args) == 0
-    # The receipt replay republishes the same branch commit (idempotent, no new code).
-    assert len(pushes) == 2
-    assert [item[1] for item in handovers] == [pushed_tips[0]]
-    assert subprocess.run(["git", "-C", str(worker), "merge-base", "--is-ancestor", feature,
-                           pushed_tips[0]]).returncode == 0
-    assert run(worker, "rev-parse", "origin/develop") == pushed_tips[0]
-    assert "pending_push" not in json.loads(journal.read_text())
-    assert "pending_handover" not in json.loads(journal.read_text())
+    assert task["pending_pr"]["sha"] == feature and state["creates"] == 0
+    state = queue_pr(monkeypatch, remote, task)
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1 and pushed_tips == [feature]
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == feature
+    assert run(remote, "rev-parse", "develop") == develop
+    assert json.loads(journal.read_text())["pending_pr"]["sha"] == feature
 
 
 def test_corrupted_managed_task_marker_never_becomes_unowned_ship(monkeypatch, tmp_path):
@@ -1102,7 +1232,7 @@ def test_ship_does_not_push_when_write_ahead_journal_cannot_be_saved(monkeypatch
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: False)
     real_run = subprocess.run
 
@@ -1112,7 +1242,8 @@ def test_ship_does_not_push_when_write_ahead_journal_cannot_be_saved(monkeypatch
 
     monkeypatch.setattr(agent.subprocess, "run", no_push)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 5
+    assert agent.cmd_ship(args) == 7
+    assert "pending_pr" not in task
     assert run(worker, "rev-parse", "HEAD") != run(worker, "rev-parse", "origin/develop")
     assert (worker / "unsent.txt").read_text() == "preserve unpublished work\n"
 
@@ -1125,11 +1256,12 @@ def test_failed_push_and_failed_fetch_retries_unpublished_code(monkeypatch, tmp_
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args:
                         handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
+    state = queue_pr(monkeypatch, remote, task)
+    develop = run(remote, "rev-parse", "develop")
     real_run = subprocess.run
     pushes = []
     failed_fetch = []
@@ -1146,19 +1278,21 @@ def test_failed_push_and_failed_fetch_retries_unpublished_code(monkeypatch, tmp_
 
     monkeypatch.setattr(agent.subprocess, "run", failed_transport)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
-    assert agent.cmd_ship(args) == 5
+    assert agent.cmd_ship(args) == 7
     sha = run(worker, "rev-parse", "HEAD")
-    assert task["pending_push"]["sha"] == sha
-    assert handovers == []
-    assert agent.cmd_ship(args) == 0
+    assert task["pending_pr"]["sha"] == sha
+    assert state["creates"] == 0 and handovers == []
+    assert not run(remote, "for-each-ref", "--format=%(objectname)", f"refs/heads/{task['branch']}")
+    assert agent.cmd_ship(args) == 7
+    assert len(pushes) == 1 and state["creates"] == 0
+    assert agent.cmd_ship(args) == 7
     assert len(pushes) == 2
-    # The retried branch push republishes the same commit; the invariant is
-    # that the handover names exactly the SHA the remote contains.
-    published = run(worker, "rev-parse", "origin/develop")
-    assert [args[1] for args in handovers] == [published]
-    assert run(worker, "rev-parse", "HEAD") == published
-    assert run(worker, "show", "origin/develop:retry.txt") == "needs a real push"
-    assert "pending_push" not in task
+    assert state["creates"] == state["labels"] == 1
+    assert handovers == []
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == sha
+    assert run(worker, "rev-parse", "HEAD") == sha
+    assert run(remote, "rev-parse", "develop") == develop
+    assert run(worker, "show", "HEAD:retry.txt") == "needs a real push"
 
 
 def test_uncertain_push_refuses_ambiguous_remote_ancestry(monkeypatch):
@@ -1177,10 +1311,10 @@ def test_competing_push_retries_and_keeps_both_changes(monkeypatch, tmp_path):
     task = ticket(b)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
-    github_pr(monkeypatch, b, remote)
+    integrate = github_pr(monkeypatch, b, remote)
     commit(b, "b.txt", "B\n")
     real_run = subprocess.run
     pushes = []
@@ -1194,8 +1328,13 @@ def test_competing_push_retries_and_keeps_both_changes(monkeypatch, tmp_path):
         return real_run(command, **kwargs)
     monkeypatch.setattr(agent.subprocess, "run", contest)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
+    assert agent.cmd_ship(args) == 7
+    assert run(remote, "show", "develop:a.txt") == "A"
+    assert len(pushes) == 1
+    monkeypatch.setattr(agent.subprocess, "run", real_run)
+    integrate()
     assert agent.cmd_ship(args) == 0
-    # The ticket PR merge preserves both the incoming develop change and ours.
+    # The coordinator PR merge preserves both the incoming develop change and ours.
     assert run(b, "show", "origin/develop:a.txt") == "A"
     assert run(b, "show", "origin/develop:b.txt") == "B"
 
@@ -1207,7 +1346,7 @@ def test_invalid_version_jump_is_blocked_even_with_skip_checks(monkeypatch, tmp_
     task = ticket(b)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
     assert agent.cmd_ship(args) == 6
@@ -1256,7 +1395,7 @@ def test_finish_does_not_release_when_previous_ship_handover_is_pending(monkeypa
                         lambda: {"issue": 584, "branch": "sc/issue-584-test", "pending_handover": {"sha": "a" * 40}})
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "")
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: False)
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: (_ for _ in ()).throw(
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: (_ for _ in ()).throw(
         AssertionError("should not refresh lease before recovering receipt")))
     monkeypatch.setattr(agent, "release", lambda *args: (_ for _ in ()).throw(
         AssertionError("must not release while pending receipt exists")))
@@ -1270,7 +1409,7 @@ def test_finish_fences_stale_claim_even_when_not_closing(monkeypatch):
         "finish", "--done", "work", "--next", "remaining"])
     monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "")
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: False)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: False)
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("stale agent must not create an authoritative handover")))
     assert agent.cmd_finish(args) == 3
@@ -1285,8 +1424,8 @@ def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs:
                         "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "recover_pending_handover", lambda task: True)
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
-    monkeypatch.setattr(agent, "ticket_commits", lambda number: ["b" * 40])
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "ticket_commits", lambda number, *_rev: ["b" * 40])
     monkeypatch.setattr(agent, "gh", lambda *args: (_ for _ in ()).throw(
         AssertionError("must not publish, close or release with stale ticket state")))
     calls = []
@@ -1304,10 +1443,12 @@ def test_finish_refuses_stale_issue_specific_develop_revision(monkeypatch):
 def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp_path):
     monkeypatch.setattr(agent, "ROOT", tmp_path)
     monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "git", lambda *args, **kwargs: "sc/issue-584-test" if args[0] == "branch" else "" if args[0] == "status" else "a" * 40)
     monkeypatch.setattr(agent, "ticket_commits", lambda n: ["a" * 40])
     monkeypatch.setattr(agent, "owner_checkout", lambda: None)  # #2342: no real git here
+    # Hermetic identity: agent_id() otherwise reads the git dir (#3270 handover marker).
+    monkeypatch.setenv("SC_AGENT", "agent-test584")
     def fake_subprocess(args, **kwargs):
         if args[:3] == ["git", "merge-base", "--is-ancestor"]:
             return SimpleNamespace(returncode=0)
@@ -1333,6 +1474,7 @@ def test_finish_requires_closed_criteria_and_idempotently_posts(monkeypatch, tmp
         ["finish", "--done", "implementation", "--next", "still testing"])
     assert agent.cmd_finish(partial) == 0
     assert len(state) == 1 and "sc-close v1" not in state[0]
+    assert "<!-- sc-handover v1 agent=agent-test584 empty=0 -->" in state[0]
     complete = agent.build_parser().parse_args(
         ["finish", "--done", "completed", "--next", "none",
          "--verification", "tests: 10 passed", "--checklist", "all criteria", "--close"])
@@ -1388,7 +1530,7 @@ def test_ship_checks_run_at_lowest_priority_so_they_never_starve_a_live_cast():
 
 
 def test_ship_recovers_legacy_metadata_from_own_remote_branch(monkeypatch, tmp_path):
-    """#873: prove remote ownership before stripping generated PATCH commits."""
+    """#3910: preserve published legacy allocations for explicit coordinator handoff."""
     _, first, worker = seed_git(tmp_path)
     branch = "sc/issue-584-legacy"
     run(worker, "checkout", "-b", branch)
@@ -1407,23 +1549,18 @@ def test_ship_recovers_legacy_metadata_from_own_remote_branch(monkeypatch, tmp_p
     task = {"issue": 584, "branch": branch, "files": []}
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
-    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: (False, "awaiting merge"))
+    monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: pytest.fail("classic merge"))
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
     assert agent.cmd_ship(args) == 7
     head = run(worker, "rev-parse", "HEAD")
-    assert run(worker, "ls-remote", "origin", "refs/heads/" + branch).split()[0] == head
-    assert head != legacy
+    assert head == legacy
+    assert run(worker, "ls-remote", "origin", "refs/heads/" + branch).split()[0] == legacy
     assert run(worker, "show", "HEAD:legacy-feature.txt") == "preserve this source"
-    assert run(worker, "show", "HEAD:other-feature.txt") == "independent work"
-    # Recovery rebases onto the advanced develop (already 52) and takes the next
-    # PATCH: exactly one bump past the tip, never a double bump.
-    assert "PATCH = 53" in run(worker, "show", "HEAD:src/version.py").splitlines()
-    # The recovered branch carries our source plus the single generated PATCH commit.
-    assert run(worker, "diff", "--name-only", "origin/develop...HEAD").splitlines() == \
-        ["legacy-feature.txt", "src/version.py"]
-    assert task["pending_pr"]["sha"] == head
+    assert "pending_pr" not in task
+    assert "PATCH = 52" in run(worker, "show", "HEAD:src/version.py")
+
 
 
 def test_deferred_closure_receipt_requires_owner_and_no_newer_work():
@@ -1441,12 +1578,27 @@ def test_deferred_closure_receipt_requires_owner_and_no_newer_work():
     assert agent.acceptance_digest(dict(issue, body="New acceptance")) != digest
 
 
+GATE_SUITES_RAN = {"Classify release bump": "success", "Regression suite (ubuntu-24.04)": "success",
+                   "Regression suite (macos-15)": "success", "Regression suite (windows-2025)": "success",
+                   "Regression suite (isolated GTK)": "skipped",
+                   "Windows artifact qualification (native and Wine)": "success",
+                   "Exact-SHA regression verdict": "success"}
+
+
+def _gate_gh(payload, jobs):
+    def gh(endpoint, *rest):
+        if endpoint.endswith("/jobs?per_page=100"):
+            return {"jobs": [{"name": n, "conclusion": c} for n, c in jobs.items()]}
+        return payload
+    return gh
+
+
 def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypatch):
     sha = "a" * 40
     run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
            "status": "completed", "conclusion": "success"}
     payload = {"workflow_runs": [run], "total_count": 1}
-    monkeypatch.setattr(agent, "gh", lambda *args: payload)
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
     assert agent.regression_run(sha).endswith("/actions/runs/10")
     for change in ({"status": "in_progress"}, {"conclusion": "failure"},
                    {"head_sha": "b" * 40}, {"event": "pull_request"}):
@@ -1455,6 +1607,28 @@ def test_closure_regression_gate_requires_complete_exact_push_evidence(monkeypat
     payload["workflow_runs"] = [run]
     payload["total_count"] = 2
     assert agent.regression_run(sha) is None
+
+
+def test_patch_free_pass_gate_run_with_every_suite_skipped_is_not_evidence(monkeypatch):
+    """#3551: run 47261795791 (a1f46daad19f) concluded success while every suite was skipped."""
+    sha = "a" * 40
+    run = {"id": 10, "head_sha": sha, "head_branch": "develop", "event": "push",
+           "status": "completed", "conclusion": "success"}
+    payload = {"workflow_runs": [run], "total_count": 1}
+    free_pass = {"Classify release bump": "success", "Regression suite (${{ matrix.os }})": "skipped",
+                 "Regression suite (isolated GTK)": "skipped",
+                 "Windows artifact qualification (native and Wine)": "skipped",
+                 "Exact-SHA regression verdict": "success"}
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, free_pass))
+    assert agent.regression_run(sha) is None
+    one_skipped = dict(GATE_SUITES_RAN, **{"Regression suite (macos-15)": "skipped"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, one_skipped))
+    assert agent.regression_run(sha) is None
+    gtk_failed = dict(GATE_SUITES_RAN, **{"Regression suite (isolated GTK)": "failure"})
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, gtk_failed))
+    assert agent.regression_run(sha) is None
+    monkeypatch.setattr(agent, "gh", _gate_gh(payload, GATE_SUITES_RAN))
+    assert agent.regression_run(sha).endswith("/actions/runs/10")
 
 
 def test_deferred_closure_refuses_new_source_or_active_claim(monkeypatch):
@@ -1524,50 +1698,123 @@ def test_reconcile_closes_only_after_review_and_recheck(monkeypatch):
     assert calls == ["claim", "release"]
 
 
-def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path):
+def _ship_with_head_red(monkeypatch, tmp_path, base_run):
+    """Ship a commit whose selected test fails at head; *base_run* fakes the exact-base pytest run.
+
+    Only the base pytest process is faked: the merge-base, the temporary base
+    worktree, the per-test classification and the cache are all real (#3449).
+    """
     remote, _first, worker = seed_git(tmp_path)
+    node = "tests/test_x.py::test_existing"
+    commit(worker, "tests/test_x.py", "def test_existing():\n    assert False\n")
+    run(worker, "push", "-q", "origin", "develop")
+    base = run(worker, "rev-parse", "HEAD")
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     handovers = []
     monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: handovers.append(args) or True)
-    github_pr(monkeypatch, worker, remote)
-    node = "tests/test_x.py::test_existing"
-    monkeypatch.setattr(agent, "plan_checks", lambda *args: [("pytest (1 files)", ["pytest"])])
-    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (
-        subprocess.CompletedProcess(["pytest"], 1, stdout=f"FAILED {node}\n", stderr=""), ""))
-    monkeypatch.setattr(agent, "failing_on_develop", lambda ids: {node})
+    integrate = github_pr(monkeypatch, worker, remote)
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (1 files)", ["pytest"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
+    monkeypatch.setattr(agent, "run_headless_check", lambda *args: (subprocess.CompletedProcess(
+        ["pytest"], 1, stdout=f"FAILED {node} - assert False\n", stderr=""), ""))
     monkeypatch.setattr(agent, "unquarantined", lambda ids: ids)
+    seen = []
+
+    def runner(cmd, cwd):
+        seen.append(run(Path(cwd), "rev-parse", "HEAD"))
+        return base_run(node)
+
+    monkeypatch.setattr(agent.regression_attribution, "_default_runner", runner)
     commit(worker, "feature.txt", "independent improvement\n")
-    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "review"])) == 0
+    args = agent.build_parser().parse_args(["ship", "--next", "review"])
+    code = agent.cmd_ship(args)
+    if code == 7:
+        assert task["pending_pr"]["queued"] is True
+        assert run(remote, "rev-parse", "develop") == base
+        assert not handovers
+        integrate()
+        code = agent.cmd_ship(args)
+    return code, worker, handovers, node, base, seen
+
+
+def test_proven_unowned_baseline_red_does_not_block_integration(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert False\n", ""))
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert seen == [base]  # ran at the exact base commit, not a moving ref
     assert run(worker, "show", "origin/develop:feature.txt") == "independent improvement"
     assert "baseline red" in handovers[-1][3] and node in handovers[-1][3]
+    assert base[:12] in handovers[-1][3]
+    assert f"baseline red (nonblocking, recorded): {node}" in out
+    assert "YOUR failures" not in out
+
+
+def test_test_passing_at_base_but_red_at_head_blocks(monkeypatch, tmp_path, capsys):
+    code, worker, handovers, node, base, seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (0, f"PASSED {node}\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert f"{node}: passes at base {base[:12]}" in out and "YOUR failures" in out
+    assert subprocess.run(["git", "-C", str(worker), "cat-file", "-e", "origin/develop:feature.txt"],
+                          capture_output=True).returncode  # nothing integrated
+
+
+def test_changed_failure_at_head_blocks_even_when_base_is_red(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (1, f"FAILED {node} - assert 3 > 2\n", ""))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "the failure changed" in out and "assert 3 > 2" in out
+
+
+def test_unestablished_base_result_fails_closed_naming_tests_and_reason(monkeypatch, tmp_path, capsys):
+    code, _worker, handovers, node, _base, _seen = _ship_with_head_red(
+        monkeypatch, tmp_path, lambda node: (None, "", "no host test permit within 600s"))
+    out = capsys.readouterr().out
+    assert code == 1 and not handovers
+    assert "BASELINE UNPROVEN" in out and f"{node}: no host test permit within 600s" in out
+    assert "YOUR failures" not in out
 
 
 @pytest.mark.parametrize("base,head", [("main", "a"*40), ("develop", "b"*40)])
 def test_complete_ticket_pr_refuses_wrong_target_or_head(monkeypatch, base, head):
     branch = "sc/issue-584-test"
+    sha = "a" * 40
+    task = {"issue": 584, "branch": branch,
+            "pending_pr": {"queued": True, "sha": sha, "pr": 42}}
+    receipt = dict(task["pending_pr"])
     calls = []
+
+    def fake_git(*args, **kwargs):
+        if args[0] == "branch":
+            return branch
+        if args[0] == "rev-parse":
+            return sha
+        return ""
 
     def fake(*args):
         calls.append(args)
-        if args[:2] == ("pr", "list"):
-            assert args[args.index("--base")+1] == "develop"
-            payload = [{"number": 42}]
-        elif args[:2] == ("pr", "view"):
-            payload = {"baseRefName": base, "headRefName": branch,
-                       "headRefOid": head, "state": "OPEN"}
-        else:
-            pytest.fail("unexpected mutation of unverified PR")
+        assert args[:2] == ("pr", "view")
+        payload = {"number": 42, "baseRefName": base, "headRefName": branch,
+                   "headRefOid": head, "state": "OPEN", "isCrossRepository": False,
+                   "isDraft": False, "labels": [], "autoMergeRequest": None}
         return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
 
+    monkeypatch.setattr(agent, "git", fake_git)
     monkeypatch.setattr(agent, "gh_cli", fake)
-    ok, reason = agent.complete_ticket_pr({"issue": 584, "branch": branch}, "a"*40, "unverified")
-    assert not ok and "target/head changed" in reason
-    assert len(calls) == 2
+    monkeypatch.setattr(agent, "persist_private_task", lambda t: pytest.fail("receipt changed"))
+    assert agent.resume_queued_shipment(task) == 7
+    assert task["pending_pr"] == receipt
+    assert len(calls) == 1
 
 
 def test_start_reuses_confirmed_claim_ledger_for_brief(monkeypatch, tmp_path):
@@ -1632,55 +1879,31 @@ def test_start_scans_for_resume_only_after_confirmed_lease(monkeypatch, tmp_path
 
 @pytest.mark.parametrize("source_conflict", [False, True])
 def test_stale_pr_reallocates_patch_in_one_ship(monkeypatch, tmp_path, source_conflict):
-    """Two agents allocate PATCH 52; only generated metadata is recoverable."""
+    """Even a conflicting source is queued unchanged; only the coordinator resolves it."""
     remote, winner, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
-    handovers = []
-    monkeypatch.setattr(agent, "publish_ship_handover",
-                        lambda *args: handovers.append(args[1]) or True)
-    commit(worker, "shared.txt" if source_conflict else "worker.txt", "worker\n")
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *a: pytest.fail("not integrated"))
+    state = queue_pr(monkeypatch, remote, task)
+    name = "shared.txt" if source_conflict else "worker.txt"
+    commit(worker, name, "worker\n")
+    source = run(worker, "rev-parse", "HEAD")
     commit(winner, "shared.txt" if source_conflict else "winner.txt", "winner\n")
     base = run(winner, "rev-parse", "origin/develop")
     agent.ship_patch.assign_shipment_patch(winner, base)
-
-    attempts = []
-
-    def complete(task, sha, verification):
-        attempts.append(sha)
-        if len(attempts) == 1:
-            # The PR is already published; another PR wins the allocation.
-            run(winner, "push", "-q", "origin", "HEAD:develop")
-            return False, "PR stale"
-        branch = task["branch"]
-        assert run(remote, "rev-parse", f"refs/heads/{branch}") == sha
-        run(remote, "update-ref", "refs/heads/develop", sha)
-        run(worker, "fetch", "-q", "origin", "develop")
-        return True, "PR merged"
-
-    monkeypatch.setattr(agent, "complete_ticket_pr", complete)
-    code = agent.cmd_ship(agent.build_parser().parse_args(["ship", "--skip-checks"]))
-    if source_conflict:
-        assert code == 4
-        assert len(attempts) == 1
-        assert handovers == []
-        assert run(worker, "show", "HEAD:shared.txt") == "worker"
-        assert run(worker, "show", "origin/develop:shared.txt") == "winner"
-    else:
-        assert code == 0
-        assert len(attempts) == 2 and attempts[0] != attempts[1]
-        assert handovers == [attempts[1]]
-        assert run(worker, "show", "origin/develop:worker.txt") == "worker"
-        assert run(worker, "show", "origin/develop:winner.txt") == "winner"
-        version = run(worker, "show", "origin/develop:src/version.py")
-        assert "PATCH = 53" in version.splitlines()
-        parent = run(worker, "rev-parse", "origin/develop^")
-        assert f'BUILD_ALLOCATION = "{parent}"' in version.splitlines()
-        assert "pending_pr" not in task and "pending_push" not in task
+    run(winner, "push", "-q", "origin", "develop")
+    tip = run(remote, "rev-parse", "develop")
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--skip-checks"])) == 7
+    assert state["creates"] == state["labels"] == 1
+    assert run(remote, "rev-parse", "develop") == tip
+    assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == source
+    assert run(worker, "rev-parse", "HEAD") == source
+    assert run(worker, "show", f"HEAD:{name}") == "worker"
+    assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
 
 
 def test_current_pending_pr_is_not_reallocated(monkeypatch, tmp_path):
@@ -1689,19 +1912,21 @@ def test_current_pending_pr_is_not_reallocated(monkeypatch, tmp_path):
     task = ticket(worker)
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **kw: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    state = queue_pr(monkeypatch, remote, task)
     commit(worker, "feature.txt", "pending\n")
-    calls = []
-    monkeypatch.setattr(agent, "complete_ticket_pr",
-                        lambda task, sha, verification: (bool(calls.append(sha)), "awaiting checks"))
+    original = run(worker, "rev-parse", "HEAD")
+    tip = run(remote, "rev-parse", "develop")
     args = agent.build_parser().parse_args(["ship", "--skip-checks"])
     assert agent.cmd_ship(args) == 7
-    original = task["pending_pr"]["sha"]
+    receipt = dict(task["pending_pr"])
     assert agent.cmd_ship(args) == 7
-    assert calls == [original, original]
-    assert task["pending_pr"]["sha"] == original
+    assert state["creates"] == state["labels"] == 1
+    assert task["pending_pr"] == receipt
+    assert receipt["sha"] == original
     assert run(remote, "rev-parse", f"refs/heads/{task['branch']}") == original
+    assert run(remote, "rev-parse", "develop") == tip
 
 
 @pytest.mark.parametrize("key,integrated", [
@@ -1770,18 +1995,29 @@ def test_finish_retries_stale_pending_pr_without_releasing_on_conflict(monkeypat
     assert "pending_pr" in task
 
 
-def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path):
+@pytest.mark.parametrize("stale", [False, True])
+@pytest.mark.parametrize("legacy_env", [None, "0", "1"])
+def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_path, stale, legacy_env, capsys):
+    if legacy_env is None:
+        monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    else:
+        monkeypatch.setenv("SC_INTEGRATION_QUEUE", legacy_env)
     remote, coordinator, worker = seed_git(tmp_path)
     monkeypatch.setattr(agent, "ROOT", worker)
     task = ticket(worker)
     branch = task["branch"]
     monkeypatch.setattr(agent, "private_task", lambda: task)
     monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task: True)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
     monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
     monkeypatch.setattr(agent, "complete_ticket_pr", lambda *args: pytest.fail("independent merge"))
     commit(worker, "queued.txt", "source\n")
     source = run(worker, "rev-parse", "HEAD")
+    if stale:
+        commit(coordinator, "incoming.txt", "independent\n")
+        run(coordinator, "push", "-q", "origin", "develop")
+    monkeypatch.setattr(agent, "merge_origin_develop",
+                        lambda *a: pytest.fail("source-only submission must not merge develop"))
     state = {"number": 9, "headRefName": branch, "headRefOid": source,
              "baseRefName": "develop", "isCrossRepository": False,
              "isDraft": False, "state": "OPEN", "labels": [], "autoMergeRequest": None}
@@ -1803,7 +2039,10 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
         elif cmd == ("pr", "edit"):
             assert task["pending_pr"]["pr"] == 9
             labels.append(9)
-            state["labels"] = [{"name": agent.QUEUE_LABEL}]
+            # Model a successful transport acknowledgement with no durable
+            # label on the first stale-base attempt; recovery must retry.
+            if not stale or len(labels) > 1:
+                state["labels"] = [{"name": agent.QUEUE_LABEL}]
             return subprocess.CompletedProcess(args, 0, "", "")
         else:
             pytest.fail(f"unexpected GH call: {args}")
@@ -1812,16 +2051,25 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     monkeypatch.setattr(agent, "gh_cli", fake)
     monkeypatch.setattr(agent, "publish_ship_handover",
                         lambda *args: handovers.append(args) or len(handovers) > 1)
-    args = agent.build_parser().parse_args(["ship", "--queue", "--skip-checks"])
+    args = agent.build_parser().parse_args(["ship", "--skip-checks"])
     assert agent.cmd_ship(args) == 7
     assert run(worker, "rev-parse", "HEAD") == source
     assert "PATCH = 51" in run(worker, "show", "HEAD:src/version.py")
+    output = capsys.readouterr().out
+    if stale:
+        assert "handoff not confirmed" in output
+        assert "handed to serial integration" not in output
+        assert task["pending_pr"]["pr"] == 9
+    else:
+        assert "handed to serial integration" in output
     assert agent.cmd_ship(agent.build_parser().parse_args(["ship"])) == 7
-    assert created == labels == [9]
+    assert "handed to serial integration" in capsys.readouterr().out
+    assert created == [9] and labels == ([9, 9] if stale else [9])
     # A distinct coordinator allocates the version and integrates the source.
     base = run(coordinator, "rev-parse", "HEAD")
     run(coordinator, "fetch", "-q", "origin", branch)
-    run(coordinator, "checkout", "-qb", "allocation", "FETCH_HEAD")
+    run(coordinator, "checkout", "-qb", "allocation", base)
+    run(coordinator, "merge", "--no-ff", "-qm", "Merge queued source", "FETCH_HEAD")
     head = agent.ship_patch.assign_shipment_patch(coordinator, base)
     run(coordinator, "push", "-q", "origin", f"HEAD:{branch}")
     run(coordinator, "checkout", "-q", "develop")
@@ -1838,6 +2086,9 @@ def test_queued_ship_preserves_source_and_recovers_exact_merge(monkeypatch, tmp_
     assert len(handovers) == 2 and all(row[1] == merge for row in handovers)
     assert "integrated tree UNVERIFIED" in handovers[-1][3]
     assert "PATCH = 52" in run(worker, "show", "HEAD:src/version.py")
+    assert (worker / "queued.txt").read_text() == "source\n"
+    if stale:
+        assert (worker / "incoming.txt").read_text() == "independent\n"
 
 
 def test_queued_receipt_never_enters_legacy_reallocation(monkeypatch):
@@ -1910,6 +2161,27 @@ def test_green_qualification_run_is_closure_evidence_only_if_every_lane_ran(monk
         assert agent.qualification_run(sha) is None
 
 
+def test_baseline_promoted_red_run_is_closure_evidence_only_if_it_really_promoted(monkeypatch):
+    """#3697: lanes red on baseline-known ids still promoted; any doubt stays WAIT."""
+    sha = "a" * 40
+    red = {"conclusion": "failure"}
+    run = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "schedule",
+           "status": "completed", **red}
+    jobs = dict(GREEN_QUALIFY_JOBS, **{"Regressions / Regression suite (ubuntu-24.04)": "failure",
+                                       "Verify / Fast syntax": "failure"})
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    for bad in ({agent.QUALIFY_PROMOTED_JOB: "skipped"}, {agent.QUALIFY_PROMOTE_JOB: "failure"},
+                {"Regressions / Regression suite (macos-15)": "cancelled"},
+                {"Regressions / Regression suite (windows-2025)": "skipped"},
+                {"Verify / Fast syntax": "timed_out"}):
+        monkeypatch.setattr(agent, "gh", _qualify_gh(sha, dict(jobs, **bad), run=run))
+        assert agent.qualification_run(sha) is None
+    cancelled_run = dict(run, conclusion="cancelled")
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=cancelled_run))
+    assert agent.qualification_run(sha) is None
+
+
 def _sweep(monkeypatch, *, head, promoted, ready_for):
     calls = []
     run = f"https://github.com/{agent.REPO}/actions/runs/77"
@@ -1926,13 +2198,32 @@ def _sweep(monkeypatch, *, head, promoted, ready_for):
     monkeypatch.setattr(agent, "regression_run", lambda s: None)
     monkeypatch.setattr(agent, "qualification_run", lambda s: run if s == promoted else None)
     monkeypatch.setattr(agent, "latest_ticket_commits", lambda *a: {})
-    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", lambda repo, sha, rid: calls.append(
-        ("reports", sha, rid)) or {platform: [("tests.test_core", "test_example", "passed")]
-                                   for platform in agent.closure_evidence.PLATFORMS})
-    monkeypatch.setattr(agent, "_closure_ready", lambda n, tested, **kw:
-                        ready_for.get(n) if tested == promoted else None)
+    def receipt_reports(repo, sha, rid):
+        calls.append(("reports", sha, rid))
+        result = agent.closure_evidence.SnapshotReports(2, repository=repo, sha=sha, run_id=rid)
+        result.update({platform: [("tests.test_core", "test_example", "passed")]
+                       for platform in agent.closure_evidence.PLATFORMS})
+        return result
+
+    monkeypatch.setattr(agent, "snapshot_attempt_matches", lambda *a: True)
+    monkeypatch.setattr(agent.closure_evidence, "fetch_reports", receipt_reports)
+    monkeypatch.setattr(agent.closure_evidence, "fetch_snapshot_reports", receipt_reports)
+    def closure_ready(n, tested, **kw):
+        ready = ready_for.get(n) if tested == promoted else None
+        if ready is None:
+            return None
+        source, body = ready
+        return source, body + f"\n<!-- sc-await-tests v1 issue={n} sha={source} acceptance={'f' * 64} -->"
+
+    monkeypatch.setattr(agent, "_closure_ready", closure_ready)
     monkeypatch.setattr(agent, "cmd_claim", lambda a: calls.append(("claim", a.number)) or 0)
-    monkeypatch.setattr(agent, "gh", lambda *a: calls.append(("record",)) or {"id": 10})
+    def post_receipt(*args):
+        calls.append(("record",))
+        if args and str(args[-1]).startswith("body="):
+            calls.append(("receipt-body", args[-1][5:]))
+        return {"id": 10}
+
+    monkeypatch.setattr(agent, "gh", post_receipt)
     monkeypatch.setattr(agent, "close_issue", lambda n: calls.append(("close", n)))
     monkeypatch.setattr(agent, "release", lambda n, *a: calls.append(("release", n)))
     # A green run on develop's newer head can be absent: regression_run(head) is None.
@@ -1975,5 +2266,504 @@ def test_qualification_evidence_job_names_match_the_workflows():
     gate = (workflows / "develop-regressions.yml").read_text(encoding="utf-8")
     assert f"    name: {agent.QUALIFY_PROMOTE_JOB}\n" in qualify
     assert "  regressions:\n    name: Regressions\n" in qualify
-    assert "    name: Regression suite (${{ matrix.os }})\n" in gate
+    # The native Mac advisory lane deliberately has a distinct name: a
+    # continued-on-error job must never masquerade as a required native pass.
+    assert (
+        "    name: ${{ matrix.os == 'macos-15' && "
+        "needs.classify.outputs.macos_advisory == 'true' && "
+        "'Native macOS advisory (2.7.0)' || "
+        "format('Regression suite ({0})', matrix.os) }}\n"
+    ) in gate
     assert "name: regressions-${{ github.sha }}-${{ matrix.os }}" in gate
+
+
+@pytest.mark.parametrize("prefix", ["", "Regressions / "])
+def test_native_macos_advisory_is_not_strict_native_evidence(prefix):
+    jobs = [
+        {"name": f"{prefix}Regression suite ({runner})", "conclusion": "success"}
+        for runner in agent.closure_evidence.PLATFORMS.values()
+    ]
+    assert agent.results_pass(jobs, prefix)
+    for job in jobs:
+        if job["name"] == f"{prefix}Regression suite (macos-15)":
+            job["name"] = f"{prefix}Native macOS advisory (2.7.0)"
+            break
+    else:
+        pytest.fail("native macOS suite missing from required evidence contract")
+    assert not agent.results_pass(jobs, prefix)
+
+
+@pytest.mark.parametrize("expires", [0, 1, 9999999999])
+def test_enrolled_clone_queues_without_network_probe(monkeypatch, expires):
+    monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: {"holder": "host:1", "expires": expires})
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: pytest.fail("redundant remote probe"))
+    assert agent.use_integration_queue()
+
+
+def test_first_coordinator_observation_enrols_clone(monkeypatch):
+    observations = iter([None, {"holder": "host:1", "expires": 0}])
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: next(observations))
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: True)
+    assert agent.coordinator_configured()
+
+
+def test_unenrolled_clone_uses_mandatory_queue(monkeypatch):
+    monkeypatch.delenv("SC_INTEGRATION_QUEUE", raising=False)
+    monkeypatch.setattr(agent, "coordinator_lease", lambda: None)
+    monkeypatch.setattr(agent, "refresh_coordinator_lease", lambda: False)
+    assert agent.use_integration_queue()
+
+
+@pytest.mark.parametrize("policy,explicit,expected", [
+    ("0", False, True), ("1", False, True), ("0", True, True),
+    ("unexpected", False, True),
+])
+def test_queue_policy_cannot_restore_classic(monkeypatch, policy, explicit, expected):
+    monkeypatch.setenv("SC_INTEGRATION_QUEUE", policy)
+    monkeypatch.setattr(agent, "coordinator_configured", lambda: pytest.fail("unneeded discovery"))
+    assert agent.use_integration_queue(explicit) is expected
+
+
+@pytest.mark.parametrize("payload", ['{}', '{"holder":"", "expires":0}',
+                                   '{"holder":"h","expires":true}',
+                                   '{"holder":"h","expires":-1}', 'not-json'])
+def test_invalid_coordinator_observation_is_not_enrolment(monkeypatch, payload):
+    monkeypatch.setattr(agent.subprocess, "run", lambda *a, **kw:
+                        subprocess.CompletedProcess(a, 0, payload, ""))
+    assert agent.coordinator_lease() is None
+
+
+def test_optional_skipped_gtk_and_advisory_sweep_do_not_hide_portable_green(monkeypatch):
+    sha = "a" * 40
+    jobs = dict(GREEN_QUALIFY_JOBS, **{
+        "Regressions / Regression suite (isolated GTK)": "skipped",
+        "Close verified tickets (advisory)": "failure"})
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    jobs["Regressions / Regression suite (windows-2025)"] = "skipped"
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs))
+    assert agent.qualification_run(sha) is None
+
+
+@pytest.mark.parametrize("browser_job", ["Browser journeys (advisory evidence)",
+                                        "Browser journeys (release evidence)",
+                                        *(f"Browser shard ({i})" for i in range(1, 5))])
+def test_browser_journey_red_does_not_hide_portable_ticket_evidence(monkeypatch, browser_job):
+    """Ordinary staging may promote with browser red; strict staging may not."""
+    sha = "a" * 40
+    jobs = dict(GREEN_QUALIFY_JOBS, **{browser_job: "failure",
+                                      "Strict release qualification verdict": "failure"})
+    run = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "schedule",
+           "status": "completed", "conclusion": "failure"}
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
+    assert agent.qualification_run(sha) == f"https://github.com/{agent.REPO}/actions/runs/77"
+    jobs[agent.QUALIFY_PROMOTE_JOB] = "failure"
+    monkeypatch.setattr(agent, "gh", _qualify_gh(sha, jobs, run=run))
+    assert agent.qualification_run(sha) is None
+
+
+def test_browser_release_job_exposes_actual_result_and_strict_promotion_requires_it():
+    workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
+    job = workflow.split("  browser-journeys:\n", 1)[1].split("\n\n", 1)[0]
+    assert f"name: {agent.closure_evidence.BROWSER_JOB}" in job
+    assert "continue-on-error" not in job and "needs: [plan, browser-shards]" in job
+    shards = workflow.split("  browser-shards:\n", 1)[1].split("\n  # Keep the existing named gate", 1)[0]
+    assert "needs: plan" in shards and "fail-fast: false" in shards
+    assert "continue-on-error" not in shards
+    assert "scripts/ci/major_browser_smoke.py --shard" in shards
+    assert "browser-piece-${{ github.sha }}.${{ github.run_attempt }}.${{ matrix.shard }}" in shards
+    assert "scripts/ci/major_browser_smoke.py --merge-shards" in job
+    assert "SHARDS: ${{ needs.browser-shards.result }}" in job
+    assert 'test "$SHARDS" = success' in job
+    assert "pattern: browser-piece-${{ github.sha }}.${{ github.run_attempt }}.*" in job
+    assert "name: browser-journeys-${{ github.sha }}" in job and "if: always()" in job
+    promote = workflow.split("  promote:\n", 1)[1].split("\n  mark:", 1)[0]
+    assert "needs: [plan, regressions, verify, browser-journeys, strict-release]" in promote
+    assert 'if [ "$STRICT" = "--strict" ]' in promote
+    blocked = promote.split('printf \'promoted=false\\nknown_red=0\\n\'', 1)[1]
+    assert "exit 1" in blocked.split("fi", 1)[0]
+
+
+def test_automatic_closure_prefers_full_test_tip_over_identity_only_head(monkeypatch):
+    head, promoted, source = "d" * 40, "c" * 40, "a" * 40
+    calls = _sweep(monkeypatch, head=head, promoted=promoted,
+                   ready_for={584: (source, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "regression_run", lambda s:
+                        f"https://github.com/{agent.REPO}/actions/runs/{77 if s == promoted else 88}")
+    assert agent.cmd_reconcile(agent.build_parser().parse_args(
+        ["reconcile", "584", "--close-tested"])) == 0
+    assert ("reports", promoted, 77) in calls
+    assert ("close", 584) in calls
+
+
+def test_qualification_workflow_closes_from_its_own_snapshot_evidence():
+    """#3766: closure judges THIS run's JUnit at its snapshot, not the lagging test tip."""
+    workflow = (agent.ROOT / ".github/workflows/qualify-test.yml").read_text()
+    job = workflow.split("\n  close-tested:\n", 1)[1].split("\n  # ", 1)[0]
+    assert "name: Close verified tickets (advisory)" in job and "continue-on-error: true" in job
+    assert "needs: [plan, regressions, verify, browser-journeys]" in job
+    assert "always() && !cancelled() && needs.plan.outputs.qualify == 'true'" in job
+    assert "contains(fromJSON(" not in job
+    assert "pattern: '*-${{ github.sha }}-*'" in job
+    assert 'promote_test.py held --partial-receipts --from "$PREVIOUS_TEST" --sha "$GITHUB_SHA"' in job
+    assert 'reconcile --close-tested --limit 100 --tested-sha "$GITHUB_SHA"' in job
+    assert '--run-id "$GITHUB_RUN_ID" --hold "$held"' in job
+    # Fail closed: the hold defaults to every ticket unless scoping printed a held= line.
+    assert job.index("held=all") < job.index("promote_test.py held")
+    assert '--tested-sha "$PREVIOUS_TEST"' not in workflow
+
+
+def _snapshot_gh(sha, states, *, run=None):
+    run = run or {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
+                  "path": ".github/workflows/qualify-test.yml", "status": "in_progress"}
+
+    def gh(endpoint, *rest):
+        if endpoint == f"repos/{agent.REPO}/actions/runs/77":
+            return run
+        if endpoint.startswith(f"repos/{agent.REPO}/actions/runs/77/jobs"):
+            return {"jobs": [{"name": n, "status": s, "conclusion": c} for n, (s, c) in states.items()]}
+        return {}
+    return gh
+
+
+SNAPSHOT_SUITES = {f"Regressions / Regression suite ({r})": ("completed", "success")
+                   for r in agent.closure_evidence.PLATFORMS.values()}
+
+
+def test_snapshot_run_accepts_running_qualification_once_suites_finished(monkeypatch):
+    sha, url = "a" * 40, f"https://github.com/{agent.REPO}/actions/runs/77"
+    red = dict(SNAPSHOT_SUITES, **{"Regressions / Regression suite (macos-15)": ("completed", "failure"),
+                                   agent.QUALIFY_PROMOTE_JOB: ("in_progress", None)})
+    for states in (SNAPSHOT_SUITES, red):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, states))
+        assert agent.snapshot_run(sha, 77) == url
+    for incomplete in ({"Regressions / Regression suite (windows-2025)": ("completed", "cancelled")},
+                       {"Regressions / Regression suite (windows-2025)": ("completed", "skipped")}):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, dict(SNAPSHOT_SUITES, **incomplete)))
+        assert agent.snapshot_run(sha, 77) == url
+    running = dict(SNAPSHOT_SUITES, **{"Regressions / Regression suite (ubuntu-24.04)": ("in_progress", None)})
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, running))
+    assert agent.snapshot_run(sha, 77) is None
+    missing = {k: v for k, v in SNAPSHOT_SUITES.items() if "windows" not in k}
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, missing))
+    assert agent.snapshot_run(sha, 77) == url
+    monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, {k: ("completed", "cancelled") for k in SNAPSHOT_SUITES}))
+    assert agent.snapshot_run(sha, 77) is None
+    base = {"id": 77, "head_sha": sha, "head_branch": "develop", "event": "push",
+            "path": ".github/workflows/qualify-test.yml"}
+    for change in ({"head_sha": "b" * 40}, {"head_branch": "test"}, {"event": "pull_request"},
+                   {"path": ".github/workflows/verify.yml"}, {"id": 78}):
+        monkeypatch.setattr(agent, "gh", _snapshot_gh(sha, SNAPSHOT_SUITES, run=dict(base, **change)))
+        assert agent.snapshot_run(sha, 77) is None
+    assert agent.snapshot_run(sha, 0) is None
+
+
+def test_snapshot_closure_closes_on_own_tests_and_honours_holds(monkeypatch, capsys):
+    """A red snapshot still closes a ticket whose named tests passed everywhere; held ones wait."""
+    tested, source = "c" * 40, "a" * 40
+    ready = (source, "Required tests: tests/test_core.py")
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for={584: ready, 600: ready})
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url if (s, rid) == (tested, 91) else None)
+    monkeypatch.setattr(agent, "regression_run", lambda s: None)
+    monkeypatch.setattr(agent, "qualification_run", lambda s: None)
+    args = agent.build_parser().parse_args(["reconcile", "584", "600", "--close-tested", "--tested-sha", tested,
+                                            "--run-id", "91", "--hold", "600"])
+    assert agent.cmd_reconcile(args) == 0
+    out = capsys.readouterr().out
+    assert ("reports", tested, 91) in calls and ("close", 584) in calls
+    assert ("close", 600) not in calls and "#600: HOLD" in out
+    records = [c[1] for c in calls if c[0] == "receipt-body"]
+    assert len(records) == 1
+    receipt = agent.selective_receipt.read({"author_association": "OWNER", "body": records[0]})
+    assert receipt["issue"] == 584 and receipt["snapshot"] == tested and receipt["run_id"] == 91
+    assert receipt["source"] == source and receipt["acceptance"] == "f" * 64
+    assert receipt["attempt"] == 2
+
+
+def test_snapshot_closure_refuses_without_scoping_or_identity(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested,
+                   ready_for={584: ("a" * 40, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: None)
+    parse = agent.build_parser().parse_args
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91", "--hold", "all"])) == 0
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91"])) == 0
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--run-id", "91"])) == 2
+    assert agent.cmd_reconcile(parse(["reconcile", "584", "--close-tested", "--tested-sha", tested,
+                                      "--run-id", "91", "--hold", "x"])) == 2
+    assert not any(c[0] == "close" for c in calls)
+    assert "#584: WAIT" in capsys.readouterr().out
+
+
+def test_unrun_ship_pytest_files_are_deferred_and_still_reported_unverified(monkeypatch, tmp_path, capsys):
+    """#3539: a permit wait leaves owed work in the ledger, never a pass; a real failure still blocks."""
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    task = ticket(worker)
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    integrate = github_pr(monkeypatch, worker, remote)
+    deferred = []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((files, issue)) or "0123456789ab")
+    def plan(changed, tests, extra=(), skip=()):
+        assert not skip
+        return [("pytest (2 files)", ["pytest", "tests/test_a.py", "tests/test_b.py"])]
+
+    monkeypatch.setattr(agent, "plan_checks", plan)
+    outcome = {"res": None}
+    monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout=180: (
+        outcome["res"], "" if outcome["res"] else "shared process budget unavailable"))
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.txt", "waits for a permit\n")
+    base = run(remote, "rev-parse", "develop")
+    assert agent.cmd_ship(args) == 7
+    assert run(remote, "rev-parse", "develop") == base
+    assert "UNVERIFIED" in task["pending_pr"]["verification"]
+    integrate()
+    assert agent.cmd_ship(args) == 0
+    out = capsys.readouterr().out
+    assert ("pytest (2 files): UNVERIFIED (shared process budget unavailable); "
+            "deferred to batch_certify (ledger id 0123456789ab)") in out
+    assert deferred == [(["tests/test_a.py", "tests/test_b.py"], task["issue"])]
+
+    outcome["res"] = subprocess.CompletedProcess(["pytest"], 1, stdout="FAILED tests/test_a.py::t\n", stderr="")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    commit(worker, "more.txt", "now it ran and failed\n")
+    assert agent.cmd_ship(args) == 1  # a file that ran and failed still blocks
+    assert len(deferred) == 1
+
+
+@pytest.mark.parametrize("freshness", ["current", "stale", "unknown"])
+def test_legacy_pending_shipment_preserves_receipt_without_merge(monkeypatch, freshness):
+    task = {"issue": 584, "pending_pr": {"sha": "a" * 40}}
+    before = dict(task)
+    monkeypatch.setattr(agent, "pending_pr_freshness", lambda t: freshness)
+    monkeypatch.setattr(agent, "recover_pending_pr", lambda t: pytest.fail("legacy merge"))
+    monkeypatch.setattr(agent, "persist_private_task", lambda t: pytest.fail("receipt overwritten"))
+    assert agent.resume_pending_shipment(task) == 7
+    assert task == before
+
+
+def test_classic_merge_entry_point_is_permanently_refused(monkeypatch):
+    monkeypatch.setattr(agent, "gh_cli", lambda *args: pytest.fail("independent GitHub mutation"))
+    merged, message = agent.complete_ticket_pr({"issue": 584}, "a" * 40, "unverified")
+    assert not merged
+    assert "retired" in message
+
+
+def test_snapshot_closure_skips_blocked_queue_head_and_reuses_run_evidence(monkeypatch, capsys):
+    tested, source = "c" * 40, "a" * 40
+    held = list(range(1, 36))
+    stale = list(range(36, 46))
+    ready = {n: (source, "Required tests: tests/test_core.py") for n in (46, 47, 48)}
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for=ready)
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url)
+    walked = []
+    monkeypatch.setattr(agent, "latest_ticket_commits",
+                        lambda numbers, sha: walked.append(numbers) or {})
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, held + stale + list(ready)),
+         "--close-tested", "--tested-sha", tested, "--run-id", "91",
+         "--hold", ",".join(map(str, held)), "--limit", "2"])
+    assert agent.cmd_reconcile(args) == 0
+    assert [c for c in calls if c[0] == "close"] == [("close", 46), ("close", 47)]
+    assert calls.count(("reports", tested, 91)) == 1
+    assert walked == [stale + list(ready)]
+    assert "scanned 47/48 candidates; closed 2/2" in capsys.readouterr().out
+
+
+def test_snapshot_closure_scan_is_bounded_when_no_candidate_is_ready(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for={})
+    url = f"https://github.com/{agent.REPO}/actions/runs/91"
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: url)
+    inspected = []
+    monkeypatch.setattr(agent, "_closure_ready",
+                        lambda n, *a, **kw: inspected.append(n) or None)
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, range(1, 321)), "--close-tested",
+         "--tested-sha", tested, "--run-id", "91", "--limit", "30"])
+    assert agent.cmd_reconcile(args) == 0
+    assert inspected == list(range(1, 301))
+    assert not any(c[0] in ("reports", "close") for c in calls)
+    assert "scanned 300/320 candidates; closed 0/30" in capsys.readouterr().out
+
+
+def test_snapshot_deferred_queue_pages_and_recovers_unlabelled_receipts(monkeypatch):
+    pages = []
+    def get(endpoint):
+        pages.append(endpoint)
+        if "page=2" in endpoint:
+            return [{"number": 100}, {"number": 101}, {"number": 102, "pull_request": {}}]
+        return [{"number": n} for n in range(1, 101)]
+    monkeypatch.setattr(agent, "gh", get)
+    monkeypatch.setattr(agent, "recent_comments", lambda: [
+        {"author_association": "OWNER", "body":
+         "<!-- sc-await-tests v1 issue=103 sha=" + "a" * 40 + " acceptance=" + "b" * 64 + " -->"}])
+    assert agent.deferred_queue(snapshot=True) == list(range(1, 102)) + [103]
+    assert len(pages) == 2
+
+
+def test_snapshot_closure_can_drain_more_than_thirty_receipts(monkeypatch, capsys):
+    tested, source = "c" * 40, "a" * 40
+    ready = {n: (source, "Required tests: tests/test_core.py") for n in range(1, 49)}
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested, ready_for=ready)
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid: f"https://github.com/{agent.REPO}/actions/runs/91")
+    args = agent.build_parser().parse_args(
+        ["reconcile", *map(str, ready), "--close-tested", "--tested-sha", tested,
+         "--run-id", "91", "--limit", "100"])
+    assert agent.cmd_reconcile(args) == 0
+    assert [c[1] for c in calls if c[0] == "close"] == list(ready)
+    assert calls.count(("reports", tested, 91)) == 1
+    assert "closed 48/100" in capsys.readouterr().out
+
+
+def test_snapshot_closure_does_not_close_after_attempt_changes(monkeypatch, capsys):
+    tested = "c" * 40
+    calls = _sweep(monkeypatch, head="d" * 40, promoted=tested,
+                   ready_for={584: ("a" * 40, "Required tests: tests/test_core.py")})
+    monkeypatch.setattr(agent, "snapshot_run", lambda s, rid:
+                        f"https://github.com/{agent.REPO}/actions/runs/91")
+    monkeypatch.setattr(agent, "snapshot_attempt_matches", lambda *a: False)
+    args = agent.build_parser().parse_args(["reconcile", "584", "--close-tested",
+                                            "--tested-sha", tested, "--run-id", "91"])
+    assert agent.cmd_reconcile(args) == 0
+    assert ("claim", 584) in calls and ("release", 584) in calls
+    assert not any(c[0] in ("record", "close") for c in calls)
+    assert "closure evidence changed" in capsys.readouterr().out
+
+
+# -- #5669: by default ship leaves suites to central certification --------------------------
+def _ship_rig(monkeypatch, tmp_path, guards):
+    monkeypatch.delenv("SC_SHIP_LOCAL_TESTS", raising=False)   # the central default, not this file's opt-in
+    remote, _first, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(guards))
+    for guard in guards:
+        commit(worker, guard, "def test_guard():\n    assert True\n")
+    commit(worker, "tests/test_feature.py", "import feature\n\ndef test_it():\n    assert True\n")
+    run(worker, "push", "-q", "origin", "develop")
+    assert run(worker, "rev-parse", "HEAD") == run(worker, "rev-parse", "origin/develop")
+    task = ticket(worker)
+    assert run(worker, "diff", "--name-only", "origin/develop...HEAD") == ""
+    monkeypatch.setattr(agent, "private_task", lambda: task)
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda task, *_a, **_k: True)
+    monkeypatch.setattr(agent, "persist_private_task", lambda task: True)
+    monkeypatch.setattr(agent, "publish_ship_handover", lambda *args: True)
+    integrate = github_pr(monkeypatch, worker, remote)
+    deferred, ran = [], []
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified",
+                        lambda files, changed, issue=None: deferred.append((list(files), issue)) or "0123456789ab")
+    monkeypatch.setattr(agent.ship_impact, "extra_tests", lambda changed, chosen: ([], ""))
+    monkeypatch.setattr(agent.ship_impact, "reuse", lambda selected: ([], list(selected), ""))
+    monkeypatch.setattr(agent.ship_impact, "record_passes", lambda files: 0)
+    monkeypatch.setattr(agent, "tests_for", lambda changed, tests: ["tests/test_feature.py"])
+    monkeypatch.setattr(agent, "mypy_gated", lambda: set())   # the fixture repository has no pyproject.toml
+    outcome = {"code": 0, "out": ""}
+
+    def check(cmd, timeout=180):
+        ran.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, outcome["code"], stdout=outcome["out"], stderr=""), ""
+
+    monkeypatch.setattr(agent, "run_headless_check", check)
+    queue_pr(monkeypatch, remote, task)
+    return worker, task, integrate, deferred, ran, outcome
+
+
+def test_ship_runs_guards_only_and_reports_the_suites_as_owed(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py", "tests/test_guard_b.py"]
+    worker, task, integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 1\n")
+    assert agent.cmd_ship(args) == 7      # queued for the coordinator, as every shipment is
+    out = capsys.readouterr().out
+    assert deferred == [(["tests/test_feature.py"], task["issue"])]
+    assert "1 file(s) left to central certification (ledger id 0123456789ab); not run here" in out
+    suites = [cmd for cmd in ran if "pytest" in cmd]      # compile and ruff also name changed files
+    tested = [arg for cmd in suites for arg in cmd if arg.startswith("tests/")]
+    assert sorted(set(tested)) == guards, "only the static guards ran locally"
+    verification = task["pending_pr"]["verification"]
+    assert "pytest (1 files) (UNVERIFIED; central certification, ledger id 0123456789ab)" in verification
+
+
+def test_ship_runs_author_edited_test_and_defers_other_impact(monkeypatch, tmp_path):
+    guards = ["tests/test_guard_a.py"]
+    worker, task, _integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    monkeypatch.setattr(agent, "tests_for",
+                        lambda changed, tests: ["tests/test_feature.py", "tests/test_author.py"])
+    commit(worker, "tests/test_author.py", "def test_author():\n    assert True\n")
+    assert agent.cmd_ship(agent.build_parser().parse_args(["ship", "--next", "none"])) == 7
+    assert deferred == [(["tests/test_feature.py"], task["issue"])]
+    tested = {arg for cmd in ran if "pytest" in cmd for arg in cmd if arg.startswith("tests/")}
+    assert tested == set(guards) | {"tests/test_author.py"}
+
+
+def test_central_split_keeps_author_tests_even_without_static_guards(tmp_path):
+    own = ("tests/test_author.py",)
+    selected = ["tests/test_author.py", "tests/test_importer.py"]
+    assert agent.central_split(selected, local=False, root=tmp_path, own=own) == (
+        list(own), ["tests/test_importer.py"])
+
+
+def test_ship_refuses_publication_when_central_debt_cannot_be_recorded(monkeypatch, tmp_path):
+    worker, _task, _integrate, _deferred, ran, _ = _ship_rig(monkeypatch, tmp_path, [])
+    commit(worker, "tests/test_author.py", "def test_author():\n    assert True\n")
+    monkeypatch.setattr(agent.ship_impact, "defer_unverified", lambda *a, **k: None)
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    assert agent.cmd_ship(args) == 1
+    assert not ran
+
+
+def test_a_newly_red_guard_still_blocks_the_ship(monkeypatch, tmp_path):
+    guards = ["tests/test_guard_a.py"]
+    worker, _task, _integrate, _deferred, _ran, outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    outcome.update(code=1, out="FAILED tests/test_guard_a.py::test_guard\n")
+    monkeypatch.setattr(agent, "attribute_failures", lambda ids, out: {
+        i: {"verdict": "new", "reason": "passes at base"} for i in ids})
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 2\n")
+    assert agent.cmd_ship(args) == 1
+
+
+def test_opting_in_runs_the_selected_suites_locally_as_before(monkeypatch, tmp_path, capsys):
+    guards = ["tests/test_guard_a.py"]
+    worker, task, _integrate, deferred, ran, _outcome = _ship_rig(monkeypatch, tmp_path, guards)
+    monkeypatch.setenv("SC_SHIP_LOCAL_TESTS", "1")
+    args = agent.build_parser().parse_args(["ship", "--next", "none"])
+    commit(worker, "feature.py", "VALUE = 3\n")
+    assert agent.cmd_ship(args) == 7
+    assert deferred == []
+    assert any("pytest" in cmd and "tests/test_feature.py" in cmd for cmd in ran)
+    assert "central certification" not in capsys.readouterr().out
+    assert "central certification" not in task["pending_pr"]["verification"]
+
+
+def test_repo_relative_test_keys_use_forward_slashes_even_for_windows_paths():
+    from pathlib import PureWindowsPath
+    key = agent._repo_rel(PureWindowsPath("C:/repo/tests/test_author.py"), PureWindowsPath("C:/repo"))
+    assert key == "tests/test_author.py"       # git reports changed files this way; a backslash key never matches
+
+
+def test_batched_ship_receipts_keep_only_proven_files(monkeypatch):
+    files = [f"tests/test_{letter}.py" for letter in "abcd"]
+
+    def check(cmd, timeout, run):
+        result = subprocess.CompletedProcess(cmd, 0, "", "")
+        result.sc_positive_files = [cmd[-1]] if cmd[-1] in files[:2] else []
+        return result, ""
+
+    monkeypatch.setattr(agent.ship_impact, "receipted_check", check)
+    result, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", "-x", *files])
+    assert result.returncode == 0 and reason == ""
+    assert agent.ship_impact.positive_files(result, files) == files[:2]

@@ -1,22 +1,21 @@
 """A transient Windows read error must not make a config save refuse (#2142)."""
 from __future__ import annotations
 
-import pathlib
 
 import config_control
 
 
 def _flaky_read(monkeypatch, failures: int) -> list[int]:
-    real = pathlib.Path.read_text
+    real = config_control._read_bounded_text
     calls = [0]
 
-    def read_text(self, *args, **kwargs):
-        if self.name == "config.json" and calls[0] < failures:
+    def read_bounded(path, *args, **kwargs):
+        if path.name == "config.json" and calls[0] < failures:
             calls[0] += 1
             raise PermissionError(13, "sharing violation")
-        return real(self, *args, **kwargs)
+        return real(path, *args, **kwargs)
 
-    monkeypatch.setattr(pathlib.Path, "read_text", read_text)
+    monkeypatch.setattr(config_control, "_read_bounded_text", read_bounded)
     return calls
 
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -29,13 +28,20 @@ IGNORED = {BUILD_MARKER, SOURCE_MARKER, ".git", ".venv", "__pycache__", ".pytest
            ".ruff_cache", ".tox", "build", "dist", ".coverage", ".DS_Store"}
 
 
+def xdg_config_home(*, home: Path | None = None, env: dict[str, str] | None = None) -> Path:
+    """The XDG config root for setup code that runs before ``paths`` is importable."""
+    home = Path.home() if home is None else home
+    env = os.environ if env is None else env
+    return Path(env.get("XDG_CONFIG_HOME") or home / ".config")
+
+
 def config_path(target: str, *, home: Path | None = None,
                 env: dict[str, str] | None = None) -> Path:
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "windows":
         return Path(env.get("APPDATA") or home / "AppData" / "Roaming") / "SmoothCast" / "install-location"
-    return Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "smoothcast" / "install-location"
+    return xdg_config_home(home=home, env=env) / "smoothcast" / "install-location"
 
 
 def default_directory(target: str, *, home: Path | None = None,
@@ -43,26 +49,32 @@ def default_directory(target: str, *, home: Path | None = None,
     home = Path.home() if home is None else home
     env = os.environ if env is None else env
     if target == "linux":
-        return home / ".local" / "opt" / "SmoothCast"
+        return home / ".local" / "opt" / "smoothcast"
     if target == "macos":
-        return home / "Applications" / "SmoothCast"
+        return home / "Applications" / "smoothcast"
     if target == "windows":
-        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "SmoothCast"
+        return Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local") / "Programs" / "smoothcast"
     raise ValueError(f"Unknown platform: {target}")
+
+
+def saved_directory(target: str, *, home: Path | None = None,
+                    env: dict[str, str] | None = None) -> Path | None:
+    """Read the registered path even when an uninstall removed its files."""
+    pointer = config_path(target, home=home, env=env)
+    try:
+        candidate = Path(pointer.read_text(encoding="utf-8").strip()).expanduser()
+        return candidate if candidate.is_absolute() else None
+    except (OSError, ValueError, RuntimeError):
+        return None
 
 
 def previous_directory(target: str, *, home: Path | None = None,
                        env: dict[str, str] | None = None) -> Path | None:
-    pointer = config_path(target, home=home, env=env)
+    candidate = saved_directory(target, home=home, env=env)
     try:
-        saved = pointer.read_text(encoding="utf-8").strip()
-        candidate = Path(saved).expanduser()
-        if candidate.is_absolute() and (candidate / "setup" / "bootstrap.py").is_file():
-            return candidate
-    except (OSError, ValueError, RuntimeError):
-        # RuntimeError: expanduser() of a corrupt "~unknownuser" pointer.
-        pass
-    return None
+        return candidate if candidate is not None and (candidate / "setup" / "bootstrap.py").is_file() else None
+    except OSError:
+        return None
 
 
 def select_directory(target: str, *, explicit: str | None = None,
@@ -181,11 +193,6 @@ def _record_source_revision(source: Path, destination: Path, before: str | None)
             marker.write_text(
                 before + "\n" + (commit_date + "\n" if commit_date else ""),
                 encoding="ascii")
-            # Local installation provenance only. It is not remote trust
-            # evidence and is never copied from another installed tree.
-            (marker.parent / SOURCE_MARKER).write_text(
-                json.dumps(str(source.resolve())) + "\n", encoding="utf-8",
-            )
 
 
 class InstallBusy(OSError):
@@ -239,12 +246,38 @@ def _transaction_lock(destination: Path, *, update: bool = False):
         os.close(fd)
 
 
+BOOT_SERVICE_MARKER = ".smoothcast-boot-service"
+
+
+def boot_service_registered(destination: Path) -> bool:
+    """A persistent registration fences updates even between service restarts."""
+    marker = Path(destination) / BOOT_SERVICE_MARKER
+    return marker.exists() or marker.is_symlink()
+
+
+def _refuse_service_maintenance(destination: Path) -> None:
+    if boot_service_registered(destination):
+        raise InstallBusy("SmoothCast boot service owns this installation; "
+                          "disable the boot service before maintenance.")
+
+
+@contextmanager
+def boot_service_lock(destination: Path):
+    """Service/registration authority: acquire both existing locks in update order."""
+    with _transaction_lock(destination, update=True):
+        with _transaction_lock(destination):
+            yield
+
+
+@contextmanager
 def update_lock(destination: Path):
     """Serialize updater discovery, staging, handoff and rollback across processes.
 
     Separate from the source-copy lock acquired by the installer subprocess.
     """
-    return _transaction_lock(destination, update=True)
+    with _transaction_lock(destination, update=True):
+        _refuse_service_maintenance(destination)
+        yield
 
 
 def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
@@ -292,6 +325,7 @@ def installed_sources(source: Path, destination: Path):
     if destination.is_symlink():
         raise ValueError("Refusing to install through a symbolic link")
     with _transaction_lock(destination):
+        _refuse_service_maintenance(destination)
         with _installed_sources(source, destination):
             yield
 
@@ -310,7 +344,7 @@ def _installed_sources(source: Path, destination: Path):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if first:
         # Do not adopt a directory created by another installer after our check.
-        destination.mkdir()
+        destination.mkdir(mode=0o700)  # Managed staging requires a private root.
     backup = Path(tempfile.mkdtemp(prefix=".smoothcast-install-backup-",
                                    dir=destination.parent))
     saved: list[str] = []

@@ -1,0 +1,23 @@
+# One test file per line: the cheap, deterministic repository ratchets that must stay
+# green on EVERY develop commit. Run by .github/workflows/static-ratchets.yml and read
+# by scripts/ci/settled_candidate.py's gate. Add a ratchet here when it is created.
+tests/test_core_layering.py
+tests/test_core_layering_closure.py
+tests/test_core_purity.py
+tests/test_import_cycles.py
+tests/test_module_import_graph.py
+tests/test_complexity_budget.py
+tests/test_no_raw_replace.py
+tests/test_request_path_file_openers_ratchet.py
+tests/test_store.py
+tests/test_sqlite_inventory.py
+tests/test_sqlite_connect_inventory.py
+tests/test_ruff_baselines.py
+tests/test_browser_suite_registry.py
+tests/test_geometry_limits_documented.py
+tests/test_json_recursion_guard.py
+tests/test_node_slice_helpers.py
+tests/test_no_source_text_tests.py
+tests/test_actions_sha_pinning.py
+tests/test_agent_context.py
+tests/test_weak_test_delta.py

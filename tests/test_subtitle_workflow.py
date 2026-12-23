@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = main_window_methods()
@@ -62,6 +62,7 @@ class SubtitleWorkflowTests(unittest.TestCase):
         save_config.assert_called_once_with(window.cfg)
         self.assertFalse(window._syncing)
 
+    @requires_gui_modules("cast_settings.py")
     def test_mkv_text_track_selector_and_auto_fallback(self):
         build = METHODS["_build_settings_card"]
         self.assertIn('"Embedded (MKV track)"', build)
@@ -81,6 +82,7 @@ class SubtitleWorkflowTests(unittest.TestCase):
         self.assertLess(restart.index("subtitle_restart.validate_restart("),
                         restart.index("session.stop(device, send_stop=False)"))
 
+    @requires_gui_modules("cast_ui.py")
     def test_burned_captions_are_not_falsely_toggleable(self):
         controls = METHODS["_refresh_controls"]
         self.assertIn("not subtitle_burned", controls)

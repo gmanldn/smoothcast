@@ -2,10 +2,11 @@
 """Canonical SmoothCast launcher for Linux, macOS and Windows.
 
 The same Python entry point prepares the project runtime, registers the Linux
-desktop entry and starts the GTK application. `setup/launch.py` is the internal
-GTK startup helper, not a second user-facing launcher. `--clean` (alias
-`--fresh`) stops this user's stale windows and helpers, clears stale stream
-state, then starts clean.
+desktop entry, starts (or attaches to) the windowless SmoothCast service and opens
+the web UI in the browser. There is no native window and no fallback to one (#2007).
+`setup/launch.py` is the internal startup helper, not a second user-facing launcher.
+`--clean` (alias `--fresh`) verifies official develop, stops this user's
+SmoothCast processes, rebuilds the installed runtime and verifies the restarted build.
 """
 from __future__ import annotations
 
@@ -91,8 +92,31 @@ def _installed_root(target: str, *, wait_for_install: bool = True) -> Path | Non
     return None
 
 
+def _missing_registered_root(target: str) -> Path | None:
+    """An absent saved destination is a repair, never a fresh portable run."""
+    import install_location
+
+    try:
+        saved = Path(install_location.config_path(target).read_text(encoding="utf-8").strip()).expanduser()
+        if saved.is_absolute() and not saved.exists() and not saved.is_symlink():
+            # Uninstalling the former capitalised default must not recreate it.
+            # A surviving registered custom installation is never renamed.
+            default = install_location.default_directory(target)
+            if saved.name == "SmoothCast" and saved.parent == default.parent:
+                return None
+            return saved
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
 def _wait_install_idle(install_location, destination: Path, *, allow_update: bool = False) -> None:
-    """Let an already-running setup finish before routing another launch."""
+    """Let an already-running source-copy setup finish before routing a launch.
+
+    The background updater's lock never delays a launch: it serialises update
+    discovery and staging, which a running or starting app does not depend on.
+    """
+    allow_update = True
     def announce_wait() -> None:
         print("SmoothCast: another setup is finishing; waiting up to 2 minutes…",
               file=sys.stderr, flush=True)
@@ -122,14 +146,23 @@ def _installed_version(root: Path) -> str | None:
         }
         if len(live_revisions) == 1:
             revision = live_revisions.pop()
-            label = version.read_checkout_version(
-                root / "releases" / revision / "src" / "version.py")
-            if label:
-                return label
+            # The receipt identifies the loaded build, not the selected build.
+            # A flat installation can be live while a managed update is staged.
+            for tree in (root / "releases" / revision, root):
+                if version.read_checkout_revision(tree) == revision:
+                    label = version.read_checkout_version(tree / "src" / "version.py")
+                    if label:
+                        return label
+            # A newer on-disk version is not evidence of the running version.
+            return None
+        if live_revisions:
+            return None
 
         try:
             active = managed_activation.read_active(root)
             commit = active["current"]
+            if managed_activation.generation_shadowed(root):
+                commit = None  # a newer manual install runs instead (#3106)
             if commit is not None:
                 managed_activation.verify_release(root, commit)
                 runtime = active["runtime"]
@@ -148,8 +181,35 @@ def _installed_version(root: Path) -> str | None:
         return None
 
 
+def _supports_boot(root: Path, args: list[str] | None = None) -> bool:
+    """Fail closed when handing boot intent to an older installed/cache tree."""
+    try:
+        text = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return 'BOOT_FLAG = "--boot"' in text and (
+            "--foreground" not in (args or []) or 'FOREGROUND_FLAG = "--foreground"' in text)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _supports_web(root: Path) -> bool:
+    """Do not let an old launcher silently turn web intent into a GTK window."""
+    try:
+        route = (root / "setup" / "daemon_default.py").read_text(encoding="utf-8")
+        return ((root / "src" / "sc_core_daemon.py").is_file()
+                and ('FLAG = "--web-daemon"' in route or 'DEFAULT_MODE = "daemon"' in route))
+    except (OSError, UnicodeError):
+        return False
+
+
 def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> int:
     """Hand off once, preserving caller cwd, args and the installed runtime."""
+    if "--boot" in args and not _supports_boot(root, args):
+        print("SmoothCast: installed build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(root):
+        print("SmoothCast: installed build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
+        return 1
     script = root / "sc.py"
     if not script.is_file():
         # Older registered installations predate sc.py.
@@ -160,15 +220,56 @@ def _launch_installed(root: Path, args: list[str], *, updated: bool = False) -> 
     print(f"SmoothCast: using installed application at {root}", file=sys.stderr, flush=True)
     try:
         # Mark the hand-off so two launchers can never bounce between each other.
-        env = {**os.environ, "SMOOTHCAST_HANDOFF": "1"}
-        if not updated and (ROOT / ".git").exists():
-            env["SMOOTHCAST_LAUNCH_SOURCE"] = str(ROOT.resolve())
+        # The child resolves its own installation modules. Never import from
+        # an invoking checkout's Python or Git environment. Keep cwd/argv for
+        # relative media paths; the updater itself uses the installation cwd.
+        excluded = {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "SMOOTHCAST_LAUNCH_SOURCE"}
+        env = {key: value for key, value in os.environ.items()
+               if key not in excluded and not key.startswith("GIT_")}
+        env["SMOOTHCAST_HANDOFF"] = "1"
         if updated:
             env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
         return subprocess.call([sys.executable, str(script), *args], env=env)
     except OSError as exc:
         print(f"SmoothCast could not start installed application: {exc}", file=sys.stderr)
         return 1
+
+
+def _run_portable_cache(target: str, args: list[str]) -> int | None:
+    """Not installed: run the latest develop from a private cache (#3020); None runs this tree.
+
+    The tree that started the launcher is never read for code or modified here. A failure of the
+    check only changes which tree runs: last good cache, else this tree as it is, with one reason.
+    """
+    try:
+        import portable_cache
+        if not portable_cache.enabled() or os.environ.get("SMOOTHCAST_HANDOFF"):
+            return None
+        choice = portable_cache.resolve(portable_cache.default_cache_root(target), ROOT)
+    except Exception as exc:  # noqa: BLE001 - the update check never prevents a launch
+        print(f"SmoothCast: latest-version check skipped ({type(exc).__name__}).", file=sys.stderr)
+        return None
+    if choice.source == "checkout" or choice.tree.resolve() == ROOT:
+        print(f"SmoothCast: running this copy as it is ({choice.reason or 'no newer build'}).",
+              file=sys.stderr, flush=True)
+        return None
+    if "--boot" in args and not _supports_boot(choice.tree, args):
+        print("SmoothCast: cached build lacks unattended boot support; update first.", file=sys.stderr)
+        return 1
+    if "--web-daemon" in args and not _supports_web(choice.tree):
+        print("SmoothCast: cached build lacks WebUI-only startup support; update first.",
+              file=sys.stderr)
+        return 1
+    if choice.reason:
+        print(f"SmoothCast: running the last downloaded build ({choice.reason}).",
+              file=sys.stderr, flush=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    env[portable_cache.IN_CACHE_ENV] = str(choice.tree)
+    try:
+        return subprocess.call([sys.executable, str(choice.tree / "sc.py"), "--portable", *args], env=env)
+    except OSError as exc:
+        print(f"SmoothCast could not start the downloaded build: {exc}", file=sys.stderr)
+        return None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -196,9 +297,25 @@ def _main(argv: list[str] | None = None) -> int:
         return 1
 
     sys.path.insert(0, str(SETUP))
+    # setup/ helpers (daemon_default, explicit_launch) import src modules; the entry
+    # script owns that wiring so they never edit sys.path themselves (#690).
+    sys.path.insert(1, str(ROOT / "src"))
     import fresh_start
 
+    if args[:1] == ["--install"]:
+        target = _target()
+        if target is None:
+            print("SmoothCast: unsupported installation platform.", file=sys.stderr)
+            return 2
+        import operator_install
+        return operator_install.main(target, ROOT, args[1:])
+
     fresh, args = fresh_start.take_flag(args)  # consumed before every other mode
+    if "--boot" in args and (fresh or sorted(set(args) - {"--portable", "--foreground"}) != ["--boot"]
+                              or len(set(args)) != len(args)):
+        print("SmoothCast: --boot must be used alone (optional --portable, --foreground).",
+              file=sys.stderr)
+        return 2
 
     # Demo runs the app against loopback-only fake receivers in a throwaway
     # profile. Handle it before any installed-copy redirect, single-instance
@@ -229,10 +346,35 @@ def _main(argv: list[str] | None = None) -> int:
     if "--self-test" in args or os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return launch.main(args)
 
+    # Ordinary operator startup is web-first. Carry the explicit flag through
+    # the cache, installer and update handoffs, even into pre-cutover builds.
+    # Do not reinterpret media operands or diagnostic commands as empty launches.
+    if args in ([], ["--minimised"], ["--minimized"]):
+        args = ["--web-daemon", *args]
+
     target = _target()
     installed = None
     try:
         import install_location
+
+        # Explicit clean is an installer transaction, not a blind process
+        # reset. Verify official sources before stopping any live owner.
+        if (fresh and target is not None and not portable and not _headless(args)
+                and not os.environ.get("SMOOTHCAST_HANDOFF")
+                and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+            import operator_install
+            return operator_install.run(target, ROOT, clean=True, launch_args=args)
+
+        # Persistent service owns the lifetime locks. A normal launch may only
+        # attach to its existing room, never refresh, stop or start another owner.
+        if target == "linux" and not portable and not _headless(args):
+            from first_install import attach_registered
+            registered = install_location.previous_directory(target) or install_location.default_directory(target)
+            if install_location.boot_service_registered(registered):
+                if fresh:
+                    print("SmoothCast: disable the persistent service before a clean restart.", file=sys.stderr)
+                    return 1
+                return attach_registered(registered, args)
 
         # The updater owns its transaction lock until the replacement GUI
         # acknowledges first paint. Its marked child must not wait for that
@@ -240,6 +382,25 @@ def _main(argv: list[str] | None = None) -> int:
         if not version_query:
             _wait_install_idle(install_location, ROOT,
                                allow_update=os.environ.get("SMOOTHCAST_UPDATE_APPLIED") == "1")
+        # A deleted registered root is distinct from a first launch. In
+        # particular, --clean must not stop the only functioning cached daemon
+        # until repair has a verified replacement. Queries and boot children
+        # must not mutate an installation or masquerade as a portable success.
+        if target is not None and not portable:
+            missing = _missing_registered_root(target)
+            if missing is not None and (version_query or not _headless(args)):
+                if (version_query or "--boot" in args or os.environ.get("SMOOTHCAST_HANDOFF")
+                        or os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+                    print("SmoothCast: registered installation missing; run sc.py interactively to repair.",
+                          file=sys.stderr)
+                    return 1
+                _wait_install_idle(install_location, missing)
+                if not missing.exists():
+                    import explicit_launch
+                    outcome = explicit_launch.repair_missing(missing, target, ROOT)
+                    if outcome:
+                        return outcome
+                    return _launch_installed(missing, args, updated=True)
         if fresh and not _headless(args):
             # Explicit full reset after the installer-idle check, so a busy
             # install never costs the user their window. Stops every window and
@@ -259,13 +420,26 @@ def _main(argv: list[str] | None = None) -> int:
         if label:
             print(f"SmoothCast v{label}")
             return 0
+        print("SmoothCast: installed/running version could not be verified.", file=sys.stderr)
+        return 1
+    # A new operator launch must not delegate freshness to a stale installed
+    # updater or reactivate the old primary before selecting the remote build.
+    # Internal activation/handoff children must never repeat this transaction.
+    if (installed is not None and not portable and not _headless(args)
+            and not os.environ.get("SMOOTHCAST_HANDOFF")
+            and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED")):
+        import explicit_launch
+
+        outcome = explicit_launch.refresh(installed, target, ROOT)
+        if outcome is not None:
+            if outcome:
+                return outcome
+            return _launch_installed(installed, args, updated=True)
     if installed is not None and installed != ROOT.resolve():
         if not _headless(args) and not portable and not os.environ.get("SMOOTHCAST_UPDATE_APPLIED"):
             import checkout_refresh
             import installed_update
 
-            if (ROOT / ".git").exists():
-                os.environ["SMOOTHCAST_LAUNCH_SOURCE"] = str(ROOT.resolve())
             code = installed_update.refresh(
                 installed, target, lambda: launch.gui_instances(all_installations=True))
             if code:
@@ -278,15 +452,29 @@ def _main(argv: list[str] | None = None) -> int:
     if _headless(args):
         return launch.main(args)
 
+    if target is not None and installed is None and not version_query:
+        if (not portable and "--boot" not in args and not os.environ.get("SMOOTHCAST_HANDOFF")
+                and not {"--minimised", "--minimized"}.intersection(args)):
+            # A normal first run uses the verified official installer; there is
+            # no implicit checkout or temporary-cache fallback.
+            import operator_install
+            return operator_install.run(target, ROOT, clean=fresh, launch_args=args)
+        else:
+            code = _run_portable_cache(target, args)
+            if code is not None:
+                return code
+
     if target is None:
         print("SmoothCast supports Linux, macOS and Windows 10/11 x64.", file=sys.stderr)
         return 1
-    # Activating the already-running primary must not wait for dependency
-    # probes, bootstrap, installs or desktop registration (#540).
-    guarded = launch.ensure_single_instance(
-        args, reclaim=lambda pids: fresh_start.reset(pids, ROOT / "src", keep_streaming=True))
-    if guarded is not None:
-        return guarded
+    # The daemon has its own singleton/owner arbitration. Never forward a
+    # service launch to an existing GTK window or run native activation first.
+    daemon_mode = launch.daemon_default.selected(args)
+    if not daemon_mode:
+        guarded = launch.ensure_single_instance(
+            args, reclaim=lambda pids: fresh_start.reset(pids, ROOT / "src", keep_streaming=True))
+        if guarded is not None:
+            return guarded
     if installed == ROOT.resolve() and not os.environ.pop("SMOOTHCAST_UPDATE_APPLIED", None):
         import checkout_refresh
         import installed_update
@@ -299,6 +487,24 @@ def _main(argv: list[str] | None = None) -> int:
         os.environ.pop("SMOOTHCAST_LAUNCH_SOURCE", None)
         if checkout_refresh.installed_revision(ROOT) != before:
             return _launch_installed(ROOT, args, updated=True)
+    if daemon_mode:
+        if installed == ROOT.resolve() and not portable and "--boot" not in args and not {"--minimised", "--minimized"}.intersection(args) and os.environ.get("SMOOTHCAST_INSTALL_NONINTERACTIVE") != "1":
+            import first_install
+            if target == "linux" and os.environ.pop("SMOOTHCAST_LAN_OFFER_DONE", "") != "1":
+                import lan80_install
+                if os.environ.get("SMOOTHCAST_OPERATOR_INSTALL") == "1":
+                    lan80_install.offer(installed, retry_declined=True)
+                else:
+                    lan80_install.offer(installed)
+            import companion_offer
+            companion_offer.offer(installed)
+            first_install.offer(installed, target)
+            if install_location.boot_service_registered(installed):
+                return first_install.attach_registered(installed, args)
+        # Freshness and installed-copy routing above still apply. The daemon
+        # launcher selects its interpreter and owns service readiness; probing
+        # GTK here would unnecessarily bootstrap a desktop runtime.
+        return launch.main(args, prechecked=True)
     if not launch.runtime_ready():
         if portable:
             code = _bootstrap(target, portable=True)

@@ -43,7 +43,7 @@ def _persisted(key: tuple) -> tuple[int, int] | None:
                 major, minor = version
                 if type(major) is int and type(minor) is int:
                     return major, minor
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return None  # absent or unreadable cache: probe as before
     return None
 
@@ -54,7 +54,7 @@ def _persist(key: tuple, version: tuple[int, int]) -> None:
         try:
             entries = [e for e in json.loads(path.read_text(encoding="utf-8"))["entries"]
                        if tuple(e[0]) != key]
-        except (OSError, ValueError, TypeError, KeyError, IndexError):
+        except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
             entries = []
         entries = [[list(key), list(version)], *entries][:STORE_ENTRIES]
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,3 +153,12 @@ def verified_version() -> tuple[int, int] | None:
     it never spawns a process, so a diagnostics snapshot can use it freely.
     """
     return min(_verified.values()) if _verified else None
+
+
+def compensate_limiter_latency(filters: list[str], version: tuple[int, int] | None) -> list[str]:
+    """Enable native lookahead compensation only on a verified FFmpeg 5.1+ binary."""
+    if version is None or version < (5, 1):
+        return list(filters)
+    return [part + ":latency=1" if part.startswith("alimiter=")
+            and not any(option.startswith("latency=") for option in part.split(":"))
+            else part for part in filters]

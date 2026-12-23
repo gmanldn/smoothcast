@@ -16,6 +16,7 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <p class="field-hint">Choose folders from the computer's own disks. Files are never removed by changing a folder here.</p>
 <section aria-label="Library folders settings"><h5>Library folders</h5>
 <p class="field-hint">Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house.</p>
+<p id="hostLibraryIndexNote" class="field-hint" role="status" aria-live="polite" hidden></p>
 <ul id="hostLibraryList" class="host-folder-list"></ul>
 <button id="hostLibraryAdd" type="button" class="secondary">Add folder…</button></section>
 <section aria-label="Subtitle search folders settings"><h5>Search other folders for subtitles</h5>
@@ -38,6 +39,11 @@ _PANEL = r"""<section id="hostFolders" class="preference-map" hidden aria-labell
 <p id="hostStorageCurrent" class="field-hint"></p>
 <button id="hostStorageChoose" type="button" class="secondary">Choose folder…</button>
 <button id="hostStorageReset" type="button" class="secondary">Reset to default</button></section>
+<section aria-label="Screenshot folder settings"><h5>Screenshots</h5>
+<p class="field-hint">Where screenshots captured from the current film are saved on this computer.</p>
+<p id="hostScreenshotFolderCurrent" class="field-hint"></p>
+<button id="hostScreenshotFolderChoose" type="button" class="secondary">Choose folder…</button>
+<button id="hostScreenshotFolderReset" type="button" class="secondary">Reset to Pictures</button></section>
 <p id="hostFoldersStatus" class="field-hint" role="status" aria-live="polite"></p>
 <dialog id="hostFolderBrowser" aria-labelledby="hostFolderBrowserTitle">
 <h4 id="hostFolderBrowserTitle">Choose a folder</h4>
@@ -66,6 +72,8 @@ async function run(body,done){
   catch(error){status.textContent=error.message||"Could not change that folder."}
 }
 function render(d){
+  const note=byId("hostLibraryIndexNote"),bad=!!(d.indexer&&d.indexer.failed);
+  note.textContent=bad?d.indexer.message:"";note.hidden=!bad;
   const lib=byId("hostLibraryList");lib.replaceChildren();
   if(!d.library.length)lib.append(el("li","No library folders yet. Add the folders that hold your films, shows and music.","empty"));
   for(const f of d.library){
@@ -89,6 +97,8 @@ function render(d){
   byId("hostSubtitleFileClear").disabled=!d.subtitle_file;
   byId("hostStorageCurrent").textContent="Current: "+d.storage.path+(d.storage.custom?"":" (default)");
   byId("hostStorageReset").disabled=!d.storage.custom;
+  byId("hostScreenshotFolderCurrent").textContent="Current: "+d.screenshot.path+(d.screenshot.custom?"":" (Pictures default)");
+  byId("hostScreenshotFolderReset").disabled=!d.screenshot.custom;
 }
 async function listFolder(path){
   const msg=byId("hostFolderBrowserMsg");msg.textContent="Loading…";
@@ -120,6 +130,8 @@ byId("hostPlaylistLoad").addEventListener("click",()=>choose("Choose a playlist"
 byId("hostPlaylistSave").addEventListener("click",()=>choose("Choose a folder for the playlist",folder=>playlist({op:"playlist_save",folder,name:byId("hostPlaylistName").value})));
 byId("hostStorageChoose").addEventListener("click",()=>choose("Choose buffering & upload storage folder",path=>run({action:"folders",op:"storage_set",path},"Storage folder updated.")));
 byId("hostStorageReset").addEventListener("click",()=>run({action:"folders",op:"storage_reset"},"Storage folder reset to default."));
+byId("hostScreenshotFolderChoose").addEventListener("click",()=>choose("Choose screenshot folder",path=>run({action:"folders",op:"screenshot_set",path},"Screenshot folder updated.")));
+byId("hostScreenshotFolderReset").addEventListener("click",()=>run({action:"folders",op:"screenshot_reset"},"Screenshot folder reset to Pictures."));
 async function sync(){
   box.hidden=gate.hidden;
   if(gate.hidden||loaded)return;loaded=true;

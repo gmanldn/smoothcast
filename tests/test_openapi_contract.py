@@ -6,13 +6,15 @@ from pathlib import Path
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import api_spec
 from test_room_conformance import RoomHarness
 
 ROOT = Path(__file__).resolve().parents[1]
 # Route literals live wherever the portal split put them (#689).
-SOURCES = ("portal.py", "portal_routing.py", "portal_screens_http.py", "portal_mesh_http.py", "portal_library_http.py",
+SOURCES = ("portal.py", "portal_routing.py", "portal_sender_http.py", "portal_screens_http.py", "portal_mesh_http.py", "portal_library_http.py",
            "library_replication.py")
 
 
@@ -21,7 +23,7 @@ def source_routes() -> set[str]:
     for name in SOURCES:
         text = (ROOT / "src" / name).read_text(encoding="utf-8")
         for match in re.finditer(
-                r'''["'`](\^?/(?:api|mesh)/[^"'`\s?\\)]*|/screen|/nodes|/silence\.wav)''', text):
+            r'''["'`](\^?/(?:api|mesh|share)/[^"'`\s?\\)]*|/companion(?:/[\w.-]+)?|/screen|/nodes|/silence\.wav)''', text):
             found.add(re.split(r"\(", match.group(1).lstrip("^"))[0])
     return {route for route in found if "*" not in route}  # docstring wildcards are prose, not routes
 
@@ -134,7 +136,7 @@ def test_spec_is_well_formed():
 
 def test_docs_file_matches_the_module():
     assert (ROOT / "docs/api/openapi.json").read_text(encoding="utf-8") == api_spec.dumps(), \
-        "regenerate: PYTHONPATH=src python3 -c \"import api_spec;open('docs/api/openapi.json','w').write(api_spec.dumps())\""
+        "docs/api/openapi.json is stale (concurrent route merges: never hand-merge it, rebase then regenerate): PYTHONPATH=src python3 -c \"import api_spec;open('docs/api/openapi.json','w').write(api_spec.dumps())\""
 
 
 def test_portal_serves_the_document_without_a_session():
@@ -229,6 +231,8 @@ def test_every_authenticated_dispatch_route_requires_a_capability():
               ("POST", "/api/uploads/"): "/api/uploads/id/complete",
               ("PUT", "/api/uploads/"): "/api/uploads/id",
               ("DELETE", "/api/uploads/"): "/api/uploads/id",
+              ("GET", "/api/share/pull/"): "/api/share/pull/" + "1" * 24,
+              ("POST", "/api/share/pull/"): "/api/share/pull/" + "1" * 24 + "/pause",
               ("GET", "/api/screens/"): "/api/screens/id",
               ("POST", "/api/screens/"): "/api/screens/id/command",
               ("DELETE", "/api/screens/"): "/api/screens/id",
@@ -241,3 +245,84 @@ def test_every_authenticated_dispatch_route_requires_a_capability():
         if api_spec.required_capability(path, route.method) is None:
             open_routes.append((route.method, route.path))
     assert not open_routes, f"authenticated routes without a capability: {open_routes}"
+
+
+@pytest.mark.parametrize("key", [None, True, False, 0, 1.5, [], {}, ["picture_hue"],
+                                 {"key": "picture_hue"}, "", "unknown"])
+@pytest.mark.parametrize("fenced", [False, True])
+def test_picture_command_rejects_invalid_key_types_before_dispatch(key, fenced):
+    import portal_commands as commands
+
+    payload = {"key": key, "value": 0}
+    fence = commands.CommandFence(session_id="0" * 32)
+    with pytest.raises(commands.CommandError, match="Unknown picture setting") as error:
+        if fenced:
+            commands.parse_envelope({
+                "client_id": "phone", "command_id": "picture",
+                "expected_session_id": "0" * 32, "expected_revision": 0,
+                "action": "picture", "payload": payload,
+            })
+        else:
+            commands.legacy_envelope({"action": "picture", **payload}, fence,
+                                     client_id="phone")
+    assert error.value.status == 400
+    assert fence.snapshot() == ("0" * 32, 0, "")
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"key": "picture_hue", "value": -180}, {"key": "picture_hue", "value": -180.0}),
+    ({"reset": True}, {"reset": True}),
+])
+def test_picture_command_preserves_valid_legacy_and_fenced_payloads(payload, expected):
+    import portal_commands as commands
+
+    fence = commands.CommandFence(session_id="0" * 32)
+    legacy = commands.legacy_envelope({"action": "picture", **payload}, fence, client_id="phone")
+    fenced = commands.parse_envelope({
+        "client_id": "phone", "command_id": "picture",
+        "expected_session_id": "0" * 32, "expected_revision": 0,
+        "action": "picture", "payload": payload,
+    })
+    assert legacy.payload == fenced.payload == expected
+
+
+@pytest.mark.parametrize("surface", ["folders", "playback"])
+@pytest.mark.parametrize("op", [None, True, False, 0, 1.5, [], {}, ["state"], {"op": "state"}])
+@pytest.mark.parametrize("host", [False, True])
+def test_host_maintenance_rejects_non_text_operation_before_dispatch(surface, op, host):
+    from types import SimpleNamespace
+    import portal_host_maintenance as maintenance
+
+    errors, sent, dispatches = [], [], []
+    server = SimpleNamespace(session_key_is_host=lambda key: host,
+                             _session_key=lambda token: "k",
+                             dispatch=lambda *args: dispatches.append(args))
+    handler = SimpleNamespace(server=server, _body_cache={"op": op},
+                              _cookie_token=lambda: "t",
+                              _error=lambda status, message: errors.append((status, message)),
+                              _send=lambda status, body: sent.append((status, body)))
+    getattr(maintenance, surface + "_response")(handler)
+    assert len(errors) == 1 and errors[0][0] == (400 if host else 403)
+    assert not sent and not dispatches
+
+
+@pytest.mark.parametrize("surface", ["folders", "playback"])
+def test_host_maintenance_valid_state_operation_still_dispatches(surface):
+    from types import SimpleNamespace
+    import portal_host_maintenance as maintenance
+
+    sent, dispatches = [], []
+
+    def dispatch(operation, payload):
+        dispatches.append((operation, payload))
+        return {"marker": "current"}
+
+    handler = SimpleNamespace(
+        server=SimpleNamespace(session_key_is_host=lambda key: True,
+                               _session_key=lambda token: "k", dispatch=dispatch),
+        _body_cache={"op": "state"}, _cookie_token=lambda: "t",
+        _error=lambda *args: pytest.fail(str(args)),
+        _send=lambda status, body: sent.append((status, body)))
+    getattr(maintenance, surface + "_response")(handler)
+    assert dispatches == [("host_" + surface, {"op": "state", "_portal_auth_key": "k"})]
+    assert sent == [(200, {"ok": True, "marker": "current"})]

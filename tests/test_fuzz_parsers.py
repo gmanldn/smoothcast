@@ -18,14 +18,15 @@ from unittest import mock
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings, strategies as st  # noqa: E402
+from hypothesis import HealthCheck, given, settings, strategies as st
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import dlna  # noqa: E402
-import playlist_control  # noqa: E402
-import streamer  # noqa: E402
-import subtitle_encoding  # noqa: E402
+import dlna
+import media_probe_runner
+import playlist_control
+import streamer
+import subtitle_encoding
 
 FUZZ = settings(
     max_examples=150, deadline=None, derandomize=True,
@@ -177,7 +178,7 @@ class FfprobeFuzz(unittest.TestCase):
         completed = subprocess.CompletedProcess(
             ["ffprobe"], 0, stdout=payload if isinstance(payload, str) else json.dumps(payload),
             stderr="")
-        with mock.patch.object(streamer.subprocess, "run", return_value=completed):
+        with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=completed):
             return streamer.ffprobe(Path("/nonexistent/film.mkv"))
 
     @FUZZ

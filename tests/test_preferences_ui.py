@@ -10,6 +10,7 @@ import unittest
 
 import preference_choices
 from settings import UpdateSettings
+from gui_source import requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,24 +61,33 @@ class PreferenceChoiceTests(unittest.TestCase):
         )
 
     def test_update_channel_is_explicit_and_defaults_to_develop(self):
+        import settings_catalog
         choices = preference_choices.OPTIONS["update_channel"]
         self.assertEqual([value for _label, value in choices], ["develop", "main"])
         self.assertEqual(preference_choices.selected_index("update_channel", "develop"), 0)
         self.assertEqual(preference_choices.selected_index("update_channel", "invalid"), 0)
         self.assertEqual(preference_choices.selected_value("update_channel", 1), "main")
-        widgets = source("config_defaults.py")
-        prefs = source("preferences_ui.py")
-        self.assertIn('"update_channel": "develop"', widgets)
-        self.assertIn('self._choice(updates, "update_channel", "Update channel"', prefs)
-        self.assertIn('self.owner.cfg["update_channel"] = str(value)', prefs)
-        self.assertIn('save_config(self.owner.cfg)', prefs)
+        self.assertIn('"update_channel": "develop"', source("config_defaults.py"))
+        # The native Preferences window went at the cutover (#2007); the web settings
+        # page offers the channel choice.
+        self.assertEqual(settings_catalog.HOST_CONTROLS["update_channel"]["title"], "Update channel")
         self.assertEqual(UpdateSettings.from_config({"update_channel": "main"}).channel, "main")
         self.assertEqual(UpdateSettings.from_config({"update_channel": "invalid"}).channel,
                          "develop")
 
+
+    @requires_gui_modules("preferences_ui.py")
+    def test_native_update_channel_row_saves_the_choice(self):
+        prefs = source("preferences_ui.py")
+        self.assertIn('self._choice(updates, "update_channel", "Update channel"', prefs)
+        self.assertIn('self.owner.cfg["update_channel"] = str(value)', prefs)
+        self.assertIn('save_config(self.owner.cfg)', prefs)
+
+    @requires_gui_modules("preferences_ui.py")
     def test_gtk_module_is_parsable_without_importing_gtk(self):
         ast.parse(source("preferences_ui.py"))
 
+    @requires_gui_modules("cast_control.py", "cast_ui.py", "cast_settings.py", "preferences_ui.py")
     def test_registered_and_accessible_preferences(self):
         control = source("cast_control.py")
         player = source("cast_ui.py") + source("cast_settings.py")
@@ -92,6 +102,7 @@ class PreferenceChoiceTests(unittest.TestCase):
         for item in ('"preferences_ui"', '"preference_choices"'):
             self.assertIn(item, package)
 
+    @requires_gui_modules("preferences_ui.py", "preferences_tracks_ui.py")
     def test_settings_are_searchable_and_reuse_original_handlers(self):
         ui = source("preferences_ui.py") + source("preferences_tracks_ui.py")
         for snippet in (
@@ -128,6 +139,7 @@ class PreferenceRowMarkupTests(unittest.TestCase):
         "preferences_link_ui.py": "link_setup_row",
     }
 
+    @requires_gui_modules("preferences_ui.py", "preferences_room_ui.py", "preferences_diagnose_ui.py", "preferences_link_ui.py")
     def test_user_text_rows_disable_markup(self):
         for name, attr in self.ROWS.items():
             with self.subTest(module=name):

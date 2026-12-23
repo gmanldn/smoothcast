@@ -123,7 +123,9 @@ def test_old_or_replaced_expectation_cannot_confirm():
         command_trace.clear_receiver_expectation()
         command_trace.observe_receiver("receiver A", "PAUSED")
     assert "receiver_confirmed" not in _stages(trace)
-    assert _stages(trace).count("unconfirmed") == 1
+    # A matching read after the window is late, not contradictory (#5624).
+    assert _stages(trace).count("unobserved") == 1
+    assert "unconfirmed" not in _stages(trace)
 
 
 def test_delayed_poll_can_confirm_after_command_scope_ends():
@@ -154,3 +156,56 @@ def test_untargeted_backend_mutation_drops_pending_confirmations():
 
     command_trace.observe_receiver("receiver unknown target", "PLAYING")
     assert "receiver_confirmed" not in _stages(trace)
+
+
+def _late(state, receiver, expected="IDLE"):
+    with command_trace.scope("portal", "stop") as trace:
+        command_trace.expect_receiver(receiver, expected)
+    with mock.patch.object(command_trace.time, "monotonic",
+                           return_value=command_trace.time.monotonic() + 25):
+        command_trace.observe_receiver(receiver, state)
+    return trace
+
+
+def _outcome(trace):
+    return next(row for row in command_trace.recent() if row["id"] == trace.id)["outcome"]
+
+
+def test_late_first_read_is_unobserved_not_unconfirmed():
+    """Owner decision 2026-12-11 (#5624): poll cadence is not a failed command."""
+    trace = _late("IDLE", "late matching receiver")
+    assert "unobserved" in _stages(trace)
+    assert "unconfirmed" not in _stages(trace)
+    assert "receiver_confirmed" not in _stages(trace)
+    assert _outcome(trace) == "unobserved"
+
+
+def test_late_read_with_no_usable_state_is_unobserved():
+    trace = _late("UNKNOWN", "late unknown receiver")
+    assert _stages(trace).count("unobserved") == 1
+    assert "unconfirmed" not in _stages(trace)
+
+
+def test_contradicting_read_after_the_window_is_unconfirmed():
+    trace = _late("PLAYING", "late contradicting receiver")
+    assert _stages(trace).count("unconfirmed") == 1
+    assert "unobserved" not in _stages(trace)
+    assert _outcome(trace) == "unconfirmed"
+
+
+def test_contradicting_read_within_the_window_is_unconfirmed():
+    with command_trace.scope("portal", "stop") as trace:
+        command_trace.expect_receiver("prompt contradicting receiver", "IDLE")
+        command_trace.observe_receiver("prompt contradicting receiver", "PLAYING")
+    assert _stages(trace).count("unconfirmed") == 1
+    assert "unobserved" not in _stages(trace)
+    assert _outcome(trace) == "unconfirmed"
+
+
+def test_timely_matching_read_is_confirmed_unchanged():
+    with command_trace.scope("portal", "stop") as trace:
+        command_trace.expect_receiver("prompt matching receiver", "IDLE")
+        command_trace.observe_receiver("prompt matching receiver", "IDLE")
+    assert _stages(trace).count("receiver_confirmed") == 1
+    assert "unobserved" not in _stages(trace) and "unconfirmed" not in _stages(trace)
+    assert _outcome(trace) == "confirmed"

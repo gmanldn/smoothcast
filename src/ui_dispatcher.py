@@ -6,6 +6,8 @@ import threading
 import time
 from typing import Callable
 
+from task_runtime import ErrorJournal
+
 
 class CoalescingDispatcher:
     """Batch cross-thread UI deliveries behind scheduled main-loop callbacks."""
@@ -21,7 +23,7 @@ class CoalescingDispatcher:
         self._lock = threading.Lock()
         self._scheduled = False
         self._closed = False
-        self.errors: list[BaseException] = []
+        self.errors = ErrorJournal()
 
     def __call__(self, callback: Callable[[], object]) -> None:
         schedule = False
@@ -59,8 +61,7 @@ class CoalescingDispatcher:
             try:
                 callback()
             except Exception as exc:  # noqa: BLE001 - one bad UI callback must not strand the batch
-                self.errors.append(exc)
-                del self.errors[:-64]
+                self.errors.append(("ui-callback", exc))
         with self._lock:
             more = bool(self._pending) and not self._closed
             if not more:

@@ -39,7 +39,11 @@ def respond(handler, body: dict) -> None:
         if body.get("confirmed") is not True:
             handler._error(400, "Confirm before signing everyone out.")
             return
-        pin = server.revoke_all()
+        try:
+            pin = server.revoke_all()
+        except OSError:
+            handler._error(503, "Could not clear the previous room's saved matches. Retry sign-out.")
+            return
         rotated = getattr(server, "pin_rotated", None)
         if callable(rotated):
             rotated(pin)  # keep the host object's copy of the PIN in step
@@ -52,17 +56,22 @@ def panel_html() -> str:
     return _PANEL + portal_room_lock.panel_html()
 
 
-_PANEL = r"""
-<section id="roomAccessPanel" class="preference-map" hidden aria-labelledby="roomAccessHeading">
-<h4 id="roomAccessHeading">Room access</h4>
-<p>Remove one guest, or sign everyone out and change the House PIN. The current film, Up Next and the receiver keep playing.</p>
-<ul id="roomAccessList" class="host-folder-list"></ul>
-<div class="queue-actions"><button type="button" class="secondary" id="roomAccessSignOutAll">Sign everyone out</button></div>
-<p id="roomAccessStatus" role="status" aria-live="polite"></p>
+def people_html() -> str:
+    """The same host-only controls under People (#3554): own ids, same route and confirm."""
+    return _TEMPLATE.replace("__ID__", "peopleAccess")
+
+
+_TEMPLATE = r"""
+<section id="__ID__Panel" class="preference-map" hidden aria-labelledby="__ID__Heading">
+<h4 id="__ID__Heading">Room access</h4>
+<p>Remove one guest, or sign everyone out and change the House PIN. The current film and Up Next keep playing on the TV or speaker.</p>
+<ul id="__ID__List" class="host-folder-list"></ul>
+<div class="queue-actions"><button type="button" class="secondary" id="__ID__SignOutAll">Sign everyone out</button></div>
+<p id="__ID__Status" role="status" aria-live="polite"></p>
 <script type="text/javascript">
 (()=>{
-const box=document.getElementById("roomAccessPanel"),list=document.getElementById("roomAccessList");
-const status=document.getElementById("roomAccessStatus"),all=document.getElementById("roomAccessSignOutAll");
+const box=document.getElementById("__ID__Panel"),list=document.getElementById("__ID__List");
+const status=document.getElementById("__ID__Status"),all=document.getElementById("__ID__SignOutAll");
 if(!box||!list||!all)return;
 let shown="";
 async function remove(person,button){
@@ -100,3 +109,4 @@ all.addEventListener("click",async()=>{
 setInterval(render,2000);render();
 })();
 </script></section>"""
+_PANEL = _TEMPLATE.replace("__ID__", "roomAccess")  # Settings keeps its ids

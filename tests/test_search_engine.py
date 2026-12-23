@@ -150,3 +150,49 @@ def test_artist_and_album_filters_use_fts_phrases_and_combine_with_text(tmp_path
     assert "Davis Cup" not in titles(idx.search("artist:davis"))          # artist column only
     idx.search('artist:"; DROP TABLE entries --"')                       # hostile phrase never raises
     assert idx.count() == 4
+
+
+def test_ascii_text_skips_the_accent_stripping_pass(monkeypatch):
+    """#5971: search normalises every candidate title; plain ASCII needs no NFD walk."""
+    import unicodedata
+    import search_query
+    calls = []
+    real = unicodedata.combining
+    monkeypatch.setattr(search_query.unicodedata, "combining",
+                        lambda ch: calls.append(ch) or real(ch))
+    assert search_query.normalise("  Bohemian   RHAPSODY ") == "bohemian rhapsody"
+    assert calls == []
+    assert search_query.normalise("Beyoncé  Café") == "beyonce cafe"
+    assert calls
+    assert search_query.normalise("Straße") == "strasse"
+
+
+def test_two_character_cjk_substring_found_mid_title(tmp_path):
+    idx = library(tmp_path, [{"title": "東京タワー物語"}, {"title": "Paddington"}])
+    assert titles(idx.search("京タ")) == ["東京タワー物語"]      # trigram cannot match 2 chars
+    assert titles(idx.search("京ー")) == []                         # absent pair: no false hit
+
+
+def test_ascii_query_finds_letters_that_do_not_decompose(tmp_path):
+    idx = library(tmp_path, [{"title": "Ærø Holiday"}, {"title": "Łódź"}, {"title": "Œuvre"}])
+    assert titles(idx.search("aero")) == ["Ærø Holiday"]
+    assert titles(idx.search("lodz")) == ["Łódź"]
+    assert titles(idx.search("oeuvre")) == ["Œuvre"]
+    assert titles(idx.search("ærø")) == ["Ærø Holiday"]
+    assert titles(idx.search("zzzzqq")) == []
+
+
+def test_old_unfolded_index_is_rebuilt_and_stays_in_sync(tmp_path):
+    idx = library(tmp_path, [{"title": "Ærø Holiday"}])
+    conn = idx._conn
+    conn.executescript("DROP TRIGGER entries_ai; DROP TRIGGER entries_ad; DROP TABLE entries_fts;"
+                       "DROP TABLE entries_tri; DROP VIEW entries_fold;"
+                       "CREATE VIRTUAL TABLE entries_fts USING fts5(title, show, artist, album,"
+                       " album_artist, genre, content='entries',"
+                       " tokenize='unicode61 remove_diacritics 2');")
+    conn.execute("INSERT INTO entries_fts(entries_fts) VALUES('rebuild')")
+    assert titles(idx.search("aero")) == []
+    search_engine.ensure_schema(conn)
+    assert titles(idx.search("aero")) == ["Ærø Holiday"]
+    conn.execute("DELETE FROM entries")  # delete trigger must unindex the folded tokens
+    assert titles(idx.search("aero")) == []

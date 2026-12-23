@@ -10,14 +10,18 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+import config_defaults
 import streamer
+import dlna
 import video_policy as vp
 from video_policy import Crop, Idet, Plan
+from gui_source import requires_gui_modules
 
 LETTERBOX = Crop(640, 360, 0, 60)
 
@@ -251,17 +255,56 @@ def test_plan_filters_precede_burned_in_subtitles(tmp_path):
     assert out.index("crop=") < out.index("subtitles=")
 
 
-def test_start_transcode_and_dlna_plan_before_choosing_the_encoder():
-    text = (ROOT / "src" / "streamer.py").read_text(encoding="utf-8")
-    assert text.index("video_policy.make_plan(") < text.index("self.used_software_fallback = True")
-    assert "video_plan=video_plan," in text
-    assert "video_policy.make_plan(" in (ROOT / "src" / "dlna.py").read_text(encoding="utf-8")
+def test_start_transcode_and_dlna_plan_before_choosing_the_encoder(tmp_path, monkeypatch):
+    from test_audio_delay import transcode_args
+
+    planned = Plan(crop=LETTERBOX)
+    calls = []
+
+    def make_plan(*args, **kwargs):
+        calls.append((args, kwargs))
+        return planned
+
+    monkeypatch.setattr(vp, "make_plan", make_plan)
+    args, _session = transcode_args(tmp_path)
+
+    assert len(calls) == 1
+    assert args[args.index("-vf") + 1].startswith("crop=640:360:0:60")
 
 
+def test_dlna_prepare_uses_detected_video_plan_in_encoded_output(tmp_path, monkeypatch):
+    source = tmp_path / "film.mkv"
+    source.write_bytes(b"fixture")
+    output = tmp_path / "prepared.mp4"
+    media = streamer.MediaInfo(path=source, vcodec="hevc", acodec="aac", pix_fmt="yuv420p",
+                               width=640, height=480, fps=24, duration=10)
+    planned = Plan(crop=LETTERBOX)
+    calls = []
+    ffmpeg_calls = []
+
+    def make_plan(*args, **kwargs):
+        calls.append((args, kwargs))
+        return planned
+
+    def fake_ffmpeg(args, **kwargs):
+        ffmpeg_calls.append(args)
+        Path(args[-1]).write_bytes(b"simulated mp4")
+        process = mock.MagicMock(returncode=0)
+        process.poll.return_value = 0
+        return process
+
+    monkeypatch.setattr(vp, "make_plan", make_plan)
+    monkeypatch.setattr(dlna.subprocess, "Popen", fake_ffmpeg)
+    assert dlna.prepare_mp4(media, output) == output
+    assert len(calls) == 1
+    args = ffmpeg_calls[0]
+    assert args[args.index("-vf") + 1].startswith("crop=640:360:0:60")
+
+
+@pytest.mark.unit
 def test_defaults_keep_both_policies_off():
-    text = (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
-    assert '"auto_crop": False' in text and '"auto_deinterlace": False' in text
-    assert '"video_policy"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert config_defaults.DEFAULTS["auto_crop"] is False
+    assert config_defaults.DEFAULTS["auto_deinterlace"] is False
 
 
 # --- preview and its plain-language description (Preferences > Check this film) -------------------
@@ -286,8 +329,15 @@ def test_preview_runs_both_detectors_regardless_of_the_flags_and_never_caches(tm
     assert quiet == vp.Detection()                                 # a failed pass means 'nothing found'
 
 
+def test_preferences_expose_the_switches():
+    import settings_catalog
+    assert "auto_crop" in settings_catalog.HOST_CONTROLS
+    assert "auto_deinterlace" in settings_catalog.HOST_CONTROLS
+
+
+@requires_gui_modules("preferences_ui.py", "preferences_picture_ui.py", "picture_check.py")
 def test_preferences_expose_the_switches_and_the_film_check():
-    # The film-check card lives in PicturePreferencesMixin (preferences_picture_ui).
+    # The film-check card lived in PicturePreferencesMixin (preferences_picture_ui).
     prefs = "\n".join((ROOT / "src" / name).read_text(encoding="utf-8")
                       for name in ("preferences_ui.py", "preferences_picture_ui.py"))
     assert '"auto_crop"' in prefs and '"auto_deinterlace"' in prefs

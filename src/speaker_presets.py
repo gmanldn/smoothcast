@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import secrets
 
+from name_key import name_key
+
 MAX_PRESETS = 20
 
 
@@ -20,7 +22,7 @@ def save(presets: list[dict], name: str, entries: list[dict], now: float, preset
     if not name or not clean:
         return presets, None
     others = [p for p in presets if p["id"] != preset_id]
-    if any(p["name"].lower() == name.lower() for p in others):
+    if any(name_key(p["name"]) == name_key(name) for p in others):
         return presets, None
     if preset_id is None and len(presets) >= MAX_PRESETS:
         return presets, None

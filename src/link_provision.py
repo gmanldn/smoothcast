@@ -17,6 +17,8 @@ import sys
 import store
 
 _SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "link_sandbox_bwrap.py"
+_PEER_MARKER = "# SmoothCast peer network v1\n"
+_PEER_TOOLS = ("unshare", "slirp4netns", "nft", "ip")
 
 
 def wrapper_path() -> Path:
@@ -24,19 +26,30 @@ def wrapper_path() -> Path:
     return paths.config_dir() / "link-sandbox"
 
 
-def _wrapper_body() -> str:
+def _wrapper_body(*, peer=False) -> str:
     """Bind the wrapper to the current policy, interpreter and sandbox binary."""
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise FileNotFoundError("bubblewrap is missing")
     binary = Path(bwrap).resolve(strict=True)
     policy = hashlib.sha256()
-    for source in (_SCRIPT, _SCRIPT.parent.parent / "src" / "link_egress.py", binary):
+    sources = [_SCRIPT, _SCRIPT.parent.parent / "src" / "link_egress.py", binary]
+    script = _SCRIPT
+    if peer:
+        script = _SCRIPT.with_name("link_sandbox_peer.py")
+        sources.extend([script, Path(sys.executable).resolve(strict=True)])
+        for tool in _PEER_TOOLS:
+            path = shutil.which(tool)
+            if not path:
+                raise FileNotFoundError(tool + " is missing")
+            sources.append(Path(path).resolve(strict=True))
+    for source in sources:
         policy.update(str(source).encode("utf-8"))
         policy.update(b"\0")
         policy.update(hashlib.sha256(source.read_bytes()).digest())
-    return (f"#!/bin/sh\n# SmoothCast policy {policy.hexdigest()}\n"
-            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(_SCRIPT))} \"$@\"\n")
+    marker = _PEER_MARKER if peer else ""
+    return (f"#!/bin/sh\n{marker}# SmoothCast policy {policy.hexdigest()}\n"
+            f"exec {shlex.quote(sys.executable)} {shlex.quote(str(script))} \"$@\"\n")
 
 
 def _matches(path: Path, body: str) -> bool:
@@ -49,18 +62,39 @@ def _matches(path: Path, body: str) -> bool:
         return False
 
 
-def default_launcher() -> str:
-    """Return only a current bundled launcher, never a stale generation."""
-    if unsupported_reason():
-        return ""
+def _peer_selected(path: Path) -> bool:
+    """Remember an explicit owner choice across automatic setup and updates."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        with path.open("rb") as handle:
+            return handle.read(256).startswith(("#!/bin/sh\n" + _PEER_MARKER).encode("ascii"))
+    except OSError:
+        return False
+
+
+def is_peer_launcher(launcher: str) -> bool:
     path = wrapper_path()
     try:
-        return str(path) if _matches(path, _wrapper_body()) else ""
+        return (str(path) == launcher and _peer_selected(path)
+                and not unsupported_reason(peer=True) and _matches(path, _wrapper_body(peer=True)))
+    except (OSError, UnicodeError):
+        return False
+
+
+def default_launcher() -> str:
+    """Return only a current bundled launcher, never a stale generation."""
+    path = wrapper_path()
+    peer = _peer_selected(path)
+    if unsupported_reason(peer=peer):
+        return ""
+    try:
+        return str(path) if _matches(path, _wrapper_body(peer=peer)) else ""
     except (OSError, UnicodeError):
         return ""
 
 
-def unsupported_reason() -> str:
+def unsupported_reason(*, peer=False) -> str:
     if not sys.platform.startswith("linux"):
         return ("the shipped reference launcher is Linux-only; this platform needs its own "
                 "launcher (set SMOOTHCAST_LINK_SANDBOX) that passes 'smoothcast --link-check --qualify'")
@@ -70,18 +104,27 @@ def unsupported_reason() -> str:
         return "cannot determine the Python interpreter path for the launcher"
     if not _SCRIPT.is_file():
         return "scripts/link_sandbox_bwrap.py is missing from this installation; reinstall SmoothCast"
+    if peer:
+        if os.geteuid() == 0:
+            return "peer isolation must be set up as the unprivileged SmoothCast owner, not root"
+        if not _SCRIPT.with_name("link_sandbox_peer.py").is_file():
+            return "peer launcher is missing; reinstall SmoothCast"
+        missing = [tool for tool in _PEER_TOOLS if not shutil.which(tool)]
+        if missing:
+            return "install peer isolation prerequisites: " + ", ".join(missing)
     return ""
 
 
-def install() -> tuple[bool, str]:
-    """Create or refresh the wrapper. Returns (ok, plain message)."""
-    reason = unsupported_reason()
+def install(*, peer=None) -> tuple[bool, str]:
+    """Create or refresh the wrapper, preserving the explicit peer selection."""
+    path = wrapper_path()
+    peer = _peer_selected(path) if peer is None else peer
+    reason = unsupported_reason(peer=peer)
     if reason:
         return False, reason
-    path = wrapper_path()
     try:
         # Preserve the qualification receipt across unchanged room restarts.
-        body = _wrapper_body()
+        body = _wrapper_body(peer=peer)
         path.parent.mkdir(parents=True, exist_ok=True)
         if _matches(path, body):
             return True, str(path)

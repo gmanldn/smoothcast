@@ -104,5 +104,8 @@ def test_default_skills_are_automatic_and_preserve_evidence():
                      "correctness, safety, tests or evidence"):
         assert required in prefix
     root = (Path(__file__).resolve().parents[1] / "AGENTS.md").read_text("utf-8")
-    assert "Both skills apply by default" in root
+    # Root AGENTS.md was deliberately condensed (#3674): the default skills stay
+    # referenced and the evidence-over-brevity rule must remain.
+    assert "Ponytail" in root and "Caveman" in root
+    assert "Correctness, safety and evidence override brevity" in root
     assert len(root) < 3500

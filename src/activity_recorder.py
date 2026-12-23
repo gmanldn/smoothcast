@@ -9,6 +9,8 @@ not a raw thread.
 from __future__ import annotations
 
 from collections import deque
+from threading import Lock
+from typing import Callable
 
 import error_log
 import task_runtime
@@ -18,12 +20,14 @@ FLUSH_SECONDS = 30.0
 
 
 class ActivityRecorder:
-    """A bounded FIFO of (event_type, details) with a dropped-event counter."""
+    """A bounded FIFO of events with per-event or atomic batch persistence."""
 
-    def __init__(self, sink, *, capacity: int = MAX_QUEUE) -> None:
+    def __init__(self, sink, *, capacity: int = MAX_QUEUE, batch_sink=None) -> None:
         self._sink = sink
+        self._batch_sink: Callable[[tuple[tuple[str, dict], ...]], int | None] | None = batch_sink
         self._queue: deque = deque()
         self._capacity = capacity
+        self._drain_lock = Lock()
         self.dropped = 0
 
     def record(self, event_type: str, details: dict | None = None) -> bool:
@@ -36,13 +40,25 @@ class ActivityRecorder:
     def drain(self) -> int:
         """Persist everything queued; a sink failure is dropped and counted, never raised."""
         written = 0
-        while self._queue:
-            event_type, details = self._queue.popleft()
-            try:
-                self._sink(event_type, details)
-                written += 1
-            except Exception:  # noqa: BLE001 - a sink failure must not stall the drain
-                self.dropped += 1
+        with self._drain_lock:  # Preserve FIFO order when shutdown and the worker drain together.
+            while self._queue:
+                count = len(self._queue)
+                batch = tuple(self._queue.popleft() for _ in range(count))
+                if self._batch_sink is not None:
+                    try:
+                        self._batch_sink(batch)
+                        written += len(batch)
+                        continue
+                    except Exception:  # noqa: BLE001 - isolate a bad event through the normal sink
+                        error_log.log("Batched activity write failed; retrying events individually",
+                                      exc_info=True, code="ui.activity_batch_failed")
+
+                for event_type, details in batch:
+                    try:
+                        self._sink(event_type, details)
+                        written += 1
+                    except Exception:  # noqa: BLE001 - a sink failure must not stall the drain
+                        self.dropped += 1
         return written
 
     def pending(self) -> int:
@@ -50,10 +66,12 @@ class ActivityRecorder:
 
 
 def start(sink, *, runtime=None, interval: float = FLUSH_SECONDS,
-          capacity: int = MAX_QUEUE, after_drain=None) -> ActivityRecorder:
+          capacity: int = MAX_QUEUE, after_drain=None,
+          batch_sink: Callable[[tuple[tuple[str, dict], ...]], int | None] | None = None
+          ) -> ActivityRecorder:
     """Start a bounded recorder drained by a runtime daemon; returns the recorder."""
     runtime = runtime if runtime is not None else task_runtime.shared()
-    recorder = ActivityRecorder(sink, capacity=capacity)
+    recorder = ActivityRecorder(sink, capacity=capacity, batch_sink=batch_sink)
     scope = runtime.scope()
 
     def loop(scope):

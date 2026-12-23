@@ -1,0 +1,95 @@
+"""Named project pane integration (#6851)."""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+import portal
+import portal_mix_project_ui
+import portal_mix_projects
+import ui_tokens
+from test_portal import PortalRig
+
+OPT_IN = os.environ.get("SMOOTHCAST_BROWSER_SMOKE") == "1"
+
+
+def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
+    page = portal._page_template()
+    nav = ui_tokens.web_room_nav_html()
+    assert 'href="#projectsPanel"' in nav
+    assert '<section id="projectsPanel" aria-labelledby="projectsHeading">' in page
+    assert "__SC_PROJECT_PANEL__" not in page
+    assert "A saved message appears only after SmoothCast confirms the current revision" in page
+    for operation in ('op:"list"', 'op:"get"', 'op:"switch"',
+                      'op:"create"', 'op:"rename"', 'op:"save"', 'op:"apply"'):
+        assert operation in portal_mix_project_ui.JS
+    assert "projectApplyChoicesButton" in portal_mix_project_ui.HTML
+    assert "in one save" in portal_mix_project_ui.HTML
+    assert "preferred_subtitle_languages" in portal_mix_project_ui.JS
+    assert "compressor_preset" in portal_mix_project_ui.JS
+    assert "No replacement was selected" in portal_mix_project_ui.JS
+    assert "Playback was not changed" in portal_mix_project_ui.JS
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix-projects.json")
+    portal_mix_projects._STORE.clear()
+    rig = PortalRig()
+    rig.server.pin_required = False
+    rig.server.is_host_client = lambda _address: True
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            try:
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Host")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for(state="visible")
+                page.locator('nav a[href="#projectsPanel"]').click()
+                page.get_by_text("No projects saved yet.").wait_for()
+                page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+                page.locator("#projectCreateName").fill("Night Mix")
+                page.locator("#projectCreateButton").click()
+                page.get_by_text("Saved “Night Mix” · revision 1.").wait_for()
+                page.locator("#projectRenameName").fill("Late Night")
+                page.locator("#projectSaveButton").click()
+                page.get_by_text("Saved “Late Night” · revision 2.").wait_for()
+                page.locator("#projectCreateName").fill("Morning Mix")
+                page.locator("#projectCreateButton").click()
+                page.get_by_text("Saved “Morning Mix” · revision 1.").wait_for()
+                page.reload(wait_until="domcontentloaded")
+                page.locator("#dashboard").wait_for(state="visible")
+                page.locator('nav a[href="#projectsPanel"]').click()
+                page.locator("#projectStatus").get_by_text("Opened “Morning Mix”", exact=False).wait_for()
+                assert page.locator("#projectSelect option").filter(has_text="Late Night").count() == 1
+                assert page.locator("#projectContents").inner_text().startswith("0 saved media references")
+                assert "saved audio choices" in page.locator("#projectContents").inner_text()
+                assert "saved caption choices" in page.locator("#projectContents").inner_text()
+                page.locator("#projectSelect").select_option(label="Late Night")
+                page.locator("#projectStatus").get_by_text("Opened “Late Night”", exact=False).wait_for()
+                assert "revision 2" in page.locator("#projectStatus").inner_text()
+                page.locator("#projectSaveChoicesButton").click()
+                page.get_by_text("Saved current Audio and Captions choices · revision 3.").wait_for()
+                page.locator("#projectApplyChoicesButton").click()
+                page.get_by_text("Applied saved Audio and Captions choices · revision 3.").wait_for()
+                page.locator("#projectRenameName").fill("Unsaved name")
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#projectSelect").select_option(label="Morning Mix")
+                page.locator("#projectStatus").get_by_text("Opened “Morning Mix”", exact=False).wait_for()
+                assert not errors, errors
+            finally:
+                context.close()
+                browser.close()
+    finally:
+        rig.close()

@@ -1,0 +1,421 @@
+"""Fast deterministic peer decoder transport contracts (#7954)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from browser_range_source import BLOCK_BYTES
+from growing_file import Cancelled, Stalled, Superseded
+from mesh_playback_source import open_source
+
+KEY = "qh:" + "a" * 32
+TOTAL = 4 * 1024**3
+URL = "http://192.168.1.20:666/"
+
+
+class Reply:
+    def __init__(self, start, end, *, generation="boot.file.1", status=206):
+        self.status = status
+        self.headers = {"Content-Range": f"bytes {start}-{end}/{TOTAL}",
+                        "Content-Length": str(end - start + 1),
+                        "X-SmoothCast-Generation": generation}
+        self.body = b"x" * (end - start + 1)
+        self.read_bytes = 0
+
+    def getheader(self, key):
+        return self.headers.get(key)
+
+    def read(self, length):
+        self.read_bytes += length
+        return self.body[:length]
+
+
+class Wire:
+    def __init__(self):
+        self.calls = []
+        self.closed = []
+        self.replies = []
+        self.url = URL
+        self.origins = ["origin"]
+        self.change = lambda reply: None
+
+    def peer_url(self, origin):
+        return self.url if origin == "origin" else None
+
+    def peers_with(self, key):
+        assert key == KEY
+        return self.origins
+
+    def _open(self, url, key, header, head, *, timeout):
+        assert url == URL and key == KEY and 0 < timeout <= 5
+        start, end = map(int, header.removeprefix("bytes=").split("-"))
+        self.calls.append((head, start, end))
+        reply = Reply(start, end)
+        self.change(reply)
+        self.replies.append(reply)
+        return SimpleNamespace(close=lambda: self.closed.append(True)), reply
+
+
+def test_large_peer_source_reads_header_and_tail_without_complete_copy():
+    wire = Wire()
+    source = open_source(wire, KEY)
+    assert source is not None and source.total == TOTAL
+    assert wire.calls == [(True, 0, 0)]
+    assert wire.replies[0].read_bytes == 0
+    assert source.read(0, 12) == b"x" * 12
+    assert source.read(8, 4) == b"x" * 4  # cached header block
+    assert source.read(TOTAL - 12, 12) == b"x" * 12
+    assert wire.calls == [(True, 0, 0), (False, 0, BLOCK_BYTES - 1),
+                          (False, TOTAL - BLOCK_BYTES, TOTAL - 1)]
+    assert sum(reply.read_bytes for reply in wire.replies) == 2 * BLOCK_BYTES
+    assert len(wire.closed) == len(wire.calls)
+
+
+@pytest.mark.parametrize("header,value", [
+    ("X-SmoothCast-Generation", None),
+    ("X-SmoothCast-Generation", "changed"),
+    ("Content-Range", "bytes 0-1/2"),
+    ("Content-Length", "1"),
+    ("Content-Encoding", "gzip"),
+    ("Transfer-Encoding", "chunked"),
+])
+def test_changed_generation_or_invalid_framing_retires_source(header, value):
+    wire = Wire()
+    source = open_source(wire, KEY)
+    source.read(0, 1)
+    wire.change = lambda reply: reply.headers.update({header: value})
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    assert wire.replies[-1].read_bytes == 0
+    assert len(wire.closed) == len(wire.calls)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_removed_peer_rejects_even_cached_reads():
+    wire = Wire()
+    source = open_source(wire, KEY)
+    source.read(0, 1)
+    wire.url = None
+    with pytest.raises(Superseded):
+        source.read(0, 1)
+    assert len(wire.calls) == 2
+
+
+def test_legacy_peer_without_generation_does_not_admit_direct_source():
+    wire = Wire()
+    wire.change = lambda reply: reply.headers.pop("X-SmoothCast-Generation")
+    assert open_source(wire, KEY) is None
+    assert len(wire.closed) == 1
+    assert not wire.replies[0].read_bytes
+
+
+def test_short_block_is_not_eof_or_a_successful_cached_read():
+    wire = Wire()
+    source = open_source(wire, KEY)
+    wire.change = lambda reply: setattr(reply, "body", b"x")
+    with pytest.raises(Stalled):
+        source.read(0, 1)
+    wire.change = lambda reply: None
+    assert source.read(0, 1) == b"x"
+    assert len(wire.calls) == 3 and len(wire.closed) == 3
+
+
+def test_invalid_key_performs_no_network_io():
+    wire = Wire()
+    assert open_source(wire, "http://example.com") is None
+    assert wire.calls == []
+
+
+def test_transient_peer_overload_does_not_retire_the_source():
+    wire = Wire()
+    source = open_source(wire, KEY)
+    wire.change = lambda reply: setattr(reply, "status", 503)
+    with pytest.raises(Stalled):
+        source.read(0, 1)
+    wire.change = lambda reply: None
+    assert source.read(0, 1) == b"x"
+    assert len(wire.closed) == 3
+
+
+class Swarm(Wire):
+    """Two peers with their own generations; content is `byte` repeated."""
+
+    def __init__(self):
+        super().__init__()
+        self.peers = {"a": "http://10.0.0.1:666/", "b": "http://10.0.0.2:666/"}
+        self.gen = {"a": "boot.a.1", "b": "boot.b.9"}
+        self.byte = {"a": b"x", "b": b"x"}
+        self.total = {"a": TOTAL, "b": TOTAL}
+        self.origins = ["a", "b"]
+        self.busy = set()
+        self.reads = []
+
+    def peer_url(self, origin):
+        return self.peers.get(origin)
+
+    def _open(self, url, key, header, head, *, timeout):
+        name = next(n for n, u in self.peers.items() if u == url)
+        start, end = map(int, header.removeprefix("bytes=").split("-"))
+        self.reads.append((name, head, start, end))
+        reply = Reply(start, end, generation=self.gen[name])
+        reply.headers["Content-Range"] = f"bytes {start}-{end}/{self.total[name]}"
+        reply.body = self.byte[name] * (end - start + 1)
+        if name in self.busy:
+            reply.status = 503
+        return SimpleNamespace(close=lambda: None), reply
+
+
+def test_lost_peer_fails_over_to_a_peer_with_identical_bytes():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b" and swarm.reads[-1][2] == BLOCK_BYTES
+    assert source.read(0, 1) == b"x"  # cache survives the swap
+
+
+def test_replacement_with_different_bytes_is_refused():
+    swarm = Swarm()
+    swarm.byte["b"] = b"y"
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    del swarm.peers["a"]
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_replacement_with_different_size_is_refused():
+    swarm = Swarm()
+    swarm.total["b"] = TOTAL - 1
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    del swarm.peers["a"]
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+
+
+def test_all_peers_gone_ends_cleanly():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.peers.clear()
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+
+
+def test_repeated_stalls_move_to_another_peer():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.busy.add("a")
+    for _ in range(2):
+        with pytest.raises(Stalled):
+            source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1)  # third stall triggers failover
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b"
+
+
+def test_changed_generation_on_origin_fails_over_when_replacement_matches():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    swarm.gen["a"] = "boot.a.2"
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+    assert swarm.reads[-1][0] == "b"
+
+
+def test_cancel_during_failover_stays_cancelled():
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    source.read(0, 1)
+    source.cancel()
+    del swarm.peers["a"]
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+    assert not [r for r in swarm.reads if r[0] == "b"]
+
+
+def inflight_churn_source(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    original, first, second = swarm._open, swarm.peers["a"], swarm.peers["b"]
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head and header.startswith(f"bytes={BLOCK_BYTES}-"):
+            if url == first:
+                read = reply.read
+
+                def remove_origin(length):
+                    data = read(length)
+                    del swarm.peers["a"]
+                    return data
+
+                reply.read = remove_origin
+            elif url == second:
+                # The original witness matches but the in-flight range does not.
+                reply.body = b"z" * len(reply.body)
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    return source
+
+
+def test_inflight_block_must_match_replacement_before_delivery(monkeypatch):
+    source = inflight_churn_source(monkeypatch)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_failover_refuses_endpoint_changed_during_witness(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head:
+            read = reply.read
+
+            def replace_address(length):
+                data = read(length)
+                swarm.peers["b"] = "http://10.0.0.3:666/"
+                return data
+
+            reply.read = replace_address
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_cancel_during_witness_never_adopts_replacement(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+
+    def churn(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if not head:
+            read = reply.read
+
+            def retire(length):
+                data = read(length)
+                source.cancel()
+                return data
+
+            reply.read = retire
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", churn)
+    with pytest.raises(Cancelled):
+        source.read(BLOCK_BYTES, 1)
+    assert source._origin == "a"
+
+
+def deadline_swarm(monkeypatch):
+    """No sleep or network: consume the read budget at exact wire boundaries."""
+    import mesh_playback_source
+
+    now = [100.0]
+    monkeypatch.setattr(mesh_playback_source.time, "monotonic", lambda: now[0])
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+    calls = []
+
+    def slow(url, key, header, head, *, timeout):
+        calls.append((head, timeout))
+        conn, reply = original(url, key, header, head, timeout=timeout)
+        now[0] += 0.5 if head else timeout
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", slow)
+    return swarm, source, calls, original
+
+
+def test_failover_shares_read_budget_and_remains_retryable(monkeypatch):
+    swarm, source, calls, original = deadline_swarm(monkeypatch)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=1.0)
+    assert calls == [(True, 0.75), (False, 0.5)]
+    # No replacement payload was requested after the witness exhausted the budget.
+    monkeypatch.setattr(swarm, "_open", original)
+    assert source.read(BLOCK_BYTES, 1) == b"x"
+
+
+def test_expired_read_never_starts_peer_recovery(monkeypatch):
+    _, source, calls, _ = deadline_swarm(monkeypatch)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=0)
+    assert calls == []
+
+
+def test_busy_transition_lock_uses_remaining_budget(monkeypatch):
+    _, source, calls, _ = deadline_swarm(monkeypatch)
+    attempts = []
+
+    class Busy:
+        def acquire(self, *, timeout):
+            attempts.append(timeout)
+            return False
+
+        def release(self):
+            pytest.fail("unacquired transition lock released")
+
+    monkeypatch.setattr(source, "_transition_lock", Busy())
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=2.0, stall=0.25)
+    assert attempts == [0.25]
+    assert calls == []
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_retiring_mesh_source_revokes_relay_even_if_cache_cancel_fails(monkeypatch, fail):
+    import growing_http
+
+    source = open_source(Wire(), KEY)
+    relay = "http://127.0.0.1:12345/fixture"
+    revoked = []
+    monkeypatch.setattr(growing_http, "publish", lambda item: relay)
+    monkeypatch.setattr(growing_http, "unpublish", revoked.append)
+    assert source.input_url() == relay
+    cancel = source._source.cancel
+
+    if fail:
+        def fail_cancel():
+            raise RuntimeError("fixture: cancellation failed")
+
+        monkeypatch.setattr(source._source, "cancel", fail_cancel)
+        with pytest.raises(RuntimeError, match="cancellation failed"):
+            source.cancel()
+        monkeypatch.setattr(source._source, "cancel", cancel)
+    else:
+        source.cancel()
+
+    assert revoked == [relay]
+    with pytest.raises(Cancelled):
+        source.input_url()
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+    source.close()
+    assert revoked == [relay]
