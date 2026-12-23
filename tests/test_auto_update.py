@@ -3371,3 +3371,31 @@ def test_latest_qualified_tip_swallows_only_the_real_fetch_error(tmp_path, monke
     monkeypatch.setattr(managed_fetch, "recent_history", failing(lookalike))
     with pytest.raises(RuntimeError, match="unrelated"):
         A.latest_qualified_tip(tmp_path, installed, **kwargs())
+
+
+@pytest.mark.parametrize("uncertain", [
+    {"playback": None}, {"playback": 0}, {"playback": ""}, {"playback": []},
+    {"primaries": False}, {"primaries": 0.0}, {"primaries": None},
+    {"primaries": -1}, {"primaries": "0"},
+])
+def test_automatic_install_requires_positive_idle_evidence(tmp_path, uncertain):
+    inputs = {"primaries": 0, "playback": False, **uncertain}
+    assert gate(**inputs) == "wait"
+    action, events, _ = _cycle(tmp_path, facts=inputs)
+    assert action == "wait" and [event[0] for event in events] == ["stage"]
+
+
+def test_verified_non_disruptive_settlement_does_not_require_idle_facts():
+    assert gate(**SETTLE, primaries=None, playback=None) == "settle"
+    assert gate(primaries=0, playback=False) == "start"
+
+
+@pytest.mark.parametrize("primaries", [False, 0.0, None, "0"])
+def test_pending_launch_does_not_accept_malformed_process_count(tmp_path, primaries):
+    facts = {"activation_state": "awaiting_launch", "activation_target": TIP,
+             "running_commit": TIP, "primaries": primaries}
+    assert A.run_once(
+        tmp_path, stage_root=tmp_path / "stage", facts=lambda _: facts,
+        flip=lambda *_: pytest.fail("must not flip"), apply=lambda *_: pytest.fail("must not apply"),
+        resume_launch=lambda *_: pytest.fail("unknown process count"),
+        tip_fn=lambda: TIP) == "none"
