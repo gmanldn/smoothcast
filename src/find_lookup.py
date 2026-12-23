@@ -27,23 +27,33 @@ class MetadataMatches(list):
                          for kind in _FIND_KINDS}
 
 
-def cache_lookup(get_path, *, factory=None):
-    """``get_path()`` returns the cache file path or None; resolved at call time."""
-    state = {"path": None, "cache": None}
-    lock = threading.Lock()
+class CatalogueLookup:
+    """One dynamic canonical database binding for Find reads and discoveries."""
 
-    def lookup(name):
+    def __init__(self, get_path, factory=None):
+        self._get_path, self._factory = get_path, factory
+        self._path = self._cache = None
+        self._lock = threading.Lock()
+
+    def _bound_cache(self):
+        path = self._get_path()
+        if path is None:
+            return None
+        with self._lock:
+            if self._cache is None or self._path != path:
+                make = self._factory
+                if make is None:
+                    from external_metadata_cache import MetadataCache as make
+                self._path, self._cache = path, make(path)
+            return self._cache
+
+    def __call__(self, name):
         try:
-            path = get_path()
-            if path is None or not isinstance(name, str) or not name.strip():
+            if not isinstance(name, str) or not name.strip():
                 return []
-            with lock:
-                if state["cache"] is None or state["path"] != path:
-                    make = factory
-                    if make is None:
-                        from external_metadata_cache import MetadataCache as make
-                    state["path"], state["cache"] = path, make(path)
-                cache = state["cache"]
+            cache = self._bound_cache()
+            if cache is None:
+                return []
             records = cache.search(name, limit=LIMIT)
             return [{key: r.get(key) for key in ("kind", "title", "year", "runtime", "artist", "author",
                                                       "provider", "provider_id", "imdb_id",
@@ -51,7 +61,44 @@ def cache_lookup(get_path, *, factory=None):
                     for r in records if isinstance(r, dict)]
         except Exception:  # noqa: BLE001 - a bad cache must only mean "unknown"
             return []
-    return lookup
+
+    def harvest(self, name, rows, stopped):
+        """Persist a bounded number of direct public catalogue facts, never search aliases."""
+        try:
+            cache = self._bound_cache()
+            if cache is None:
+                return
+            from external_metadata_cache import clean_record
+            wanted = external_identify._normal(name)
+            candidates = [row for row in rows[:LIVE_LIMIT] if isinstance(row, dict)]
+            candidates.sort(key=lambda row: external_identify._normal(row.get("title")) != wanted)
+            seen = set()
+            for row in candidates:
+                if stopped() or len(seen) >= 8:
+                    return
+                # Episodes may contain series fallback facts; books need a
+                # dedicated schema. Do not claim either as qualified records.
+                if row.get("kind") not in ("film", "series", "music") or row.get("ambiguous"):
+                    continue
+                if (row.get("provider"), row["kind"]) not in (
+                        ("Apple", "film"), ("TVmaze", "series"), ("Apple", "music")):
+                    continue
+                if type(row.get("provider_id")) is not int:
+                    continue
+                record = clean_record({**row, "confidence": 0.93,
+                                       "match_basis": "direct_provider_record"})
+                if record is None or record["identity_id"] in seen:
+                    continue
+                seen.add(record["identity_id"])
+                if not stopped():
+                    cache.put_identity(record)
+        except Exception:  # noqa: BLE001 - optional harvesting cannot break Find
+            return
+
+
+def cache_lookup(get_path, *, factory=None):
+    """Return a callable bound to the current canonical cache path."""
+    return CatalogueLookup(get_path, factory)
 
 
 def for_external(external):
@@ -97,6 +144,11 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             if cancelled():
                 return []
             if isinstance(found, list) and not stopped():
+                harvest = getattr(cached, "harvest", None)
+                if callable(harvest):
+                    harvest(name, found, stopped)
+                if cancelled():
+                    return []
                 return MetadataMatches([*found[:LIVE_LIMIT], *retained][:100],
                                        getattr(found, "coverage", None)) if broad else found
             return MetadataMatches(retained, unavailable) if broad else []
