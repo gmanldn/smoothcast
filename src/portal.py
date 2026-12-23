@@ -52,6 +52,7 @@ import peer_discovery
 import participant_panel
 import paths
 import portal_room
+import portal_find_suggest
 import portal_find_watch
 import portal_host_receivers
 import portal_live_poster
@@ -2492,10 +2493,8 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
             return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
-        if handler_name == "find_watch":
-            return portal_find_watch.lookup(self, body)
-        if handler_name == "tmdb_settings_update":
-            return portal_find_watch.save_key(self, body)
+        if handler_name in portal_find_suggest.HANDLERS:
+            return portal_find_suggest.dispatch(self, handler_name, body)
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
@@ -3370,7 +3369,7 @@ __SC_ROOM_GLANCE__
 <form id="findForm" role="search" aria-label="Search shared libraries">
 <label for="findInput">Search films, shows, music and online sources</label><div class="find-field"><input id="findInput" type="search" placeholder="Title, artist or keyword" autocomplete="off" maxlength="200" enterkeyhint="search"><button id="findClear" type="button" class="secondary">Clear</button></div>
 <div class="find-sources"><div class="find-source"><button type="submit" id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button></div><div class="find-source"><button id="youtubeSearch" type="button" class="secondary" aria-describedby="youtubeAvailability">YouTube</button><p id="youtubeAvailability" class="field-hint" hidden>Checking YouTube search availability…</p></div><div class="find-source"><button id="magnetSearch" type="button" class="secondary" aria-describedby="magnetAvailability">Magnet</button><p id="magnetAvailability" class="field-hint" hidden>Checking magnet search availability…</p></div></div>
-<p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel. External searches send your query to those providers.</p>
+<p id="smartFindHint" class="field-hint">SmartFind searches shared libraries, YouTube and configured torrent catalogues in parallel. External searches send your query to those providers. Suggestions may send 3 or more typed characters to Wikidata while online title lookup is on.</p>
 </form>
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
