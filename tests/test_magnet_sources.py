@@ -310,3 +310,37 @@ def test_provider_progress_precedes_slow_source_and_respects_revocation(monkeypa
         assert reports[1] == ("archive", [duplicate, second])
         assert [provider for provider, _ in reports] == ["webtorrent", "archive"]
     assert first["title"] == "Sintel"
+
+
+def test_retained_magnet_rows_are_reported_before_blocked_live_source(monkeypatch):
+    from threading import Event
+
+    retained = {"id": "a" * 40, "title": "Sintel", "source": "Retained"}
+    live = {"id": "b" * 40, "title": "Sintel", "source": "Archive"}
+    live_started = Event()
+    release_live = Event()
+    reports = []
+
+    def archive(*_):
+        live_started.set()
+        assert release_live.wait(timeout=3), "fixture did not release live provider"
+        return [live]
+
+    def report(source, rows):
+        reports.append((source, rows))
+        if source == "retained":
+            release_live.set()
+
+    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [])
+    monkeypatch.setattr(acquisition, "_archive_search_results", archive)
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Sintel", lambda: False,
+        policy={**magnet_sources.DEFAULT_POLICY, "webtorrent": False},
+        cached=lambda *_: [retained],
+        on_source=report,
+    )
+
+    assert live_started.is_set()
+    assert reports[0] == ("retained", [retained])
+    assert [source for source, _ in reports] == ["retained", "archive"]
+    assert [row["id"] for row in results] == [live["id"], retained["id"]]
