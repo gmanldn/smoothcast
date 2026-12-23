@@ -612,6 +612,9 @@ def test_scenario5_finish_auto_advances_and_stop_releases_with_no_leaked_ffmpeg(
     # The last item must outlive confirmation (an ended clip is rightly unconfirmed, #7951)
     # so STOP has live playback to release; item 1 stays short so it finishes and advances.
     e2e.tiny_wav(service.media[1], 20.0)
+    # Item 1 must also outlive confirmation on a slow runner (a 0.2 s clip ends before the fake
+    # receiver is observed playing, so its LOAD is refused unconfirmed); it still finishes soon.
+    e2e.tiny_wav(service.media[0], 4.0)
     for path in service.media[:2]:
         service.client.upload(path)
     assert until(lambda: len(service.client.queue_ids()) == 2), "uploads never reached the queue"

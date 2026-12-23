@@ -1,4 +1,5 @@
 """Remote copy receipts are separate from queue membership and fence revoked sessions."""
+from pathlib import Path
 from types import SimpleNamespace
 
 from cast_portal_queue import PortalQueueMixin, portal_queue_id
@@ -83,7 +84,7 @@ def test_cast_now_copy_casts_first_when_delivered():
     host.queue = ["/lib/a.mkv"]
     host.busy = False
     cast = []
-    host._cast_path = lambda path, offset: cast.append(str(path))
+    host._cast_path = lambda path, offset: cast.append(Path(path).as_posix())
     host._portal_enqueue_contributed = lambda path, who, source, **kw: host.queue.append(path)
     host._portal_observe_queue = lambda: 0
     host._portal_queue_action = lambda op, payload: host.queue.insert(0, host.queue.pop())
@@ -113,7 +114,7 @@ def _deferred_cast_host():
     host._portal_upload_target = lambda: {"target_id": host.target}
     casts = []
     moves = []
-    host._cast_path = lambda path, offset: casts.append(str(path))
+    host._cast_path = lambda path, offset: casts.append(Path(path).as_posix())
     host._portal_enqueue_contributed = lambda path, who, source, **kw: host.queue.append(path)
     host._portal_observe_queue = lambda: 0
 
