@@ -19,6 +19,7 @@ BASELINE = ROOT / "docs" / "complexity-baseline.json"
 LARGE_MODULE = 1200
 TOTAL_TOLERANCE = 0.25   # growth over baseline that fails --check
 MODULE_TOLERANCE = 0.25
+SMALL_MODULE = 250       # a percentage of a tiny baseline is noise: modules this size or smaller never trip
 TOP = 10
 
 
@@ -104,7 +105,7 @@ def compare(current: dict, baseline: dict) -> list[str]:
                         f"by more than {TOTAL_TOLERANCE:.0%}")
     for name, count in current["modules"].items():
         base = baseline.get("modules", {}).get(name)
-        if base is not None and count > base * (1 + MODULE_TOLERANCE):
+        if base is not None and count > max(base * (1 + MODULE_TOLERANCE), SMALL_MODULE):
             problems.append(f"{name} grew to {count} lines from {base}")
         if base is None and count > LARGE_MODULE:
             problems.append(f"new module {name} has {count} lines (limit {LARGE_MODULE})")

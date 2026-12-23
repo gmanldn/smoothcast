@@ -256,3 +256,48 @@ def test_missing_command_arguments_are_value_errors_and_not_remembered(args):
         store.submit("c", "move_many" if args else "remove")
     assert not store.has_command("c") and store.state.items == ["a", "b"]
     assert store.state.revision == 1
+
+def test_add_at_inserts_durably_and_replays():
+    store = QueueStore(["a", "c"])
+    events = store.submit("1", "add_at", ["b"], 1)
+    assert len(events) == 1 and events[0].kind == "replaced"
+    assert store.state.items == ["a", "b", "c"]
+    assert store.state.revision == 2
+    assert replay(store.log).items == ["a", "b", "c"]
+
+
+def test_add_at_clamps_position_and_deduplicates_like_append():
+    store = QueueStore(["a"])
+    store.submit("1", "add_at", ["a", "b"], 5)      # duplicate dropped, end clamped
+    assert store.state.items == ["a", "b"]
+    assert store.submit("2", "add_at", ["b"], 0) == ()   # nothing new -> no event
+    assert store.state.items == ["a", "b"] and store.state.revision == 2
+
+
+def test_add_at_front_and_batch_stay_contiguous():
+    store = QueueStore(["a", "d"])
+    store.submit("1", "add_at", ["b", "c"], 1)
+    assert store.state.items == ["a", "b", "c", "d"]
+    store.submit("2", "add_at", ["z"], 0)
+    assert store.state.items == ["z", "a", "b", "c", "d"]
+    assert replay(store.log).items == store.state.items
+
+
+def test_add_at_is_idempotent_and_revision_fenced():
+    store = QueueStore(["a"])
+    first = store.submit("k", "add_at", ["b"], 0)
+    assert first and store.state.items == ["b", "a"]
+    assert store.submit("k", "add_at", ["z"], 0) == first    # same id, no second effect
+    assert store.state.items == ["b", "a"]
+    assert store.submit("other", "add_at", ["c"], 1, expected_revision=0) == ()
+    assert store.state.items == ["b", "a"]
+
+
+def test_add_at_rejects_a_non_integer_or_missing_position():
+    store = QueueStore(["a"])
+    with pytest.raises(ValueError):
+        store.submit("1", "add_at", ["b"], "next")
+    with pytest.raises(ValueError):
+        store.submit("2", "add_at", ["b"])
+    assert store.state.items == ["a"] and store.state.revision == 1
+

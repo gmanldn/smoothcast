@@ -1,0 +1,190 @@
+"""DlnaReceiverPort against the in-process fake renderer: transport, view, errors, polling (#2007)."""
+from __future__ import annotations
+
+import sys
+import threading
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import dlna  # noqa: E402
+import dlna_receiver_port  # noqa: E402
+import receiver_ports  # noqa: E402
+from fake_receivers import FakeDlnaRenderer, allow_loopback  # noqa: E402
+from headless_owner import HeadlessOwner  # noqa: E402
+
+
+def fake_media(path: Path):
+    path.write_bytes(b"x" * 64)
+    return mock.Mock(path=path, vcodec="h264", acodec="aac", pix_fmt="yuv420p",
+                     width=1280, height=720, fps=25.0, duration=600.0)
+
+
+@pytest.fixture
+def tv():
+    with allow_loopback(), FakeDlnaRenderer(name="Den TV") as fake:
+        yield fake
+
+
+@pytest.fixture
+def clip(tmp_path):
+    return tmp_path / "Film.mp4"
+
+
+@pytest.fixture
+def port(tv, clip):
+    media = fake_media(clip)
+    port = dlna_receiver_port.DlnaReceiverPort(
+        tv.renderer(), probe=lambda _path: media, local_ip=lambda _host: "127.0.0.1")
+    yield port
+    port.close()
+
+
+def test_load_starts_the_renderer_and_serves_the_real_url(tv, port, clip):
+    assert port.load(str(clip)) is True
+    assert tv.state == "PLAYING" and tv.uri.startswith("http://127.0.0.1:")
+    assert port.has_session
+    status, _headers, body = tv.fetch_media(tv.uri)
+    assert status in (200, 206) and len(body) == 64
+
+
+def test_transport_commands_reach_the_renderer(tv, port, clip):
+    assert port.load(str(clip))
+    assert port.pause() and tv.state == "PAUSED_PLAYBACK"
+    assert port.resume() and tv.state == "PLAYING"
+    assert port.seek(125.0) and tv.position == 125.0
+    assert port.set_volume(0.4) and tv.volume == 40
+    assert port.stop() and tv.state == "STOPPED"
+    assert not port.has_session
+    assert port.stop() is False  # nothing left to stop
+
+
+def test_view_reports_host_state_has_info_active(tv, port, clip):
+    assert port.view() == {"host": "127.0.0.1", "state": "IDLE", "has_info": True, "active": False}
+    port.load(str(clip))
+    assert port.view() == {"host": "127.0.0.1", "state": "PLAYING", "has_info": True, "active": True}
+    tv.drop("GetTransportInfo", times=5)
+    assert port.view() == {"host": "127.0.0.1", "state": "OFFLINE", "has_info": False, "active": False}
+
+
+def test_renderer_refusing_a_command_is_refused_not_raised(tv, port, clip):
+    port.load(str(clip))
+    tv.fail("Pause", upnp_code=701)
+    assert port.pause() is False
+    tv.fail("Seek", upnp_code=710)
+    assert port.seek(5) is False
+
+
+def test_volume_is_refused_without_rendering_control(clip):
+    with allow_loopback(), FakeDlnaRenderer(rendering_control=False) as bare:
+        media = fake_media(clip)
+        port = dlna_receiver_port.DlnaReceiverPort(
+            bare.renderer(), probe=lambda _p: media, local_ip=lambda _h: "127.0.0.1")
+        port.load(str(clip))
+        assert port.set_volume(0.5) is False and bare.calls_of("SetVolume") == []
+        port.close()
+
+
+def test_failed_set_uri_is_a_refused_load_and_never_stops_a_foreign_film(tv, port, clip):
+    tv.state, tv.uri = "PLAYING", "http://other/film"
+    tv.fail("SetAVTransportURI", upnp_code=501)
+    assert port.load(str(clip)) is False
+    assert port.last_error == dlna_receiver_port.REFUSED
+    assert tv.calls_of("Stop") == [] and not port.has_session
+
+
+def test_unsupported_format_maps_to_the_desktop_message_and_code(tv, port, clip):
+    with mock.patch.object(dlna, "negotiate_media_type", side_effect=dlna.DlnaError("none")), \
+            mock.patch.object(dlna_receiver_port.error_log, "log") as log:
+        assert port.load(str(clip)) is False
+    assert port.last_error == dlna_receiver_port.NO_FORMAT
+    assert log.call_args.kwargs["code"] == "cast.no_supported_format"
+
+
+def test_probe_failure_is_a_refused_load(tv, clip):
+    def boom(_path):
+        raise OSError("unreadable")
+    port = dlna_receiver_port.DlnaReceiverPort(tv.renderer(), probe=boom)
+    assert port.load(str(clip)) is False
+    assert tv.calls_of("SetAVTransportURI") == [] and tv.calls_of("Stop") == []
+
+
+def test_second_load_replaces_the_session_without_stopping_the_renderer(tv, port, clip):
+    port.load(str(clip))
+    assert port.load(str(clip))
+    assert tv.calls_of("Stop") == [] and tv.state == "PLAYING"
+
+
+def test_transport_waits_for_a_pending_load(tv, port, clip):
+    port.begin_load()
+    done = []
+    worker = threading.Thread(target=lambda: done.append(port.pause()))
+    worker.start()
+    worker.join(0.2)
+    assert worker.is_alive()  # held behind the LOAD
+    port.load(str(clip))
+    worker.join(5)
+    assert done == [True] and tv.state == "PAUSED_PLAYBACK"
+
+
+def test_poller_feeds_position_and_state_into_the_room(tv, port, clip):
+    owner = HeadlessOwner(port=port)
+    assert owner.handle("play", {"media": str(clip)})["accepted"]
+    seen = []
+    poller = dlna_receiver_port.DlnaStatusPoller(
+        port, lambda name, info: (seen.append((name, info)),
+                                  owner.room.observe_receiver_status(name, info)),
+        lambda: None, 1.0)
+    tv.advance(42)
+    assert poller.tick() is True
+    assert seen[0][0] == port.name and seen[0][1]["current_time"] == 42.0
+    playback = owner.room.snapshot()["playback"]
+    assert playback["status"] == "playing" and playback["position"] == 42.0
+    port.pause()
+    poller.tick()
+    assert owner.room.snapshot()["playback"]["status"] == "paused"
+
+
+def test_poller_skips_when_no_session(tv, port):
+    seen = []
+    assert dlna_receiver_port.DlnaStatusPoller(port, lambda *a: seen.append(a), lambda: None, 1).tick() is False
+    assert seen == []
+
+
+def test_end_of_media_is_observed_as_idle(tv, port, clip):
+    owner = HeadlessOwner(port=port)
+    owner.handle("play", {"media": str(clip)})
+    tv.advance(10_000)  # past the fake's duration -> STOPPED
+    owner.room.observe_receiver_status(port.name, port.poll())
+    assert owner.room.snapshot()["playback"]["status"] == "idle"
+
+
+# -- choosing the port by receiver kind ------------------------------------------------------
+
+def test_kind_of_distinguishes_cast_and_dlna():
+    assert receiver_ports.kind_of("192.168.1.9:8009") == "cast"
+    assert receiver_ports.kind_of("DLNA · Den TV · 192.168.1.5") == "dlna"
+    assert receiver_ports.kind_of("http://192.168.1.5:49152/desc.xml") == "dlna"
+    for bad in ("", "tv", "192.168.1.9", "ftp://x:1"):
+        with pytest.raises(ValueError):
+            receiver_ports.kind_of(bad)
+
+
+def test_make_receiver_port_cast_and_dlna(tv):
+    cast = receiver_ports.make_receiver_port("127.0.0.1:8009")
+    assert type(cast).__name__ == "CastReceiverPort"
+    renderer = tv.renderer()
+    chosen = receiver_ports.make_receiver_port(renderer.key, dlna_by_key={renderer.key: renderer})
+    assert isinstance(chosen, dlna_receiver_port.DlnaReceiverPort) and chosen.name == renderer.key
+    with pytest.raises(ValueError, match="Scan again"):
+        receiver_ports.make_receiver_port(renderer.key, dlna_by_key={})
+
+
+def test_make_receiver_port_resolves_a_description_url(tv):
+    chosen = receiver_ports.make_receiver_port(tv.location)
+    assert chosen.renderer.name == "Den TV" and chosen.renderer.supports_rendering_control

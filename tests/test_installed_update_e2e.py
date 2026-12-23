@@ -16,6 +16,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -31,6 +32,8 @@ import managed_fetch  # noqa: E402
 import managed_generations  # noqa: E402
 import managed_probe  # noqa: E402
 
+_REAL_PROBE = managed_probe.default_probe   # the fixture stubs the module attribute
+
 TIP1 = "1" * 39 + "a"       # running build
 TIP2 = "2" * 39 + "b"       # new develop tip on the fake web
 DATE = "2026-12-03T09:00:00Z"
@@ -40,6 +43,11 @@ FILES = {
     "src/cast_control.py": b"print('app')\n",
     "src/version.py": b"VERSION = '1.2.3'\n",
 }
+
+
+# Linux-only path: installed_update.refresh runs the updater only where /proc exists.
+LINUX_PROC = pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(),
+                                reason="Linux-only /proc update path")
 
 
 # ---- booby trap -------------------------------------------------------------------------------
@@ -72,6 +80,18 @@ def _mentions(value: object) -> bool:
     return False
 
 
+def _reject(reason: str) -> None:
+    """Record a forbidden decoy touch, then refuse it.
+
+    Recording first keeps ``assert_decoy_untouched`` and the post-mortem happy;
+    raising afterwards makes the trap fire on every host. On Windows a zeroed
+    mode is not an access-denial mechanism, so an audit hook that only records
+    lets a decoy touch through unnoticed (#4723).
+    """
+    _TRAP.hits.append(reason)
+    raise PermissionError(f"decoy checkout was touched: {reason}")
+
+
 def _audit(event: str, args: tuple) -> None:
     if not _TRAP.active:
         return
@@ -81,9 +101,9 @@ def _audit(event: str, args: tuple) -> None:
         executable, argv, cwd, env = args
         _TRAP.spawns.append([str(a) for a in argv])
         if _mentions(executable) or _mentions(argv) or _mentions(cwd) or _mentions(env):
-            _TRAP.hits.append(f"spawn {argv!r} cwd={cwd!r}")
+            _reject(f"spawn {argv!r} cwd={cwd!r}")
     elif event in _FS_EVENTS and _mentions(args):
-        _TRAP.hits.append(f"{event} {args[:1]!r}")
+        _reject(f"{event} {args[:1]!r}")
 
 
 sys.addaudithook(_audit)
@@ -239,16 +259,12 @@ def test_2_download_stages_exact_archive_without_git(world):
     assert stage == world.stage_root / TIP2[:12]
     assert managed_fetch.is_archive_stage(stage)
     assert (stage / "src/version.py").read_bytes() == world.web.files[TIP2]["src/version.py"]
-    assert (stage / managed_fetch.MARKER).read_text().splitlines() == [TIP2, "2026-12-03 090000"]
+    assert (stage / managed_fetch.MARKER).read_bytes() == f"{TIP2}\n2026-12-03 090000\n".encode("ascii")
     assert any("codeload.github.com" in u for u in world.web.requests)
     assert not any(s and Path(s[0]).name == "git" for s in _TRAP.spawns), _TRAP.spawns
     assert_decoy_untouched()
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580/#1695: prepare_generation shells out to git (commit_display_date/export_manifest) on an "
-    "archive stage that has no .git, so installed auto-update cannot stage a new generation "
-    "('could not prepare the managed generation')"))
 def test_3_stage_generation_from_downloaded_archive(world):
     stage = auto_update.stage_installed(world.stage_root, TIP2)
     logs: list[str] = []
@@ -257,10 +273,6 @@ def test_3_stage_generation_from_downloaded_archive(world):
     assert managed_activation.read_active(world.root)["current"] == TIP1   # preparing never switches
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580: an archive stage carries src/.smoothcast-build written by managed_fetch; exporting the "
-    "stage tree as the generation manifest collides with the reserved build marker "
-    "(stage_local_snapshot refuses it), independent of the git issue in test_3"))
 def test_3b_downloaded_stage_tree_is_stageable_as_generation(world):
     stage = auto_update.stage_installed(world.stage_root, TIP2)
     files = {p.relative_to(stage).as_posix(): p.read_bytes() for p in stage.rglob("*") if p.is_file()}
@@ -313,10 +325,6 @@ def test_5b_rolled_back_tip_is_not_retried(world):
     assert not world.stage_root.exists()                 # nothing was even downloaded again
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "#580/#1695/#2368: full installed cycle (web check -> archive stage -> generation -> qualify -> "
-    "activate) cannot reach 'start' because prepare_generation needs git on an archive stage; "
-    "run_once reports 'wait' and the stale 'New generation could not be prepared' state"))
 def test_6_full_cycle_check_to_activate(world):
     world.web.green.add(TIP2)
     logs: list[str] = []
@@ -333,6 +341,41 @@ def test_6_full_cycle_check_to_activate(world):
     assert_decoy_untouched()
 
 
+def test_6b_gtk_era_install_migrates_to_daemon_only_generation_with_real_probe(world, monkeypatch):
+    """GTK-era install plus a retained SMOOTHCAST_REQUIRE_GTK=1 migrates to a daemon-only release (#3761, #3756).
+
+    The real ``managed_probe.default_probe`` runs (the fixture's stub is undone); only host
+    facts (interpreter, cast deps, media tools, daemon import) are stubbed, and any GTK
+    probe fails the test because the candidate has no native entry.
+    """
+    import bootstrap
+    daemon_only = {k: v for k, v in world.web.files[TIP2].items() if k != "src/cast_control.py"}
+    daemon_only["src/sc_core_daemon.py"] = b"print('daemon')\n"
+    world.web.files[TIP2] = daemon_only
+    world.web.green.add(TIP2)
+    monkeypatch.setattr(managed_probe, "default_probe", _REAL_PROBE)
+    monkeypatch.setenv("SMOOTHCAST_REQUIRE_GTK", "1")
+    monkeypatch.setattr(bootstrap, "gui_ok", lambda *a, **k: pytest.fail("GTK probed for a daemon-only release"))
+    monkeypatch.setattr(bootstrap, "python_ok", lambda *a, **k: True)
+    monkeypatch.setattr(bootstrap, "works", lambda *a, **k: True)
+    monkeypatch.setattr(bootstrap, "check_tools", lambda *a, **k: [])
+    monkeypatch.setattr(managed_probe, "daemon_importable", lambda *a, **k: True)
+    logs: list[str] = []
+    out = auto_update.run_once(
+        world.root, stage_root=world.stage_root, facts=_facts, flip=lambda s, t: False,
+        apply=lambda stage, tip: auto_update.install_update(world.root, stage, tip, log=logs.append),
+        tip_fn=lambda: auto_update.latest_tip(run=_no_git),
+        verdict_fn=lambda sha: auto_update.qualified_regression(sha, fetch=world.web.verdict),
+        probe_fn=lambda stage: auto_update.health_probe(stage, installed=world.root),
+        validate_fn=lambda stage, tip: True, log=logs.append)
+    assert out == "start", logs
+    assert managed_activation.read_active(world.root)["current"] == TIP2
+    assert not (world.root / "releases" / TIP2 / "src" / "cast_control.py").exists()
+    assert (world.root / "releases" / TIP1 / "src" / "cast_control.py").is_file()   # rollback target intact
+    assert_decoy_untouched()
+
+
+@LINUX_PROC
 def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monkeypatch):
     """The cold-start dispatcher spawns only the installed updater, with no decoy in argv/env/cwd."""
     seen = {}
@@ -341,8 +384,8 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
         def wait(self, timeout=None):
             return 0
 
-    def fake_spawn(argv, env):
-        seen.update(argv=argv, env=env, cwd=None)
+    def fake_spawn(argv, env, *, installed):
+        seen.update(argv=argv, env=env, cwd=str(installed))
         return _Done()
 
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "boot-cache"))
@@ -350,6 +393,7 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
     assert installed_update.refresh(world.root, "linux", lambda: []) == 0
     assert seen["argv"][1:] == [str(world.root / "setup/auto_update.py"), "--run",
                                 "--installed", str(world.root)]
+    assert seen["cwd"] == str(world.root)
     assert not _mentions(seen["argv"]) and not _mentions(seen["env"]) and not _mentions(seen["cwd"])
     assert "SMOOTHCAST_LAUNCH_SOURCE" not in os.environ
     assert not any(k.startswith("GIT_") for k in seen["env"])
@@ -357,8 +401,62 @@ def test_7_refresh_dispatch_never_forwards_checkout_state(world, tmp_path, monke
 
 
 def test_8_trap_is_live(decoy):
-    """Guard the guard: the booby trap must actually fire (otherwise the suite proves nothing)."""
+    """Guard the guard: the trap must fire for list, open and spawn on every host (#4723).
+
+    A zeroed POSIX mode is not access denial on Windows, so the audit hook must
+    itself raise; assert each forbidden channel is refused and recorded.
+    """
     with pytest.raises(PermissionError):
         (decoy / "setup").iterdir().__next__()
     assert any("os.listdir" in h or "os.scandir" in h for h in _TRAP.hits), _TRAP.hits
     _TRAP.hits.clear()
+    with pytest.raises(PermissionError):
+        (decoy / "setup" / "auto_update.py").read_bytes()
+    assert any(h.startswith("open") for h in _TRAP.hits), _TRAP.hits
+    _TRAP.hits.clear()
+    with pytest.raises(PermissionError):
+        subprocess.Popen([sys.executable, "-c", "pass"], cwd=str(decoy))
+    assert any(h.startswith("spawn") for h in _TRAP.hits), _TRAP.hits
+    _TRAP.hits.clear()
+
+
+def test_9_git_ignores_user_and_system_config(monkeypatch):
+    """#3057: url.insteadOf in ~/.gitconfig must not be able to redirect origin."""
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen.update(env=kw["env"])
+        return type("Done", (), {"stdout": "x\n"})()
+
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/somewhere/else")
+    auto_update._git("--version", run=fake_run)
+    env = seen["env"]
+    assert env["GIT_CONFIG_GLOBAL"] == os.devnull
+    assert env["GIT_CONFIG_SYSTEM"] == os.devnull
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+
+
+def test_10_installer_records_no_checkout_path_in_installed_src(tmp_path):
+    """#3057: the installed src/ never carries the path of the checkout it was copied from."""
+    import shutil
+    import subprocess
+
+    import install_location  # noqa: E402
+
+    if not shutil.which("git"):
+        pytest.skip("requires local Git")
+    source = tmp_path / "DECOY-source-checkout"
+    (source / "src").mkdir(parents=True)
+    (source / "src" / "player.py").write_text("x\n")
+    for args in (("init", "-q"), ("config", "user.email", "t@example.invalid"),
+                 ("config", "user.name", "t"), ("add", "."), ("commit", "-qm", "i")):
+        subprocess.run(["git", "-C", str(source), *args], check=True)
+    target = tmp_path / "installed"
+    with install_location.installed_sources(source, target):
+        pass
+    assert (target / "src" / ".smoothcast-build").is_file()   # revision is still recorded
+    assert not (target / "src" / install_location.SOURCE_MARKER).exists()
+    for path in target.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert str(source).encode() not in data and source.name.encode() not in data, path

@@ -4,13 +4,19 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
+import json
 import math
+import shutil
 import stat
 import subprocess
+import threading
+import time
 import uuid
 
+import art_source
 import aspect_override
 import picture_adjustments
+import media_probe_runner
 import media_tools
 
 
@@ -217,27 +223,56 @@ def cover_art(source: Path, *, timeout: int = 8) -> bytes:
         raise CaptureError(f"Source is missing: {source.name}") from exc
     if not stat.S_ISREG(info.st_mode):
         raise CaptureError(f"Source is not a regular file: {source.name}")
-    command = [
-        media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
-        "-i", str(source), "-map", "0:v:0", "-an", "-sn", "-dn",
-        "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
-        "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
-    ]
+    deadline = time.monotonic() + timeout
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                check=False)
+        probe = media_probe_runner._ffprobe_cancellable([
+            media_tools.resolve_media_tool("ffprobe"), "-v", "error",
+            "-protocol_whitelist", "file", "-select_streams", "v",
+            "-show_entries", "stream=index,codec_type:stream_disposition=attached_pic",
+            "-of", "json", "-i", str(source),
+        ], threading.Event(), timeout=timeout, max_stdout=128 * 1024)
+        if probe.returncode:
+            raise CaptureError("No embedded cover art")
+        index = art_source.embedded_art_index(json.loads(probe.stdout))
+        if type(index) is not int or not 0 <= index <= 65535:
+            raise CaptureError("No embedded cover art")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CaptureError("Cover art extraction timed out")
+        command = [
+            media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-protocol_whitelist", "file", "-threads", "1", "-filter_threads", "1",
+            "-i", str(source), "-map", f"0:{index}", "-an", "-sn", "-dn",
+            "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease",
+            "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=remaining, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Cover art extraction timed out") from exc
-    except OSError as exc:
-        raise CaptureError(f"Cannot start FFmpeg: {exc}") from exc
-    if result.returncode or not result.stdout.startswith(b"\xff\xd8"):
+    except media_probe_runner.StreamError as exc:
+        raise CaptureError("No embedded cover art") from exc
+    except (OSError, ValueError, RecursionError) as exc:
+        raise CaptureError("Embedded cover art unavailable") from exc
+    data = result.stdout
+    if result.returncode or not (4 <= len(data) <= 256 * 1024
+                                 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
         raise CaptureError("No embedded cover art")
-    return result.stdout
+    return data
+
+
+def _niced(command: list[str], level: int) -> list[str]:
+    """Prefix ``nice`` so background crawls (Up Next stills) yield CPU to casting.
+
+    A prefix, not preexec_fn: forking with a hook is unsafe in a threaded process.
+    """
+    tool = shutil.which("nice") if level else None
+    return [tool, "-n", str(max(1, min(19, int(level)))), *command] if tool else command
 
 
 def preview_frame(source: Path, position: float, *, timeout: int = 12,
                   video_stream_index: int = 0, aspect_mode: str = "original",
-                  picture_config: dict | None = None, fast: bool = False) -> bytes:
+                  picture_config: dict | None = None, fast: bool = False,
+                  nice: int = 0) -> bytes:
     """Decode a small JPEG frame for the pre-cast scrubber, without writing files.
 
     This runs only in a worker thread. A bounded output resolution and timeout
@@ -268,8 +303,8 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
         "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
     ]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout,
-                                check=False)
+        result = subprocess.run(_niced(command, nice), capture_output=True,
+                                timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise CaptureError("Frame preview timed out") from exc
     except OSError as exc:
@@ -278,3 +313,32 @@ def preview_frame(source: Path, position: float, *, timeout: int = 12,
         detail = result.stderr.decode("utf-8", errors="replace").strip().splitlines()
         raise CaptureError((detail[-1] if detail else "No preview frame available")[-240:])
     return result.stdout
+
+
+def poster_frame(source: Path, *, timeout: float = 6.0) -> bytes:
+    """First sufficiently non-black frame in a bounded local opening scan.
+
+    Reject frames dominated by black, including opening logos and thin lines.
+    Select the first real motion-video stream (never an attached picture);
+    one low-resolution JPEG, no network input, no continuous decode.
+    """
+    source = Path(source)
+    try:
+        if not source.is_absolute() or not stat.S_ISREG(source.stat().st_mode):
+            raise CaptureError("Poster source is not a local regular file")
+        result = subprocess.run([
+            media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
+            "-t", "30", "-i", str(source), "-map", "0:V:0", "-an", "-sn", "-dn",
+            "-vf", "scale=320:180:force_original_aspect_ratio=decrease,"
+                   "blackframe=amount=0:threshold=32,"
+                   "metadata=mode=select:key=lavfi.blackframe.pblack:value=85:function=less",
+            "-frames:v", "1", "-q:v", "4", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1",
+        ], capture_output=True, timeout=min(6.0, timeout), check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CaptureError("Poster frame unavailable") from exc
+    data = result.stdout
+    if result.returncode or not (4 <= len(data) <= 256 * 1024
+                                 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+        raise CaptureError("No non-black frame in the opening scan")
+    return data

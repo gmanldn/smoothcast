@@ -25,6 +25,11 @@ def valid_correlation_id(value) -> bool:
     return isinstance(value, str) and bool(_CID.match(value))
 
 
+def _json_safe(value):
+    """An overflow percentile is ``inf``, which ``json.dumps`` writes as the invalid token ``Infinity``; say ``above_ms`` instead."""
+    return {"above_ms": BOUNDS_MS[-1]} if value == float("inf") else value
+
+
 class Stats:
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
@@ -75,7 +80,7 @@ class Stats:
             return {"bounds_ms": list(BOUNDS_MS), "metrics": {k: list(v) for k, v in sorted(self._h.items())}}
 
     def summary(self) -> dict:
-        return {k: {"count": sum(v), **{f"p{p}": self.percentile(k, p) for p in (50, 95, 99)}} for k, v in self.snapshot()["metrics"].items()}
+        return {k: {"count": sum(v), **{f"p{p}": _json_safe(self.percentile(k, p)) for p in (50, 95, 99)}} for k, v in self.snapshot()["metrics"].items()}
 
     def restore(self, data) -> None:
         """Load a persisted snapshot; anything malformed or from different bounds is ignored."""

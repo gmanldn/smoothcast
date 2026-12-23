@@ -1,6 +1,7 @@
 """#417: every listener keeps the trusted-home-LAN boundary."""
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 import re
 import sys
@@ -13,9 +14,40 @@ from test_room_conformance import RoomHarness
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
+_ROUTER_MAPPING = re.compile(
+    r"AddPortMapping|AddAnyPortMapping|WANIPConnection|WANPPPConnection|"
+    r"natpmp|nat-pmp|miniupnp|upnpclient", re.I,
+)
+
+
+def _mentions_router_mapping_outside_module_docstring(source: str) -> bool:
+    module = ast.parse(source)
+    if ast.get_docstring(module, clean=False) is None:
+        return bool(_ROUTER_MAPPING.search(source))
+
+    # Exclude only the parsed module docstring. Keep strings and imports in
+    # executable statements, including statements on the docstring's line.
+    docstring = ast.get_source_segment(source, module.body[0])
+    assert docstring is not None
+    prefix, _, suffix = source.partition(docstring)
+    return bool(_ROUTER_MAPPING.search(prefix) or _ROUTER_MAPPING.search(suffix))
+
+
+@pytest.mark.parametrize(("source", "detected"), [
+    ('"""Planning only; no NAT-PMP adapter."""\nPORT = 6666', False),
+    ('import natpmp', True),
+    ('"""Planning only; no NAT-PMP adapter."""; protocol = "WANIPConnection"', True),
+    ('"""Planning only; no NAT-PMP adapter."""\noperation = "AddPortMapping"', True),
+    ('def adapter():\n    return "WANPPPConnection"', True),
+    ('# AddPortMapping review marker\n"""Planning only; no NAT-PMP adapter."""', True),
+])
+def test_router_mapping_guard_distinguishes_module_documentation(source, detected):
+    assert _mentions_router_mapping_outside_module_docstring(source) is detected
+
+
 def test_no_router_port_mapping_code_exists():
-    pattern = re.compile(r"AddPortMapping|AddAnyPortMapping|WANIPConnection|WANPPPConnection|natpmp|nat-pmp|miniupnp|upnpclient", re.I)
-    hits = [p.name for p in SRC.glob("*.py") if pattern.search(p.read_text(encoding="utf-8"))]
+    hits = [path.name for path in sorted(SRC.glob("*.py"))
+            if _mentions_router_mapping_outside_module_docstring(path.read_text(encoding="utf-8"))]
     assert hits == [], f"the home LAN is the boundary; no router mapping allowed: {hits}"
 
 

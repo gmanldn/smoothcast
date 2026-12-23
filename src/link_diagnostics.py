@@ -27,7 +27,7 @@ _MAX_MISSING = 8
 _MAX_NAME = 80
 _PLATFORM = "supported platform (Linux, macOS or Windows)"
 _PLATFORM_HELP = "link acquisition is not qualified on this operating system; use Linux, macOS or Windows"
-_LAUNCHER_HELP = "run 'smoothcast --link-check --setup' to install and attack-test the bundled bubblewrap launcher (needs the 'bubblewrap' package); it covers YouTube only, because BitTorrent peers cannot be filtered through it, so magnets also need your own torrent-capable launcher in SMOOTHCAST_LINK_SANDBOX that passes 'smoothcast --link-check --qualify'"
+_LAUNCHER_HELP = "run 'smoothcast --link-check --setup' to install and attack-test the bundled bubblewrap launcher (needs the 'bubblewrap' package); for BitTorrent, install slirp4netns, nftables and iproute2, then run 'smoothcast --link-check --setup-peer' as the unprivileged owner, or configure your own qualified launcher in SMOOTHCAST_LINK_SANDBOX"
 _LAUNCHER_HELP_OTHER = "set SMOOTHCAST_LINK_SANDBOX to an executable launcher that blocks local and private network access and limits files, disk, processes and time; the shipped reference launcher uses bubblewrap and is Linux-only, so this platform needs its own launcher and 'smoothcast --link-check --qualify' must pass before it is trusted"
 _QUALIFY = "qualified isolation (run smoothcast --link-check --qualify)"
 _QUALIFY_STEP = "run 'smoothcast --link-check --qualify' to attack-test the launcher before it is trusted"
@@ -94,6 +94,8 @@ def rows(readiness: dict, *, running: dict | None = None, platform: str | None =
                  _INSTALL.get(system, {}).get(name, "install " + name) for name in missing]
         if enabled and not verified and _QUALIFY not in missing:
             steps.append(_QUALIFY_STEP)
+        if system == "linux" and kind == "magnet" and not verified and _QUALIFY in missing:
+            steps.append("for the bundled peer launcher, install slirp4netns, nftables and iproute2; run smoothcast --link-check --setup-peer as the unprivileged owner")
         out.append({"kind": kind, "label": LABELS[kind], "status": status,
                     "summary": summary, "repair": steps})
     return out

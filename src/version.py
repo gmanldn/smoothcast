@@ -16,9 +16,9 @@ import commit_identity
 from version_parse import parse_version_text  # noqa: F401  (re-export)
 
 MAJOR = 2
-MINOR = 5
-PATCH = 716
-BUILD_ALLOCATION = "a0d096cc717329f27633aa2345a58564cbdd05ec"
+MINOR = 8
+PATCH = 511
+BUILD_ALLOCATION = "8141b6fa53820c52f4b5b9b2d17a1b50c2860385"
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 

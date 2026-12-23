@@ -34,29 +34,17 @@ import sys
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 # Shrink-only. Remove a name when its module stops needing GTK at import time.
-GTK_DEPENDENT = frozenset({
-    "cast_control", "cast_ui", "cast_widgets", "preferences_ui",
-})
+GTK_DEPENDENT: frozenset[str] = frozenset()  # emptied by the #2007 cutover
 
 # Shrink-only. Every module that still calls GTK at some point (see docstring).
-GTK_RUNTIME = GTK_DEPENDENT | frozenset({
-    "bookmark_ui", "cast_app_lifecycle", "cast_av", "cast_discovery", "cast_lifecycle_actions",
-    "cast_portal", "cast_portal_host", "cast_portal_room", "cast_queue", "cast_remote_url",
-    "cast_settings", "cli", "error_banner_ui", "find_ui", "gui_link_add",
-    "idle_chrome", "interaction_benchmark", "jank_ui", "library_folders_ui", "mesh_heartbeat_ui",
-    "mesh_ui", "mpris", "music_import_ui", "network_activity_ui", "panel_ui", "peer_discovery_ui",
-    "picture_check", "playlist_ui",
-    "preferences_diagnose_ui", "preferences_link_ui", "preferences_picture_ui",
-    "preferences_room_ui", "preferences_tracks_ui", "preferences_update_ui", "queue_row_ui", "queue_selection",
-    "selftest_hold", "text_fit", "update_button",
-})
+GTK_RUNTIME: frozenset[str] = GTK_DEPENDENT  # no src module touches gi after the #2007 cutover
 
 # Grow-only. The headless service path; none of these may need GTK.
 SERVICE_CORE = (
-    "async_jobs", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna",
-    "library_index", "link_acquisition", "local_api", "local_playback", "media_catalogue",
-    "mesh_service", "playback_state", "portal", "portal_commands", "portal_dispatch",
-    "portal_host_ops", "portal_library_attach", "portal_update_runner", "portal_uploads", "room_service", "sc_core", "server", "settings", "store", "streamer",
+    "async_jobs", "cast_host", "cast_mesh", "cast_portal_queue", "castctl", "control_api", "dlna", "dlna_receiver_port",
+    "library_index", "lifecycle_core", "link_acquisition", "local_api", "local_playback", "media_catalogue",
+    "mesh_service", "mpris_service", "playback_state", "portal", "portal_cast_upload", "portal_commands", "portal_dispatch",
+    "portal_host_core", "portal_host_ops", "portal_library_attach", "portal_room_core", "portal_status_view", "portal_update_runner", "portal_uploads", "queue_core", "receiver_ports", "room_service", "sc_core", "server", "session_plan", "settings", "store", "streamer",
     "ui_async", "update_installed",
 )
 
@@ -128,9 +116,7 @@ def test_service_core_never_needs_gtk_statically():
 # Desktop controllers whose logic now imports without GTK, so their tests can run on
 # GitHub-hosted runners that have no PyGObject (#961). Their dialog and widget calls
 # go through gi_lazy, which loads GTK only on first use. Grow-only.
-GI_FREE_CONTROLLERS = ("cast_av", "cast_discovery", "cast_lifecycle", "cast_lifecycle_actions",
-                       "cast_portal_host", "cast_queue", "cast_remote_url", "cast_session",
-                       "cast_ui_timers", "find_ui", "gi_lazy", "panel_ui", "queue_selection")
+GI_FREE_CONTROLLERS = ("cast_av", "cast_portal", "cast_lifecycle", "cast_session", "cast_ui_timers")
 
 
 def _import_with_gi_blocked(names) -> subprocess.CompletedProcess:
@@ -164,29 +150,6 @@ def test_gi_free_controllers_import_with_gi_blocked():
 
 
 
-def test_every_gi_lazy_module_outside_gtk_dependent_really_imports_without_gtk():
-    """The static model cannot see a gi_lazy name used at import time (a widget base class,
-    a decorator, a default argument); only a real import with gi blocked proves it (#961)."""
-    lazy = sorted(path.stem for path in SRC.glob("*.py")
-                  if path.stem != "gi_lazy" and path.stem not in GTK_DEPENDENT
-                  and "from gi_lazy import" in path.read_text(encoding="utf-8"))
-    assert lazy
-    result = _import_with_gi_blocked(lazy)
-    assert result.returncode == 0, (
-        "a module left GTK_DEPENDENT through gi_lazy but still needs GTK to import; "
-        "keep it in GTK_DEPENDENT:\n" + result.stderr[-2000:])
-
-def test_queue_checkpoint_path_matches_the_desktop_owner():
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import cast_queue
-    import cast_widgets
-
-    assert cast_queue.ROOM_CHECKPOINT_FILE == cast_widgets.ROOM_CHECKPOINT_FILE
-
-
 def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
     sys.path.insert(0, str(SRC))
     import ui_async
@@ -201,45 +164,8 @@ def test_ui_async_runs_on_an_injected_owner_without_gtk(monkeypatch):
         raise AssertionError("unconfigured ui_async must refuse work")
 
 
-def test_gi_lazy_defers_gtk_until_first_use():
-    code = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(SRC)!r})\n"
-        "import gi_lazy\n"
-        "assert 'gi' not in sys.modules, 'importing gi_lazy must not load gi'\n"
-        "print(repr(gi_lazy.GLib))\n"
-    )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                            timeout=60, cwd=SRC.parent)
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert result.stdout.strip() == "<gi_lazy GLib>"
-
-
-def test_gi_lazy_resolves_the_real_namespace():
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import gi_lazy
-    from gi.repository import GLib
-
-    assert gi_lazy.GLib.idle_add is GLib.idle_add
-    assert gi_lazy.Gtk.INVALID_LIST_POSITION == 0xFFFFFFFF
-
-
-def test_gi_lazy_patches_reach_the_real_namespace(monkeypatch):
-    import pytest
-
-    pytest.importorskip("gi")
-    sys.path.insert(0, str(SRC))
-    import gi_lazy
-    from gi.repository import GLib
-
-    marker = object()
-    monkeypatch.setattr(gi_lazy.GLib, "timeout_add", marker)
-    assert GLib.timeout_add is marker and gi_lazy.GLib.timeout_add is marker
-    monkeypatch.undo()
-    assert GLib.timeout_add is not marker
+def test_gi_lazy_adapter_is_gone():
+    assert not (SRC / "gi_lazy.py").exists(), "gi_lazy was deleted with the GTK retirement (#2007 step 6)"
 
 
 def _touches_gtk(path: Path) -> bool:
@@ -254,9 +180,9 @@ def _touches_gtk(path: Path) -> bool:
 
 
 def gtk_runtime() -> set[str]:
-    """Every src module that uses GTK at any time, not only at import (gi_lazy excluded)."""
+    """Every src module that uses GTK at any time, not only at import ."""
     return {path.stem for path in SRC.glob("*.py")
-            if path.stem != "gi_lazy" and _touches_gtk(path)} | gtk_dependent()
+            if _touches_gtk(path)} | gtk_dependent()
 
 
 def test_no_new_module_calls_gtk_at_runtime():

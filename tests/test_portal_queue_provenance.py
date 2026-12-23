@@ -49,7 +49,7 @@ def test_removed_item_does_not_retain_old_contributor():
 def test_queue_renderer_uses_text_and_refreshes_on_metadata_change():
     assert "item.voted,item.contributor,item.source_kind" in portal._HTML
     assert 'item.contributor?"Added by "+item.contributor' in portal._HTML
-    assert "Contributor not recorded" in portal._HTML
+    assert '["Contributor",item.contributor||"Not recorded"]' in portal._HTML
 
 
 def test_original_title_is_available_before_queue_row_creation():
@@ -63,7 +63,7 @@ def test_original_title_is_available_before_queue_row_creation():
         host.queue.extend(paths)
     host._enqueue = enqueue
     host._portal_queue_action("queue_add", {"name": "Original film.mp4"})
-    assert host._portal_queue_status()[0]["title"] == "Original film.mp4"
+    assert host._portal_queue_status()[0]["title"] == "Original film"  # cleaned, never the temp name (#3568)
 
 
 def test_verified_media_tags_and_original_name_share_title_projection(tmp_path):
@@ -102,8 +102,8 @@ def test_room_queue_projects_media_kind_and_fresh_duration(tmp_path):
 def test_home_queue_refreshes_on_duration_and_kind_changes():
     assert ("item.duration,item.votes,item.voted,item.contributor,"
             "item.source_kind,item.media_kind") in portal._HTML
-    assert 'mediaKindLabel(item.media_kind)?" · "+mediaKindLabel(item.media_kind):""' in portal._HTML
-    assert 'item.duration?" · "+clock(item.duration):""' in portal._HTML
+    assert 'mediaKindLabel(item.media_kind)||"Unknown"' in portal._HTML
+    assert 'item.duration?clock(item.duration):"Unknown"' in portal._HTML
 
 
 def test_completed_guest_upload_joins_queue_during_cast_preparation():
@@ -122,7 +122,7 @@ def test_completed_guest_upload_joins_queue_during_cast_preparation():
     assert host.queue == ["/private/priority.mkv", str(pathlib.Path("/private/background.mp4"))]
     assert host.busy and host.selected_index == 0 and host.session is active_session
     row = host._portal_queue_status()[1]
-    assert row["title"] == "Background film.mp4" and row["contributor"] == "Sam"
+    assert row["title"] == "Background film" and row["contributor"] == "Sam"
 
 
 def test_queue_acceptance_does_not_acknowledge_missing_item():
@@ -158,7 +158,7 @@ def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_pa
     monkeypatch.setattr(queue_metadata, "file_fingerprint",
                         lambda _path: (_ for _ in ()).throw(AssertionError("GTK file stat")))
     for _ in range(30):
-        assert controller._portal_queue_status()[0]["title"] == "film.mp4"
+        assert controller._portal_queue_status()[0]["title"] == "film"
     assert len(jobs) == 1
     monkeypatch.setattr(queue_metadata, "file_fingerprint", real)
     work, cb = jobs.pop()
@@ -172,7 +172,9 @@ def test_installed_queue_projection_returns_immediately_without_file_stat(tmp_pa
 def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
     import hashlib
     import cast_portal_queue as q
+    import queue_metadata
 
+    assert q.portal_queue_id is queue_metadata.portal_queue_id
     q.portal_queue_id.cache_clear()
     original = hashlib.sha256
     calls = []
@@ -182,7 +184,7 @@ def test_queue_identity_cache_is_bounded_and_preserves_hash(monkeypatch):
         calls.append(data)
         return original(data)
 
-    monkeypatch.setattr(q.hashlib, "sha256", count)
+    monkeypatch.setattr(queue_metadata.hashlib, "sha256", count)
     try:
         for _ in range(100):
             assert q.portal_queue_id("/private/film.mkv") == expected

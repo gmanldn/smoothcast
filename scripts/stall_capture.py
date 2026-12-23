@@ -25,6 +25,7 @@ import paths  # noqa: E402
 import stall_capture_analysis as analysis  # noqa: E402
 
 INTERVAL = 0.5
+PROC = Path("/proc")  # Linux only: elsewhere the /proc readings are simply absent (#3605)
 
 
 def _read(path: str, limit: int = 8192) -> str:
@@ -64,8 +65,12 @@ def _ffmpeg_cpu(state: dict) -> float | None:
     """CPU % of the busiest ffmpeg since the previous sample."""
     best = None
     now = time.monotonic()
-    ticks = os.sysconf("SC_CLK_TCK")
-    for entry in Path("/proc").iterdir():
+    try:
+        entries = list(PROC.iterdir())
+        ticks = os.sysconf("SC_CLK_TCK")
+    except (OSError, AttributeError, ValueError):  # no /proc (macOS) or no sysconf (Windows)
+        return None
+    for entry in entries:
         if not entry.name.isdigit():
             continue
         try:
@@ -104,6 +109,13 @@ def _ss(port: int) -> dict:
     return analysis.parse_ss(result.stdout)
 
 
+def _load1() -> float | None:
+    try:
+        return os.getloadavg()[0]
+    except (OSError, AttributeError):  # Windows has no load average
+        return None
+
+
 def sample(cache: Path, port: int, cpu_state: dict) -> dict:
     out = analysis.parse_progress_tail(_read(str(cache / "progress.log")))
     net = _ss(port)
@@ -111,7 +123,7 @@ def sample(cache: Path, port: int, cpu_state: dict) -> dict:
            "seg_age": _newest_segment_age(cache), "send_q": net.get("send_q"),
            "retrans": net.get("retrans"), "rtt_ms": net.get("rtt_ms"), "peers": net.get("peers"),
            "psi_cpu": _psi("cpu"), "psi_mem": _psi("memory"), "psi_io": _psi("io"),
-           "swap_mb": _swap_mb(), "load1": os.getloadavg()[0]}
+           "swap_mb": _swap_mb(), "load1": _load1()}
     return {k: v for k, v in row.items() if v is not None}
 
 

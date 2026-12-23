@@ -5,16 +5,21 @@ The allowlist may only shrink. Move a file onto `paths` and delete its entry.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
-SRC = Path(__file__).resolve().parents[1] / "src"
+REPO = Path(__file__).resolve().parents[1]
+SRC = REPO / "src"
 ALLOWED = {
     "paths.py",
 }
 
 
 def _offenders() -> list[str]:
-    return sorted(p.name for p in SRC.glob("*.py")
-                  if "cast-control" in p.read_text(encoding="utf-8", errors="ignore"))
+    # Root launchers and scripts must not re-derive the app directory either.
+    sources = (*SRC.glob("*.py"), *REPO.glob("*.py"), *(REPO / "scripts").rglob("*.py"))
+    component = re.compile(r"['\"]cast-control['\"]")
+    return sorted(p.name for p in sources
+                  if component.search(p.read_text(encoding="utf-8", errors="ignore")))
 
 
 def test_cast_control_literal_only_in_allowlist():

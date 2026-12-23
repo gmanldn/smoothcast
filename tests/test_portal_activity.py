@@ -20,13 +20,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import command_trace
 import media_source
+import portal_cast_upload
 import portal_commands
+from portal_errors import PortalRequestError
 import portal_dispatch
-import peer_discovery_ui
 import paths
 import portal_uploads
 import portal_status
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def test_stale_early_casts_ignores_starting_and_playing_casts():
@@ -44,23 +45,6 @@ def test_stale_early_casts_ignores_starting_and_playing_casts():
         casting, now=200.0, busy=True, now_playing="/p/play", grace=5.0) == []
     assert portal_uploads.stale_early_casts(
         {}, now=200.0, busy=False, now_playing=None, grace=5.0) == []
-
-
-def _require_usable_gi():
-    """Status publication formats times via ``cast_widgets`` (GTK); skip, never fail, without PyGObject."""
-    try:
-        import cast_widgets  # noqa: F401
-    except ImportError as exc:
-        if (exc.name or "").split(".")[0] != "gi":
-            raise
-        pytest.skip("requires a working PyGObject (gi)")
-
-
-class _PortalRequestError(Exception):
-    def __init__(self, status: int, message: str) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
 
 
 @pytest.fixture(autouse=True)
@@ -81,13 +65,14 @@ def _build_window(tmp_path, *, idle_add=None):
     methods = main_window_methods()
     code = "\n".join(textwrap.indent(methods[name], "    ") for name in (
         "_portal_upload_path", "_portal_queue_action", "_portal_handle",
-        "_portal_note_display_name",
+        "_portal_note_display_name", "_portal_queue_unannounce",
         "_portal_dispatch"))
     idle: list = []
     namespace = {
-        "PortalRequestError": _PortalRequestError,
+        "PortalRequestError": PortalRequestError,
         "command_trace": command_trace,
         "media_source": media_source,
+        "portal_cast_upload": portal_cast_upload,
         "portal_commands": portal_commands,
         "portal_dispatch": portal_dispatch,
         "portal_uploads": portal_uploads,
@@ -99,18 +84,18 @@ def _build_window(tmp_path, *, idle_add=None):
             idle_add=idle_add or (lambda fn, *args: idle.append((fn, args)))),
     }
     # _portal_dispatch delegates to portal_dispatch.dispatch, which reads its own
-    # GLib/PortalRequestError globals; point them at this harness's fakes.
+    # GLib/PortalRequestError globals; point GLib at this harness's fake.
     portal_dispatch.GLib = namespace["GLib"]
-    portal_dispatch.PortalRequestError = _PortalRequestError
+    portal_dispatch.PortalRequestError = PortalRequestError
     exec(compile("class Window:\n" + code, "<portal-handle-test>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
     import portal_upload_recovery
     recovery = portal_upload_recovery.PortalUploadRecoveryController(window, glib=namespace["GLib"])
-    import cast_portal_room
-    room = cast_portal_room.PortalRoomController(window, save=namespace["save_config"])
-    window._publish_portal_status = room._publish_portal_status
-    window._portal_apply_music_autogain = room._portal_apply_music_autogain
+    import portal_room_core
+    window._publish_portal_status = lambda: portal_room_core.publish_status(window)
+    window._portal_apply_music_autogain = lambda value: portal_room_core.apply_music_autogain(
+        window, value, save=namespace["save_config"])
     window._reconcile_portal_casts = recovery.reconcile
     window._retry_portal_cast = recovery.retry
     window._portal_reset_queue_status_projection = lambda: None
@@ -140,6 +125,7 @@ def _build_window(tmp_path, *, idle_add=None):
     uploads.recovery_target = lambda upload_id, path: "confirmed"
     window._portal_upload_target = lambda: {"target_id": "confirmed"}
     window.saved_configs = saved
+    window._portal_health_reader = SimpleNamespace(get=lambda *_args: None)  # no disk or workers
     window._portal_fence = portal_commands.CommandFence()
     window._device = lambda: "TV"
     window.device_state = "PLAYING"
@@ -152,6 +138,7 @@ def _build_window(tmp_path, *, idle_add=None):
     return window, uploads, idle
 
 
+@requires_gui_modules("cast_portal.py")
 def test_phone_autogain_toggle_persists_and_reports_shared_setting(tmp_path):
     window, _uploads, _idle = _build_window(tmp_path)
     assert window._portal_handle("music_autogain", {"value": True}).startswith(
@@ -160,12 +147,13 @@ def test_phone_autogain_toggle_persists_and_reports_shared_setting(tmp_path):
     assert window.saved_configs == [{"music_autogain": True}]
     try:
         window._portal_handle("music_autogain", {"value": 1})
-    except _PortalRequestError as exc:
+    except PortalRequestError as exc:
         assert exc.status == 400
     else:
         raise AssertionError("non-boolean setting was accepted")
 
 
+@requires_gui_modules("cast_portal.py")
 def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     window, uploads, _ = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -174,17 +162,18 @@ def test_early_dispatch_tracks_the_cast_and_dedupes_finalize(tmp_path):
     partial.write_bytes(b"abcd")
     payload = {"path": str(partial), "name": "film.mkv", "upload_id": upload_id}
     assert window._portal_handle("cast_upload", {**payload, "early": True}) == (
-        "Cast request submitted; receiver confirmation is pending.")
+        "Cast request submitted; the TV or speaker has not confirmed yet.")
     assert window.casts == [(str(partial), 0)]
     assert window.early_flags == [True]  # forced transcode, never direct-cast
     assert upload_id in window._portal_cast_uploads
     assert upload_id in window._portal_accepted_uploads
     # The finalize dispatch for the same upload is deduped, not cast again.
     assert window._portal_handle("cast_upload", {**payload, "early": False}) == (
-        "Cast request already submitted. Check Now Playing for receiver status.")
+        "Cast request already submitted. Check Now Playing for the TV or speaker status.")
     assert window.casts == [(str(partial), 0)]
 
 
+@requires_gui_modules("cast_portal.py")
 def test_failed_early_cast_is_not_resubmitted_on_finalize(tmp_path):
     window, uploads, idle = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -205,6 +194,7 @@ def test_failed_early_cast_is_not_resubmitted_on_finalize(tmp_path):
     assert window.early_flags == [True]
 
 
+@requires_gui_modules("cast_portal.py")
 def test_reconcile_keeps_a_playing_early_cast(tmp_path):
     window, uploads, idle = _build_window(tmp_path)
     created = uploads.create("owner", "film.mkv", 4)
@@ -226,6 +216,7 @@ def test_cast_path_forces_transcode_for_an_early_portal_cast():
     assert 'and not getattr(self, "_portal_early", False)' in cast
 
 
+@requires_gui_modules("cast_portal.py")
 def test_command_branch_runs_fenced_mutation(tmp_path):
     window, _uploads, _idle = _build_window(tmp_path)
     session_id, revision, _owner = window._portal_fence.snapshot()
@@ -240,6 +231,7 @@ def test_command_branch_runs_fenced_mutation(tmp_path):
         window._portal_handle("command", {"envelope": envelope})
 
 
+@requires_gui_modules("cast_portal.py")
 def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     window, _uploads, idle = _build_window(tmp_path)
     window._portal_status = portal_status.PublishedStatus()
@@ -253,13 +245,13 @@ def test_status_dispatch_reads_snapshot_without_idle_callback(tmp_path):
     assert idle == []
 
 
+@requires_gui_modules("cast_portal.py")
 @pytest.mark.parametrize(("info", "expected", "size"), [
     ({"duration": 3723.2, "stream_type": "BUFFERED", "size_bytes": 2048000}, "1:02:03", "2.05 MB"),
     ({"duration": 0, "stream_type": "LIVE"}, "Live", "Size unavailable"),
     ({"duration": None, "stream_type": "BUFFERED", "size_bytes": "unknown"}, "Length unknown", "Size unavailable"),
 ])
 def test_published_external_status_has_explicit_length_and_reported_size(tmp_path, info, expected, size):
-    _require_usable_gi()
     window, uploads, _idle = _build_window(tmp_path)
     window.external = True
     window.device_info = info
@@ -274,15 +266,16 @@ def test_published_external_status_has_explicit_length_and_reported_size(tmp_pat
         uploads.close()
 
 
-def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
+@requires_gui_modules("cast_portal.py")
+def test_portal_mutation_and_snapshot_publication_stay_on_the_owner_thread(tmp_path):
     callbacks = Queue()
     window, uploads, _idle = _build_window(tmp_path, idle_add=callbacks.put)
     window._portal_status = portal_status.PublishedStatus()
-    gtk_thread = threading.get_ident()
+    owner_thread = threading.get_ident()
     handle = window._portal_handle
 
     def guarded_handle(operation, payload):
-        assert threading.get_ident() == gtk_thread
+        assert threading.get_ident() == owner_thread
         if operation == "status":
             return {"music_autogain": window.cfg["music_autogain"]}
         return handle(operation, payload)
@@ -292,12 +285,12 @@ def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             mutation = pool.submit(window._portal_dispatch, "music_autogain", {"value": True})
-            run_on_gtk = callbacks.get(timeout=1)
+            run_on_owner = callbacks.get(timeout=1)
             before = pool.submit(window._portal_dispatch, "status", {}).result(timeout=1)
             assert before["music_autogain"] is False
             assert before["snapshot_version"] == 1
 
-            assert run_on_gtk() is False
+            assert run_on_owner() is False
             assert mutation.result(timeout=1) == "Music autogain enabled."
             after = pool.submit(window._portal_dispatch, "status", {}).result(timeout=1)
             assert after["music_autogain"] is True
@@ -307,84 +300,7 @@ def test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread(tmp_path):
         uploads.close()
 
 
-def test_peer_links_open_only_compatible_hosts_and_keep_the_pin_boundary():
-    class Widget:
-        def __init__(self, label="", uri=""):
-            self.label, self.uri = label, uri
-            self.classes = []
-            self.tooltip = ""
-            self.parent = None
-
-        def add_css_class(self, name):
-            self.classes.append(name)
-
-        def set_halign(self, _align):
-            pass
-
-        def set_tooltip_text(self, value):
-            self.tooltip = value
-
-        def get_next_sibling(self):
-            index = self.parent.children.index(self)
-            return self.parent.children[index + 1] if index + 1 < len(
-                self.parent.children) else None
-
-    class Box:
-        def __init__(self):
-            self.children = []
-
-        def get_first_child(self):
-            return self.children[0] if self.children else None
-
-        def remove(self, child):
-            self.children.remove(child)
-            child.parent = None
-
-        def append(self, child):
-            child.parent = self
-            self.children.append(child)
-
-    class LinkButton:
-        @staticmethod
-        def new_with_label(uri, label):
-            return Widget(label=label, uri=uri)
-
-    gtk = SimpleNamespace(
-        Label=lambda **kwargs: Widget(label=kwargs.get("label", "")),
-        LinkButton=LinkButton,
-        Align=SimpleNamespace(START="start"),
-    )
-    window = SimpleNamespace()
-    window.portal_peers_box = Box()
-    rows = [
-        ("a" * 32, "http://192.168.1.20:8765/", "smoothcast-lounge", True),
-        ("b" * 32, "http://192.168.1.21:8765/", "smoothcast-old", False),
-    ]
-    peer_discovery_ui.refresh_peer_links(window, [
-        {"id": peer_id, "url": url, "name": name, "compatible": compatible}
-        for peer_id, url, name, compatible in rows
-    ], available=True, gtk=gtk)
-    first, second = window.portal_peers_box.children
-    assert first.uri == rows[0][1]
-    assert "PIN is required" in first.tooltip
-    assert second.label == "smoothcast-old (incompatible)"
-    assert second.uri == ""
-    # Duplicate display names keep the short id suffix so the user can tell
-    # two hosts with the same default room name apart.
-    peer_discovery_ui.refresh_peer_links(window, [
-        {"id": "a" * 32, "url": "http://192.168.1.20:8765/", "name": "Lounge ~café",
-         "compatible": True},
-        {"id": "b" * 32, "url": "http://192.168.1.21:8765/", "name": "Lounge ~café",
-         "compatible": True},
-    ], available=True, gtk=gtk)
-    assert [child.label for child in window.portal_peers_box.children] == [
-        "Lounge ~café · aaaaaa", "Lounge ~café · bbbbbb"]
-    peer_discovery_ui.refresh_peer_links(
-        window, [], available=False, status="Peer discovery is unavailable", gtk=gtk)
-    assert [child.label for child in window.portal_peers_box.children] == [
-        "Peer discovery is unavailable"]
-
-
+@requires_gui_modules("cast_portal.py")
 def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     window, uploads, _ = _build_window(tmp_path)
     upload_id = uploads.create("owner", "film.mkv", 4)["id"]
@@ -392,9 +308,9 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     partial.write_bytes(b"abcd")
     payload = {"path": str(partial), "name": "film.mkv", "upload_id": upload_id}
     accepted_cast = window._cast_path
-    window._cast_path = lambda *_args: "Choose a room receiver before casting"
+    window._cast_path = lambda *_args: "Choose a TV or speaker before casting"
 
-    with pytest.raises(_PortalRequestError, match="Choose a room receiver") as rejected:
+    with pytest.raises(PortalRequestError, match="Choose a TV or speaker") as rejected:
         window._portal_handle("cast_upload", {**payload, "early": True})
     assert rejected.value.status == 409
     assert upload_id not in window._portal_accepted_uploads
@@ -408,6 +324,7 @@ def test_immediate_receiver_rejection_does_not_poison_upload_id(tmp_path):
     uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 def test_status_publication_failure_cannot_erase_command_receipt(tmp_path):
     def immediate_idle(callback):
         callback()
@@ -424,6 +341,7 @@ def test_status_publication_failure_cannot_erase_command_receipt(tmp_path):
     uploads.close()
 
 
+@requires_gui_modules("cast_portal.py")
 @pytest.mark.parametrize("raises", [False, True])
 def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     window, uploads, _ = _build_window(tmp_path)
@@ -433,7 +351,7 @@ def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     def rejected(*_args):
         if raises:
             raise RuntimeError("could not submit")
-        return "Choose a room receiver before casting"
+        return "Choose a TV or speaker before casting"
 
     window._cast_path = rejected
     if raises:
@@ -446,17 +364,26 @@ def test_failed_early_cast_fallback_clears_deduplication(tmp_path, raises):
     uploads.close()
 
 
-def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
-    _require_usable_gi()
-    import cast_portal_host
+def _activity_host(monkeypatch, portal):
+    import cast_host
+    import ui_async
+    monkeypatch.setattr(ui_async, "_dispatcher", None)  # restored after the test
+    monkeypatch.setattr("config_persistence.save_config", lambda cfg: None)
+    host = cast_host.HeadlessHost(sink=cast_host.RecordingSink(), cfg={
+        "device": "Fake", "recents": [], "keep_streaming": False, "subs": "off",
+        "autonext": True, "loop": False, "loop_all": False})
+    host._portal = portal
+    return cast_host, host
 
+
+def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
     jobs, rendered, reads = [], [], []
+
     def submit(work, done=None, failed=None, **kwargs):
         jobs.append((work, done, failed))
         assert kwargs["domain"] == "background"
         return True
 
-    monkeypatch.setattr(cast_portal_host.Async, "run", submit)
     def snapshot(value):
         reads.append(value)
         return value
@@ -468,13 +395,13 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
         peers=SimpleNamespace(snapshot=lambda: snapshot([])),
         peer_discovery_available=True,
     )
-    window = SimpleNamespace(_portal=portal, _closing=False, portal_activity_label=object())
-    controller = cast_portal_host.PortalHostController(window)
-    monkeypatch.setattr(controller, "_apply_portal_activity", rendered.append)
+    cast_host, window = _activity_host(monkeypatch, portal)
+    monkeypatch.setattr(cast_host.Async, "run", submit)
+    monkeypatch.setattr(window, "_apply_portal_activity", rendered.append)
 
-    assert controller._refresh_portal_activity()
-    assert controller._refresh_portal_activity()
-    assert not reads and len(jobs) == 1  # GTK never takes snapshot locks
+    assert window._refresh_portal_activity()
+    assert window._refresh_portal_activity()
+    assert not reads and len(jobs) == 1  # the owner loop never takes snapshot locks
     work, done, failed = jobs.pop()
     result = work()
     assert len(reads) == 4
@@ -482,13 +409,13 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
     done(result)
     assert not rendered  # a late snapshot cannot overwrite replacement room
     window._portal = portal
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     work, done, failed = jobs.pop()
     done(work())
     assert len(rendered) == 1
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     jobs.pop()[2]("busy")
-    assert controller._refresh_portal_activity()
+    assert window._refresh_portal_activity()
     work, done, failed = jobs.pop()
     window._closing = True
     done(work())
@@ -496,17 +423,15 @@ def test_portal_activity_snapshot_is_single_flight_and_fenced(monkeypatch):
 
 
 def test_portal_activity_rejected_worker_retries(monkeypatch):
-    _require_usable_gi()
-    import cast_portal_host
-
     calls = []
+
     def reject(*args, **kwargs):
         calls.append(1)
         return False
 
-    monkeypatch.setattr(cast_portal_host.Async, "run", reject)
-    window = SimpleNamespace(_portal=object(), _closing=False, portal_activity_label=object())
-    controller = cast_portal_host.PortalHostController(window)
-    assert controller._refresh_portal_activity()
-    assert controller._refresh_portal_activity()
-    assert calls == [1, 1] and controller._activity_flight is None
+    cast_host, window = _activity_host(monkeypatch, object())
+    monkeypatch.setattr(cast_host.Async, "run", reject)
+    monkeypatch.setattr(window, "_apply_portal_activity", lambda _result: None)
+    assert window._refresh_portal_activity()
+    assert window._refresh_portal_activity()
+    assert calls == [1, 1] and window._activity_flight is None

@@ -75,6 +75,7 @@ _PANEL = r"""
 <ul id="meshRemoteAcquisitionRows" aria-label="Reported acquisition activity on other SmoothCast hosts"></ul>
 <p class="field-hint">Peer reports are read-only. A stale report does not establish that a download is still running.</p>
 <ul id="meshStreamList" aria-label="Reported live receiver streams"></ul>
+<ul id="meshExternalRows" aria-label="Observed external devices, not SmoothCast nodes" hidden></ul>
 <div class="mesh-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Up Next</a><a href="#linkAcquisition">Link acquisitions</a><a href="#uploadCard">Transfer files</a><a href="#networkActivity">Receiver activity</a></div>
 </div>
 <div><h3>Nodes · version and capability</h3><ul id="meshNodes" aria-label="Mesh nodes"></ul></div>
@@ -98,6 +99,7 @@ _PANEL = r"""
   }
   const $=id=>document.getElementById(id);
   const dash=document.getElementById("dashboard");
+  let meshRandom=()=>Math.random();
   let nodes=new Map(),local="",primary="",es=null,backoff=3000,retry=null,lastSay=0,prev=null,started=false,hiddenTimer=null;
   let beatTimer=null,beatRequest=null,meshSession=null;
   let bootRequest=null,bootEpoch=0;
@@ -112,6 +114,38 @@ _PANEL = r"""
   let lastMeshAt=0;
   function markMesh(state){put("meshFeedState",state)}
   function updateFreshness(){if(lastMeshAt)put("meshFreshness","Last mesh change / snapshot received at "+new Date(lastMeshAt).toLocaleTimeString()+". Quiet meshes may have no changes.")}
+function meshRoomPlaybackSummary(state){
+  const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
+  const selected="Selected: "+(text(state.receiver,120)||"No receiver selected")+" · "+(text(state.state_label||state.state,80)||"State unavailable");
+  if(state.active)return [text(state.title,256)||"Media title unavailable",selected];
+  const x=state.external,p=state.external_app_presence;
+  if((x||p)&&Number.isFinite(state.snapshot_age_ms)&&state.snapshot_age_ms>=15000)
+    return ["External observation out of date",selected];
+  if(state.state==="EXTERNAL"&&x&&typeof x==="object"&&!Array.isArray(x)){
+    const status=x.buffering===true?"Buffering":x.paused===true?"Paused":x.paused===false?"Playing":"Playback reported";
+    return [text(x.title,256)||"Media title unavailable",[text(x.receiver,120)||"External receiver",text(x.app,80),"External playback",status].filter(Boolean).join(" · ")];
+  }
+  if(!state.starting&&!state.preparing&&p?.provenance==="receiver_app"&&p.playback_confirmed===false&&text(p.app,80))
+    return [text(p.app,80)+" is open",[text(p.receiver,120)||"External receiver","Playback not confirmed"].join(" · ")];
+  return ["Nothing playing",selected];
+}
+function meshExternalRow(state){
+  const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
+  const x=state&&state.external,p=state&&state.external_app_presence;
+  const stale=Number.isFinite(state?.snapshot_age_ms)&&state.snapshot_age_ms>=15000;
+  const media=state?.state==="EXTERNAL"&&x&&typeof x==="object"&&!Array.isArray(x);
+  const open=!media&&!state?.starting&&!state?.preparing&&p?.provenance==="receiver_app"&&p.playback_confirmed===false&&text(p.app,80);
+  if(!media&&!open)return null;
+  const src=media?x:p;
+  const label=text(src.receiver,120)||"External device";
+  const app=text(src.app,80);
+  const status=stale?"Out of date":!media?"App open":x.buffering===true?"Buffering":x.paused===true?"Paused":x.paused===false?"Playing":"Playback reported";
+  const title=media&&!stale?text(x.title,256):"";
+  const pos=media&&!stale&&x.duration_provenance==="receiver"&&Number.isFinite(x.position)&&x.position>=0?timing(x.position):"";
+  const lines=[label,"External, observed",app,status,title,pos].filter(Boolean);
+  const hover=media?"Reported by the receiver's own session"+(stale?"; observation out of date":""):"App presence only; playback not confirmed";
+  return {label,app,status,title,pos,hover,sig:JSON.stringify(lines)+hover};
+}
   window.scRenderMeshRoom=function(state){
     if(!state||typeof state!=="object")return;
     // The room snapshot carries a host-owned display label independently of the mesh.
@@ -119,8 +153,25 @@ _PANEL = r"""
     put("homeHeading",roomName);
     put("meshRoomHeading",roomName+" · room control");
     put("localLiveHeading",roomName+" · live activity");
-    put("meshRoomTitle",state.active?(state.title||"Media title unavailable"):"Nothing playing");
-    put("meshRoomReceiver","Selected: "+(state.receiver||"No receiver selected")+" · "+(state.state_label||state.state||"State unavailable"));
+    const [playbackTitle,playbackDetail]=meshRoomPlaybackSummary(state);
+    put("meshRoomTitle",playbackTitle);
+    put("meshRoomReceiver",playbackDetail);
+    const extList=$("meshExternalRows"),ext=meshExternalRow(state);
+    if(extList&&typeof extList.replaceChildren==="function"){
+      const sig=ext?ext.sig:"";
+      if(extList.dataset.sig!==sig){
+        extList.dataset.sig=sig;extList.hidden=!ext;
+        if(!ext)extList.replaceChildren();
+        else{
+          const row=document.createElement("li");row.className="mesh-stream";row.title=ext.hover;
+          const head=document.createElement("strong");head.textContent=ext.label;
+          const badge=document.createElement("span");badge.className="badge";badge.textContent="External · observed";
+          const detail=document.createElement("span");detail.className="muted";
+          detail.textContent=[ext.app,ext.status,ext.title,ext.pos].filter(Boolean).join(" · ");
+          row.append(head,badge,detail);extList.replaceChildren(row);
+        }
+      }
+    }
     const queued=Array.isArray(state.queue)?state.queue.length:null;
     put("meshRoomQueue",queued===null?"Queue status unavailable":plural(queued,"waiting item")+(state.busy?" · Playback command pending":""));
     const streams=Array.isArray(state.network_activity)?state.network_activity.length:null;
@@ -192,7 +243,7 @@ _PANEL = r"""
       if(streamList.dataset.sig!==signature){
         streamList.dataset.sig=signature;
         live=[];
-        const rows=observed.map(item=>{
+        const rows=observed.map((item,index)=>{
           const row=document.createElement("li");row.className="mesh-stream";
           const title=document.createElement("strong");title.textContent=item.title||"Media title unavailable";
           const detail=document.createElement("span");detail.className="muted";
@@ -203,7 +254,10 @@ _PANEL = r"""
             progress.setAttribute("aria-label","Reported playback position");
             const time=document.createElement("span");time.className="muted";time.textContent=timing(item.position)+" / "+timing(item.duration);
             row.append(progress,time);
-            if(item.state==="PLAYING"){const age=Number(item.observed_age_ms);live.push({progress,time,duration:item.duration,base:item.position+(Number.isFinite(age)&&age>0?Math.min(age,600000)/1000:0),at:Date.now()})}
+            if(item.state==="PLAYING"){
+              const clock={progress,time,duration:item.duration,position:item.position,index,base:Math.min(item.position,item.duration),at:Date.now(),remaining:0};
+              live.push(clock);syncStreamClock(clock,item,clock.at);
+            }
           }else if(Number.isFinite(item.duration)&&item.duration>0){
             const total=document.createElement("span");total.className="muted";total.textContent="Total runtime "+timing(item.duration);
             row.append(total);
@@ -211,13 +265,36 @@ _PANEL = r"""
           return row;
         });
         streamList.replaceChildren(...rows);
+      }else{
+        // A fresh observation can report the same position (e.g. a stalled stream).
+        // Refresh its clock without replacing rows or disturbing focus.
+        const now=Date.now();
+        for(const clock of live)syncStreamClock(clock,observed[clock.index],now);
       }
     }
   };
   let live=[];
+  const STREAM_ESTIMATE_MS=30000; // two normal receiver observation intervals
+  function paintStreamClock(clock,now){
+    const elapsed=Math.max(0,now-clock.at);
+    const value=Math.min(clock.duration,clock.base+Math.min(elapsed,clock.remaining)/1000);
+    const text=timing(value)+" / "+timing(clock.duration)+(elapsed>=clock.remaining?" · Awaiting fresh report":"");
+    if(clock.progress.value!==value)clock.progress.value=value;
+    if(clock.time.textContent!==text)clock.time.textContent=text;
+  }
+  function syncStreamClock(clock,item,now){
+    const age=item?.observed_age_ms;
+    if(Number.isFinite(age)&&age>=0){
+      clock.remaining=Math.max(0,STREAM_ESTIMATE_MS-age);
+      // Already stale observations convey a reported position, not a current estimate.
+      clock.base=Math.min(clock.duration,clock.position+(clock.remaining>0?age/1000:0));
+      clock.at=now;
+    } // absent evidence never renews the existing estimate
+    paintStreamClock(clock,now);
+  }
   const timing=value=>{if(!Number.isFinite(value)||value<0)return "";const s=Math.floor(value),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=String(s%60).padStart(2,"0");return h?h+":"+String(m).padStart(2,"0")+":"+r:m+":"+r};
   // Receivers are polled every 15 s; advance playing streams between polls so the position stays current.
-  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live){const at=Math.min(s.duration,s.base+(now-s.at)/1000);s.progress.value=at;s.time.textContent=timing(at)+" / "+timing(s.duration)}},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
+  if(typeof setInterval==="function"){const timer=setInterval(()=>{const now=Date.now();for(const s of live)paintStreamClock(s,now)},1000);if(timer&&typeof timer.unref==="function")timer.unref()}
   function model(){
     const list=[...nodes.values()].sort((a,b)=>(a.node_id===local?-1:b.node_id===local?1:a.name.localeCompare(b.name)||a.node_id.localeCompare(b.node_id)));
     const versions=list.map(n=>n.version).filter(v=>semver(v));
@@ -349,15 +426,16 @@ _PANEL = r"""
     close();
     const session=csrf,source=new EventSource("/api/mesh/events");
     es=source;
+    let openedAt=0;
     const current=()=>es===source&&meshSession===session&&csrf===session&&dash&&!dash.hidden;
     markMesh("Connecting live feed");
-    source.onopen=()=>{if(current()){markMesh("Live feed connected");conn("")}};
-    source.addEventListener("mesh",e=>{if(!current())return;try{apply(JSON.parse(e.data));conn("");markMesh("Live feed connected");backoff=3000}catch(_){markMesh("Invalid update · last known state")}});
-    source.onerror=()=>{if(!current())return;markMesh("Reconnecting · last known state");conn("Reconnecting to the room…");if(source.readyState===2){close();schedule()}};
+    source.onopen=()=>{if(current()){openedAt=Date.now();markMesh("Synchronising live feed")}};
+    source.addEventListener("mesh",e=>{if(!current())return;try{const message=JSON.parse(e.data);apply(message);if(typeof window.scRenderMeshEvents==="function")window.scRenderMeshEvents(message,e.lastEventId||"");conn("");markMesh("Live feed connected");if(!openedAt)openedAt=Date.now()}catch(_){markMesh("Invalid update · last known state");close();schedule()}});
+    source.onerror=()=>{if(!current())return;if(openedAt&&Date.now()-openedAt>=30000)backoff=3000;markMesh("Mesh feed interrupted · last known state");conn("Refreshing network status…");close();schedule()};
   }
   function close(){if(es){const source=es;es=null;source.close()}}
   function cancelMeshRetry(){if(retry!==null){clearTimeout(retry);retry=null}}
-  function schedule(){cancelMeshRetry();retry=setTimeout(boot,backoff);backoff=Math.min(30000,backoff*2)}
+  function schedule(){cancelMeshRetry();if(document.hidden)return;const jitter=Math.min(1,Math.max(0,Number(meshRandom())||0));retry=setTimeout(()=>{retry=null;boot()},Math.round(backoff*(1+0.4*jitter)));backoff=Math.min(30000,backoff*2)}
   function cancelMeshBoot(){
     bootEpoch++;
     if(bootRequest){bootRequest.abort();bootRequest=null}
@@ -368,19 +446,20 @@ _PANEL = r"""
     cancelMeshRetry();
     const session=csrf,request=new AbortController(),epoch=++bootEpoch;
     bootRequest=request;
+    const deadline=setTimeout(()=>{if(bootRequest===request){request.abort();bootRequest=null;put("meshAvailability","Mesh snapshot timed out · retrying.");schedule()}},10000);
     const current=()=>epoch===bootEpoch&&!request.signal.aborted&&csrf===session&&!document.hidden&&!dash.hidden;
     try{
       const r=await fetch("/api/mesh",{credentials:"same-origin",cache:"no-store",signal:request.signal});
       if(!current())return;
-      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh service unavailable · local room activity remains live.");return schedule()}
+      if(r.status===503||r.status===404){panel.hidden=true;showNetworkNavigation(false);put("meshAvailability","Mesh isn't running · local room activity remains live.");return schedule()}
       if(!r.ok){put("meshAvailability","Mesh status unavailable · retrying.");return schedule()}
       const d=await r.json();
       if(!current())return;
       nodes=new Map((d.mesh.nodes||[]).map(n=>[n.node_id,n]));local=d.mesh.local;primary=d.mesh.primary||"";
-      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;backoff=3000;lastMeshAt=Date.now();render();open();
+      meshSession=session;panel.hidden=false;showNetworkNavigation(true);put("meshAvailability","Mesh service available · see network diagnostics below.");started=true;lastMeshAt=Date.now();render();open();
       put("meshHeartbeat",heartbeatText(d.mesh&&d.mesh.heartbeat));syncHeartbeat();syncProfiles();
     }catch(_){if(current()){put("meshAvailability","Mesh status unavailable · retrying.");schedule()}}
-    finally{if(bootRequest===request)bootRequest=null}
+    finally{clearTimeout(deadline);if(bootRequest===request)bootRequest=null}
   }
   function profilesVisible(){
     return !document.hidden&&started&&!panel.hidden&&dash&&!dash.hidden&&

@@ -288,7 +288,7 @@ def _finish_env(env, monkeypatch, released_head, head_on_develop=True):
     monkeypatch.setattr(agent, "git", lambda *a, **k: "" if a[0] == "fetch" else run(path, *a))
     monkeypatch.setattr(agent, "ticket_commits", lambda n, rev="origin/develop": [head])
     seen = {"claim": 0, "release": 0}
-    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda t: seen.__setitem__("claim", seen["claim"] + 1) or False)
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda t, *_a, **_k: seen.__setitem__("claim", seen["claim"] + 1) or False)
     monkeypatch.setattr(agent, "release", lambda *a, **k: seen.__setitem__("release", seen["release"] + 1))
     monkeypatch.setattr(agent, "issue_comments", lambda n: [])
     monkeypatch.setattr(agent, "gh", lambda *a, **k: {"id": 5})

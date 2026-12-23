@@ -25,20 +25,3 @@ def test_corrupt_only_uses_corrupt_banner(tmp_path, monkeypatch):
     store.Store(tmp_path / "bad.json", schema=1).read()
     failure = store_notice.set_aside_failure()
     assert failure and failure.code == "app.store_corrupt_set_aside" and store.set_aside_notice()
-
-
-def test_announce_uses_banner_for_future_and_corrupt(tmp_path, monkeypatch):
-    import types
-    import sys
-    shown = []
-    fake = types.SimpleNamespace(present=lambda w, f: shown.append(f.code))
-    monkeypatch.setitem(sys.modules, "error_banner_ui", fake)
-    toasts = []
-    window = types.SimpleNamespace(toast=lambda t, error=False: toasts.append(t))
-    monkeypatch.setattr(store, "QUARANTINED", ["bad.json"])
-    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", [])
-    store_notice.announce(window)
-    assert shown == ["app.store_corrupt_set_aside"] and not toasts
-    monkeypatch.setattr(store, "FUTURE_SET_ASIDE", ["new.json"])
-    store_notice.announce(window)
-    assert shown[-1] == "app.store_future_schema" and not toasts

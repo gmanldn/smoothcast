@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import portal
 from cast_portal_queue import PortalQueueMixin, portal_queue_id
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 
 class Host(PortalQueueMixin):
@@ -26,10 +26,10 @@ def test_a_queued_regular_file_resolves_with_title_and_duration(tmp_path):
     media.write_bytes(b"x")
     host = Host([media])
     info = host._portal_queue_action("media_path", {"id": portal_queue_id(str(media))})
-    assert info == {"path": str(media), "title": "Film Night.mp4", "duration": 61.0}
+    assert info == {"path": str(media), "title": "Film Night", "duration": 61.0}  # cleaned as Media shows it (#3568)
     host._portal_queue_display_names = {str(media): "Uploaded name.mp4"}
     assert host._portal_media_info({"id": portal_queue_id(str(media))})["title"] == \
-        "Uploaded name.mp4"
+        "Uploaded name"
 
 
 def test_only_queued_items_can_be_streamed(tmp_path):
@@ -76,10 +76,20 @@ def test_the_host_can_turn_screens_off(tmp_path):
     assert error.value.status == 403 and "turned off" in error.value.message
 
 
+@requires_gui_modules("doomed")
 def test_desktop_wiring_for_screens_is_present():
     source = combined_source()
     from config_defaults import DEFAULTS                    # defaults moved out of cast_widgets
     assert DEFAULTS["portal_screens"] is True               # on by default
     assert '"portal_screens"' in source.split("def _change_switch", 1)[1]
     assert "Let room browsers play the queue" in source
-    assert "row.get(\"ready\")" in source                    # activity line
+
+
+def test_activity_line_lists_ready_screens():
+    import portal_host_core
+    view = portal_host_core.activity_view((
+        {}, {"name": "Den", "participants": [{"name": "Ann"}]},
+        [{"name": "Lounge", "state": "playing", "ready": True},
+         {"name": "Hall", "state": "idle", "ready": False}], [], True))
+    assert view.text.endswith(" · Screens: Lounge (playing)"), view.text
+    assert "Hall" not in view.text

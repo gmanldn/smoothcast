@@ -284,3 +284,32 @@ def test_unbounded_wire_integers_fail_closed():
         assert choose_stream_route(src, dest(), caps(), meas(), policy()).route == "refuse"
     assert choose_stream_route(source(), dest(), caps(), meas(rtt_ms=10**400),
                                policy()).route == "refuse"
+
+
+@pytest.mark.parametrize("size,budget,expected", [
+    (10_000_000, 9_999_999, "refuse"),
+    (10_000_000, 10_000_000, "progressive_ingest"),
+    (0, 10_000_000, "refuse"),
+    (0, 0, "progressive_ingest"),
+    (10_000_000, 0, "progressive_ingest"),
+])
+def test_progressive_staging_requires_full_file_budget(size, budget, expected):
+    decision = choose_stream_route(
+        source(size_bytes=size, range_supported=False), dest(),
+        caps(range_supported=False), meas(disk_budget_bytes=budget), policy())
+    assert decision.route == expected
+    if expected == "refuse":
+        assert not decision.fallback
+
+
+@pytest.mark.parametrize("size,budget", [(10_000_000, 9_999_999), (0, 10_000_000)])
+def test_direct_and_relay_fallbacks_exclude_infeasible_staging(size, budget):
+    for range_supported, expected in ((True, "direct_browser_range"),
+                                      (False, "mesh_range_relay")):
+        decision = choose_stream_route(
+            source(size_bytes=size, range_supported=range_supported), dest(),
+            caps(range_supported=range_supported, mesh_relay=True),
+            meas(disk_budget_bytes=budget), policy())
+        assert decision.route == expected
+        assert "progressive_ingest" not in decision.fallback
+        assert "must_complete_upload" not in decision.fallback

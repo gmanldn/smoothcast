@@ -16,7 +16,7 @@ import dlna
 import playback_state
 import reliability_metrics
 import streamer
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 def test_cast_session_stop_returns_receiver_result(tmp_path, monkeypatch):
@@ -105,6 +105,7 @@ def make_window(stop_result):
     window._finished_handled = False
     window._record_watch = mock.Mock()
     window._refresh_controls = mock.Mock()
+    window._sync_encoder_supervision = mock.Mock()   # encoder supervision has its own tests
     window._device = lambda: "TV"
     window._dlna_renderer = lambda _device=None: None
     window._stop_monitor = mock.Mock()
@@ -118,6 +119,7 @@ def make_window(stop_result):
     return window
 
 
+@requires_gui_modules("cast_discovery.py")
 @pytest.mark.parametrize(
     ("stop_result", "expected_toast"),
     [(True, "Stopped"), (False, "Local stream stopped; receiver did not confirm Stop")],
@@ -133,6 +135,7 @@ def test_stop_ui_reports_actual_receiver_acknowledgement(stop_result, expected_t
     window.toast.assert_called_once_with(expected_toast)
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_late_stop_completion_keeps_replacement_playback_and_resources():
     window = make_window(True)
     stopped_session = window.session
@@ -157,6 +160,7 @@ def test_late_stop_completion_keeps_replacement_playback_and_resources():
     window.toast.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_late_failed_stop_reports_a_outcome_without_mutating_b():
     window = make_window(False)
     stopped_session = window.session
@@ -183,6 +187,7 @@ def test_late_failed_stop_reports_a_outcome_without_mutating_b():
     replacement.stop.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_late_stop_worker_error_is_reported_without_mutating_b():
     window = make_window(False)
     stopped_session = window.session
@@ -211,6 +216,7 @@ def test_late_stop_worker_error_is_reported_without_mutating_b():
     replacement.stop.assert_not_called()
 
 
+@requires_gui_modules("cast_discovery.py")
 @pytest.mark.parametrize(("receiver_content_id", "expected_remote_stop"), [
     ("http://smoothcast/movie.mp4", True),
     ("https://other-app/movie.mp4", False),
@@ -238,6 +244,7 @@ def test_direct_stop_only_targets_the_confirmed_receiver_media(
     )
 
 
+@requires_gui_modules("cast_discovery.py")
 @pytest.mark.parametrize("mode", ["direct", "transcode"])
 @pytest.mark.parametrize("replacement", [False, True])
 def test_receiver_update_during_stop_preserves_only_owned_playback(mode, replacement):
@@ -267,6 +274,7 @@ def test_receiver_update_during_stop_preserves_only_owned_playback(mode, replace
     assert window._stop_context is None
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_stop_external_playback_without_session_is_acknowledged():
     window = make_window(True)
     window.external = True

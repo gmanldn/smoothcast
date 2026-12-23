@@ -3,13 +3,17 @@ name: PR identity integrity
 on:
   pull_request:
     branches: [develop]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  # Merge queue (#3889): the same required check runs on the queue's combined
+  # commit. Keep pull_request above; both events report this one check name.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
-  group: pr-identity-${{ github.event.pull_request.number }}
+  group: pr-identity-${{ github.event.pull_request.number || github.event.merge_group.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -18,30 +22,104 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Validate the exact PR against the current develop base
+      # Legacy ticket clients must not independently integrate. This is a
+      # handoff gate, not proof of coordinator identity; strict required
+      # exact-head checks remain mandatory.
+      - name: Validate coordinator handoff branch
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          if not re.fullmatch(r"sc/issue-[1-9][0-9]*-[a-zA-Z0-9._-]+", os.environ.get("BRANCH", "")):
+              sys.exit("Invalid coordinator handoff branch; requeue the same source SHA on sc/issue-<number>-<slug>")
+          PY
+      - name: Require serial coordinator handoff for ticket PRs
+        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'sc/issue-') && !contains(github.event.pull_request.labels.*.name, 'sc-integration-ready')
+        run: |
+          echo "Ticket must be handed to the serial integration coordinator (#3910)" >&2
+          exit 1
+      - name: Fetch exact event ancestry without checking out source
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin +refs/heads/develop:refs/remotes/origin/develop
-          test "$BASE" = "$(git rev-parse origin/develop)" || {
-            echo "Develop advanced; refresh this PR and rerun the check" >&2
-            exit 1
-          }
-          test "$(git rev-parse HEAD^1)" = "$BASE"
-          test "$(git rev-parse HEAD^2)" = "$HEAD"
+          # The guard reads immutable objects only. Fetch complete reachable
+          # history of the event commit, not every branch/tag or working file.
+          git init --quiet
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --quiet --no-tags --no-recurse-submodules origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref --no-deref HEAD "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+      - name: Validate the exact PR against the current develop base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          SC_RELEASE_ADMISSION: ${{ vars.SC_RELEASE_ADMISSION }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The full event ancestry contains both event parents. A ref
+          # observation is enough to reject a stale base; don't fetch objects
+          # for a candidate we must refuse anyway.
+          remote_base="$(git ls-remote --exit-code --refs origin refs/heads/develop)"
+          remote_sha="${remote_base%%$'\t'*}"
+          if [ "$EVENT" = merge_group ]; then
+            # The queue's combined commit must be a merge of the exact queue
+            # base and one PR head. The base may be an earlier queue entry, so
+            # require only that the current develop tip is contained in it;
+            # a develop that moved outside the queue still fails closed.
+            test "$(git rev-parse HEAD)" = "$QUEUE_HEAD"
+            test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+            test "$(git rev-parse HEAD^1)" = "$BASE"
+            git merge-base --is-ancestor "$remote_sha" "$BASE" || {
+              echo "Develop advanced outside the queue; requeue this PR" >&2
+              exit 1
+            }
+            HEAD="$(git rev-parse HEAD^2)"
+            # The queue ref does not name the source branch. Treat every queued
+            # candidate as an ordinary ticket PR: release-branch rules are never
+            # relaxed, so a release PR fails the ticket rules rather than passing.
+            BRANCH=""
+          else
+            # github.event.pull_request.base.sha is only refreshed lazily when
+            # develop moves, so a PR the coordinator re-pushed just after a
+            # merge carries a stale value and could never pass (deadlock).
+            # The merge commit's first parent is the develop tip GitHub merged
+            # into; the exact-tip fence below still rejects a moved develop.
+            BASE="$(git rev-parse HEAD^1)"
+            test "$remote_base" = "$(printf '%s\trefs/heads/develop' "$BASE")" || {
+              echo "Develop advanced; refresh this PR and rerun the check" >&2
+              exit 1
+            }
+            test "$(git rev-parse HEAD^2)" = "$HEAD"
+          fi
           # Use the trusted base's guard, not the candidate's implementation.
           guard="$(mktemp -d)"
           for file in check_pr_identity.py check_version_history.py ship_patch.py; do
             git show "$BASE:scripts/ci/$file" > "$guard/$file"
           done
+          if [[ "$BRANCH" == release/v* ]]; then
+            test "$EVENT" = pull_request
+            [[ "$BASE_REPO_ID" =~ ^[1-9][0-9]*$ ]]
+            test "$HEAD_REPO_ID" = "$BASE_REPO_ID"
+            for file in release_admission.py release_reconciliation.py check_release_authority.py; do
+              git show "$BASE:scripts/ci/$file" > "$guard/$file"
+            done
+          fi
           python3 "$guard/check_pr_identity.py" --base "$BASE" --head "$HEAD" --branch "$BRANCH"
+          # The candidate already contains BASE. The actual synthetic merge
+          # must be byte-identical; no merge resolution may replace version.py
+          # or other source after exact-head validation.
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$HEAD^{tree}")"
+          test "$(git ls-remote --exit-code --refs origin refs/heads/develop)" = "$remote_base"
           # A strict required up-to-date check must also fence base changes
           # after this job finishes; a green job alone is not an atomic fence.

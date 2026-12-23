@@ -66,3 +66,14 @@ def flush_config() -> bool:
     if not ok and _on_error is not None:
         _on_error("SmoothCast settings did not finish saving during shutdown")
     return ok
+
+
+
+def confirm_room_name(name: str) -> bool:
+    """Confirm a completed write and the exact persisted label, off the owner loop."""
+    path = _path
+    if path is None or not flush_config():
+        return False
+    raw = config_control._read_object(path)
+    return bool(raw is not None and raw.get("schema_version") == config_control.SCHEMA_VERSION
+                and raw.get("room_name") == name)

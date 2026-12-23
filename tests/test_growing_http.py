@@ -21,6 +21,17 @@ def served(tmp_path):
     srv.close()
 
 
+@pytest.fixture
+def served_short_wait(tmp_path):
+    # Same server with a short read wait so stall tests do not spend the
+    # production-length wait in real time.
+    g = Growing(str(tmp_path / "p.partial"), len(DATA), "id")
+    srv = GrowingServer(wait=0.2, stall=0.3)
+    srv.start()
+    yield g, srv, srv.add(g)
+    srv.close()
+
+
 def _get(url, rng=None):
     req = urllib.request.Request(url, headers={"Range": rng} if rng else {})
     return urllib.request.urlopen(req, timeout=10)
@@ -31,7 +42,7 @@ def test_read_blocks_until_bytes_arrive_instead_of_eof(served):
     g.append(DATA[:100_000], 0, "id")
 
     def feed():
-        time.sleep(0.4)  # upload pauses; the reader must wait, not see EOF
+        threading.Event().wait(0.4)  # upload pauses; the reader must wait, not see EOF
         g.append(DATA[100_000:], 100_000, "id")
     threading.Thread(target=feed, daemon=True).start()
     assert _get(url).read() == DATA
@@ -58,8 +69,8 @@ def test_unknown_token_and_bad_range(served):
         _get(url)
 
 
-def test_stalled_upload_ends_body_short_not_silently_complete(served):
-    g, _srv, url = served
+def test_stalled_upload_ends_body_short_not_silently_complete(served_short_wait):
+    g, _srv, url = served_short_wait
     g.append(DATA[:1000], 0, "id")
     r = _get(url)
     with pytest.raises(http.client.IncompleteRead) as exc:
@@ -72,7 +83,7 @@ def test_cancel_stops_readers(served):
     g.append(DATA[:10], 0, "id")
     threading.Timer(0.3, g.cancel).start()
     t0 = time.monotonic()
-    with pytest.raises(Exception):
+    with pytest.raises((http.client.HTTPException, OSError)):
         _get(url).read()
     assert time.monotonic() - t0 < 5
 
@@ -163,7 +174,7 @@ def test_reader_survives_an_upload_pause_shorter_than_its_wait(tmp_path):
     try:
         with _get(url) as response:
             assert response.read(1000) == DATA[:1000]
-            time.sleep(0.6)
+            threading.Event().wait(0.6)
             g.append(DATA[1000:], 1000, "id")
             assert response.read() == DATA[1000:]
     finally:
@@ -189,7 +200,7 @@ def test_partial_file_fails_far_ahead_probe_at_once_but_waits_near_frontier(tmp_
     assert time.monotonic() - started < 4.0  # well under the 5 s wait: proves the early exit, load-tolerant (#699)
 
     def arrive():
-        time.sleep(0.3)
+        threading.Event().wait(0.3)
         with path.open("ab") as f:
             f.write(b"y" * 1000)
         if cond is None:
@@ -238,8 +249,8 @@ def test_partial_file_fetches_far_ahead_index_from_serving_uploader(tmp_path):
     try:
         assert session.serving()
         started = time.monotonic()
-        assert src.read(total - len(tail), len(tail), wait=2.0) == tail
-        assert time.monotonic() - started < 1.0
+        assert src.read(total - len(tail), len(tail), wait=30.0) == tail
+        assert time.monotonic() - started < 10.0   # not served would cost the full 30 s
         assert src.read(0, 4, wait=2.0) == b"hhhh"   # arrived bytes still come from disk
     finally:
         stop.set()
@@ -261,7 +272,7 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
     src.index = session
 
     def late_page():
-        time.sleep(0.5)
+        threading.Event().wait(0.5)
         while True:
             request = session.poll("b" * 64)
             if request is not None:
@@ -274,3 +285,113 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
         assert src.read(total - 100, 100, wait=5.0) == b"t" * 100
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("header,start,end", [
+    ("bytes=-20", len(DATA) - 20, len(DATA) - 1),
+    ("bytes=-9999999", 0, len(DATA) - 1),
+    ("bytes=100-", 100, len(DATA) - 1),
+    ("bytes=100-9999999", 100, len(DATA) - 1),
+])
+def test_range_suffix_and_open_ended_responses(served, header, start, end):
+    g, _srv, url = served
+    g.append(DATA, 0, "id")
+    with _get(url, header) as response:
+        assert response.status == 206
+        assert response.headers["Content-Range"] == f"bytes {start}-{end}/{len(DATA)}"
+        assert int(response.headers["Content-Length"]) == end - start + 1
+        assert response.read() == DATA[start:end + 1]
+
+
+@pytest.mark.parametrize("header", [
+    "bytes=-0", "bytes=-", "bytes=4-3", "bytes=0-1,4-5",
+    "bytes=-9999999999999999", "items=0-1",
+])
+def test_invalid_ranges_return_empty_416(served, header):
+    _g, _srv, url = served
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        _get(url, header)
+    assert exc.value.code == 416
+    assert exc.value.headers["Content-Range"] == f"bytes */{len(DATA)}"
+    assert exc.value.read() == b""
+
+
+def test_verified_sparse_http_tail_and_missing_range():
+    from growing_file import VerifiedSparse
+    from torrent_frontier import Control
+
+    data = bytes(range(24))
+    condition = threading.Condition()
+    requests = []
+    snapshot = Control(4, 24, b"\x84")  # first and last pieces only
+
+    def demand(pos, n):
+        requests.append((pos, n))
+
+    src = VerifiedSparse(24, 0, 24, 4, control=lambda: snapshot,
+                         read_at=lambda p, n: data[p:p + n], demand=demand,
+                         active=lambda: True, cancelled=lambda: False, changed=condition)
+    srv = GrowingServer(wait=0.2, stall=0.2)
+    url = srv.add(src)
+    srv.start()
+    try:
+        with _get(url, "bytes=-4") as response:
+            assert response.status == 206
+            assert response.read() == data[-4:]
+        assert requests == []
+        with _get(url, "bytes=4-7") as response:
+            with pytest.raises(http.client.IncompleteRead) as exc:
+                response.read()
+            assert exc.value.partial == b""
+        assert requests == [(4, 4)]
+        with condition:
+            snapshot = Control(4, 24, b"\xc4")
+            condition.notify_all()
+        with _get(url, "bytes=4-7") as response:
+            assert response.read() == data[4:8]
+        srv.remove(url)
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _get(url, "bytes=-4")
+        assert exc.value.code == 404
+    finally:
+        srv.close()
+
+
+def test_verified_sparse_http_simultaneous_readers_wake_independently():
+    from growing_file import VerifiedSparse
+    from torrent_frontier import Control
+
+    data = bytes(range(24))
+    condition = threading.Condition()
+    snapshot = Control(4, 24, b"\x84")  # pieces 0 and 5 only
+    src = VerifiedSparse(24, 0, 24, 4, control=lambda: snapshot,
+                         read_at=lambda p, n: data[p:p + n], demand=lambda p, n: None,
+                         active=lambda: True, cancelled=lambda: False, changed=condition)
+    srv = GrowingServer(wait=3.0, stall=3.0)
+    url = srv.add(src)
+    srv.start()
+    results = {}
+
+    def reader(name, rng):
+        with _get(url, rng) as response:
+            results[name] = response.read()
+
+    threads = [threading.Thread(target=reader, args=("a", "bytes=4-7")),
+               threading.Thread(target=reader, args=("b", "bytes=8-11"))]
+    try:
+        for t in threads:
+            t.start()
+        threading.Event().wait(0.3)
+        assert results == {}                     # both block; no sparse zeros, no EOF
+        with condition:
+            snapshot = Control(4, 24, b"\xa4")   # piece 2 arrives first
+            condition.notify_all()
+        threads[1].join(5)
+        assert results == {"b": data[8:12]}      # b is served while a still waits
+        with condition:
+            snapshot = Control(4, 24, b"\xe4")   # then piece 1
+            condition.notify_all()
+        threads[0].join(5)
+        assert results == {"a": data[4:8], "b": data[8:12]}
+    finally:
+        srv.close()

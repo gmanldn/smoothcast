@@ -22,8 +22,8 @@ def test_schemes_define_the_same_tokens():
 
 
 def test_dark_values_match_smoothcast_brand():
-    golden = {"bg": "#0B1220", "card": "#151F30", "accent": "#76C7FF", "muted": "#B7C4D6",
-              "text": "#F4F7FB", "input": "#101A2A", "danger": "#FFB4A9", "focus": "#FFD166"}
+    golden = {"bg": "#141A21", "card": "#202830", "accent": "#32CFDB", "muted": "#BEC9D3",
+              "text": "#F4F7FB", "input": "#171F27", "danger": "#FFB4A9", "focus": "#FFD166"}
     assert {k: dt.DARK[k] for k in golden} == golden
 
 
@@ -55,8 +55,11 @@ def test_served_page_follows_light_dark_and_contrast_preferences():
     style = html[html.index("<style>"):html.index("</style>")]
     root_end = style.index("@media(prefers-contrast:more) and (prefers-color-scheme:light)")
     rest = style[style.index("}}", root_end) + 2:]
-    assert re.findall(r"#[0-9a-fA-F]{3,8}\b", rest) == [], "hard-coded colour outside the token block"
-    assert "button.secondary{background:var(--secondary);color:var(--on-secondary)}" in style
+    # CSS comments cannot apply colour, so the literal-colour rule is checked
+    # against declarations only; issue references such as /* #5490 */ are not colours.
+    declarations = re.sub(r"/\*.*?\*/", "", rest, flags=re.DOTALL)
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b", declarations) == [], "hard-coded colour outside the token block"
+    assert "button.secondary{background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text)" in style
 
 
 def test_forced_colors_maps_every_surface_to_system_colours():
@@ -83,8 +86,8 @@ def test_dark_gtk_and_web_tokens_golden_parity():
     """#525 acceptance: golden parity test connecting dark GTK colors and web tokens."""
     import accent
     import ui_theme
-    assert dt.DARK["bg"] == "#0B1220"
-    assert dt.DARK["card"] == "#151F30"
+    assert dt.DARK["bg"] == "#141A21"
+    assert dt.DARK["card"] == "#202830"
     assert dt.DARK["text"] == "#F4F7FB"
     default_accent = accent.accent_hex(accent.DEFAULT_ID)
     assert default_accent == "#79baff"
@@ -115,3 +118,104 @@ def test_brand_primary_and_selected_vote_contrast(scheme):
     for surface in ("bg", "card", "input"):
         assert dt.contrast_ratio(colours["accent"], colours[surface]) >= 4.5
     assert dt.contrast_ratio("#ffffff", colours["vote_on"]) >= 4.5
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_cinematic_text_and_controls_meet_contrast_contract(scheme):
+    colours = dt.SCHEMES[scheme]
+    for fg, bg in (
+        ("scene_text", "scene_bg"), ("scene_muted", "scene_card"),
+        ("scene_status", "scene_bg"), ("scene_hint", "scene_bg"),
+        ("scene_button_text", "scene_button"), ("scene_panel_text", "scene_panel"),
+        ("scene_link", "scene_panel"),
+    ):
+        assert dt.contrast_ratio(colours[fg], colours[bg]) >= 4.5, (fg, bg)
+    assert all(name in dt.FORCED for name in colours if name.startswith("scene_"))
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_navigation_blue_outline_is_visible_and_selected_label_readable(scheme):
+    colours = dt.SCHEMES[scheme]
+    for surface in ("bg", "nav", "nav_hover"):
+        assert dt.contrast_ratio(colours["nav_outline"], colours[surface]) >= 3
+    assert dt.contrast_ratio(colours["nav_active"], colours["nav_selected"]) >= 4.5
+    assert {"nav_outline", "nav_active", "nav_selected"} <= dt.FORCED.keys()
+
+
+def test_all_navigation_tabs_have_tokenised_outline():
+    import portal_page_css
+
+    css = portal_page_css.CSS
+    assert re.search(r'#dashboard nav a\{[^}]*border:1px solid var\(--nav-outline\)', css)
+    assert re.search(r'#dashboard nav a\[aria-current="page"\]\{[^}]*border-color:var\(--nav-active\)', css)
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_entry_action_palette_is_legible_and_outlined(scheme):
+    colours = dt.SCHEMES[scheme]
+    for fill in ("entry_fill", "entry_fill_end"):
+        assert dt.contrast_ratio(colours["entry_text"], colours[fill]) >= 7
+    for surface in ("bg", "card", "input"):
+        assert dt.contrast_ratio(colours["entry_outline"], colours[surface]) >= 3
+    assert dt.FORCED["entry_fill"] == dt.FORCED["entry_fill_end"] == "ButtonFace"
+    assert dt.FORCED["entry_text"] == "ButtonText"
+    assert dt.FORCED["entry_outline"] == "ButtonBorder"
+
+
+def test_token_registry_classifies_every_palette_token_once():
+    """#7785: a new colour token must be registered with a group before it ships."""
+    listed = [n for names in dt._TOKEN_GROUPS.values() for n in names]
+    assert len(listed) == len(set(listed)), "token registered in two groups"
+    assert set(listed) == set(dt.DARK) == set(dt.LIGHT)
+    registry = dt.token_registry()
+    for name, meta in registry.items():
+        assert meta["values"] == {"dark": dt.DARK[name], "light": dt.LIGHT[name]}
+        assert meta["group"] and meta["label"]
+    assert registry["accent"]["scope"] == "user-accent"
+    assert registry["muted"]["high_contrast"] == "text"
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_signature_sweep_and_electric_glass_button_contrast(scheme):
+    c = dt.SCHEMES[scheme]
+    assert c["entry_fill"] == "#24E3ED" and c["entry_fill_end"] == "#50ADFF"
+    assert c["entry_text"] == "#071B2D"
+    assert c["button_glass_from"] == "#102D49" and c["button_glass_to"] == "#153F66"
+    for endpoint in ("button_glass_from", "button_glass_to"):
+        assert dt.contrast_ratio(c["button_glass_text"], c[endpoint]) >= 7
+    assert dt.contrast_ratio(c["button_disabled_text"], c["button_disabled"]) >= 4.5
+    for surface in ("bg", "card", "input"):
+        assert dt.contrast_ratio(c["button_focus"], c[surface]) >= 3
+    assert dt.FORCED["button_focus"] == "Highlight"
+    assert dt.FORCED["button_disabled_text"] == "GrayText"
+    assert dt.FORCED["button_glass_from"] == dt.FORCED["button_glass_to"] == "ButtonFace"
+    assert dt.FORCED["button_glass_text"] == "ButtonText"
+
+
+def test_shared_button_radius_and_motion_cascade():
+    from portal_page_css import CSS as base_css
+    from portal_page_finish_css import CSS as finish_css
+
+    # The later generic typography rule must not reset the shared radius.
+    assert "button{border-radius:var(--sc-radius-button);font-weight:680}" in base_css
+    assert "button{border-radius:var(--sc-radius-sm);font-weight:680}" not in base_css
+    active = "button:active:not(:disabled)"
+    assert base_css.index(active + "{transform:scale(.98)}") < base_css.index(
+        "@media(prefers-reduced-motion:reduce){" + active + "{transform:none}}")
+    assert "html[data-sc-reduce-motion] " + active + "{transform:none}" in base_css
+    assert "button:hover:not(:disabled)," + active + "{filter:none;box-shadow:none}" in base_css
+    assert 'html[data-sc-reduce-motion] #dashboard :is([data-entry-action]' in finish_css
+    assert 'html[data-sc-reduce-motion] #localFileRecovery [data-entry-action]:active' in finish_css
+    assert "#playback .np-secondary button{min-height:44px;background:transparent" not in base_css
+
+
+def test_native_file_picker_uses_shared_secondary_palette():
+    from portal_page_css import CSS
+
+    rule = re.search(r'input\[type="file"\]::file-selector-button\{([^}]+)\}', CSS)
+    assert rule
+    assert "border-radius:var(--sc-radius-button)" in rule.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
+    assert "color:var(--button-glass-text)" in rule.group(1)
+    assert 'input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text)' in CSS
+    assert 'input[type="file"]::file-selector-button{background:var(--button-glass-from);filter:none}' in CSS
+    assert '#queuePanel #uploadCard #videoFile::file-selector-button{display:none}' in CSS

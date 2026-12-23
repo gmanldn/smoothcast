@@ -180,6 +180,24 @@ def configured_cap_mb(path: Path | None = None) -> int:
     return DEFAULT_CAP_MB if cap is None else cap
 
 
+DEFAULT_MESH_CACHE_GB = 20
+MAX_MESH_CACHE_GB = 100_000
+
+
+def configured_mesh_cache_bytes(path: Path | None = None) -> int:
+    """Mesh cache size in bytes (#5547); 0 keeps nothing.
+
+    The most disk this computer's mesh cache folder may hold. Read without
+    side effects; any problem yields the default.
+    """
+    import config_read
+    raw = config_read.read_config(path or config_path())
+    value = raw.get("mesh_cache_gb") if isinstance(raw, dict) else None
+    if type(value) is not int or not 0 <= value <= MAX_MESH_CACHE_GB:
+        value = DEFAULT_MESH_CACHE_GB
+    return value * 1024 ** 3
+
+
 def conversion_blocker(needed_bytes: int, cap_mb: int, in_use_bytes: int = 0) -> str | None:
     """Explain why a conversion must not start, or None if it fits the cap.
 

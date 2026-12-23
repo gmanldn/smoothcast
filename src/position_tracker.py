@@ -11,15 +11,17 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 
 
 class PositionTracker:
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
+        self._clock = clock if clock is not None else lambda: time.monotonic()
         self.known = False
         self.duration = 0.0
         self.rate = 1.0
         self._base = 0.0
-        self._epoch = time.monotonic()
+        self._epoch = self._clock()
         self._playing = False
         self._paused_accum = 0.0
         self._pause_started: float | None = None
@@ -35,7 +37,7 @@ class PositionTracker:
         self.duration = duration if math.isfinite(duration) and duration > 0 else 0.0
         self.rate = max(0.05, float(rate)) if math.isfinite(rate) and rate > 0 else 1.0
         self._base = max(0.0, base) if math.isfinite(base) else 0.0
-        now = time.monotonic()
+        now = self._clock()
         self._epoch = now
         self._playing = playing
         self._paused_accum = 0.0
@@ -49,7 +51,7 @@ class PositionTracker:
     def set_state(self, playing: bool) -> None:
         if playing == self._playing:
             return
-        now = time.monotonic()
+        now = self._clock()
         if playing:
             if self._pause_started is not None:
                 self._paused_accum += now - self._pause_started
@@ -79,7 +81,7 @@ class PositionTracker:
         # Record the device's authoritative position; play state governs whether
         # it advances between polls so a paused stream does not creep forward.
         self._device_pos = max(0.0, current)
-        self._device_epoch = time.monotonic()
+        self._device_epoch = self._clock()
 
     def rebase(self, value: float) -> None:
         self.start(value, self.duration, self._playing, self.rate)
@@ -87,7 +89,7 @@ class PositionTracker:
     def value(self, now: float | None = None) -> float | None:
         if not self.known:
             return None
-        now = time.monotonic() if now is None else now
+        now = self._clock() if now is None else now
         if self._device_pos is not None:
             value = self._device_pos
             if self._playing:
@@ -108,7 +110,7 @@ class PositionTracker:
         """Elapsed wall-clock pause time; zero when playing or unknown."""
         if not self.known or self._playing or self._pause_started is None:
             return 0.0
-        now = time.monotonic() if now is None else now
+        now = self._clock() if now is None else now
         return max(0.0, now - self._pause_started)
 
     def clear(self) -> None:

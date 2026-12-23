@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -102,7 +102,7 @@ class Fake:
 
 @dataclass
 class Selection:
-    chosen: object | None
+    chosen: Any
     skipped: list[tuple[str, str]] = field(default_factory=list)
 
     @property

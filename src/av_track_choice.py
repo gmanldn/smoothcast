@@ -1,10 +1,7 @@
-"""Audio and embedded-subtitle track selection for the active local session (#635).
-
-Extracted from ``cast_av`` so the AV controller stays within its readability
-budget. GTK-free logic against the window; the caller owns the GTK thread.
-"""
+"""GTK-free active-session track selection (#635); caller owns the UI thread."""
 from __future__ import annotations
 
+import recency_map
 from config_persistence import save_config
 from settings import TrackSettings
 
@@ -29,11 +26,12 @@ def apply_audio_track_choice(w, choice: int) -> bool:
     if (saved.get(path, -1) == choice
             and getattr(state, "audio_track_index", -1) == choice):
         return True
-    saved[path] = choice
-    w.cfg["audio_track_by_file"] = saved
+    position = w.tracker.value()
+    if position is None:
+        return False
+    recency_map.remember(w.cfg, "audio_track_by_file", path, choice)
     save_config(w.cfg)
     w._refresh_direct_note()
-    position = w.tracker.value() or 0.0
     w.busy = True
     w._refresh_controls()
     w.tracker.device_update(position, w.media.duration)
@@ -63,13 +61,14 @@ def apply_subtitle_track_choice(w, choice: int) -> bool:
     if (saved.get(path, -1) == choice
             and getattr(state, "embedded_subtitle_index", -1) == choice):
         return True
-    saved[path] = choice
-    w.cfg["subtitle_track_by_file"] = saved
+    position = w.tracker.value()
+    if position is None:
+        return False
+    recency_map.remember(w.cfg, "subtitle_track_by_file", path, choice)
     if choice >= 0:
         w.cfg["subs"] = "embedded"
     save_config(w.cfg)
     w._refresh_direct_note()
-    position = w.tracker.value() or 0.0
     w.busy = True
     w._refresh_controls()
     w.tracker.device_update(position, w.media.duration)

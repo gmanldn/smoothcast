@@ -60,9 +60,45 @@ def rank_key(issue: dict, files: set[str]) -> tuple:
     return (priority(issue), urgency, ready, scope, issue["number"])
 
 
+def live_availability() -> tuple[str, list[dict], dict[int, list[tuple[int, str]]]]:
+    """``(me, live claims, open ticket PRs)`` from the same complete feeds ``agent.py next`` uses.
+
+    Raises when either snapshot cannot be established: a suggestion must never be
+    made against a partial view of who is already working on what (#2433).
+    """
+    me = os.environ.get("SC_AGENT") or agent.agent_id()
+    claims = agent.active_claims(agent.parse_events(agent.recent_comments()), agent.utcnow())
+    return me, claims, agent.open_ticket_prs()
+
+
+def unavailable_reason(number: int, files: set[str], me: str, claims: list[dict],
+                       pending: dict[int, list[tuple[int, str]]]) -> str | None:
+    """Why another agent already owns this ticket: an open sc/issue-N PR or a live claim."""
+    if number in pending:
+        return agent.pending_pr_reason(pending[number])
+    blocked = agent.conflicts(number, files, me, claims)
+    return blocked[0] if blocked else None
+
+
+def drop_owned(issues: list[dict], availability=None) -> list[dict]:
+    """Drop tickets another agent owns (live claim or open ticket PR); raises if unknown.
+
+    For ``ticket_digest.py --next``: its rows carry no body, so only the ticket
+    itself is checked, not file overlap.
+    """
+    me, claims, pending = (availability or live_availability)()
+    kept = [i for i in issues if not unavailable_reason(i["number"], set(), me, claims, pending)]
+    if len(kept) < len(issues):
+        print(f"Skipped {len(issues) - len(kept)} issue(s) already claimed or with an open "
+              "ticket PR.", file=sys.stderr)
+    return kept
+
+
 def triage(issues: list[dict], claims: list[dict], landed: set[int], me: str,
-           lane: str = "", limit: int = 3, files_of=None) -> tuple[list[dict], collections.Counter]:
+           lane: str = "", limit: int = 3, files_of=None,
+           pending: dict[int, list[tuple[int, str]]] | None = None) -> tuple[list[dict], collections.Counter]:
     """Pure ranking: returns (picks, skip-reason counts)."""
+    pending = pending or {}
     files_of = files_of or (lambda issue: agent.predicted_files(issue.get("body") or ""))
     skipped: collections.Counter = collections.Counter()
     ready: list[tuple[tuple, dict, set[str]]] = []
@@ -79,8 +115,10 @@ def triage(issues: list[dict], claims: list[dict], landed: set[int], me: str,
         if lane and files and not any(lane in f for f in files):
             skipped[f"outside lane {lane}"] += 1
             continue
-        blocked = agent.conflicts(issue["number"], files, me, claims)
-        if blocked:
+        if issue["number"] in pending:
+            skipped["an open ticket PR already delivers it"] += 1
+            continue
+        if unavailable_reason(issue["number"], files, me, claims, {}):
             skipped["claimed or overlapping a live claim"] += 1
             continue
         ready.append((rank_key(issue, files), issue, files))
@@ -133,9 +171,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--why", action="store_true", help="also print why tickets were skipped")
     args = parser.parse_args(argv)
     subprocess.run(["git", "fetch", "-q", "origin", "develop"], cwd=agent.ROOT, capture_output=True, check=False)
-    claims = agent.active_claims(agent.parse_events(agent.recent_comments()), agent.utcnow())
-    me = os.environ.get("SC_AGENT") or agent.agent_id()
-    picks, skipped = triage(fetch_issues(), claims, recent_landed(), me, args.lane, args.limit)
+    me, claims, pending = live_availability()
+    picks, skipped = triage(fetch_issues(), claims, recent_landed(), me, args.lane, args.limit,
+                            pending=pending)
     if not picks:
         print("nothing ready: every open ticket is claimed, landed, blocked or out of lane")
     for pick in picks:

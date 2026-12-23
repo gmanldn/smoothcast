@@ -19,6 +19,10 @@ with `/doctor prompt-audit`. Block comments like this one are not loaded.
 - **Plan first** (plan mode) before changing receiver or stream ownership:
   `src/cast_session.py`, `src/streamer.py`, `src/startup_cleanup.py`,
   `src/dlna.py`.
-- **Subagents** only for substantial independent investigations; see
-  [efficiency](docs/agents/efficiency.md).
+- **Subagents** default to zero. When explicitly authorised, delegate only
+  independent, bounded investigations with named scope and deliverable.
+  No nested delegation; parent owns the claim, edits, tests and shipment.
+  Reuse existing evidence and hand off by exact SHA and failing test.
+  Keep local model, concurrency and hardware preferences outside this repo.
+  See [efficiency](docs/agents/efficiency.md).
 - Personal preferences go in `CLAUDE.local.md` (gitignored).

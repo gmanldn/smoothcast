@@ -39,8 +39,14 @@ def collect(root: Path, *, app_version: str = "", capabilities: dict | None = No
         supervised = supervisor_health.live_snapshot()   # exhausted/STUCK services (#2815)
     except Exception:  # noqa: BLE001 - a probe must never block the bundle
         supervised = None
+    try:
+        import command_trace
+        commands = command_trace.recent()   # this process's bounded control-command ring (#4455)
+    except Exception:  # noqa: BLE001 - a probe must never block the bundle
+        commands = []
     return _redact_tree({
         **({"supervisor": supervised} if supervised is not None else {}),
+        "command_traces": commands,
         "latency": {"summary": latency.summary(), **latency.snapshot()} if latency is not None else {},
         "app_version": app_version,
         "python": sys.version.split()[0],
@@ -61,18 +67,21 @@ def write_bundle(root: Path, dest: Path, **kwargs) -> Path:
     return dest
 
 
-def write_default(root: Path, dest_dir: Path, *, now: float | None = None) -> Path:
-    """Write a bundle into ``dest_dir`` with the cache's latency stats and current version (GUI + CLI)."""
-    import time
+def default_kwargs(root: Path) -> dict:
+    """Collect arguments shared by the saved bundle and the on-screen preview (#5145)."""
     import latency_stats
     import version
     try:
         import install_store
-        activity = install_store.recent_activity(limit=100)
-        summary = install_store.activity_summary()
+        activity, summary = install_store.recent_activity(limit=100), install_store.activity_summary()
     except Exception:  # noqa: BLE001 - an unavailable diagnostics store must not block the bundle
         activity, summary = [], {"total": 0, "by_type": {}}
+    return {"app_version": version.__version__, "latency": latency_stats.load(Path(root)),
+            "activity": activity, "activity_summary": summary}
+
+
+def write_default(root: Path, dest_dir: Path, *, now: float | None = None) -> Path:
+    """Write a bundle into ``dest_dir`` with the cache's latency stats and current version (GUI + CLI)."""
+    import time
     dest = Path(dest_dir) / f"smoothcast-diagnostics-{int(now if now is not None else time.time())}.json"
-    return write_bundle(root, dest, app_version=version.__version__,
-                        latency=latency_stats.load(Path(root)),
-                        activity=activity, activity_summary=summary)
+    return write_bundle(root, dest, **default_kwargs(root))

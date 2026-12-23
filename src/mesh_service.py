@@ -18,6 +18,7 @@ from concurrent.futures import Future
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 import json
+import math
 import platform
 from pathlib import Path
 import random
@@ -26,10 +27,12 @@ import threading
 import time
 from typing import Any
 
+import castctl
 import error_log
 import mesh_beacon as mb
 import mesh_acquisition_activity
 import mesh_acquisition_bridge
+import mesh_share_bridge
 import mesh_cache
 import mesh_clients
 import mesh_heartbeat
@@ -60,10 +63,8 @@ def config_path() -> Path:
 
 def load_settings(path: Path | None = None) -> dict[str, Any]:
     """Read mesh settings straight from config.json (no side effects, no GTK)."""
-    try:
-        raw = json.loads((path or config_path()).read_text())
-    except (OSError, ValueError, RuntimeError):
-        raw = {}
+    import config_read  # same BOM-tolerant, size-capped reader as the other policies
+    raw = config_read.read_config(path or config_path())
     raw = raw if isinstance(raw, dict) else {}
 
     def acquisition(key: str) -> bool:
@@ -85,7 +86,8 @@ def load_identity(path: Path) -> str:
     """Persistent node id (0600). Regenerated if missing or malformed."""
     try:
         value = json.loads(path.read_text()).get("node_id")
-        if isinstance(value, str) and len(value) == 32 and int(value, 16) >= 0:
+        if (isinstance(value, str) and len(value) == 32
+                and all(c in "0123456789abcdefABCDEF" for c in value)):
             return value.lower()
     except (OSError, ValueError, AttributeError):
         pass
@@ -124,6 +126,9 @@ class MeshConfig:
     acquisition_worker: object | None = None
     acquisition_accept: Callable[[], bool] = lambda: False
     acquisition_attach: Callable[[object], None] | None = None
+    background_diagnostics: Callable[[], dict] | None = None
+    share_worker: object | None = None
+    share_attach: Callable[[object], None] | None = None
 
 
 class MeshService:
@@ -142,6 +147,7 @@ class MeshService:
         self._recovery_attempts = 0
         self._recovery_after = 0.0
         self._pending_clients: tuple | None = None
+        self._pending_discovery: mesh_udp.MeshLoop | None = None
         self._retired_thread: threading.Thread | None = None
         self._retired_heartbeat: mesh_heartbeat.HeartbeatCoordinator | None = None
         self._regen_loop: mesh_udp.MeshLoop | None = None
@@ -223,7 +229,9 @@ class MeshService:
                                             if cfg.acquisition_worker is not None and cfg.acquisition_accept()
                                             and "youtube" in cfg.link_acquisition_sources else ()), *(
                                 "acquire-" + kind + "-local" for kind in ("youtube", "magnet")
-                                if kind in cfg.link_acquisition_sources)),
+                                if kind in cfg.link_acquisition_sources),
+                                          *((mesh_share_bridge.HINT,)
+                                            if cfg.share_worker is not None or cfg.share_attach is not None else ())),
                             addresses=(cfg.bind_ip,))
         self.beacon = mb.Beacon(clock=loop, transport=self._transport, rng=rng, local=local,
                                 on_event=self._on_beacon,
@@ -234,10 +242,13 @@ class MeshService:
         self.mesh_state = mesh_state.MeshState(own, clock=loop)
         self.publisher = mesh_state.ViewPublisher(
             clock=loop, state=self.mesh_state,
-            is_alive=lambda n: self.membership.member(n) is not None)
+            is_alive=lambda n: self.membership.member(n) is not None,
+            schedule_publication=loop.call_later_publication)
         self.replicator = mesh_sync.Replicator(
             clock=loop, rpc=self.rpc, rng=rng, beacon=self.beacon, membership=self.membership,
-            state=self.mesh_state, publisher=self.publisher)
+            state=self.mesh_state, publisher=self.publisher,
+            schedule_push=loop.call_later_replication_push,
+            schedule_repair=loop.call_later_replication_repair)
         self.acquisition_activity = mesh_acquisition_activity.AcquisitionActivity(
             clock=loop, rpc=self.rpc, members=self.membership.members,
             record=self.mesh_state.get, own=lambda: self.mesh_state.own,
@@ -254,6 +265,17 @@ class MeshService:
                 accept=cfg.acquisition_accept, worker=cfg.acquisition_worker)  # type: ignore[arg-type]
             if cfg.acquisition_attach is not None:
                 cfg.acquisition_attach(self.acquisition_bridge)
+        self.share_bridge = None
+        if cfg.share_worker is not None or cfg.share_attach is not None:
+            loop_thread = lambda: threading.current_thread() is getattr(loop, "_thread", None)  # noqa: E731
+            self.share_bridge = mesh_share_bridge.ShareBridge(
+                clock=loop, rpc=self.rpc, members=self.membership.members,
+                record=self.mesh_state.get, own=lambda: self.mesh_state.own,
+                version=own.version, call_soon=loop.call_soon_threadsafe, on_loop=loop_thread,
+                disabled=lambda node: self.replicator.config.disabled_caps_by_peer.get(node, frozenset()),
+                worker=cfg.share_worker)  # type: ignore[arg-type]
+            if cfg.share_attach is not None:
+                cfg.share_attach(self.share_bridge)
         self.roles = mesh_roles.PrimaryTracker(
             clock=loop, own_id=self.node_id, own_epoch=epoch,
             members=lambda: [(m.node_id, m.boot_id, m.boot_epoch, m.status == mem.SUSPECT)
@@ -279,34 +301,44 @@ class MeshService:
         loop.start()
         loop.call_soon_threadsafe(self._start_components)
 
-    def _thread_prober(self, item: mv.Discovered, done: Callable[[mv.ProbeResult], None]) -> None:
-        """Run a bounded TCP probe in this service generation's task runtime."""
+    def _thread_prober(self, item: mv.Discovered,
+                       done: Callable[[mv.ProbeOutcome], None]) -> Future | None:
+        """Run a bounded TCP probe; retain terminal evidence if delivery is refused."""
         loop = self._loop
         runtime = self._probe_runtime
         if loop is None or runtime is None:
-            # The observer owns a probe slot until ``done`` fires; a stopped
-            # generation must release it rather than leaving it occupied.
-            done((False, None, "no_route"))
-            return
+            done(None)
+            return None
         scope = runtime.scope(deadline=mv.PROBE_TIMEOUT_S + 0.5)
 
-        def work(scope: task_runtime.Scope) -> None:
-            result: mv.ProbeResult = (False, None, "no_route")
+        def work(scope: task_runtime.Scope) -> mv.ProbeOutcome:
+            result: mv.ProbeOutcome
             try:
-                if item.probe is not None:
-                    result = mv.connect_probe(*item.probe)
-            except Exception:  # noqa: BLE001 - a failed probe reports no result
+                if item.kind == "cast" and item.probe is not None and castctl.passive_reachable(*item.probe):
+                    result = (True, None, "")
+                else:
+                    result = mv.connect_probe(*item.probe) if item.probe is not None else None
+            except Exception:  # noqa: BLE001 - unexpected failure is not reachability evidence
                 error_log.log_throttled("Mesh probe failed", "Mesh probe failed", code="network.mesh_cleanup_failed")
-            if not scope.cancelled and self._loop is loop:
-                def deliver() -> None:
-                    if not scope.cancelled and self._loop is loop and self.state == "running":
-                        done(result)
+                return None
+            return None if scope.cancelled else result
+
+        future = runtime.submit("network", scope, work)
+        if future is None:
+            done(None)
+            return None
+
+        def finished(completed: Future) -> None:
+            def deliver() -> None:
+                if self._loop is loop and self.state == "running":
+                    done(mv.probe_future_result(completed))
+            if self._loop is loop:
+                # On refusal the observer still owns the future and reaps it
+                # during its next existing probe round.
                 loop.call_soon_threadsafe(deliver)
 
-        if runtime.submit("network", scope, work) is None:
-            # Admission refused (runtime closed or scope cancelled). Release the
-            # observer's slot on this thread; no worker will ever call ``done``.
-            done((False, None, "no_route"))
+        future.add_done_callback(finished)
+        return future
 
     def _probe_round_now(self) -> None:
         """Run a probe round immediately (tests and the Refresh action)."""
@@ -348,6 +380,8 @@ class MeshService:
                 close_steps = [self.heartbeat.stop, self.acquisition_activity.close]
                 if self.acquisition_bridge is not None:
                     close_steps.append(self.acquisition_bridge.close)
+                if self.share_bridge is not None:
+                    close_steps.append(self.share_bridge.close)
                 close_steps.extend((self.observer.close, self.roles.close,
                                     self.replicator.close, self.membership.close))
                 if self.feed is not None:
@@ -486,11 +520,18 @@ class MeshService:
             self._loop = None
         with self._input_lock:
             self._pending_clients = None
+            self._pending_discovery = None
 
     def restart(self, bind_ip: str) -> bool:
         """Serialize stop/start so a competing restart cannot overlap generations."""
         with self._lock:
             self.stop(graceful=True)
+            # A cancelled cache writer may still be closing SQLite on a slow disk.
+            # Give explicit restart a bounded grace period, without relaxing start's
+            # ownership fence or increasing ordinary shutdown latency (#4866).
+            writer = self._retired_cache_writer
+            if writer is not None and writer.thread.is_alive():
+                writer.thread.join(timeout=1.0)
             self.config.bind_ip = bind_ip
             return self.start()
 
@@ -512,14 +553,16 @@ class MeshService:
 
     def _on_membership(self, event: mem.MembershipEvent) -> None:
         self.replicator.on_membership_event(event)
+        if self.share_bridge is not None:
+            self.share_bridge.on_membership_event(event)
         self.publisher.changed()
 
     def _on_primary(self, change: mesh_roles.PrimaryChanged) -> None:
         for listener in list(getattr(self, "primary_listeners", [])):
             try:
                 listener(change)
-            except Exception:  # noqa: BLE001 - a bad listener must not stop the others; counted
-                self.errors += 1
+            except Exception as exc:  # noqa: BLE001 - report the failure but continue listeners
+                self._on_error(exc)
         writer = self._cache_writer
         if writer is not None and change.new:
             writer.submit(primary=change.new)
@@ -587,13 +630,6 @@ class MeshService:
             return
         people = list(participants)
         shown = list(screens)
-        with self._input_lock:
-            if self._loop is not loop or self.state != "running":
-                return
-            pending = self._pending_clients
-            self._pending_clients = (loop, people, shown)
-            if pending is not None and pending[0] is loop:
-                return
 
         def apply() -> None:
             with self._input_lock:
@@ -609,12 +645,39 @@ class MeshService:
                 current_people, current_screens))
             self.observer.changed()
 
-        loop.call_soon_threadsafe(apply)
+        with self._input_lock:
+            if self._loop is not loop or self.state != "running":
+                return
+            pending = self._pending_clients
+            self._pending_clients = (loop, people, shown)
+            if pending is not None and pending[0] is loop:
+                return
+            # MeshLoop admission never executes inline. Serialize the latch
+            # and enqueue so a refusal cannot strand a newer pending roster.
+            if loop.call_soon_threadsafe(apply) is False:
+                self._pending_clients = None
 
     def discovery_changed(self) -> None:
         loop = self._loop
-        if self.state == "running" and loop is not None:
-            loop.call_soon_threadsafe(self.observer.changed)
+        if self.state != "running" or loop is None:
+            return
+
+        def apply() -> None:
+            with self._input_lock:
+                if self._pending_discovery is not loop:
+                    return
+                self._pending_discovery = None
+            if self._loop is loop and self.state == "running":
+                self.observer.changed()
+
+        with self._input_lock:
+            if self._loop is not loop or self.state != "running":
+                return
+            if self._pending_discovery is loop:
+                return
+            self._pending_discovery = loop
+            if loop.call_soon_threadsafe(apply) is False:
+                self._pending_discovery = None
 
     # -- reads ----------------------------------------------------------------------------------
     @property
@@ -670,6 +733,20 @@ class MeshService:
                 "activities": _heartbeat_activities(primary_id, names, nodes, targets,
                                                     ready, clients)}
 
+    def control_pressure(self) -> bool:
+        """Generation-fenced, read-only adverse control-probe signal."""
+        membership = getattr(self, "membership", None)
+        return (self.state == "running" and not self._retired.is_set()
+                and membership is not None and membership.control_pressure()
+                and self.membership is membership and self.state == "running"
+                and not self._retired.is_set())
+
+    def background_snapshot(self) -> dict | None:
+        """Read only the local aggregate counters while this owner is live."""
+        if self.state != "running" or self._retired.is_set():
+            return None
+        return _background_diagnostics(self.config.background_diagnostics)
+
     def diagnostics(self) -> dict[str, Any]:
         """Redacted health: counts and flags only, no names, addresses or ids."""
         out = self.status()
@@ -694,9 +771,32 @@ class MeshService:
             bytes={"sent": self._udp.sent_bytes, "received": self._udp.recv_bytes},
             control_timing=self._loop.timing_diagnostics() if self._loop is not None else {},
             cache=self.cache.counts() if self.cache is not None else {},
+            background_transfer=self.background_snapshot(),
             threads=sorted(t.name for t in threading.enumerate()
                            if t.name.startswith("smoothcast-mesh")))
         return out
+
+
+def _background_diagnostics(reader: Callable[[], dict] | None) -> dict | None:
+    """Project only known aggregate counters; unavailable is not zero."""
+    if reader is None:
+        return None
+    try:
+        sample = reader()
+        if not isinstance(sample, dict):
+            return None
+        active, sent, rate, wait = (sample.get(key) for key in (
+            "active_transfers", "bytes_sent", "rate_bytes_s", "pacing_wait_s"))
+        if (type(active) is not int or active < 0
+                or type(sent) is not int or sent < 0
+                or (rate is not None and (type(rate) is not int or rate <= 0))
+                or (type(wait) is not int and type(wait) is not float)
+                or not math.isfinite(wait) or wait < 0):
+            return None
+        return {"active_transfers": active, "bytes_sent": sent,
+                "rate_bytes_s": rate, "pacing_wait_s": wait}
+    except Exception:  # noqa: BLE001 - optional diagnostics must not break health reporting
+        return None
 
 
 def _public(stats: Any) -> dict[str, int]:

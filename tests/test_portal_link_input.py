@@ -13,7 +13,7 @@ def test_link_input_availability_is_source_specific():
                     html.index("function renderLinkJobs(")]
     harness = """
 const assert=require("node:assert/strict");
-const elements={linkInput:{value:""},linkAuthorised:{checked:true}};
+const elements={linkInput:{value:""}};
 const $=id=>elements[id] ||= {};
 let linkCapabilities={youtube:true,magnet:false},linkStorageAvailable=null,linkPosting=false,youtubeSearchBusy=false;
 """
@@ -35,9 +35,7 @@ $("linkInput").value="https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 linkStorageAvailable=false;
 assert.equal(updateLinkControls(),false);
 linkStorageAvailable=true;
-$("linkAuthorised").checked=false;
-assert.equal(updateLinkControls(),false);
-$("linkAuthorised").checked=true;
+assert.equal(updateLinkControls(),true);
 for(const [value,expected,hint] of [
   ["https://www.youtube.com/playlist?list=abc",false,"Share link"],
   ["https://youtube.com/watch?v=short",false,"Share link"],

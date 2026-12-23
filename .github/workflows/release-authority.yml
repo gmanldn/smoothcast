@@ -1,0 +1,66 @@
+name: Release authority
+
+# The exact-head PR identity gate and owner release transaction remain mandatory.
+on:
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-authority-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  authority:
+    name: Release authority
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Fetch exact event ancestry without checking out source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --quiet --no-tags --no-recurse-submodules origin "$GITHUB_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git update-ref --no-deref HEAD "$GITHUB_SHA"
+          test "$(git rev-parse --is-shallow-repository)" = false
+      - name: Reject unauthorized MINOR or MAJOR bumps
+        shell: python
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+        run: |
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+
+          def git(*args):
+              return subprocess.check_output(["git", "--no-replace-objects", *args])
+
+          event = os.environ["GITHUB_SHA"]
+          head = os.environ["HEAD_SHA"]
+          ref = os.environ["HEAD_REF"]
+          parents = git("rev-list", "--parents", "-n", "1", "HEAD").decode("ascii").split()
+          if len(parents) != 3 or parents[0] != event or parents[2] != head:
+              sys.exit("Release authority: event merge identity differs")
+          base = parents[1]
+          if ref.startswith("release/v"):
+              base_id = os.environ["BASE_REPO_ID"]
+              if not re.fullmatch(r"[1-9][0-9]*", base_id) or os.environ["HEAD_REPO_ID"] != base_id:
+                  sys.exit("Release authority: same repository release branch required")
+          # Execute the immutable first-parent policy, not code supplied by the PR.
+          with tempfile.TemporaryDirectory() as directory:
+              guard = Path(directory) / "check_release_authority.py"
+              guard.write_bytes(git("show", f"{base}:scripts/ci/check_release_authority.py"))
+              result = subprocess.run([sys.executable, "-I", str(guard),
+                                       "--base-sha", base, "--head-sha", head, "--head-ref", ref])
+              sys.exit(result.returncode)

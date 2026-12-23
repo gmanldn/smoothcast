@@ -18,6 +18,22 @@ OLD = "b" * 40
 VERSION = b"MAJOR = 2\nMINOR = 5\nPATCH = 9\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="activation flock required")
+def test_rolling_retirement_preserves_durable_pending_worker_generation(tmp_path):
+    import managed_retire as retire
+
+    root = tmp_path
+    for sha in (TIP, OLD, "c" * 40):
+        (root / "releases" / sha).mkdir(parents=True)
+    active = root / "active.json"
+    active.write_text(json.dumps({"current": OLD, "previous": None, "seq": 1, "runtime": None}))
+    retire.pin_active_generation(root, OLD)
+    active.write_text(json.dumps({"current": TIP, "previous": None, "seq": 5, "runtime": None}))
+    assert OLD not in retire.retire_generations(root, keep=0, live=set())
+    assert (root / "releases" / OLD).is_dir()
+    assert retire.pinned_generations(root) == {OLD}
+
+
 def make_archive(sha=TIP, extra=()):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
@@ -61,7 +77,7 @@ def test_stage_is_unpacked_from_the_pinned_archive_with_the_build_marker(tmp_pat
     net = Net()
     stage = mf.fetch_stage(tmp_path, TIP, net)
     assert stage == tmp_path / TIP[:12] and (stage / "sc.py").is_file()
-    assert (stage / "src" / ".smoothcast-build").read_text() == f"{TIP}\n2026-12-03 102030\n"
+    assert (stage / "src" / ".smoothcast-build").read_bytes() == f"{TIP}\n2026-12-03 102030\n".encode("ascii")
     assert not (stage / ".git").exists()
     assert f"https://codeload.github.com/gmanldn/smoothcast/tar.gz/{TIP}" in net.urls
     import version
@@ -115,14 +131,21 @@ def test_tip_and_forward_ancestry_come_from_github():
 
 def test_installed_updater_works_with_no_git_and_no_checkout(tmp_path, monkeypatch):
     """Tip, stage and forward re-validation succeed with git absent from the machine."""
+    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
     net = Net()
     monkeypatch.setattr(mf, "default_open", net)
     assert A.latest_tip(run=no_git) == TIP
     monkeypatch.setattr(A.subprocess, "run", no_git)
+    monkeypatch.setattr(A, "_sync_cache", no_git)
     stage = A.stage_installed(tmp_path, TIP)
     assert (stage / "sc.py").is_file()
     assert A.validate_staged(stage, TIP, OLD)
+    # Exact commit ancestry is immutable and the positive proof is memoised (#6947).
     net.status = "behind"
+    assert A.validate_staged(stage, TIP, OLD)
+    # Clear that proof to test a fresh, changed GitHub history without leaking
+    # the previous assertion's process-global cache into the next case (#7259).
+    monkeypatch.setattr(A, "_FORWARD_PROVEN", set())
     assert not A.validate_staged(stage, TIP, OLD)
 
 
@@ -285,7 +308,7 @@ def test_is_forward_gives_up_after_the_time_budget():
 def test_is_forward_rejects_an_oversized_page_and_malformed_pages():
     huge = io.BytesIO(b'[{"sha":"' + b"x" * (mf.MAX_PAGE_JSON + 10) + b'"}]')
     assert mf.is_forward(OLD, TIP, lambda *_a, **_k: huge) is False
-    for body in (b"{}", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
+    for body in (b"{}", b"null", b"1", b"[1]", b"[]", b'[{"sha":"short"}]', json.dumps([{"sha": OLD}]).encode(),
                  json.dumps([{"sha": TIP}] + [{"sha": OLD}] * 100).encode()):
         assert mf.is_forward(OLD, TIP, lambda *_a, _b=body, **_k: io.BytesIO(_b)) is False, body
 
@@ -317,3 +340,96 @@ def test_archive_staging_prunes_old_stages(tmp_path, monkeypatch):
     stage = A.stage_installed(tmp_path, TIP)
     names = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
     assert stage.name in names and len(names) == A.KEEP_STAGED
+
+
+def test_checked_tip_preserves_safe_http_rate_limit_diagnostic():
+    import urllib.error
+
+    def limited(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "private proxy detail",
+                                    {"X-RateLimit-Remaining": "0"}, None)
+
+    with pytest.raises(mf.FetchError, match="HTTP 403.*rate limit exhausted") as err:
+        mf.latest_tip_checked(limited)
+    assert "private proxy detail" not in str(err.value)
+    assert mf.latest_tip(limited) is None
+
+
+def test_checked_tip_rejects_malformed_sha_with_specific_reason():
+    with pytest.raises(mf.FetchError, match="exact commit SHA"):
+        mf.latest_tip_checked(Net(sha="bad"))
+
+
+def test_rate_limit_includes_quota_and_reset_without_raw_headers():
+    import urllib.error
+
+    def limited(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "private",
+                                    {"X-RateLimit-Remaining": "0", "X-RateLimit-Limit": "60",
+                                     "X-RateLimit-Reset": "1893456000"}, None)
+
+    with pytest.raises(mf.RateLimitError, match="0/60.*2030-01-01 00:00:00 UTC"):
+        mf.latest_tip_checked(limited)
+    assert mf.is_forward(OLD, TIP, limited) is False
+    with pytest.raises(mf.RateLimitError):
+        mf.is_forward(OLD, TIP, limited, raise_rate_limit=True)
+
+
+def test_plain_permission_denial_is_not_a_rate_limit():
+    import urllib.error
+    def denied(request, timeout=0):
+        raise urllib.error.HTTPError(request.full_url, 403, "denied", {}, None)
+    with pytest.raises(mf.FetchError) as error:
+        mf.latest_tip_checked(denied)
+    assert not isinstance(error.value, mf.RateLimitError)
+
+
+@pytest.mark.parametrize("late_eof", [False, True])
+def test_archive_elapsed_budget_refuses_slow_chunks_and_late_eof(tmp_path, monkeypatch, late_eof):
+    now = [0.0]
+    reads = []
+    monkeypatch.setattr(mf, "ARCHIVE_BUDGET_S", 10.0)
+    monkeypatch.setattr(mf.time, "monotonic", lambda: now[0])
+    archive = make_archive()
+
+    class SlowReply(io.BytesIO):
+        def read1(self, n):
+            reads.append(n)
+            now[0] += 6.0
+            if late_eof:
+                return super().read(n)
+            return super().read(1)
+
+    net = Net()
+
+    def opener(request, timeout=0):
+        if request.full_url.startswith("https://codeload.github.com/"):
+            return SlowReply(archive)
+        return net(request, timeout=timeout)
+
+    with pytest.raises(mf.FetchError, match="time budget"):
+        mf.fetch_stage(tmp_path, TIP, opener)
+    assert len(reads) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_archive_transfer_finishes_within_budget(tmp_path, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(mf, "ARCHIVE_BUDGET_S", 10.0)
+    monkeypatch.setattr(mf.time, "monotonic", lambda: now[0])
+    net = Net()
+
+    class Reply(io.BytesIO):
+        def read1(self, n):
+            now[0] += 1.0
+            return super().read(n)
+
+    def opener(request, timeout=0):
+        if request.full_url.startswith("https://codeload.github.com/"):
+            return Reply(net.archive)
+        return net(request, timeout=timeout)
+
+    stage = mf.fetch_stage(tmp_path, TIP, opener)
+    assert stage == tmp_path / TIP[:12]
+    assert (stage / "src" / ".smoothcast-build").is_file()
+    assert now[0] == 2.0

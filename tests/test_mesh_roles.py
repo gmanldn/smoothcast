@@ -161,6 +161,17 @@ def test_agreement_holds_across_seeded_random_churn_for_60_seeds():
 
 # Fixed-config authoritative vote foundation. The old discovery tracker tests
 # above remain unchanged; a discovered primary is not an elected authority.
+@pytest.mark.parametrize("room_id,voters", [
+    ("room", frozenset({"1" * 32})),
+    ("A" * 32, frozenset({"1" * 32})),
+    ("a" * 32, frozenset({"1" * 31})),
+    ("a" * 32, frozenset({"G" + "0" * 31})),
+])
+def test_voter_configuration_requires_stable_lowercase_128_bit_ids(room_id, voters):
+    with pytest.raises(ValueError, match="invalid voter configuration"):
+        roles.VoterConfig(room_id, 1, voters)
+
+
 def _vote_fixture(count=3):
     voters = frozenset(f"{i:032x}" for i in range(1, count + 1))
     config = roles.VoterConfig("a" * 32, 1, voters)
@@ -268,3 +279,17 @@ def test_malformed_grant_entries_are_ignored_not_fatal_or_counted():
     # Junk does not poison genuine grants that follow it.
     assert roles.election_majority(
         config, request, junk + [(first, request), (second, request)])
+
+
+def test_vote_database_opens_with_interactive_busy_budget(tmp_path):
+    import sqlite3
+    from sqlite_busy import BUDGET_INTERACTIVE_S
+    path = tmp_path / "votes.db"
+    sqlite3.connect(path).close()
+    store = roles.DurableVoter.__new__(roles.DurableVoter)
+    store.path = path
+    db = store._connect()
+    try:
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == int(BUDGET_INTERACTIVE_S * 1000)
+    finally:
+        db.close()

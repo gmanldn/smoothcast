@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from gui_source import main_window_methods, combined_source
+from gui_source import main_window_methods, combined_source, requires_gui_modules
 import cast_targets
 import castctl
 
@@ -113,6 +113,7 @@ def window():
     return Window(), saves
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_both_input_actions_reject_changes_during_owned_cast():
     for state in ("owned", "preparing", "starting", "external"):
         for signal in ("Return", "Add IP"):
@@ -134,6 +135,7 @@ def test_both_input_actions_reject_changes_during_owned_cast():
             assert not saves and w.polls == 0 and w.scans == 0
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_idle_manual_entry_validates_saves_and_selects_target():
     w, saves = window()
     w._add_cast_target()
@@ -147,6 +149,7 @@ def test_idle_manual_entry_validates_saves_and_selects_target():
     assert w.cfg["device"] == "192.168.1.20"
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_dropdown_queued_signal_cannot_retarget_owned_or_busy_cast():
     for state in ("owned", "preparing", "starting", "external"):
         w, saves = window()
@@ -161,6 +164,7 @@ def test_dropdown_queued_signal_cannot_retarget_owned_or_busy_cast():
         assert not saves and w.polls == 0
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_idle_dropdown_switches_and_cancels_old_volume_target():
     w, saves = window()
     w._volume_job = 33
@@ -173,6 +177,7 @@ def test_idle_dropdown_switches_and_cancels_old_volume_target():
     assert len(saves) == 1 and w.polls == 1
 
 
+@requires_gui_modules("cast_ui.py")
 def test_manual_controls_explicitly_disabled_with_dropdown_during_cast():
     source = main_window_methods()["_refresh_controls"]
     assert "self.cast_ip_entry.set_sensitive(not target_locked)" in source
@@ -181,6 +186,7 @@ def test_manual_controls_explicitly_disabled_with_dropdown_during_cast():
     assert "self._cast_starting or self.external" in source
 
 
+@requires_gui_modules("cast_discovery.py")
 def test_failed_scan_retains_last_known_receivers():
     namespace = {}
     source = main_window_methods()["_scan_failed"]
@@ -201,6 +207,7 @@ def test_failed_scan_retains_last_known_receivers():
     assert w.scan_busy is False
 
 
+@requires_gui_modules("cast_ui.py")
 def test_explicit_cast_retries_offline_receiver_and_is_always_an_entry_point():
     import ast
 

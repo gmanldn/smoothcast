@@ -35,6 +35,31 @@ SOURCES = {
     "ngosang-best": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt", 2.0),
     "ngosang-all": ("https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_all.txt", 1.0),
 }
+# Published mirrors are alternate transports, not independent ranking votes.
+_MIRRORS = {
+    name: (
+        f"https://ngosang.github.io/trackerslist/trackers_{suffix}.txt",
+        f"https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_{suffix}.txt",
+    )
+    for name, suffix in (("ngosang-best", "best"), ("ngosang-all", "all"))
+}
+# Release bootstrap reviewed 2026-12-05 against both published feeds above.
+# These are historical list observations, never local reachability or seed counts.
+BOOTSTRAP_OBSERVED_AT = 1796428800
+BOOTSTRAP_TRACKERS = (
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://tracker.qu.ax:6969/announce",
+    "udp://tracker.corpscorp.online:80/announce",
+    "udp://tracker.ducks.party:1984/announce",
+    "udp://tracker-udp.gbitt.info:80/announce",
+    "http://bt1.archive.org:6969/announce",
+    "http://bt2.archive.org:6969/announce",
+    "https://1.tracker.eu.org/announce",
+    "https://tracker.vectahosting.eu/announce",
+)
 _MAX_WEIGHT = sum(w for _, w in SOURCES.values())
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z", re.ASCII)
 _PATH = re.compile(r"/[A-Za-z0-9._/-]{0,64}\Z", re.ASCII)
@@ -115,7 +140,18 @@ def _entry(old: object) -> dict:
             "sources": sources, "uses": _int(old.get("uses")),
             "last_use": _num(old.get("last_use")), "last_success": _num(old.get("last_success")),
             "last_failure": _num(old.get("last_failure")),
-            "failures": _int(old.get("failures"), MAX_FAILURES)}
+            "failures": _int(old.get("failures"), MAX_FAILURES),
+            "probed": _num(old.get("probed")), "probe_ok": old.get("probe_ok") is True,
+            "probe_peers": _int(old.get("probe_peers")), "probe_ms": _int(old.get("probe_ms"), 10**6)}
+
+
+def health(entry: dict, now: float) -> str:
+    """``returning`` peers, ``responding`` without peers, ``silent`` or ``unchecked``."""
+    if not entry["probed"] or now - entry["probed"] > STALE_SECONDS:
+        return "unchecked"
+    if not entry["probe_ok"]:
+        return "silent"
+    return "returning" if entry["probe_peers"] else "responding"
 
 
 def score(entry: dict, now: float) -> float:
@@ -127,7 +163,8 @@ def score(entry: dict, now: float) -> float:
     fresh = 20.0 * max(0.0, 1.0 - age / STALE_SECONDS)
     used = 20.0 * min(1.0, math.log1p(entry["uses"]) / math.log1p(50))
     proven = 10.0 if entry["last_success"] and now - entry["last_success"] < 7 * 86400 else 0.0
-    return liveness + fresh + used + proven - 12.0 * entry["failures"]
+    seen = {"returning": 8.0, "silent": -8.0}.get(health(entry, now), 0.0)  # our own probe outranks hearsay
+    return liveness + fresh + used + proven + seen - 12.0 * entry["failures"]
 
 
 class Book:
@@ -154,6 +191,29 @@ class Book:
         elapsed = now - row["last_failure"]
         return elapsed < 0 or elapsed >= delay  # a clock reset never mutes a tracker forever
 
+    def bootstrap(self) -> None:
+        """Install release observations once, without claiming a successful refresh."""
+        data = self.store.read()
+        if data.get("enabled", True) is not True or "trackers" in data:
+            return
+        now = self.clock()
+
+        def update(latest):
+            # Recheck inside Store's transaction: a concurrent refresh or owner
+            # opt-out must not be overwritten by release defaults.
+            if latest.get("enabled", True) is not True or "trackers" in latest:
+                return
+            observed = min(now, BOOTSTRAP_OBSERVED_AT)
+            rows = {}
+            for url in BOOTSTRAP_TRACKERS[:MAX_BOOK]:
+                if canonical(url) == url:
+                    row = _entry(None)
+                    row["first_seen"] = row["last_seen"] = observed
+                    rows[url] = row
+            latest["trackers"] = rows
+
+        self.store.update(update)
+
     def ranked(self) -> list[tuple[str, float]]:
         now = self.clock()
         rows = self._rows(self.store.read())
@@ -162,11 +222,18 @@ class Book:
 
     def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int = MAX_ACTIVE,
                 schemes=("http", "https", "udp")) -> list[str]:
-        """Owner-entered trackers first, then the best harvested ones in priority order."""
+        """Owner trackers first, within the requested transport and hard budget."""
+        if type(limit) is not int or limit <= 0:
+            return []
+        limit = min(limit, MAX_ACTIVE)
+        self.bootstrap()
         result: list[str] = []
-        for url in owner:
-            if url not in result:
+        for item in owner:
+            url = canonical(item)
+            if url is not None and urlsplit(url).scheme in schemes and url not in result:
                 result.append(url)
+                if len(result) >= limit:
+                    return result
         data = self.store.read()
         if data.get("enabled", True) is True:
             now = self.clock()
@@ -177,17 +244,70 @@ class Book:
                 if (urlsplit(url).scheme in schemes and url not in result
                         and self.ready(row, now)):
                     result.append(url)
-        return result[:max(limit, len(owner))]
+        return result[:limit]
+
+    def chosen_sources(self, data: dict | None = None) -> tuple[str, ...]:
+        """Published lists the host has not switched off (all of them by default)."""
+        off = (data if data is not None else self.store.read()).get("sources_off")
+        off = off if isinstance(off, list) else []
+        return tuple(name for name in SOURCES if name not in off)
+
+    def set_sources(self, choice: object) -> bool:
+        """Persist which published lists to harvest; the cached rows stay until they age out."""
+        if (not isinstance(choice, dict) or not choice or set(choice) - set(SOURCES)
+                or any(type(v) is not bool for v in choice.values())):
+            raise ValueError("Choose tracker lists from the published list names, on or off.")
+        def update(data):
+            off = {n for n in SOURCES if n not in self.chosen_sources(data)}
+            for name, on in choice.items():
+                (off.discard if on else off.add)(name)
+            if len(off) == len(SOURCES):
+                raise ValueError("Keep at least one published tracker list on.")
+            data["sources_off"] = sorted(off)
+        return self.store.update(update)
+
+    def due_sources(self) -> tuple[str, ...]:
+        """Only retry failed feeds early; a healthy feed keeps its daily cadence."""
+        data = self.store.read()
+        chosen = self.chosen_sources(data)
+        return tuple(n for n in self._due_all(data) if n in chosen)
+
+    def _due_all(self, data: dict) -> tuple[str, ...]:
+        now = self.clock()
+        history = data.get("feed_refresh")
+        if not isinstance(history, dict):
+            # Old books have only a batch timestamp. Preserve their existing
+            # cadence until the first per-feed refresh, without delaying a new book.
+            attempt, success = _num(data.get("last_attempt")), _num(data.get("last_success"))
+            delay = RETRY_SECONDS if attempt > success else REFRESH_SECONDS
+            last = max(attempt, success)
+            return tuple(SOURCES) if not last or now < last or now - last >= delay else ()
+        due = []
+        for name in SOURCES:
+            row = history.get(name)
+            if not isinstance(row, dict) or type(row.get("ok")) is not bool:
+                due.append(name)
+                continue
+            last = _num(row.get("attempt"))
+            delay = REFRESH_SECONDS if row["ok"] else RETRY_SECONDS
+            if not last or now < last or now - last >= delay:
+                due.append(name)
+        return tuple(due)
 
     def due(self) -> bool:
-        data = self.store.read()
-        now = self.clock()
-        attempt, success = _num(data.get("last_attempt")), _num(data.get("last_success"))
-        if now < success or now < attempt:
-            return True
-        if attempt > success:  # last try failed
-            return now - attempt >= RETRY_SECONDS
-        return now - success >= REFRESH_SECONDS
+        return bool(self.due_sources())
+
+    @staticmethod
+    def _record_feed_attempts(data, attempted, lists, now) -> None:
+        if attempted is None:
+            return
+        previous = data.get("feed_refresh")
+        previous = previous if isinstance(previous, dict) else {}
+        history = {name: previous[name] for name in SOURCES if name in previous}
+        for name in attempted:
+            if name in SOURCES:
+                history[name] = {"attempt": now, "ok": bool(lists.get(name))}
+        data["feed_refresh"] = history
 
     # -- writes --------------------------------------------------------
     def set_enabled(self, value: bool) -> bool:
@@ -195,7 +315,7 @@ class Book:
             raise ValueError("Harvested trackers must be on or off.")
         return self.store.update(lambda data: data.__setitem__("enabled", value))
 
-    def ingest(self, lists: dict[str, list[str]]) -> int:
+    def ingest(self, lists: dict[str, list[str]], *, attempted=None) -> int:
         """Merge freshly parsed lists (source name -> canonical URLs); keep the best MAX_BOOK."""
         now = self.clock()
 
@@ -214,13 +334,19 @@ class Book:
             keep = sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))[:MAX_BOOK]
             data["trackers"] = dict(keep)
             data["last_attempt"] = data["last_success"] = now
+            self._record_feed_attempts(data, attempted, lists, now)
 
         self.store.update(update)
         return len(self._rows(self.store.read()))
 
-    def note_failed_refresh(self) -> None:
+    def note_failed_refresh(self, *, attempted=None) -> None:
         now = self.clock()
-        self.store.update(lambda data: data.__setitem__("last_attempt", now))
+
+        def update(data):
+            data["last_attempt"] = now
+            self._record_feed_attempts(data, attempted, {}, now)
+
+        self.store.update(update)
 
     def record_use(self, urls, *, success: bool | None = None) -> None:
         """Count a worker launch with these trackers; success=True credits a finished download."""
@@ -243,6 +369,27 @@ class Book:
 
         self.store.update(update)
 
+    def record_probe(self, url: str, *, ok: bool, peers: int = 0, millis: int = 0) -> None:
+        """Remember an active check: did it answer, and did the answer name any peers?"""
+        now = self.clock()
+
+        def update(data):
+            rows = self._rows(data)
+            if url in rows:
+                rows[url].update(probed=now, probe_ok=bool(ok), probe_ms=_int(millis, 10**6),
+                                 probe_peers=_int(peers) if ok else 0)
+                data["trackers"] = rows
+
+        self.store.update(update)
+
+    def due_for_probe(self, limit: int = 8, *, every: float = 6 * 3600) -> list[str]:
+        """Least recently probed first; a tracker in back-off is left alone."""
+        now = self.clock()
+        rows = self._rows(self.store.read())
+        stale = [(row["probed"], u) for u, row in rows.items()
+                 if now - row["probed"] >= every and self.ready(row, now)]
+        return [u for _, u in sorted(stale)[:limit]]
+
     def record_failure(self, url: str) -> None:
         now = self.clock()
 
@@ -256,55 +403,84 @@ class Book:
         self.store.update(update)
 
     def snapshot(self) -> dict:
+        self.bootstrap()
         data = self.store.read()
-        ranked = self.ranked()
-        return {"enabled": data.get("enabled", True) is True, "count": len(ranked),
+        rows = self._rows(data)
+        now = self.clock()
+        ranked = [(u, round(score(row, now), 2)) for u, row in
+                  sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))][:MAX_BOOK]
+        feeds = data.get("feed_refresh") if isinstance(data.get("feed_refresh"), dict) else {}
+        chosen = self.chosen_sources(data)
+        lists = [{"name": n, "on": n in chosen, "url": SOURCES[n][0],
+                  "last_attempt": _num(feeds.get(n, {}).get("attempt")) if isinstance(feeds.get(n), dict) else 0.0,
+                  "ok": feeds[n].get("ok") is True if isinstance(feeds.get(n), dict) else None}
+                 for n in SOURCES]
+        return {"enabled": data.get("enabled", True) is True, "count": len(ranked), "lists": lists,
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
-                "top": [{"url": u, "score": s} for u, s in ranked[:10]]}
+                "top": [{"url": u, "score": s} for u, s in ranked[:10]],
+                "returning": sum(health(rows[u], now) == "returning" for u, _ in ranked if u in rows),
+                "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
+                             "last_seen": rows[u]["last_seen"], "health": health(rows[u], now),
+                             "peers": rows[u]["probe_peers"], "probe_ms": rows[u]["probe_ms"],
+                             "probed": rows[u]["probed"]}
+                            for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
-def refresh(fetch, book: Book | None = None) -> int:
-    """Fetch every registered source with ``fetch(url, limit) -> bytes`` and merge them.
-
-    One failing source never blocks the others; if none answers the book is untouched
-    and the next attempt waits ``RETRY_SECONDS``.
-    """
+def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
+    """Fetch selected reviewed feeds (all by default) and retain last-good data."""
     book = book or Book()
+    chosen = book.chosen_sources()
+    selected = tuple(name for name in SOURCES if name in chosen and (sources is None or name in sources))
     lists: dict[str, list[str]] = {}
-    for name, (url, _weight) in SOURCES.items():
-        try:
-            raw = fetch(url, MAX_LIST_BYTES)
-            urls = parse_list(raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else None)
-        except Exception:  # noqa: BLE001 - egress failure of one source is advisory
-            continue
-        if urls:
-            lists[name] = urls
+    for name in selected:
+        url, _weight = SOURCES[name]
+        for endpoint in (url, *_MIRRORS.get(name, ())):
+            try:
+                raw = fetch(endpoint, MAX_LIST_BYTES)
+                if not isinstance(raw, bytes) or len(raw) > MAX_LIST_BYTES:
+                    continue
+                urls = parse_list(raw.decode("utf-8"))
+            except Exception:  # noqa: BLE001 - try another reviewed transport
+                continue
+            if urls:
+                lists[name] = urls
+                break
     if not lists:
-        book.note_failed_refresh()
+        if selected:
+            book.note_failed_refresh(attempted=selected)
         return -1
-    return book.ingest(lists)
+    return book.ingest(lists, attempted=selected)
 
 
 _REFRESH_LOCK = threading.Lock()
 
 
 def refresh_in_background(fetch, book: Book | None = None) -> bool:
-    """Start a daemon refresh if one is due and none is running; never blocks the caller."""
+    """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
-    if not book.due() or not _REFRESH_LOCK.acquire(blocking=False):
+    if (not book.enabled() or not (book.due() or book.due_for_probe(1))
+            or not _REFRESH_LOCK.acquire(blocking=False)):
         return False
 
     def run(_scope) -> None:
-        try:
-            if book.due():
-                refresh(fetch, book)
-        finally:
-            _REFRESH_LOCK.release()
+        if book.enabled():
+            due = book.due_sources()
+            if due:
+                refresh(fetch, book, sources=due)
+            import tracker_probe  # late: it imports this module
+            tracker_probe.probe_due(fetch, book)
 
-    # Bounded, cancellable pool work (ARCH-08): never a raw thread.
-    runtime = task_runtime.shared()
-    if runtime.submit("network", runtime.scope(deadline=120.0), run) is None:
+    # Runtime may cancel or expire queued work before entering run(). Its
+    # Future, not the worker body, owns the lifetime of this admission.
+    try:
+        runtime = task_runtime.shared()
+        future = runtime.submit("network", runtime.scope(deadline=120.0), run)
+    except BaseException:  # noqa: BLE001 - release the admission lock, then re-raise
+        _REFRESH_LOCK.release()
+        raise
+    if future is None:
         _REFRESH_LOCK.release()
         return False
+    future.add_done_callback(lambda _: _REFRESH_LOCK.release())
     return True

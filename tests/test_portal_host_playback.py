@@ -245,3 +245,15 @@ def test_desktop_only_shortcuts_are_served_with_the_player_scripts():
     for needle in ('key==="k"', 'key==="j"', 'key==="l"', 'key===","', 'key==="."', 'key==="Home"',
                    'key==="g"', 'key==="h"', 'key==="s"', 'shift&&key==="ArrowLeft"', 'shift&&key==="g"'):
         assert needle in html, needle
+
+
+@pytest.mark.parametrize("skipped", ["abc", "1e5", [1], {"n": 1}, float("inf"), float("nan"), 10**400, -3, True, 2.7])
+def test_playlist_load_hostile_skipped_count_is_clamped_not_a_server_error(skipped):
+    w, _ = _window()
+    added = []
+    w.queue = []
+    w._enqueue = added.extend
+    out = _call(w, op="playlist_load", items=["/films/a.mkv"], skipped=skipped)
+    # The count is advisory display text: never an exception after the queue was changed.
+    assert out["playlist"]["added"] == 1
+    assert out["playlist"]["skipped"] == 0

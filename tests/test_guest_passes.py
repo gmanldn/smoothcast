@@ -78,3 +78,39 @@ def test_corrupt_file_is_quarantined_and_passes_start_empty(tmp_path):
     token, _ = p.create("x", "queue", 60, 1, 0)
     assert gp.Passes(path).validate(token, "d1", 1) is None  # not redeemed yet
     assert gp.Passes(path).redeem(token, "d1", 1)[0]["scope"] == "queue"
+
+
+# --- hostile persisted pass file (#374) ----------------------------------------------------
+def _stored(tmp_path, *entries):
+    import store
+    path = tmp_path / "passes.json"
+    store.Store(path, gp.VERSION).write({"version": gp.VERSION, "passes": {f"k{i}": e for i, e in enumerate(entries)}})
+    return path
+
+
+GOOD_PASS = {"id": "p1", "label": "Saturday", "scope": "music", "expires_at": 5000.0, "max_uses": 2, "uses": ["d1"]}
+BAD_PASS_FIELDS = [
+    {"expires_at": float("nan")}, {"expires_at": float("inf")}, {"expires_at": "soon"}, {"expires_at": None},
+    {"expires_at": True}, {"scope": "root"}, {"scope": None}, {"max_uses": 0}, {"max_uses": 10 ** 9},
+    {"max_uses": "2"}, {"max_uses": True}, {"uses": "d1"}, {"uses": [1, 2]}, {"uses": None},
+    {"id": 7}, {"label": 7}, {"id": None},
+]
+
+
+@pytest.mark.parametrize("override", BAD_PASS_FIELDS, ids=lambda o: repr(o)[:40])
+def test_malformed_stored_pass_is_dropped_and_never_crashes_the_store(tmp_path, override):
+    path = _stored(tmp_path, dict(GOOD_PASS, **override), dict(GOOD_PASS, id="p2"))
+    p = gp.Passes(path)
+    assert [v["id"] for v in p.items.values()] == ["p2"]
+    assert [x["id"] for x in p.listing(1000)] == ["p2"]
+    assert p.create("n", "queue", 60, 1, 1000)[0]
+
+
+def test_stored_pass_with_a_missing_field_is_dropped(tmp_path):
+    entry = {k: v for k, v in GOOD_PASS.items() if k != "expires_at"}
+    p = gp.Passes(_stored(tmp_path, entry, GOOD_PASS))
+    assert len(p.items) == 1 and p.create("n", "queue", 60, 1, 1000)[0]
+
+
+def test_stored_pass_with_more_devices_than_its_limit_is_dropped(tmp_path):
+    assert gp.Passes(_stored(tmp_path, dict(GOOD_PASS, uses=["d"] * 5000))).items == {}

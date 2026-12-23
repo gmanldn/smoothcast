@@ -15,10 +15,12 @@ import sqlite3
 import stat
 import subprocess
 import sys
-import tempfile
+import threading
 import uuid
+import media_probe_runner
 import media_tools
 import paths
+import sqlite_busy
 
 EXTENSIONS = frozenset({".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mpeg", ".mpg", ".wmv"})
 CHUNK = 1024 * 1024
@@ -76,8 +78,16 @@ def _db_open(db: Path) -> sqlite3.Connection:
             os.fchmod(fd, 0o600)
     finally:
         os.close(fd)
-    connection = sqlite3.connect(db, timeout=5)
-    connection.execute("PRAGMA busy_timeout=5000")
+    connection = sqlite_busy.connect_bounded(db, "background")
+    try:
+        _db_schema(connection)
+    except BaseException:  # noqa: BLE001 - close the connection then re-raise
+        connection.close()
+        raise
+    return connection
+
+
+def _db_schema(connection: sqlite3.Connection) -> None:
     connection.execute("""CREATE TABLE IF NOT EXISTS media (
         path TEXT NOT NULL, root TEXT NOT NULL, size INTEGER NOT NULL,
         mtime_ns INTEGER NOT NULL, ctime_ns INTEGER NOT NULL, dev INTEGER NOT NULL, inode INTEGER NOT NULL,
@@ -90,7 +100,6 @@ def _db_open(db: Path) -> sqlite3.Connection:
     if "ctime_ns" not in columns:
         connection.execute("ALTER TABLE media ADD COLUMN ctime_ns INTEGER NOT NULL DEFAULT 0")
     connection.execute("CREATE INDEX IF NOT EXISTS media_root_idx ON media(root)")
-    return connection
 
 
 def _fingerprint(path: Path, expected: os.stat_result) -> str:
@@ -130,21 +139,20 @@ def _probe(path: Path) -> tuple[dict, bool]:
             "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,channels",
             "-of", "json", "-i", str(path)]
     try:
-        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-            result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=stdout,
-                                    stderr=stderr, check=False, timeout=12)
-            if result.returncode:
-                return {"probe_error": "decoder did not recognise this file"}, False
-            stdout.seek(0)
-            raw = stdout.read(MAX_PROBE_BYTES + 1)
-            if len(raw) > MAX_PROBE_BYTES:
-                return {"probe_error": "decoder metadata exceeded output limit"}, False
-            decoded = json.loads(raw.decode("utf-8"))
-            if not isinstance(decoded, dict):
-                raise ValueError("expected an object")
-            return {"format": decoded.get("format", {}),
-                    "streams": decoded.get("streams", [])}, True
-    except (OSError, subprocess.TimeoutExpired, UnicodeError, ValueError, TypeError):
+        result = media_probe_runner._ffprobe_cancellable(
+            args, threading.Event(), timeout=12, max_stdout=MAX_PROBE_BYTES)
+        if result.returncode:
+            return {"probe_error": "decoder did not recognise this file"}, False
+        decoded = json.loads(result.stdout)
+        if not isinstance(decoded, dict):
+            raise ValueError("expected an object")
+        return {"format": decoded.get("format", {}),
+                "streams": decoded.get("streams", [])}, True
+    except media_probe_runner.StreamPreparationError as exc:
+        if getattr(exc, "code", "") == "media.probe_limit":
+            return {"probe_error": "decoder metadata exceeded output limit"}, False
+        return {"probe_error": "decoder metadata unavailable"}, False
+    except (OSError, media_probe_runner.StreamError, subprocess.TimeoutExpired, UnicodeError, ValueError, TypeError):
         return {"probe_error": "decoder metadata unavailable"}, False
 
 

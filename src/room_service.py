@@ -13,6 +13,7 @@ import types
 from collections.abc import Callable
 from typing import Protocol
 
+from queue_successor import SuccessorMemory
 from room_events import QueuePort
 import room_playback as rp
 import room_store as rs
@@ -23,6 +24,9 @@ PLAYBACK_KINDS = frozenset({
     "attach_poller", "detach_poller", "report",
 })
 MAX_FIELD = 512
+# A queued item is a local file path; it must accept every path the room checkpoint
+# may save (room_checkpoint.MAX_PATH_CHARS), or a restore would refuse a saved item.
+MAX_ITEM = 4096
 
 
 class StatusBackend(Protocol):
@@ -30,9 +34,9 @@ class StatusBackend(Protocol):
                   listener: Callable[[dict], None]) -> Callable[[], None] | None: ...
 
 
-def _text(payload: dict, name: str) -> str | None:
+def _text(payload: dict, name: str, limit: int = MAX_FIELD) -> str | None:
     value = payload.get(name, "")
-    return value if isinstance(value, str) and len(value) <= MAX_FIELD else None
+    return value if isinstance(value, str) and len(value) <= limit else None
 
 
 def _int(payload: dict, name: str, default):
@@ -60,6 +64,7 @@ class RoomService:
         self._queue_backend = queue_store
         self.queue = queue_store if queue_store is not None else rs.RoomStore()
         self.playback = rp.PlaybackStore()
+        self.successors = SuccessorMemory()  # who followed a removed item (#5990)
         self._poller_receiver: str | None = None
         self._poller_unsubscribe: Callable[[], None] | None = None
         self._poller_token: str | None = None
@@ -215,7 +220,8 @@ class RoomService:
         kind, key = payload.get("kind"), _text(payload, "key")
         if not isinstance(kind, str) or not key:
             return self._reject("bad_payload")
-        fields = {n: _text(payload, n) for n in ("item", "title", "owner", "receiver")}
+        fields = {n: _text(payload, n, MAX_ITEM if n == "item" else MAX_FIELD)
+              for n in ("item", "title", "owner", "receiver")}
         index, base = _int(payload, "index", -1), _int(payload, "base_revision", None)
         if None in fields.values() or index is None or (payload.get("base_revision") is not None and base is None):
             return self._reject("bad_payload")
@@ -228,10 +234,12 @@ class RoomService:
             return self._reject("bad_payload")
         with self._lock:
             if kind in QUEUE_KINDS:
+                before = self._queue_paths()
                 if self._queue_backend is not None:
                     result = self._live_queue_command(self._queue_backend, kind, key, item, index, base)
                 else:
                     result = self.queue.submit(rs.Command(kind, key, item, title, index, base))
+                self.successors.note(before, self._queue_paths())
                 revision = (self._queue_backend.revision if self._queue_backend is not None
                             else self.queue.revision)
             elif kind in PLAYBACK_KINDS:
@@ -243,12 +251,24 @@ class RoomService:
 
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
-        """Submit a GTK queue command through the room facade's shared event store."""
-        if self._queue_backend is None:
-            raise RuntimeError("RoomService has no live desktop queue backend")
+        """Submit a queue edit through the authoritative room backend."""
         with self._lock:
-            return self._queue_backend.submit(
-                command_id, kind, *args, expected_revision=expected_revision)
+            before = self._queue_paths()
+            if self._queue_backend is None:
+                if kind not in {"remove_many", "move_many"}:
+                    raise RuntimeError("RoomService has no live desktop queue backend")
+                events = self.queue.submit_batch(
+                    command_id, kind, *args, expected_revision=expected_revision)
+            else:
+                events = self._queue_backend.submit(
+                    command_id, kind, *args, expected_revision=expected_revision)
+            self.successors.note(before, self._queue_paths())
+            return events
+
+    def _queue_paths(self) -> list[str]:
+        if self._queue_backend is not None:
+            return list(self._queue_backend.snapshot().items)
+        return [item for item, _title in self.queue.queue]
 
     def _live_queue_command(self, queue: QueuePort, kind: str, key: str, item: str,
                             index: int, base: int | None):
@@ -266,7 +286,12 @@ class RoomService:
             if item in items:
                 queue.submit(key, "add", [item], expected_revision=base)
                 return types.SimpleNamespace(ok=False, reason="duplicate_item", duplicate=False)
-            events = queue.submit(key, "add", [item], expected_revision=base)
+            if isinstance(index, int) and not isinstance(index, bool) and 0 <= index <= len(items):
+                # Durable priority intent (#4407): insert after the current item
+                # instead of appending. One revision-fenced event either way.
+                events = queue.submit(key, "add_at", [item], index, expected_revision=base)
+            else:
+                events = queue.submit(key, "add", [item], expected_revision=base)
             ok, reason = bool(events), ""
         elif kind == "remove":
             if item not in items:

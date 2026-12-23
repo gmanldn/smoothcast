@@ -91,9 +91,8 @@ def backlog(directory, key, fetch, *, ttl=TTL_SECONDS, wait=WAIT_SECONDS):
     # delete the lock inode: waiters may already have it open.
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     with os.fdopen(fd, "r+b") as handle:
-        if os.fstat(handle.fileno()).st_size == 0:
-            handle.write(b"\0")
-            handle.flush()
+        # Both flock and Windows byte-range locking support an empty file.
+        # Never write a sentinel: another contender may already lock byte zero.
         while not _lock(handle):
             cached = _read(path, key, ttl)
             if cached is not None:

@@ -1,4 +1,4 @@
-"""Self-update core for an installed node: check every ~5 min, stage, then flip when safe (#626/#579).
+"""Self-update core for an installed node: check every ~30 s, stage, then flip when safe (#626/#579).
 
 Everything here is independent of any working directory: the installed revision comes from the
 install's own marker, the latest from ``git ls-remote`` and the candidate from a fresh clone, so a
@@ -12,6 +12,7 @@ when present, is still checked and a *bad* one rejects; an unsigned one is accep
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, ExitStack
 import os
 import random
 import re
@@ -25,8 +26,8 @@ from pathlib import Path
 
 ORIGIN = "https://github.com/gmanldn/smoothcast.git"
 BRANCH = "refs/heads/develop"
-INTERVAL_S = 300.0
-JITTER_S = 60.0
+INTERVAL_S = 30.0
+JITTER_S = 3.0
 MAX_BACKOFF_S = 3600.0
 QUIET_S = 120.0          # an upload/transfer file touched this recently means "in flight"
 KEEP_STAGED = 2
@@ -34,10 +35,24 @@ MAX_STAGE_BYTES = 1 << 30        # unreferenced stages beyond this total are pru
 MAX_STAGE_AGE_S = 7 * 86400.0    # an unreferenced stage older than this is pruned (#3002)
 ORPHAN_SCRATCH_AGE_S = 3600.0    # a .fetch-*/.stage-* scratch directory older than this is abandoned
 PRUNE_MAX_ENTRIES = 2000         # bound on directory entries and files one prune will look at
+PRECHECK_FILE = "precheck.json"   # last passing probe+validation of one candidate (#6926)
+PRECHECK_TTL_S = 900.0           # a deferred candidate is re-proven at most this often
 PRUNE_BUDGET_S = 10.0            # wall-clock bound on one prune
 _SHA = re.compile(r"[0-9a-f]{40}")
 _TRANSFER_GLOBS = ("*.partial", ".*.upload.tmp")
 REGRESSION_WORKFLOW = "develop-regressions.yml"
+BATCH_WORKFLOW = "qualify-test.yml"
+BATCH_JOB_NAMES = frozenset({
+    "Regressions / Regression suite (ubuntu-24.04)",
+    "Regressions / Regression suite (macos-15)",
+    "Regressions / Regression suite (windows-2025)",
+    "Regressions / Exact-SHA regression verdict",
+    "Regressions / Classify release bump",
+    "Verify / Test lane",
+    "Verify / Fast syntax",
+    "Promote test or record red",
+})
+MAX_JOB_BYTES = 2 * 1024 * 1024
 API_ROOT = "https://api.github.com/repos/gmanldn/smoothcast"
 VERDICT_TIMEOUT = 8.0
 MAX_VERDICT_BYTES = 65536
@@ -107,7 +122,7 @@ def record_verdict(stage_root: Path, sha: str, qualified: bool, *, now: float | 
     _write_stage_state(stage_root, state)
 
 
-def _tree_manifest(root: Path) -> tuple[dict, str | None]:
+def _tree_manifest(root: Path, *, flat_install: bool = False) -> tuple[dict, str | None]:
     """Manifest of ordinary files under ``root`` for restart-scope comparison.
 
     Reuses ``install_location.IGNORED`` (bytecode caches, the venv/runtime, Git
@@ -120,6 +135,15 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
     import managed_generations as mg
     import stat as stat_module
 
+    # A flat installation can coexist with many immutable historical releases.
+    # Those generations and the supervisor's bookkeeping are not loaded source.
+    # Never exclude them from candidate/export or managed-generation validation.
+    flat_files = set()
+    if flat_install:
+        import managed_activation as ma
+        flat_files = {ma.ACTIVE, ma.JOURNAL, ma.LEASE, ma.MARKER,
+                      install_location.BOOT_SERVICE_MARKER}
+
     def excluded(name: str) -> bool:
         return name in install_location.IGNORED or name.endswith(".pyc")
 
@@ -128,20 +152,23 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
         return {}, "unreadable"
     manifest: dict[str, dict] = {}
     total = 0
+    def traversal_failed(exc: OSError) -> None:
+        raise exc  # os.walk otherwise silently omits unreadable directories
+
     try:
-        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=traversal_failed):
             rel_dir = os.path.relpath(dirpath, root)
             rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
             kept = []
             for name in dirnames:
-                if excluded(name):
+                if excluded(name) or (flat_install and not rel_dir and name == "releases"):
                     continue
                 if (Path(dirpath) / name).is_symlink():
                     return {}, "unreadable"
                 kept.append(name)
             dirnames[:] = kept
             for name in filenames:
-                if excluded(name):
+                if excluded(name) or (not rel_dir and name in flat_files):
                     continue
                 relative = f"{rel_dir}/{name}" if rel_dir else name
                 path = Path(dirpath) / name
@@ -171,18 +198,13 @@ def _tree_manifest(root: Path) -> tuple[dict, str | None]:
 
 
 def _running_tree(installed: Path) -> tuple[Path | None, str | None]:
-    """The running build's file root and exact commit; flat installs use the tree root."""
-    import managed_activation
+    """Use the same verified generation selection as the update baseline."""
     installed = Path(installed)
-    try:
-        active = managed_activation.read_active(installed)
-    except Exception:  # noqa: BLE001 - unreadable managed state is not a baseline
-        active = {}
-    commit = active.get("current") if isinstance(active, dict) else None
+    # An existing current directory is not proof of a launchable generation.
+    # Match the selector's verified current/previous/flat fallback (#4862).
+    commit = managed_running_commit(installed)
     if isinstance(commit, str) and _SHA.fullmatch(commit):
-        release = installed / "releases" / commit
-        if release.is_dir() and not release.is_symlink():
-            return release, commit
+        return installed / "releases" / commit, commit
     try:
         import checkout_refresh
         revision = checkout_refresh.installed_revision(installed)
@@ -217,7 +239,7 @@ def _stage_commit(stage: Path) -> str | None:
     return revision if isinstance(revision, str) and _SHA.fullmatch(revision) else None
 
 
-def scope_for_stage(installed: Path, stage: Path) -> dict:
+def scope_for_stage(installed: Path, stage: Path, *, loaded_commit: str | None = None) -> dict:
     """Advisory restart-scope verdict for a staged candidate against the running build.
 
     Pure display/decision data from the #1971 classifier: it reads the two trees'
@@ -225,16 +247,32 @@ def scope_for_stage(installed: Path, stage: Path) -> dict:
     never raises. Unknown or unreadable input fails safe to ``core``.
     """
     import restart_scope
-    running_root, running_commit = _running_tree(Path(installed))
+    if loaded_commit is None:
+        running_root, running_commit = _running_tree(Path(installed))
+    else:
+        # Only an independently verified immutable live generation may
+        # override the selected on-disk tree as the comparison baseline.
+        import managed_activation
+        running_root, running_commit = None, None
+        if _SHA.fullmatch(loaded_commit):
+            try:
+                managed_activation.verify_release(installed, loaded_commit)
+                running_root = Path(installed) / "releases" / loaded_commit
+                running_commit = loaded_commit
+            except (OSError, ValueError, RuntimeError):
+                pass
     result = {"scope": restart_scope.SCOPE_CORE, "reason": "no_baseline", "total_changed": 0,
               "core_paths": [], "scope_for": _stage_commit(Path(stage)),
               "scope_against": running_commit}
     if running_root is None or running_commit is None:
         return result
-    old_manifest, old_error = _tree_manifest(running_root)
+    old_manifest, old_error = _tree_manifest(
+        running_root, flat_install=running_root == Path(installed))
     if old_error is not None:
         result["reason"] = "oversized" if old_error == "oversized" else "unreadable_running_tree"
         return result
+    if running_root.parent.name == "releases":
+        old_manifest.pop("stage-manifest.json", None)  # generated, not candidate source
     new_manifest, new_error = _tree_manifest(Path(stage))
     if new_error is not None:
         result["reason"] = "oversized" if new_error == "oversized" else "unreadable_stage"
@@ -305,12 +343,66 @@ def record_candidate_identity(stage_root: Path, sha: str, stage: Path) -> None:
     _write_stage_state(stage_root, state)
 
 
+PANES_TIMEOUT_S = 10.0
+PANES_MAX_BYTES = 4096
+_PANE_NAME = re.compile(r"\*|[A-Za-z0-9_]{1,32}")  # core "*" or a camelCase pane id
+_PANE_BUILD = re.compile(r"[0-9a-f]{12}")
+
+
+def candidate_panes(stage: Path, *, run=subprocess.run) -> dict | None:
+    """Per-pane build ids of a staged tree for the silent-update splash, or None.
+
+    Advisory display data only: it never gates activation, and any failure
+    (timeout, non-zero exit, oversize or malformed output) means "show the splash".
+    """
+    import json
+    src = str(Path(stage) / "src")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "PYTHON"))}
+    env["PYTHONPATH"] = src
+    try:
+        done = run([sys.executable, "-m", "portal_pane_builds"], cwd=src, env=env,
+                   capture_output=True, text=True, timeout=PANES_TIMEOUT_S, check=False,
+                   stdin=subprocess.DEVNULL)
+        text = done.stdout
+        if done.returncode != 0 or not isinstance(text, str) or len(text) > PANES_MAX_BYTES:
+            return None
+        data = json.loads(text)
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        return None
+    if not isinstance(data, dict) or set(data) != {"schema", "panes"}:
+        return None
+    schema, panes = data["schema"], data["panes"]
+    if (type(schema) is not int or not isinstance(panes, dict) or len(panes) > 6
+            or not all(isinstance(k, str) and _PANE_NAME.fullmatch(k) and isinstance(v, str)
+                       and _PANE_BUILD.fullmatch(v) for k, v in panes.items())):
+        return None
+    return {"schema": schema, "panes": dict(panes)}
+
+
+def record_candidate_panes(stage_root: Path, sha: str, stage: Path, *, run=subprocess.run) -> None:
+    """Store ``candidate_panes`` on the current stage state; omit it on any failure."""
+    state = _stage_state(stage_root)
+    if state.get("commit") != sha:
+        return
+    panes = candidate_panes(stage, run=run)
+    if panes is None:
+        if "candidate_panes" not in state:
+            return
+        state.pop("candidate_panes")
+    else:
+        state["candidate_panes"] = panes
+    _write_stage_state(stage_root, state)
+
+
 def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path) -> None:
     """Compute and persist the scope and identity once per newly staged candidate."""
     record_candidate_identity(stage_root, sha, stage)
     state = _stage_state(stage_root)
     if state.get("commit") != sha:
         return
+    if "candidate_panes" not in state:
+        record_candidate_panes(stage_root, sha, stage)
+        state = _stage_state(stage_root)
     _, running_commit = _running_tree(Path(installed))
     existing = state.get("restart_scope")
     if (isinstance(existing, dict) and existing.get("scope_for") == sha
@@ -322,8 +414,8 @@ def _record_stage_scope(stage_root: Path, sha: str, stage: Path, installed: Path
 
 
 def next_delay(failures: int = 0, rng=random.random) -> float:
-    """Seconds until the next check: 5 min plus jitter, doubling per consecutive failure (capped)."""
-    base = min(INTERVAL_S * (2 ** min(max(failures, 0), 4)), MAX_BACKOFF_S)
+    """Seconds until the next check: 30 s plus jitter, doubling per consecutive failure (capped)."""
+    base = min(INTERVAL_S * (2 ** min(max(failures, 0), 7)), MAX_BACKOFF_S)
     return base + rng() * JITTER_S
 
 
@@ -333,11 +425,16 @@ def _git(*args: str, cwd: Path | None = None, timeout: float = 30.0, run=subproc
     if cwd is None:
         with tempfile.TemporaryDirectory(prefix="smoothcast-git-") as isolated:
             return _git(*args, cwd=Path(isolated), timeout=timeout, run=run)
+    cwd = Path(cwd).absolute()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C")
+    # Ignore user/system Git config so url.insteadOf cannot redirect origin (#3057).
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="true", LC_ALL="C",
+               GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
+               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1",
+               GIT_CEILING_DIRECTORIES=str(cwd.parent))
     cmd, extra = _lower(["git", *(("-C", str(cwd)) if cwd else ()), *args])
     try:
-        done = run(cmd, capture_output=True, text=True, timeout=timeout, env=env,
+        done = run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env,
                    stdin=subprocess.DEVNULL, check=True, **extra)
     except subprocess.CalledProcessError as exc:
         # POSIX nice reports a missing executable with status 127. macOS can
@@ -379,18 +476,59 @@ def _verdict_payload(url: str) -> object:
     with managed_fetch.default_open(request, VERDICT_TIMEOUT) as response:
         if getattr(response, "status", 200) != 200:
             raise ValueError("verdict endpoint refused the request")
-        raw = response.read(MAX_VERDICT_BYTES + 1)
-    if len(raw) > MAX_VERDICT_BYTES:
+        # Job metadata includes step lists; bound that endpoint separately.
+        limit = MAX_JOB_BYTES if "/jobs?" in url else MAX_VERDICT_BYTES
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("verdict response is too large")
     return json.loads(raw.decode("utf-8"))
 
 
-def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
-    """True only when every run for this exact SHA completed green.
+def _batch_qualified(sha: str, fetch) -> bool:
+    """Exact completed batch, not a green idle/cooldown plan or a red report."""
+    url = (f"{API_ROOT}/actions/workflows/{BATCH_WORKFLOW}/runs"
+           f"?head_sha={sha}&branch=develop&status=success&per_page=5")
+    try:
+        payload = fetch(url)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list) or len(runs) > 5:
+            return False
+        for row in runs:
+            if (not isinstance(row, dict) or row.get("head_sha") != sha
+                    or row.get("head_branch") != "develop"
+                    or row.get("event") not in ("schedule", "workflow_dispatch", "push")
+                    or row.get("status") != "completed" or row.get("conclusion") != "success"
+                    or type(row.get("id")) is not int or row["id"] <= 0):
+                continue
+            jobs_payload = fetch(f"{API_ROOT}/actions/runs/{row['id']}/jobs?per_page=100")
+            jobs = jobs_payload.get("jobs") if isinstance(jobs_payload, dict) else None
+            if (not isinstance(jobs, list) or not 0 < len(jobs) < 100
+                    or jobs_payload.get("total_count") != len(jobs)
+                    or any(not isinstance(job, dict) or not isinstance(job.get("name"), str)
+                           for job in jobs)):
+                continue
+            results = {job["name"]: job.get("conclusion") for job in jobs}
+            if len(results) != len(jobs):
+                continue
+            if not all(results.get(name) == "success" for name in BATCH_JOB_NAMES):
+                continue
+            advisory = {"Close verified tickets (advisory)", "Mark covered tickets tested",
+                        "Browser journeys (advisory evidence)"}
+            if any(result in ("failure", "cancelled", "timed_out", "action_required")
+                   for name, result in results.items() if name not in advisory):
+                continue
+            return True
+    except Exception:  # noqa: BLE001 - unavailable evidence never qualifies
+        return False
+    return False
 
-    The push-triggered regression gate produces the verdict. Pending, failed,
-    cancelled, missing, offline, rate-limited or malformed results never qualify
-    a build, so automatic activation stays deferred instead of guessing.
+
+def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
+    """Accept a legacy green deployment gate or an exact fully green batch.
+
+    Deferred MINOR/MAJOR pushes are deliberately non-green for old clients.
+    A later full qualification of that identical SHA supplies independent
+    evidence; a green planning-only run cannot authorise activation.
     """
     if not _SHA.fullmatch(sha or ""):
         return False
@@ -398,15 +536,15 @@ def qualified_regression(sha: str, *, fetch=_verdict_payload) -> bool:
            f"?head_sha={sha}&per_page={MAX_VERDICT_RUNS}")
     try:
         payload = fetch(url)
-    except Exception:  # noqa: BLE001 - an unavailable verdict never qualifies
-        return False
+    except Exception:  # noqa: BLE001 - legacy evidence unavailable; check independent batch evidence
+        payload = None
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-    if not isinstance(runs, list) or not 0 < len(runs) <= MAX_VERDICT_RUNS:
-        return False
-    exact = [run for run in runs if isinstance(run, dict) and run.get("head_sha") == sha]
-    return bool(exact) and all(
-        run.get("status") == "completed" and run.get("conclusion") == "success"
-        for run in exact)
+    if isinstance(runs, list) and 0 < len(runs) <= MAX_VERDICT_RUNS:
+        exact = [row for row in runs if isinstance(row, dict) and row.get("head_sha") == sha]
+        if exact and all(row.get("status") == "completed" and row.get("conclusion") == "success"
+                         for row in exact):
+            return True
+    return _batch_qualified(sha, fetch)
 
 
 def _first_parent_history(repo: Path, ref: str, run=subprocess.run) -> list[str]:
@@ -435,15 +573,31 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
     if verdict_fn(tip):
         return tip
     try:
-        url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
-               f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
-        payload = fetch(url)
-        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-        if not isinstance(runs, list) or len(runs) > MAX_RECENT_GREEN_RUNS:
-            return tip
-        green = {item["head_sha"] for item in runs if isinstance(item, dict)
-                 and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
-                 and item.get("status") == "completed" and item.get("conclusion") == "success"}
+        green = set()
+        try:
+            url = (f"{API_ROOT}/actions/workflows/{REGRESSION_WORKFLOW}/runs"
+                   f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+            payload = fetch(url)
+            runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+            if isinstance(runs, list) and len(runs) <= MAX_RECENT_GREEN_RUNS:
+                green.update(item["head_sha"] for item in runs if isinstance(item, dict)
+                             and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                             and item.get("status") == "completed" and item.get("conclusion") == "success")
+        except Exception:  # noqa: BLE001 - independently try batch discovery
+            pass
+        # Batch runs are discovery hints only; every candidate still needs
+        # its exact job-level verdict and forward develop lineage.
+        try:
+            batch_url = (f"{API_ROOT}/actions/workflows/{BATCH_WORKFLOW}/runs"
+                         f"?branch=develop&status=success&per_page={MAX_RECENT_GREEN_RUNS}")
+            batch = fetch(batch_url)
+            batch_runs = batch.get("workflow_runs") if isinstance(batch, dict) else None
+            if isinstance(batch_runs, list) and len(batch_runs) <= MAX_RECENT_GREEN_RUNS:
+                green.update(item["head_sha"] for item in batch_runs if isinstance(item, dict)
+                             and isinstance(item.get("head_sha"), str) and _SHA.fullmatch(item["head_sha"])
+                             and item.get("status") == "completed" and item.get("conclusion") == "success")
+        except Exception:  # noqa: BLE001 - legacy hints remain usable if batch lookup fails
+            pass
         if not green:
             return tip
         Path(stage_root).mkdir(parents=True, exist_ok=True)
@@ -468,7 +622,8 @@ def latest_qualified_tip(stage_root: Path, installed_rev: str | None, *,
     except (OSError, ValueError, StageError, subprocess.SubprocessError):
         pass
     except Exception as exc:  # noqa: BLE001 - an HTTP history failure only means: keep the plain tip
-        if type(exc).__name__ != "FetchError":
+        import managed_fetch
+        if not isinstance(exc, managed_fetch.FetchError):
             raise
     return tip
 
@@ -489,7 +644,8 @@ def health_probe(stage: Path, *, installed: Path | None = None, env_ok=None, run
     """
     import sys
     stage = Path(stage)
-    if not (stage / "src" / "cast_control.py").is_file():
+    import managed_probe
+    if not managed_probe.entry_present(stage):
         return False
     try:
         done = run([sys.executable, "-c", _SYNTAX_CHECK], cwd=str(stage),
@@ -599,20 +755,50 @@ def _verify_stage(work: Path, tip: str, run) -> None:
 def _sync_cache(stage_root: Path, origin: str, run) -> Path:
     """One persistent bare repo of develop: first run clones, later runs fetch only the new commits."""
     cache = Path(stage_root) / ".cache.git"
-    if cache.is_symlink():
-        raise StageError("download cache must not be a symlink")
+    previous = cache.with_name(".cache-previous.git")
+    for path in (cache, previous):
+        if path.is_symlink() or (path.exists() and not path.is_dir()):
+            raise StageError("download cache must be a real directory")
+    # Recover a process interrupted between the two same-filesystem renames.
+    # If both directories exist, publication completed; retain the previous
+    # directory until a successful fetch confirms the published cache is usable.
+    if previous.exists() and not cache.exists():
+        os.replace(previous, cache)
     if (cache / "HEAD").is_file():
         try:
             _git("fetch", "--quiet", "--no-tags", origin, "+refs/heads/develop:refs/heads/develop",
                  cwd=cache, timeout=120.0, run=run)
+            if previous.exists():
+                shutil.rmtree(previous, ignore_errors=True)
             return cache
         except FileNotFoundError:
             raise                          # missing Git does not invalidate the cache
         except (OSError, subprocess.SubprocessError):
             pass                               # damaged cache: rebuild it once below
-    shutil.rmtree(cache, ignore_errors=True)
-    _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
-         str(cache.absolute()), timeout=600.0, run=run)
+    if previous.exists():
+        # Two existing caches with failed validation are ambiguous. Never
+        # overwrite the only remaining recovery copy.
+        raise StageError("download cache recovery pending; previous cache retained")
+    # Rebuild beside the old cache: a failed clone (the network that broke the fetch
+    # is usually still down) must not also destroy the cache we already have.
+    fresh = Path(tempfile.mkdtemp(prefix=".cache-rebuild-", dir=stage_root))
+    try:
+        _git("clone", "--quiet", "--bare", "--no-tags", "--single-branch", "--branch", "develop", origin,
+             str((fresh / "repo").absolute()), timeout=600.0, run=run)
+        if cache.exists():
+            os.replace(cache, previous)
+        try:
+            os.replace(fresh / "repo", cache)
+        except OSError:
+            # If the rollback also fails, leave the recovery copy outside
+            # scratch cleanup; the next sync restores it before any fetch.
+            if previous.exists() and not cache.exists():
+                os.replace(previous, cache)
+            raise
+        if previous.exists():
+            shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        shutil.rmtree(fresh, ignore_errors=True)
     return cache
 
 
@@ -683,7 +869,7 @@ def prune(stage_root: Path, keep: int = KEEP_STAGED, *, installed: Path | None =
 
     Always kept: every stage ``staged.json``, ``running-build.json`` or ``active.json`` (current/previous)
     names, plus the newest two. Any further stage inside ``keep`` is kept unless older than ``max_age``
-    or the total exceeds ``max_bytes`` (oldest first); every other stage is removed. Abandoned ``.fetch-*``/``.stage-*`` scratch directories
+    or the total exceeds ``max_bytes`` (oldest first); every other stage is removed. Abandoned ``.fetch-*``/``.stage-*``/``.cache-rebuild-*`` scratch directories
     older than an hour are removed; a younger one may be a fetch in progress and is never touched.
     """
     try:
@@ -705,8 +891,8 @@ def prune(stage_root: Path, keep: int = KEEP_STAGED, *, installed: Path | None =
             except OSError:
                 continue
             path = root / entry.name
-            if entry.name.startswith(".fetch-") or entry.name.startswith(".stage-"):
-                if now - mtime > ORPHAN_SCRATCH_AGE_S:
+            if entry.name.startswith((".fetch-", ".stage-", ".cache-rebuild-")):
+                if abs(now - mtime) > ORPHAN_SCRATCH_AGE_S:   # a future stamp is as untrustworthy as an old one
                     _remove_child(root, path)
             elif not entry.name.startswith("."):
                 stages.append((mtime, path))
@@ -755,11 +941,25 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
                 continue
             for pattern in _TRANSFER_GLOBS:
                 for path in root.glob(pattern):
-                    if now - path.stat().st_mtime < quiet_s:
+                    # a stamp far in the future is as untrustworthy as an old one (clock step)
+                    if abs(now - path.stat().st_mtime) < quiet_s:
                         return True
     except OSError:
         return None
     return False
+
+
+def playback_handoff_blocks(facts: dict) -> bool:
+    """True when live playback has a bound update handoff (#8233) that is not COMMITTED.
+
+    Facts without a ``handoff`` are unchanged (legacy path). A present handoff of any other
+    type, or one not in the committed state, blocks; this never authorises anything itself.
+    """
+    if "handoff" not in facts or not facts.get("playback"):
+        return False
+    import update_handoff
+    h = facts["handoff"]
+    return not (isinstance(h, update_handoff.Handoff) and h.state == update_handoff.COMMITTED)
 
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
@@ -819,10 +1019,46 @@ def automatic_retry_blocked(installed: Path, tip: str) -> bool:
     return bool(journal and journal["state"] == "rolled_back" and journal["to"] == tip)
 
 
+def _precheck_key(tip: str, f: dict) -> list:
+    return [tip, f.get("running_commit"), f.get("applied_commit")]
+
+
+def _precheck_fresh(stage_root: Path, key: list, now: float) -> bool:
+    """True when this exact candidate and baseline passed probe+validation moments ago.
+
+    The staged tree is still re-verified each cycle by ``stage_fn``, activation
+    re-validates, and only a local, size-bounded, private file is read; anything odd is a miss.
+    """
+    record = _read_json_object(Path(stage_root) / PRECHECK_FILE) or {}
+    at = record.get("at")
+    return (record.get("key") == key and isinstance(at, (int, float)) and not isinstance(at, bool)
+            and 0 <= now - at <= PRECHECK_TTL_S)
+
+
+def _precheck_record(stage_root: Path, key: list, now: float) -> None:
+    import json
+    path = Path(stage_root) / PRECHECK_FILE
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        Path(stage_root).mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"key": key, "at": now}) + "\n", encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _source_update_allowed(installed: Path) -> bool:
+    """False only when dpkg says a package owns ``installed`` or ownership is unknowable (#5165)."""
+    import package_ownership               # hard import: a missing module fails the cycle closed (#6988)
+    return package_ownership.source_update_allowed(Path(installed))
+
+
 def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: bool = True,
              tip_fn=latest_tip, stage_fn=stage_installed, verdict_fn=None,
              probe_fn=health_probe, validate_fn=None, require_ci: bool = True,
-             resume_launch=None, refresh_units=None, scope_fn=None, log=print) -> str:
+             resume_launch=None, refresh_units=None, scope_fn=None, settle_fn=None, ownership_fn=None, log=print, clock=time.time) -> str:
     """Check, stage and (only when the gate allows) switch. Returns the action taken.
 
     ``facts(installed)`` -> dict(running_commit, primaries, playback, handoff_ok, transfers);
@@ -839,6 +1075,11 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if not enabled:
         log("SmoothCast update: automatic updates are disabled; enable them in Preferences.")
         return "none"                      # consent covers checks and staging, not only activation
+    if not (ownership_fn or _source_update_allowed)(Path(installed)):
+        log("SmoothCast update: this install is managed by apt, so the source updater leaves it "
+            "alone. To update, run: sudo apt update && sudo apt install smoothcast")
+        return "none"                      # package-owned trees are never self-replaced (#5165)
+    retire_old_releases(Path(installed))   # every cycle, not only after staging: old generations were piling up (9 GB)
     f = facts(Path(installed))
     # A selected idle generation is not yet a running build. Complete the
     # outstanding activation before fetching or stacking another candidate.
@@ -855,7 +1096,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
-    if tip == f.get("running_commit"):
+    if tip == f.get("running_commit") or tip == f.get("applied_commit"):
         log(f"SmoothCast update: build {tip[:12]} is current.")
         return "none"
     if automatic_retry_blocked(installed, tip):
@@ -868,34 +1109,42 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         log(f"SmoothCast update: {exc}")
         return "none"
     prune(Path(stage_root), installed=Path(installed))   # now that active.json is known (#3002)
-    retire_old_releases(Path(installed))
     if scope_fn is not None:
         try:
             scope_fn(stage, tip)     # advisory restart scope; never affects the cycle
         except Exception:  # noqa: BLE001 - display metadata must not change activation
             pass
-    try:
-        healthy = bool(probe_fn(stage))
-    except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
-        healthy = False
-    if not healthy:
-        log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
-        return "wait"
-    if require_ci:
-        try:
-            qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
-        except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
-            qualified = False
-    else:
-        # Local policy skips hosted latency only; the exact source SHA, local
-        # health probe and staged integrity/ancestry validation remain required.
+    now = clock()
+    key = _precheck_key(tip, f)
+    proven = require_ci is False and validate_fn is not None and _precheck_fresh(stage_root, key, now)
+    if proven:
+        log(f"SmoothCast update: {tip[:12]} already passed health and ancestry checks; re-verified stage only.")
         qualified = True
-        log("SmoothCast update: hosted regression wait disabled by local policy; local checks remain required.")
-    record_verdict(Path(stage_root), tip, qualified)
-    if qualified and validate_fn is not None:
-        if not validate_fn(stage, tip):
-            log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+    else:
+        try:
+            healthy = bool(probe_fn(stage))
+        except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+            healthy = False
+        if not healthy:
+            log("SmoothCast update: staged build failed the GUI-free health probe; current build kept.")
             return "wait"
+        if require_ci:
+            try:
+                qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+            except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
+                qualified = False
+        else:
+            # Local policy skips hosted latency only; the exact source SHA, local
+            # health probe and staged integrity/ancestry validation remain required.
+            qualified = True
+            log("SmoothCast update: following official develop; local integrity and health checks remain required.")
+        record_verdict(Path(stage_root), tip, qualified)
+        if qualified and validate_fn is not None:
+            if not validate_fn(stage, tip):
+                log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
+                return "wait"
+            if not require_ci:
+                _precheck_record(stage_root, key, now)
     # Network verdict and Git validation can also take time. Sample live state
     # only after all potentially slow checks, immediately before the gate.
     try:
@@ -907,11 +1156,29 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
+    if playback_handoff_blocks(f):
+        log("SmoothCast update: staged; playback handoff is not committed, current build kept.")
+        return "wait"
+    if (settle_fn is not None and qualified and validate_fn is not None
+            and f.get("primaries") == 1 and f.get("transfers") is False):
+        # The callback independently proves exact loaded and selected identities.
+        # A failed/unknown silent path never authorises a disruptive update.
+        try:
+            if settle_fn(stage, tip) is True:
+                log(f"SmoothCast update: {tip[:12]} applied without restarting.")
+                return "settle"
+        except Exception as exc:  # noqa: BLE001 - fail closed at the update boundary
+            log(f"SmoothCast update: silent activation deferred ({type(exc).__name__}).")
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
         primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
         handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
         qualified=qualified)
+    blocker = f.get("blocker") or {}
+    if blocker and "more than one SmoothCast" in message:  # name who blocks, locally and in telemetry (#3765)
+        import boot_telemetry
+        message = message.rstrip(".") + boot_telemetry.blocker_suffix(blocker) + "."
+        boot_telemetry.record("update_deferred", blocker)
     log(f"SmoothCast update: {message}")
     if action == "flip":
         return "flip" if flip(stage, tip) else "wait"
@@ -923,7 +1190,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
 # ---- real wiring (Linux): facts, cooperative handoff, install, relaunch ----------------------
 
 SETTING = "auto_update_installed"      # config.json; requires explicit user consent
-CI_POLICY_FILE = "auto_update_policy.json"  # per-install override; default remains hosted CI
+CI_POLICY_FILE = "auto_update_policy.json"  # legacy policy filename; no longer a deployment gate
+DEVELOP_UPDATE_POLICY = "official-develop-local-validation-v1"
 CI_POLICY_SETTING = "require_hosted_ci"
 UNIT = "smoothcast-update"
 
@@ -939,28 +1207,294 @@ def setting_enabled(installed: Path) -> bool:
 
 
 def setting_requires_ci(installed: Path) -> bool:
-    """Honor a local override only for an enabled, consented develop installation."""
-    if not setting_enabled(installed):
-        return True
-    try:
-        import paths
-        cfg = _read_json_object(paths.config_dir() / CI_POLICY_FILE)
-    except (OSError, ValueError, ImportError):
-        return True
-    value = cfg.get(CI_POLICY_SETTING, True) if cfg is not None else True
-    return value if type(value) is bool else True
+    """Compatibility API: hosted qualification is release-only (owner #3829).
+
+    Automatic consent is independently checked by setting_enabled. Old policy
+    files must not restore a dependency on test or hosted release qualification.
+    """
+    return False
 
 
 def update_tip(installed: Path, stage_root: Path, running: str | None) -> str | None:
-    """Select the same candidate for a manual check and a timer cycle."""
-    if setting_requires_ci(installed):
-        return latest_qualified_tip(stage_root, running)
+    """Always select the official remote develop tip, not a qualified ancestor."""
     return latest_tip()
 
 
 def update_eligible(installed: Path, tip: str) -> bool:
-    """Re-read the local policy on each check/apply; default requires exact CI."""
-    return setting_requires_ci(installed) is False or qualified_regression(tip)
+    """Candidate identity only; mandatory local stage validation follows separately."""
+    return bool(_SHA.fullmatch(tip or ""))
+
+
+def service_stage_root() -> Path:
+    """Separate service-owned staging from the ordinary updater's cache."""
+    import paths
+    return paths.cache_dir() / "pnode-staged-develop"
+
+
+def _restart_proof_refusal(reason: str) -> bool:
+    """Report fixed local proof failures; never turn a diagnostic into authority."""
+    try:
+        import error_log
+        error_log.log_throttled("update.restart_proof." + reason,
+                                "Update restart proof unavailable: reason=" + reason,
+                                code="app.update_scope_failed")
+    except Exception:  # noqa: BLE001 - diagnostics cannot change a refusal
+        pass
+    return False
+
+
+def service_restart_proof(installed: Path, stage: Path, tip: str) -> bool:
+    """Positive code-change proof against the actual live service, not its selection.
+
+    The selected revision remains the forward-activation baseline. A divergent
+    live generation needs its own verified immutable tree and process receipt.
+    """
+    import version
+
+    baseline = selected_revision(installed)
+    loaded = version.RUNNING_REVISION
+    if not baseline or not loaded:
+        return _restart_proof_refusal("missing_baseline")
+    if loaded == tip:
+        return False
+    if baseline == loaded:
+        scope = scope_for_stage(installed, stage)
+    else:
+        identity = _silent_primary(installed, include_self=True)
+        if identity is None or identity[0] != os.getpid() or identity[2] != loaded:
+            return _restart_proof_refusal("primary_unverified")
+        scope = scope_for_stage(installed, stage, loaded_commit=loaded)
+        if _silent_primary(installed, include_self=True) != identity:
+            return _restart_proof_refusal("primary_changed")
+    if (scope.get("scope_for") != tip or scope.get("scope_against") != loaded
+            or selected_revision(installed) != baseline):
+        return _restart_proof_refusal("candidate_changed")
+    reason = scope.get("reason")
+    if scope.get("scope") == "core" and reason == "loaded_path_changed":
+        return True
+    if scope.get("scope") == "none" and reason in ("identical", "non_loaded_only"):
+        return False  # a verified equivalent candidate is not a failed restart proof
+    return _restart_proof_refusal(reason if reason in (
+        "no_baseline", "unreadable_running_tree", "unreadable_stage", "oversized",
+        "invalid_manifest", "unreadable_version") else "unknown_scope")
+
+
+def _selected_restart_recovery(installed: Path, stage_root: Path, tip: str) -> bool:
+    """Already selected is not already running. Recover only a verified live mismatch."""
+    import managed_activation
+
+    if (managed_running_commit(installed) != tip
+            or managed_activation.pending_transaction(installed) is not None):
+        return False
+    return service_restart_proof(installed, Path(stage_root) / tip[:12], tip)
+
+
+def claim_service_bounce(installed: Path, stage_root: Path, tip: str) -> bool:
+    """Record a bounded restart attempt, not permission to activate anything.
+
+    The caller has already verified the stage and reserved idle admission.
+    The supervisor independently verifies the official tip and local health.
+    """
+    from cache_privacy import write_private_json_atomic
+
+    import managed_activation
+
+    running = selected_revision(installed)
+    if (not _SHA.fullmatch(tip or "") or not setting_enabled(installed)
+            or not running
+            or (running == tip and not _selected_restart_recovery(installed, stage_root, tip))
+            or managed_activation.pending_transaction(installed) is not None
+            or _stage_state(stage_root).get("commit") != tip
+            or automatic_retry_blocked(installed, tip)):
+        return False
+    receipt = stage_root / "service-bounce.json"
+    previous = _read_json_object(receipt) or {}
+    now = int(time.time())
+    stamp = previous.get("at")
+    if type(stamp) is int:
+        elapsed = now - stamp
+        if 0 <= elapsed < (600 if previous.get("commit") == tip else 120):
+            return False
+    write_private_json_atomic(receipt, {"commit": tip, "at": now, "pid": os.getpid()})
+    return True
+
+
+def release_unused_service_bounce(stage_root: Path, tip: str) -> None:
+    """Drop a claim only when this daemon could not request exit."""
+    receipt = stage_root / "service-bounce.json"
+    claimed = _read_json_object(receipt) or {}
+    if claimed.get("commit") == tip and claimed.get("pid") == os.getpid():
+        receipt.unlink(missing_ok=True)
+
+
+PREPARED_RECEIPT = "service-prepared.json"
+
+
+def prepare_service_candidate(installed: Path, stage_root: Path, tip: str, *, log=print) -> bool:
+    """Do all staging and verification work while the previous generation still serves (#4070).
+
+    Called by the running persistent daemon before it asks for a bounce, so the
+    restart window only switches generations. Validates the exact staged
+    revision and forward ancestry, runs the stage health probe and exports the
+    immutable release. It never touches ``active.json``, the live process or
+    any cast; a newer unactivated release is retained by generation retirement.
+    Returns True only when a receipt binding this tip to the running baseline
+    was written; False means "do not bounce for this candidate".
+    """
+    import update_admission
+    refuse = update_admission.prepare_refusal  # stable reason, throttled log, kept for status (#4081)
+    try:
+        import managed_activation
+        from cache_privacy import write_private_json_atomic
+
+        if not _SHA.fullmatch(tip or ""):
+            return refuse("bad_candidate")
+        if not setting_enabled(installed):
+            return refuse("disabled")
+        if _stage_state(stage_root).get("commit") != tip:
+            return refuse("stage_mismatch")
+        previous = selected_revision(installed)
+        if not previous:
+            return refuse("no_baseline")
+        recovering_selected = previous == tip
+        if recovering_selected and not _selected_restart_recovery(installed, stage_root, tip):
+            return refuse("already_installed")
+        if automatic_retry_blocked(installed, tip):
+            return refuse("retry_blocked")
+        if managed_activation.pending_transaction(installed) is not None:
+            return refuse("pending_transaction")
+        stage = Path(stage_root) / tip[:12]
+        if not validate_staged(stage, tip, previous):
+            return refuse("stage_invalid")
+        if not health_probe(stage, installed=installed):
+            return refuse("health_probe")
+        if not recovering_selected and not prepare_generation(installed, stage, tip, log=log):
+            return refuse("generation_failed")
+        managed_activation.verify_release(installed, tip)
+        write_private_json_atomic(Path(stage_root) / PREPARED_RECEIPT,
+                                  {"commit": tip, "from": previous, "at": int(time.time())})
+        refuse.reason = None
+        return True
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
+        return refuse("prepare_error")
+
+
+def _prepared_for_window(installed: Path, stage_root: Path, tip: str, previous: str) -> bool:
+    """True when the pre-bounce work for exactly this tip and baseline is still intact.
+
+    The immutable release must still verify (hash manifest); anything else
+    falls back to the full in-window validation.
+    """
+    try:
+        import managed_activation
+        receipt = _read_json_object(Path(stage_root) / PREPARED_RECEIPT) or {}
+        if receipt.get("commit") != tip or receipt.get("from") != previous:
+            return False
+        managed_activation.verify_release(installed, tip)
+        return True
+    except Exception:  # noqa: BLE001 - unproven preparation means do the full work
+        return False
+
+
+def official_ancestor(stage_root: Path, stage: Path, tip: str, current: str, *, run=subprocess.run) -> bool:
+    """``tip`` equals or is an ancestor of ``current``, proven against the official develop (#4081).
+
+    ``current`` is the independently discovered official remote tip. Git stages refresh the
+    private mirror; archive stages may reuse immutable ancestry evidence or fetch official history.
+    Unknown or rewritten history without positive proof fails closed.
+    """
+    if not (_SHA.fullmatch(tip or "") and _SHA.fullmatch(current or "")):
+        return False
+    if tip == current:
+        return True
+    import managed_fetch
+    try:
+        if not managed_fetch.is_archive_stage(stage):
+            try:
+                cache = _sync_cache(Path(stage_root), ORIGIN, run)
+            except FileNotFoundError:
+                return managed_fetch.is_forward(tip, current)       # no Git on this machine (#1695)
+            _git("merge-base", "--is-ancestor", tip, current, cwd=cache, timeout=15.0, run=run)
+            return True
+        return _archive_forward(Path(stage_root), tip, current, run=run)
+    except (OSError, subprocess.SubprocessError, StageError):
+        return False
+
+
+ACTIVATION_REFUSAL_INTERVAL_S = 60.0
+_activation_refused: dict[str, float] = {}
+
+
+def _refuse_activation(log, reason: str) -> bool:
+    """Say why the supervisor did not activate, once per reason per interval (#4081). Returns False."""
+    now = time.monotonic()
+    last = _activation_refused.get(reason)
+    if last is None or now - last >= ACTIVATION_REFUSAL_INTERVAL_S:
+        _activation_refused[reason] = now
+        try:
+            log(f"SmoothCast update: service activation refused: reason={reason}")
+        except Exception:  # noqa: BLE001 - diagnostics never change the decision
+            pass
+    return False
+
+
+def activate_service_stage(installed: Path, *, log=print) -> bool:
+    """Called only by the boot supervisor under both lifetime locks.
+
+    No live primary is stopped. Never fall back to replacing flat sources;
+    the existing managed launch receipt remains the final activation gate.
+    Every refusal logs a stable reason code (throttled), never a path.
+    """
+    try:
+        import launch
+        import managed_activation
+
+        if not setting_enabled(installed):
+            return _refuse_activation(log, "disabled")
+        stage_root = service_stage_root()
+        tip = _stage_state(stage_root).get("commit")
+        if not isinstance(tip, str) or not _SHA.fullmatch(tip):
+            return _refuse_activation(log, "no_staged_candidate")
+        if launch.gui_instances(all_installations=True):
+            return _refuse_activation(log, "primary_running")
+        if managed_activation.pending_transaction(installed) is not None:
+            return _refuse_activation(log, "transaction_pending")
+        previous = selected_revision(installed)
+        if not previous:
+            return _refuse_activation(log, "no_baseline")
+        if previous == tip:
+            return _refuse_activation(log, "already_current")
+        if automatic_retry_blocked(installed, tip):
+            return _refuse_activation(log, "retry_blocked")
+        stage = stage_root / tip[:12]
+        current = latest_tip()
+        if current is None:
+            return _refuse_activation(log, "official_tip_unknown")
+        if current != tip:
+            # Develop can advance faster than prepare plus the bounce window; demanding the exact
+            # latest tip would chase it forever (#4081). The prepared, verified candidate is still
+            # a forward step when it is an ancestor of the official tip; the next cycle follows.
+            if not official_ancestor(stage_root, stage, tip, current):
+                return _refuse_activation(log, "not_official_ancestor")
+            log("SmoothCast update: official develop advanced; activating the prepared ancestor.")
+        # The running daemon already validated, probed and exported this exact
+        # candidate (#4070); the window then only verifies and switches.
+        if not _prepared_for_window(installed, stage_root, tip, previous) and (
+                not validate_staged(stage, tip, previous) or not health_probe(stage, installed=installed)):
+            return _refuse_activation(log, "stage_unverified")
+        if not setting_enabled(installed) or launch.gui_instances(all_installations=True):
+            return _refuse_activation(log, "state_changed")
+        if not install_generation(installed, stage, tip, log=log):
+            rollback_managed_switch(installed, tip, log=log)
+            return _refuse_activation(log, "install_failed")
+        if defer_managed_switch(installed, tip, log=log) is not True:
+            rollback_managed_switch(installed, tip, log=log)
+            return _refuse_activation(log, "switch_deferred")
+        log("SmoothCast update: service candidate selected; awaiting exact daemon readiness.")
+        return True
+    except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
+        log("SmoothCast update: service candidate deferred; continuing normal boot.")
+        return _refuse_activation(log, "error")
 
 
 def qualified_handoff(installed: Path) -> bool:
@@ -982,6 +1516,13 @@ def qualified_handoff(installed: Path) -> bool:
         return False
 
 
+def _daemon_primary(launch) -> bool:
+    try:
+        return bool(launch.gui_instances(all_installations=True, daemon_only=True))
+    except Exception:  # noqa: BLE001 - unknown must not authorize a handoff
+        return True
+
+
 def gather_facts(installed: Path) -> dict:
     out = {"running_commit": None, "primaries": 1, "playback": True,
            "handoff_ok": False, "transfers": None,
@@ -993,6 +1534,7 @@ def gather_facts(installed: Path) -> dict:
     except Exception:  # noqa: BLE001 - unreadable journal must not authorize suppression or activation
         pass
     try:
+        import boot_telemetry
         import checkout_refresh
         import launch
         import paths
@@ -1000,21 +1542,160 @@ def gather_facts(installed: Path) -> dict:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
         out["primaries"] = len(pids)
+        out["blocker"] = boot_telemetry.blocker(pids) if len(pids) > 1 else {}
         # On-disk provenance is not the identity of imported Python code.
         if not pids:
             out["running_commit"] = managed_running_commit(installed) or checkout_refresh.installed_revision(installed)
         elif len(pids) == 1 and pids == selected:
             out["running_commit"] = version.live_revision(paths.cache_dir(), pids[0], installed)
+        elif len(pids) == 1:
+            # A silent switch can leave the live primary more than one generation behind.
+            identity = _silent_primary(installed)
+            if identity is not None and identity[0] == pids[0]:
+                out["running_commit"] = identity[2]
+            else:
+                out["primaries"] = 2
         else:
             # Never request a restart of an unrelated installation.
             out["primaries"] = max(2, len(pids))
         out["playback"] = (paths.cache_dir() / "session.json").exists()
         out["handoff_ok"] = out["playback"] and qualified_handoff(installed)
+        if out["handoff_ok"] and _daemon_primary(launch):
+            # The daemon stops a live cast on SIGTERM (headless_lifecycle, #3284): never a handoff.
+            out["handoff_ok"] = False
         import portal_uploads
         out["transfers"] = transfers_busy([portal_uploads.default_upload_root()])
+        if len(pids) == 1 and out["running_commit"] and out["primaries"] == 1:
+            out["applied_commit"] = _silent_applied_commit(installed, pids[0])
     except Exception:  # noqa: BLE001 - unreadable facts stay conservative (busy)
         pass
     return out
+
+
+def _silent_primary(installed: Path, *, include_self: bool = False) -> tuple[int, str, str] | None:
+    """Identify exactly one live primary of an immutable managed generation."""
+    # The receipt protocol uses Linux boot identity and POSIX ownership/mode.
+    # An unsupported host must not infer an equivalent generation from disk.
+    if target_name() != "linux":
+        return None
+    import launch
+    import paths
+    import version
+
+    flags = {"include_self": True} if include_self else {}
+    pids = launch.gui_instances(all_installations=True, **flags)
+    if len(pids) != 1:
+        return None
+    pid = pids[0]
+    birth = version._linux_birth(pid, Path("/proc"))
+    loaded = version.live_revision(paths.cache_dir(), pid, installed)
+    if not birth or not isinstance(loaded, str) or not _SHA.fullmatch(loaded):
+        return None
+    target = installed / "releases" / loaded / "src" / "cast_control.py"
+    if (launch.gui_instances(target=target, **flags) != [pid]
+            or version._linux_birth(pid, Path("/proc")) != birth
+            or version.live_revision(paths.cache_dir(), pid, installed) != loaded):
+        return None
+    return pid, birth, loaded
+
+
+def _silent_applied_commit(installed: Path, pid: int) -> str | None:
+    """A settled journal plus a process-bound receipt, never merely staged bytes."""
+    import applied_identity
+    import managed_activation
+    import paths
+
+    try:
+        active = managed_activation.read_active(installed)["current"]
+        state, target = managed_activation.activation_outcome(installed)
+        if not active or not ((state == "settled" and target == active)
+                              or (state in ("aborted", "rolled_back") and target != active)):
+            return None
+        receipt = applied_identity._read(paths.cache_dir() / applied_identity.RECEIPT,
+                                         pid, installed, Path("/proc"))
+        return active if receipt == active else None
+    except (OSError, ValueError, managed_activation.ActivationError):
+        return None
+
+
+def settle_generation(installed: Path, stage: Path, tip: str, *, service_owner=False, log=print) -> bool:
+    """Apply equivalent code under the timer or persistent supervisor lifetime locks.
+
+    No process is killed, signalled, replaced or reloaded. The active managed
+    pointer and displayed receipt may advance only after verified equivalence.
+    """
+    import applied_identity
+    import managed_activation as ma
+    import managed_probe
+    import paths
+
+    installed = Path(installed)
+    if not _SHA.fullmatch(tip or "") or not setting_enabled(installed):
+        return False
+    if service_owner:
+        import install_location
+        if (os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") != "1"
+                or not install_location.boot_service_registered(installed)):
+            return False
+
+    def primary():
+        return _silent_primary(installed, include_self=True) if service_owner else _silent_primary(installed)
+
+    identity = primary()
+    if identity is None or (service_owner and identity[0] != os.getpid()):
+        return False
+    pid, _birth, loaded = identity
+    try:
+        active = ma.read_active(installed)
+        baseline = active["current"]
+        runtime = managed_probe.install_runtime(installed)
+        if (not baseline or runtime is None or not ma.runtime_matches(installed, active["runtime"])
+                or ma.runtime_reference(installed, runtime) != active["runtime"]
+                or ma.generation_shadowed(installed) or ma.pending_transaction(installed) is not None):
+            return False
+        if baseline != loaded:
+            # For successive silent switches prove the original loaded release,
+            # not just the last selected release. Do not trust a display receipt.
+            state, target = ma.activation_outcome(installed)
+            confirmed = state == "settled" and target == baseline
+            if not confirmed and _silent_applied_commit(installed, pid) != baseline:
+                return False
+            if not ma._equivalent_release(installed, loaded, baseline):
+                return False
+        if tip == baseline:
+            if baseline == loaded or primary() != identity:
+                return False
+            # Recover a receipt lost after the durable pointer switch.
+            return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
+        scope = scope_for_stage(installed, stage)
+        if (scope.get("scope") != "none" or scope.get("scope_for") != tip
+                or scope.get("scope_against") != baseline):
+            return False
+        if not validate_staged(stage, tip, baseline) or not prepare_generation(installed, stage, tip, log=log):
+            return False
+
+        def probe(release):
+            if not managed_probe.default_probe(release, fallback_python=runtime):
+                return False
+            if not ma._equivalent_release(installed, loaded, tip):
+                return False
+            if service_owner:
+                import portal_uploads
+                return (setting_enabled(installed)
+                        and transfers_busy([portal_uploads.default_upload_root()]) is False
+                        and primary() == identity)
+            fresh = gather_facts(installed)
+            return (setting_enabled(installed) and fresh.get("transfers") is False
+                    and fresh.get("primaries") == 1 and fresh.get("running_commit") == loaded
+                    and _silent_primary(installed) == identity)
+
+        ma.activate(installed, tip, probe=probe, runtime=runtime, equivalent_to=baseline)
+        if ma.activation_outcome(installed) != ("settled", tip) or primary() != identity:
+            return False
+        return applied_identity.record(paths.cache_dir(), root=installed, applied=tip, pid=pid)
+    except (OSError, ValueError, RuntimeError) as exc:
+        log(f"SmoothCast update: equivalent generation not applied ({type(exc).__name__}).")
+        return False
 
 
 def target_name() -> str | None:
@@ -1031,16 +1712,67 @@ def _lower(cmd: list[str]) -> tuple[list[str], dict]:
     return ([nice, "-n", "10", *cmd] if nice else cmd), {}
 
 
+def _cache_forward(cache: Path, installed_rev: str, tip: str, run) -> bool:
+    """Positive object-graph proof in the updater's private develop mirror."""
+    if cache.is_symlink() or not (cache / "HEAD").is_file():
+        return False
+    try:
+        if _git("rev-parse", "--is-bare-repository", cwd=cache, run=run) != "true":
+            return False
+        _git("merge-base", "--is-ancestor", tip, BRANCH, cwd=cache, timeout=15.0, run=run)
+        _git("merge-base", "--is-ancestor", installed_rev, tip, cwd=cache, timeout=15.0, run=run)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+_FORWARD_PROVEN: set[tuple[str, str]] = set()   # exact-commit ancestry never changes (#6947)
+_FORWARD_PROVEN_MAX = 32
+
+
+def _archive_forward(stage_root: Path, installed_rev: str, tip: str, *, run) -> bool:
+    """Recover bounded REST ancestry failures without touching a user's checkout.
+
+    Exact commit ancestry is immutable. A previously fetched private mirror can
+    prove it without more API calls; an insufficient mirror is refreshed only
+    from the official origin. Failure of both mechanisms is still a refusal.
+    """
+    import managed_fetch
+
+    if not (_SHA.fullmatch(installed_rev or "") and _SHA.fullmatch(tip or "")):
+        return False
+    if installed_rev == tip:
+        return True
+    pair = (installed_rev, tip)
+    if pair in _FORWARD_PROVEN:     # run_once validation and settle_generation both ask per cycle
+        return True
+    cache = stage_root / ".cache.git"
+    proven = _cache_forward(cache, installed_rev, tip, run) or managed_fetch.is_forward(installed_rev, tip)
+    if not proven:
+        try:
+            cache = _sync_cache(stage_root, ORIGIN, run)
+            proven = _cache_forward(cache, installed_rev, tip, run)
+        except (OSError, subprocess.SubprocessError, StageError):
+            return False
+    if proven:                       # only positive proofs are kept, and the set is bounded
+        if len(_FORWARD_PROVEN) >= _FORWARD_PROVEN_MAX:
+            _FORWARD_PROVEN.clear()
+        _FORWARD_PROVEN.add(pair)
+    return proven
+
+
 def is_forward(stage: Path, installed_rev: str | None, tip: str, run=subprocess.run) -> bool:
-    """Never downgrade: the installed commit must be an ancestor of the candidate (unknown revision allowed)."""
+    """Never downgrade: use the isolated stage or official private history only."""
     if not installed_rev:
         return True
+    if not (_SHA.fullmatch(installed_rev) and _SHA.fullmatch(tip or "")):
+        return False
     import managed_fetch
     if managed_fetch.is_archive_stage(stage):
-        return managed_fetch.is_forward(installed_rev, tip)
+        return _archive_forward(Path(stage).parent, installed_rev, tip, run=run)
     try:
-        run(["git", "-C", str(stage), "merge-base", "--is-ancestor", installed_rev, tip],
-            capture_output=True, timeout=15, check=True)
+        _git("merge-base", "--is-ancestor", installed_rev, tip,
+             cwd=Path(stage), timeout=15.0, run=run)
         return True
     except (OSError, subprocess.SubprocessError):
         return False
@@ -1096,8 +1828,8 @@ def managed_running_commit(installed: Path) -> str | None:
         import managed_startup
         import managed_probe
         installed = Path(installed)
-        if not managed_startup.activated(installed):
-            return None
+        if not managed_startup.activated(installed) or managed_activation.generation_shadowed(installed):
+            return None  # a newer manual install runs instead of the generation (#3106)
         active = managed_activation.read_active(installed)
         runtime = active["runtime"]
         for commit in (active["current"], active["previous"]):
@@ -1106,7 +1838,7 @@ def managed_running_commit(installed: Path) -> str | None:
             release = installed / "releases" / commit
             try:
                 managed_activation.verify_release(installed, commit)
-                if not (release / managed_probe.APP_ENTRY).is_file():
+                if not managed_probe.entry_present(release):  # GTK app or the web daemon (#2007)
                     continue
                 if (any((release / part).is_file() for part in managed_probe.VENV_PYTHONS)
                         or (runtime is not None and managed_activation.runtime_matches(installed, runtime))):
@@ -1154,6 +1886,15 @@ def installation_primaries(installed: Path) -> list[int]:
     found = set()
     for target in targets:
         found.update(launch.gui_instances(target=target))
+    if not found:
+        # Silent updates can advance selected/previous beyond the live release.
+        # The original process must remain discoverable for manual maintenance.
+        try:
+            identity = _silent_primary(installed)
+            if identity is not None:
+                found.add(identity[0])
+        except (AttributeError, ImportError, OSError, ValueError):
+            pass
     return sorted(found)
 
 
@@ -1197,6 +1938,7 @@ def warm_bytecode(installed: Path, tip: str, *, cache_root: Path | None = None,
 def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     """Export the immutable release without changing the active reference."""
     import managed_activation
+    import managed_fetch
     import managed_generations
     import managed_source
 
@@ -1205,6 +1947,19 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
     try:
         if release.exists() or release.is_symlink():
             managed_activation.verify_release(installed, tip)
+        elif managed_fetch.is_archive_stage(Path(stage)):
+            # An HTTPS archive stage has no Git history: its marker names the commit
+            # and GitHub's committer date, and the tree was already unpacked through
+            # the bounded archive gate (#1695), so stage it directly (#2834).
+            managed_fetch.verify_stage(Path(stage), tip)
+            lines = (Path(stage) / managed_fetch.MARKER).read_text(encoding="utf-8").splitlines()
+            entries, reason = _tree_manifest(Path(stage))
+            if reason or not entries:
+                raise managed_source.SourceError(f"archive stage is {reason or 'empty'}")
+            managed_source.require_free_space(installed, entries)
+            managed_generations.stage_local_snapshot(
+                installed, Path(stage), tip, entries,
+                commit_date=lines[1] if len(lines) > 1 else None)
         else:
             stamp = managed_source.commit_display_date(Path(stage), tip)
             if stamp is None:
@@ -1217,7 +1972,7 @@ def prepare_generation(installed: Path, stage: Path, tip: str, *, log=print) -> 
         warm_bytecode(installed, tip)
         return True
     except (managed_activation.ActivationError, managed_source.SourceError,
-            managed_generations.StageError, OSError) as exc:
+            managed_generations.StageError, managed_fetch.FetchError, OSError) as exc:
         log(f"SmoothCast update: could not prepare the managed generation ({exc}).")
         return False
 
@@ -1380,6 +2135,21 @@ def _rollback_ignore(_directory, names):
 
 
 MAX_MARKER_BYTES = 4096
+MAX_SNAPSHOT_DIGEST_BYTES = 128
+
+
+def _read_bounded_regular_file(path: Path, max_bytes: int) -> bytes | None:
+    """Read a small regular file without blocking on special files or following sizes."""
+    import stat as stat_module
+    try:
+        fd = os.open(Path(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            raw = handle.read(max_bytes + 1)
+        return raw if len(raw) <= max_bytes else None
+    except (OSError, ValueError):
+        return None
 
 
 def _read_build_marker(root: Path) -> str | None:
@@ -1388,18 +2158,13 @@ def _read_build_marker(root: Path) -> str | None:
     Same discipline as ``_read_json_object``: non-blocking open, regular file
     only (a symlink to one is fine), capped read; a FIFO or device reads as absent.
     """
-    import stat as stat_module
+    raw = _read_bounded_regular_file(
+        Path(root) / "src" / ".smoothcast-build", MAX_MARKER_BYTES)
+    if raw is None:
+        return None
     try:
-        fd = os.open(Path(root) / "src" / ".smoothcast-build",
-                     os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
-        with os.fdopen(fd, "rb") as handle:
-            if not stat_module.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return None
-            raw = handle.read(MAX_MARKER_BYTES + 1)
-        if len(raw) > MAX_MARKER_BYTES:
-            return None
         return raw.decode("ascii")
-    except (OSError, UnicodeError, ValueError):
+    except UnicodeError:
         return None
 
 
@@ -1412,14 +2177,87 @@ def _snapshot_revision(path: Path) -> str | None:
     return value if _SHA.fullmatch(value) else None
 
 
-def _prune_snapshots(root: Path, *, keep: int = 2) -> None:
+SNAPSHOT_DIGEST = ".snapshot-digest"
+STALE_SNAPSHOT_TEMP_S = 3600.0
+
+
+def _read_snapshot_digest(root: Path) -> str | None:
+    raw = _read_bounded_regular_file(
+        Path(root) / SNAPSHOT_DIGEST, MAX_SNAPSHOT_DIGEST_BYTES)
+    if raw is None:
+        return None
     try:
-        entries = sorted((p for p in root.iterdir() if p.is_dir() and not p.is_symlink()),
-                         key=lambda p: p.stat().st_mtime, reverse=True)
+        return raw.decode("ascii").strip()
+    except UnicodeError:
+        return None
+
+
+def _snapshot_digest(root: Path) -> str | None:
+    """sha256 over every managed file's path and bytes; None if anything is not a plain file."""
+    import hashlib
+    import install_location
+    digest = hashlib.sha256()
+    try:
+        for name in install_location.APP_DIRS + install_location.APP_FILES:
+            top = Path(root) / name
+            if top.is_symlink():
+                return None
+            if top.is_file():
+                files = [top]
+            elif top.is_dir():
+                files = []
+                for base, dirs, names in os.walk(top, followlinks=False):
+                    dirs.sort()
+                    for entry in dirs:
+                        if (Path(base) / entry).is_symlink():
+                            return None
+                    files.extend(Path(base) / entry for entry in sorted(names))
+            else:
+                continue
+            for path in files:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                digest.update(path.relative_to(root).as_posix().encode("utf-8", "surrogateescape") + b"\0")
+                with open(path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(chunk)
+                digest.update(b"\0")
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _snapshot_intact(path: Path, previous: str) -> bool:
+    """The copy proves ``previous`` AND still hashes to what was copied (#5568).
+
+    A marker alone says nothing about the other sources, so a truncated or edited copy
+    would otherwise be restored over a good install. A copy without a digest (older
+    builds) is not trusted either: the caller rebuilds it from the running install.
+    """
+    if _snapshot_revision(path) != previous:
+        return False
+    recorded = _read_snapshot_digest(path)
+    return bool(recorded) and recorded == _snapshot_digest(path)
+
+
+def _prune_snapshots(root: Path, *, keep: int = 2, now: float | None = None,
+                     protect: Path | None = None) -> None:
+    """Keep the ``keep`` newest real snapshots. ``.snapshot-*`` temp dirs (a crashed copy)
+    are never ranked as snapshots, so they cannot evict one; stale ones are removed.
+    ``protect`` (the copy just made for the running revision) always survives, whatever the
+    clock stamped on older copies; a temp dir stale by absolute age goes even if stamped ahead."""
+    now = time.time() if now is None else now
+    try:
+        found = [p for p in root.iterdir() if p.is_dir() and not p.is_symlink()]
+        real = sorted((p for p in found if not p.name.startswith(".snapshot-")),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        leaked = [p for p in found if p.name.startswith(".snapshot-")
+                  and abs(now - p.stat().st_mtime) > STALE_SNAPSHOT_TEMP_S]
     except OSError:
         return
-    for stale in entries[keep:]:
-        import shutil
+    if protect is not None and protect in real:
+        real = [protect] + [p for p in real if p != protect]
+    for stale in real[keep:] + leaked:
         shutil.rmtree(stale, ignore_errors=True)
 
 
@@ -1435,7 +2273,7 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
         return None
     root = Path(cache_root) / "rollback"
     destination = root / previous
-    if _snapshot_revision(destination) == previous:
+    if _snapshot_intact(destination, previous):
         return destination
     try:
         root.mkdir(parents=True, exist_ok=True)
@@ -1452,11 +2290,30 @@ def snapshot_install(installed: Path, cache_root: Path, *, log=print) -> Path | 
                 shutil.copy2(source, temporary / name)
         if _snapshot_revision(temporary) != previous:
             raise OSError("rollback copy does not prove the running revision")
+        digest = _snapshot_digest(temporary)
+        if digest is None:
+            raise OSError("rollback copy is not plain files")
+        (temporary / SNAPSHOT_DIGEST).write_text(digest + "\n", encoding="ascii")
         if destination.exists() or destination.is_symlink():
-            shutil.rmtree(temporary, ignore_errors=True)
-            return destination if _snapshot_revision(destination) == previous else None
+            if _snapshot_intact(destination, previous):   # a concurrent updater won the race
+                shutil.rmtree(temporary, ignore_errors=True)
+                return destination
+            # Replace, never delete first: rename the old copy aside, move the new one in,
+            # then drop the old one, so a crash leaves a rollback copy at every moment.
+            log("SmoothCast update: replacing an unverified rollback copy.")
+            aside = root / f".snapshot-old-{os.getpid()}-{previous[:12]}"
+            shutil.rmtree(aside, ignore_errors=True)
+            destination.rename(aside)
+            try:
+                temporary.rename(destination)
+            except OSError:
+                aside.rename(destination)
+                raise
+            _prune_snapshots(root, protect=destination)
+            shutil.rmtree(aside, ignore_errors=True)
+            return destination
         temporary.rename(destination)
-        _prune_snapshots(root)
+        _prune_snapshots(root, protect=destination)
         return destination
     except (OSError, shutil.Error) as exc:
         shutil.rmtree(temporary, ignore_errors=True)
@@ -1469,7 +2326,7 @@ def restore_install(installed: Path, snapshot: Path, previous: str, *, log=print
     import checkout_refresh
     import install_location
     installed, snapshot = Path(installed), Path(snapshot)
-    if _snapshot_revision(snapshot) != previous:
+    if not _snapshot_intact(snapshot, previous):
         log("SmoothCast update: rollback copy does not match the previous build; not restored.")
         return False
     marker = _read_build_marker(snapshot)
@@ -1558,14 +2415,6 @@ def install_idle(installed: Path, stage: Path, tip: str, *, log=print) -> bool:
     return False
 
 
-def has_display(env=None) -> bool:
-    """True when a desktop session exists to show a relaunched window in."""
-    if os.name == "nt" or sys.platform == "darwin":
-        return True
-    env = os.environ if env is None else env
-    return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
-
-
 def _launcher_pids(installed: Path, *, proc_root: Path = Path("/proc")) -> list[int]:
     """Same-user resident launchers for *this* installation, by exact script path.
 
@@ -1633,9 +2482,14 @@ def reap_stale_launchers(installed: Path, *, log=print, proc_root: Path = Path("
     return cleared
 
 
+def can_relaunch() -> bool:
+    """Always true: the headless daemon is the only launch since the GTK cutover (#2007)."""
+    return True
+
+
 def relaunch_after_update(installed: Path, *, log=print) -> bool:
     """Bring an idle node back on its activated generation (#1863)."""
-    if not has_display():
+    if not can_relaunch():
         log("SmoothCast update: activated, but no desktop session is visible to relaunch it; "
             "start SmoothCast to apply it.")
         return False
@@ -1661,7 +2515,7 @@ def resume_pending_launch(installed: Path, tip: str, *, log=print) -> bool:
     import managed_activation
 
     try:
-        if not has_display() or launch.gui_instances(all_installations=True):
+        if not can_relaunch() or launch.gui_instances(all_installations=True):
             return False
         journal = managed_activation.pending_transaction(installed)
         if (journal is None or journal.get("state") != "awaiting_launch"
@@ -1691,7 +2545,12 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
             log("SmoothCast update: a node is running; refusing failed-install restoration.")
             return False
         # A nonzero bootstrap exit does not prove that the old sources survived.
-        if not restore_install(installed, snapshot, previous, log=log):
+        try:
+            restored = restore_install(installed, snapshot, previous, log=log)
+        except Exception as exc:  # noqa: BLE001 - never let a restore fault escape the update cycle (#5559)
+            log(f"SmoothCast update: restoration failed unexpectedly ({type(exc).__name__}).")
+            restored = False
+        if not restored:
             log("SmoothCast update: failed installation could not be restored; refusing to launch.")
             return False
     try:
@@ -1699,7 +2558,7 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
             launch_app(installed)
         else:
             _spawn_app(installed, quiet)
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - a failed relaunch must be reported, not crash the cycle (#5559)
         log(f"SmoothCast update: could not launch the control plane ({type(exc).__name__}).")
         if launch_app is None and target_name() == "linux" and ok:
             return _verify_or_rollback(installed, tip, previous, snapshot, log=log, quiet=quiet)
@@ -1710,8 +2569,9 @@ def _launch_after_install(installed: Path, tip: str, previous: str | None,
 
 
 def relaunch(installed: Path, *, quiet: bool = True) -> None:
-    """Start the installed app. ``quiet`` (timer/idle updates) leaves the window minimised;
-    a user-requested update passes ``quiet=False`` so the new build appears in front."""
+    """Start the installed app. Never raises a browser tab (#3841): an update or restart
+    bounce reloads the page already open (its roll-over splash reconnects); only an explicit
+    interactive launch opens one. ``quiet`` is kept for callers and no longer changes that."""
     import sys
     import launch
     detach = ({"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True})
@@ -1719,7 +2579,10 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
     # updater's service cgroup. It must survive to settle the activation
     # journal even if the helper exits immediately after first paint.
     # An automated relaunch must not raise or focus a window over the user's work (#2100).
-    direct = [sys.executable, str(Path(installed) / "sc.py"), *(["--minimised"] if quiet else [])]
+    # The successor is always the daemon (explicit for a pre-cutover launcher too); the
+    # browser-free env also suppresses the browser in the successor launcher.
+    direct = [sys.executable, str(Path(installed) / "sc.py"), "--web-daemon",
+              "--minimised"]
     command = launch.desktop_command(direct)
     if command == direct and sys.platform.startswith("linux") and os.environ.get("NOTIFY_SOCKET"):
         raise OSError("cannot isolate successor from the notifying update service")
@@ -1733,14 +2596,45 @@ def relaunch(installed: Path, *, quiet: bool = True) -> None:
                  "WATCHDOG_PID", "WATCHDOG_USEC", "INVOCATION_ID"):
         env.pop(name, None)
     env["SMOOTHCAST_UPDATE_APPLIED"] = "1"
+    env["SMOOTHCAST_NO_BROWSER"] = "1"
     subprocess.Popen(command, cwd=str(installed),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      env=env, **detach)
 
 
-def request_primary_quit(pid: int, *, run=subprocess.run) -> bool:
-    """Send quit to the exact primary via the session bus, not the GUI launcher."""
+def _verified_daemon_pid(pid: int, *, read_endpoint=None, cmdline=None) -> bool:
+    """True only when ``pid`` is this user's own live SmoothCast daemon (#2007).
+
+    The daemon publishes ``core.json`` (pid + URL) only after binding its portal and
+    removes it on exit, so the endpoint must name this pid. Where ``/proc`` exists the
+    process must also be owned by this user and run ``sc_core_daemon.py``, which makes a
+    recycled pid or a forged endpoint file fail closed. Off Linux the endpoint alone
+    decides (UNVERIFIED: no Windows/macOS host).
+    """
+    import core_process
+    import daemon_launch
+    try:
+        endpoint = (read_endpoint or daemon_launch.read_endpoint)()
+    except OSError:
+        return False
+    if not endpoint or endpoint.get("pid") != pid:
+        return False
+    return core_process.is_core_process(pid, cmdline=cmdline)
+
+
+def request_primary_quit(pid: int, *, run=subprocess.run, kill=None, daemon_check=None) -> bool:
+    """Ask the exact primary to quit: SIGTERM for the verified headless daemon, else the session bus.
+
+    The daemon traps SIGTERM and shuts down in order (endpoint cleared, owner detached).
+    A GTK primary is addressed over D-Bus, never by signal, never through the launcher.
+    """
     import launch
+    if (daemon_check or _verified_daemon_pid)(pid):
+        try:
+            (kill or os.kill)(pid, signal.SIGTERM)
+        except OSError:
+            return False
+        return True
     base = ["gdbus", "call", "--session"]
     bus = ["--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"]
     try:
@@ -1764,22 +2658,53 @@ def request_primary_quit(pid: int, *, run=subprocess.run) -> bool:
         return False
 
 
+SLOW_START_CAP_FACTOR = 5          # hard cap = 5 x timeout = 300 s, the ack-lease length (derived, not measured)
+SLOW_START_STALL_S = 60.0          # an extension ends after this long without CPU progress
+
+
+def _process_progress(pid: int, proc: Path = Path("/proc")):
+    """A token that changes while ``pid`` is doing work (utime+stime ticks), or None where unreadable."""
+    try:
+        fields = (Path(proc) / str(pid) / "stat").read_text(encoding="ascii", errors="replace")
+        rest = fields[fields.rindex(")") + 2:].split()
+        return int(rest[11]) + int(rest[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def await_live_build(installed: Path, tip: str, *, timeout: float = 60.0,
-                     sleep=time.sleep, log=print) -> bool:
-    """Require a matching first-paint receipt, not just a successful Popen."""
+                     sleep=time.sleep, log=print, clock=time.monotonic, progress=_process_progress) -> bool:
+    """Require a matching first-paint receipt, not just a successful Popen.
+
+    A slow but healthy start is not rolled back (#5571): after ``timeout`` the wait continues
+    only while the one selected primary is alive AND still making progress (its CPU time
+    advanced within SLOW_START_STALL_S; where that is unreadable, alive is enough), up to
+    SLOW_START_CAP_FACTOR x ``timeout``. No primary, a different set of primaries, or a stalled
+    one ends the wait at the base deadline or the stall, as before.
+    """
     import launch
     import paths
     import version
-    deadline = time.monotonic() + timeout
+    started = clock()
+    deadline = started + timeout
+    cap = started + timeout * SLOW_START_CAP_FACTOR
+    last_token, last_moved = None, started
     # Re-resolve each poll: the launcher may still be settling the switch.
     while True:
         pids = launch.gui_instances(all_installations=True)
         selected = installation_primaries(installed)
+        now = clock()
         if len(pids) == 1 and pids == selected:
             if version.live_revision(paths.cache_dir(), pids[0], installed) == tip:
                 log(f"SmoothCast update: running build {tip[:12]} acknowledged first paint.")
                 return True
-        if time.monotonic() >= deadline:
+            token = progress(pids[0])
+            if token is None or token != last_token:
+                last_token, last_moved = token, now
+            if now >= deadline and now < cap and now - last_moved < SLOW_START_STALL_S:
+                sleep(0.5)
+                continue
+        if now >= deadline:
             log(f"SmoothCast update: build {tip[:12]} installed but live activation is unverified.")
             return False
         sleep(0.5)
@@ -1801,11 +2726,19 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         return False
     cache = paths.cache_dir()
     previous = checkout_refresh.installed_revision(Path(installed))
-    snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    try:
+        snapshot = snapshot_install(Path(installed), cache, log=log) if previous else None
+    except Exception as exc:  # noqa: BLE001 - nothing has changed yet: keep the running node (#5559)
+        log(f"SmoothCast update: rollback copy failed unexpectedly ({type(exc).__name__}).")
+        snapshot = None
     if previous and snapshot is None:
         log("SmoothCast update: rollback copy unavailable; leaving the running node untouched.")
         return False
-    if install is None and not prepare_generation(installed, stage, tip, log=log):
+    try:
+        if install is None and not prepare_generation(installed, stage, tip, log=log):
+            return False
+    except Exception as exc:  # noqa: BLE001 - nothing has changed yet: keep the running node (#5559)
+        log(f"SmoothCast update: generation prepare failed unexpectedly ({type(exc).__name__}).")
         return False
     # Preparing may take time. Do not ask a replacement primary to quit.
     if install is None and pids != launch.gui_instances(all_installations=True):
@@ -1819,7 +2752,7 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
     try:
         if not quit_app():
             log("SmoothCast update: quit request was not acknowledged; checking for exit.")
-    except (OSError, subprocess.SubprocessError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a delivered quit may still take effect: observe the exit (#5559)
         log(f"SmoothCast update: quit request failed ({type(exc).__name__}); checking for exit.")
     # Start the exit budget after the bounded request; a failed reply can
     # still have been delivered, so observe whether the primary actually exits.
@@ -1835,7 +2768,11 @@ def handoff_and_install(installed: Path, stage: Path, tip: str, *, log=print, ti
         restart_intent.clear(cache)        # the old primary keeps running, untouched
         log("SmoothCast update: the running node did not hand off; it is untouched.")
         return False
-    ok = (install or install_update)(installed, stage, tip)
+    try:
+        ok = (install or install_update)(installed, stage, tip)
+    except Exception as exc:  # noqa: BLE001 - the old primary is gone: always recover the previous build (#5559)
+        log(f"SmoothCast update: install failed unexpectedly ({type(exc).__name__}).")
+        ok = False
     if not ok:
         log("SmoothCast update: could not verify the new build; restarting the previous one.")
     return _launch_after_install(Path(installed), tip, previous, snapshot, ok, launch_app, log=log)
@@ -1855,8 +2792,8 @@ def unit_files(installed: Path, python: str) -> dict[str, str]:
         f"ExecStart={_unit_quote(python)} {_unit_quote(runner)} --run\n"
         "KillMode=process\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec=3600\n")
     timer = (
-        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 5 minutes\n\n"
-        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\nRandomizedDelaySec=60\nPersistent=false\n\n"
+        "[Unit]\nDescription=Check for a newer SmoothCast develop build every 30 seconds\n\n"
+        "[Timer]\nOnBootSec=30s\nOnUnitInactiveSec=30s\nRandomizedDelaySec=3s\nAccuracySec=1s\nPersistent=false\n\n"
         "[Install]\nWantedBy=timers.target\n")
     return {f"{UNIT}.service": service, f"{UNIT}.timer": timer}
 
@@ -1880,8 +2817,11 @@ def _unit_path(value: str | Path) -> str:
 
 def install_timer(installed: Path, *, home: Path | None = None, python: str | None = None,
                   enable=True, run=subprocess.run) -> list[Path]:
-    """Write user units and verify scheduling; raise OSError if systemd cannot activate them."""
+    """Write user units unless the persistent boot service owns this installation."""
+    import install_location
     import sys
+    if install_location.boot_service_registered(installed):
+        return []  # boot owner stages and activates; never arm a second scheduler
     base = Path(home) if home else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     unit_dir = base / "systemd" / "user"
     unit_dir.mkdir(parents=True, exist_ok=True)
@@ -2110,7 +3050,7 @@ def dispatch_managed_timer(installed: Path, *, execve=os.execve) -> None:
 
 
 def managed_updater_supports_local_policy(installed: Path) -> bool:
-    """Do not delegate a local no-CI cycle to a generation with older policy code."""
+    """Do not delegate develop updates to a generation with pre-#3829 policy."""
     commit = managed_running_commit(Path(installed))
     if not commit:
         return False
@@ -2119,7 +3059,7 @@ def managed_updater_supports_local_policy(installed: Path) -> bool:
         source = runner.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return False
-    return ("def setting_requires_ci(" in source
+    return ('DEVELOP_UPDATE_POLICY = "official-develop-local-validation-v1"' in source
             and "require_ci=require_ci" in source)
 
 
@@ -2138,6 +3078,26 @@ def signal_systemd_ready() -> None:
         notifier.sendall(b"READY=1")
 
 
+@contextmanager
+def manual_update_lock(installed: Path, *, timeout: float = 20.0,
+                       clock=time.monotonic, sleep=time.sleep):
+    """Wait briefly for a timer/boot check, without retrying the transaction body."""
+    import install_location
+    deadline = clock() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(install_location.update_lock(installed))
+            except install_location.InstallBusy:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    raise
+                sleep(min(0.25, remaining))
+            else:
+                break
+        yield
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -2145,14 +3105,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="one check/stage/switch cycle")
     parser.add_argument("--apply", metavar="SHA", help="install this staged build (detached helper)")
     parser.add_argument("--wait-pid", type=int, help="wait for this GUI process to exit first")
-    readiness = parser.add_mutually_exclusive_group()
-    readiness.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
-    readiness.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--install-timer", action="store_true", help="enable the 5-minute systemd user timer")
+    # Exclusive by hand: a mutually exclusive group of only SUPPRESSed options makes
+    # argparse <= 3.11 assert while wrapping the usage line (--help on Python 3.10).
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--ready-notify", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--install-timer", action="store_true", help="enable the 30-second systemd user timer")
     parser.add_argument("--installed", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args(argv)
+    if args.ready_fd is not None and args.ready_notify:
+        parser.error("argument --ready-notify: not allowed with argument --ready-fd")
     installed = Path(args.installed).resolve()
-    require_ci = setting_requires_ci(installed)
+    # Owner branch policy: release-candidate CI never gates installed updates.
+    require_ci = False
     if not sys.platform.startswith("linux"):
         print("SmoothCast update: automatic updates are Linux-only for now (UNVERIFIED elsewhere).")
         return 0
@@ -2162,14 +3126,26 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"SmoothCast update: timer not verified ({exc}).", file=sys.stderr)
             return 1
+        if not written:
+            print("SmoothCast update: boot service owns automatic updates; legacy timer not installed.")
+            return 0
         for path in written:
             print(f"SmoothCast update: wrote {path}")
         print("SmoothCast update: timer enabled and active; automatic installation requires consent.")
         return 0
+    if args.run or args.apply:
+        import install_location
+        if install_location.boot_service_registered(installed):
+            if args.apply:
+                record_apply_outcome(args.apply, "boot_service_maintenance_required",
+                                     selected_revision(installed))
+            print("SmoothCast update: boot service owns restart authority; "
+                  "disable it for maintenance. No update applied.")
+            return 1 if args.apply else 0
     if args.run and not args.apply:
         # A local no-CI policy must not be lost in an older managed generation.
         # Once the selected generation contains this policy, it can own later cycles.
-        if require_ci or managed_updater_supports_local_policy(installed):
+        if managed_updater_supports_local_policy(installed):
             try:
                 dispatch_managed_timer(installed)
             except OSError as exc:
@@ -2187,7 +3163,8 @@ def main(argv: list[str] | None = None) -> int:
                 os.close(args.ready_fd)
 
         try:
-            with install_location.update_lock(installed):
+            lock = manual_update_lock(installed) if args.apply else install_location.update_lock(installed)
+            with lock:
                 if args.apply:
                     import launch
                     pre_attempt = selected_revision(installed)   # before the install moves it
@@ -2195,7 +3172,6 @@ def main(argv: list[str] | None = None) -> int:
                                              ready=(signal_ready if args.ready_fd is not None else
                                                     signal_systemd_ready if args.ready_notify else None),
                                              primaries=lambda: launch.gui_instances(all_installations=True),
-                                             verdict_fn=qualified_regression,
                                              require_ci=require_ci,
                                              outcome=lambda phase: record_apply_outcome(args.apply, phase, pre_attempt),
                                              probe_fn=lambda stage: health_probe(stage, installed=installed),
@@ -2204,13 +3180,11 @@ def main(argv: list[str] | None = None) -> int:
                 if args.run:
                     import paths
                     stage_root = paths.cache_dir() / "staged-develop"
-                    tip_fn = (lambda: latest_qualified_tip(stage_root, selected_revision(installed))) \
-                        if require_ci else latest_tip
+                    tip_fn = latest_tip
                     run_once(installed, stage_root=stage_root, facts=gather_facts,
                              tip_fn=tip_fn,
                              flip=lambda s, t: handoff_and_install(installed, s, t),
                              apply=lambda s, t: install_idle(installed, s, t), enabled=setting_enabled(installed),
-                             verdict_fn=qualified_regression,
                              probe_fn=lambda stage: health_probe(stage, installed=installed),
                              validate_fn=lambda stage, tip: validate_staged(
                                  stage, tip, selected_revision(installed)),
@@ -2218,7 +3192,8 @@ def main(argv: list[str] | None = None) -> int:
                              refresh_units=lambda: maybe_refresh_timer(installed, log=print),
                              scope_fn=lambda stage, tip: _record_stage_scope(
                                  stage_root, tip, stage, installed),
-                             resume_launch=resume_pending_launch)
+                             resume_launch=resume_pending_launch,
+                             settle_fn=lambda s, t: settle_generation(installed, s, t))
                     return 0
         except OSError as exc:
             if args.apply:

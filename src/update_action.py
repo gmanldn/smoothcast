@@ -7,6 +7,7 @@ and refuses while playback is mid-handoff unless the caller confirms.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -54,9 +55,10 @@ def spawn_relaunch(root: Path, delay: float = 3.0) -> bool:
         return False
     try:
         subprocess.Popen(
-            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$1"', sys.executable, str(script)],
+            ["sh", "-c", f'sleep {float(delay):g}; exec "$0" "$1" "$2"', sys.executable, str(script), "--minimised"],
             cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={**os.environ, "SMOOTHCAST_NO_BROWSER": "1"})
     except OSError:
         return False
     return True
@@ -266,6 +268,11 @@ class UpdateRunner:
             return True
         ok = self._git(self.repo, ["stash", "pop", "--quiet"], 60) is not None
         self._stashed = not ok
+        if not ok:
+            # A pop that conflicts leaves markers in tracked source (the app would not start) and
+            # keeps the stash. The tree was clean before the pop, so return it to HEAD; the edits
+            # stay safe in the stash.
+            self._git(self.repo, ["reset", "-q", "--hard", "HEAD"], 60)
         return ok
 
     def _stash_and_update(self, files: list[str], play_confirmed: bool) -> dict:
@@ -287,7 +294,7 @@ class UpdateRunner:
         out = self.apply(confirmed=play_confirmed)
         if out.get("ok"):
             self._stashed = False
-            return {"ok": True, "message": out["message"] + f" Your changes are kept in 'git stash' ({', '.join(files[:3])}).",
+            return {**out, "message": out["message"] + f" Your changes are kept in 'git stash' ({', '.join(files[:3])}).",
                     "stashed": files}
         restored = self._restore_stash()
         if out.get("needs_confirmation"):   # nothing applied yet: put state back so the user can retry
@@ -348,4 +355,4 @@ class UpdateRunner:
             return {"ok": False, "message": self.message}
         if not (keep and self._bounce):   # bounce.py quits the primary itself on a handoff
             self._quit()
-        return {"ok": True, "message": self.message}
+        return {"ok": True, "restarted": True, "message": self.message}

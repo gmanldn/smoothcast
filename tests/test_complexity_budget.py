@@ -42,7 +42,10 @@ def test_compare_tolerates_small_growth_and_flags_big_jumps():
     assert any("over baseline" in p for p in cr.compare(cur(1300, 450), base))
     assert any("a.py grew" in p for p in cr.compare(cur(1100, 501), base))
     assert any("a.py grew" in p for p in cr.compare(cur(1100, 600), base))
-    assert any("tiny.py grew" in p for p in cr.compare(cur(1100, 498, tiny=200), base))
+    assert any("tiny.py grew" in p for p in cr.compare(cur(1100, 498, tiny=260), base))
+    # Small-module floor: a feature may grow a small file up to SMALL_MODULE lines unflagged.
+    assert cr.compare(cur(1100, 498, tiny=cr.SMALL_MODULE), base) == []
+    assert any("grew" in p for p in cr.compare(cur(1100, 498, tiny=cr.SMALL_MODULE + 1), base))
     assert any("new module" in p for p in cr.compare(cur(1100, 498, extra={"huge.py": 1500}), base))
 
 
@@ -77,3 +80,61 @@ def test_ticket_digest_bytes_measured_only_with_explicit_opt_in(tmp_path, monkey
         lambda *args, **kwargs: type("Result", (), {"returncode": 1, "stdout": b""})(),
     )
     assert cr.measure(root, with_git=False, with_issue_digest=True)["ticket_digest_next_bytes"] is None
+
+
+def test_room_page_asset_fragments_remain_in_served_order():
+    from portal_page_css import CSS
+    from portal_page_finish_css import CSS as finish_css
+    from portal_page_js import JS
+    from portal_page_live_css import LIVE_CSS
+    from portal_page_update_js import JS as update_js
+    import portal_first_run
+    import portal_launcher_tab
+    import portal_music_folder
+
+    assert CSS.endswith(LIVE_CSS + finish_css)
+    assert CSS.count(finish_css) == 1
+    assert JS.endswith(update_js + portal_launcher_tab.SCRIPT + portal_music_folder.SCRIPT
+                       + portal_first_run.SCRIPT)
+    assert JS.count(update_js) == 1
+    assert 'id="updateBtn"' not in update_js  # JS binds the existing button, not a new one
+
+
+def test_final_queue_css_fragment_preserves_order_and_valid_selector_boundaries():
+    from portal_page_css import CSS
+    from portal_page_finish_css import CSS as finish_css
+    from portal_page_queue_finish_css import CSS as queue_css
+
+    assert finish_css.endswith(queue_css)
+    assert CSS.count(queue_css) == 1
+    markers = (
+        '#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned){',
+        '#queuePanel #queue .queue-thumbnail{',
+        '#queueAddDialog{',
+        '#queueAddDialog .queue-add-option{',
+        '#queuePanel #clearUploadSelection[hidden]{display:none}',
+    )
+    positions = [queue_css.index(marker) for marker in markers]
+    assert positions == sorted(positions)
+    assert all(queue_css[position - 1] == "\n" for position in positions)
+    assert r"\n#queue" not in queue_css
+    assert '"portal_page_queue_finish_css"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_upload_pipeline_is_present_once_and_in_original_execution_order():
+    from portal_page_js import JS
+
+    markers = (
+        '$("musicAutogain").addEventListener',
+        "// A bounded, in-page diagnostic trail.",
+        "function monitorText(id,value){",
+        "async function runBrowserRangeSource(",
+        "function scQuickKey(",
+        "async function restoreUpload(",
+        '$("pauseUpload").addEventListener',
+        "// Smart Upload is storage-only;",
+        "function resetSmartUpload(",
+    )
+    assert all(JS.count(marker) == 1 for marker in markers)
+    positions = [JS.index(marker) for marker in markers]
+    assert positions == sorted(positions)

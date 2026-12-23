@@ -6,6 +6,7 @@ logic against the window; the caller owns the GTK thread.
 from __future__ import annotations
 
 import picture_adjustments
+import recency_map
 from config_persistence import save_config
 
 
@@ -25,11 +26,7 @@ def apply_picture_choice(w, key: str, value) -> bool:
     if preset.get(key) == number:
         return True
     preset[key] = number
-    presets = w.cfg.get(picture_adjustments.CONFIG_KEY)
-    if not isinstance(presets, dict):
-        presets = {}
-    presets[path] = preset
-    w.cfg[picture_adjustments.CONFIG_KEY] = presets
+    recency_map.remember(w.cfg, picture_adjustments.CONFIG_KEY, path, preset)
     save_config(w.cfg)
     position = w.tracker.value() or 0.0
     w.busy = True

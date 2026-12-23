@@ -8,7 +8,9 @@ a budget-limited cache. GTK-free.
 from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
+import errno
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +19,7 @@ from typing import Callable
 
 import fingerprint
 import egress
+import pending_copies
 import store
 
 CHUNK = 1024 * 1024
@@ -72,6 +75,24 @@ def _response_total(reply, have: int) -> int:
     return total
 
 
+def _complete_partial(part: Path, key: str) -> bool:
+    """Recognise a fully received, unpublished copy using normal cache identity."""
+    try:
+        return stat.S_ISREG(part.lstat().st_mode) and fingerprint.quick_hash(part) == key
+    except OSError:
+        return False
+
+
+def _publish_verified(part: Path, final: Path, cancelled: Callable[[], bool]) -> Path:
+    if cancelled():
+        raise FetchError("Cancelled.")
+    try:
+        store.promote_file(part, final, keep_source=True)
+    except OSError as exc:
+        raise FetchError("The copied file could not be saved.") from exc
+    return final
+
+
 def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
           progress: Callable[[int, int], None] | None = None,
           cancelled: Callable[[], bool] = lambda: False,
@@ -95,6 +116,10 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
         return existing
     final = cache_path(dest_dir, key, suffix)
     part = final.with_name(final.name + ".part")
+    # A shutdown after the last byte (or failed atomic rename) leaves a
+    # complete partial. Recover it without an EOF Range request or re-copy.
+    if _complete_partial(part, key):
+        return _publish_verified(part, final, cancelled)
     try:
         target = egress.check_url(url, schemes=("http",), allow_lan=True, allow_loopback=True,
                                 allow_public=False)
@@ -150,6 +175,9 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
                 raise OSError("connection dropped")
             break
         except (OSError, ValueError, HTTPException) as exc:
+            if getattr(exc, "errno", None) in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+                part.unlink(missing_ok=True)  # retrying cannot help, and the partial holds the space
+                raise FetchError("There isn't enough free disk space to copy that file.") from exc
             if attempt == 3:
                 raise FetchError("The copy was interrupted; try again when the other "
                                  "computer is reachable.") from exc
@@ -166,28 +194,37 @@ def fetch(url: str, key: str, dest_dir: Path, *, suffix: str = ".bin",
             raise FetchError("The file changed on the other computer; search again.")
     except OSError as exc:
         raise FetchError("The copied file could not be read.") from exc
-    if cancelled():
-        raise FetchError("Cancelled.")
-    try:
-        store.promote_file(part, final, keep_source=True)
-    except OSError as exc:
-        raise FetchError("The copied file could not be saved.") from exc
-    return final
+    return _publish_verified(part, final, cancelled)
 
 
 def evict(dest_dir: Path, budget_bytes: int, keep: set[str] | None = None) -> list[str]:
     """Delete least-recently-used cached files until under budget; never those in ``keep``."""
     keep = {os.path.realpath(p) for p in (keep or set())}
-    files = [p for p in Path(dest_dir).glob("*") if p.is_file() and not p.name.endswith(".part")]
-    total = sum(p.stat().st_size for p in files)
+    entries = []
+    try:
+        listing = list(Path(dest_dir).glob("*"))
+    except OSError:
+        return []
+    for path in listing:
+        if path.name.endswith(".part") or pending_copies.owns_file(path.name):
+            continue
+        try:
+            info = path.lstat()      # a link is never a cache file: do not count or follow its target
+        except OSError:
+            continue                 # vanished mid-scan
+        if stat.S_ISREG(info.st_mode):
+            entries.append((info.st_mtime, info.st_size, path))
+    total = sum(size for _mtime, size, _path in entries)
     removed = []
-    for path in sorted(files, key=lambda p: p.stat().st_mtime):
+    for _mtime, size, path in sorted(entries, key=lambda row: row[0]):
         if total <= budget_bytes:
             break
         if os.path.realpath(path) in keep:
             continue
-        size = path.stat().st_size
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue                 # read-only or busy: a failed trim never fails the fetch
         total -= size
         removed.append(path.name)
     return removed
