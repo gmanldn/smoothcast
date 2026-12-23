@@ -1,4 +1,4 @@
-"""agent.py start refuses a fourth concurrent live claim (#7433)."""
+"""agent.py start refuses a third concurrent live claim (#7433, cap 2 since #8746)."""
 import sys
 from pathlib import Path
 
@@ -10,17 +10,17 @@ def _claims(n):
     return [{"issue": 100 + i, "agent": f"a{i}"} for i in range(n)]
 
 
-def test_cap_is_three():
-    assert agent.MAX_LIVE_CLAIMS == 3
+def test_cap_is_two():
+    assert agent.MAX_LIVE_CLAIMS == 2
 
 
 def test_under_cap_is_allowed():
-    assert agent.cap_refusal(_claims(2)) == ""
+    assert agent.cap_refusal(_claims(1)) == ""
 
 
 def test_at_cap_refuses_and_names_holders():
-    msg = agent.cap_refusal(_claims(3))
-    assert "agent cap reached" in msg and "#100" in msg and "#102" in msg and "agent.py finish" in msg
+    msg = agent.cap_refusal(_claims(2))
+    assert "agent cap reached" in msg and "#100" in msg and "#101" in msg and "agent.py finish" in msg
 
 
 def test_expired_claims_do_not_count():
@@ -36,7 +36,7 @@ def _work(n, phase="work"):
 
 
 def test_shipping_claims_do_not_count_toward_the_cap():
-    claims = _work(2) + _work(5, "ship")
+    claims = _work(1) + _work(5, "ship")
     assert agent.cap_refusal(claims) == ""
     assert "shipping" in agent.cap_refusal(_work(3) + _work(2, "ship"))
 
@@ -49,8 +49,8 @@ def test_overload_blocks_a_second_agent_but_never_the_first():
 
 
 def test_healthy_or_unmeasured_host_is_allowed():
-    assert agent.cap_refusal(_work(2), load=3.0, mem_mib=4096) == ""
-    assert agent.cap_refusal(_work(2), load=None, mem_mib=None) == ""
+    assert agent.cap_refusal(_work(1), load=3.0, mem_mib=4096) == ""
+    assert agent.cap_refusal(_work(1), load=None, mem_mib=None) == ""
 
 
 _real_live_claims = agent.live_claims_for_cap
