@@ -1702,7 +1702,9 @@ def test_status_updates_within_one_clock_tick_are_both_published():
     try:
         backend.scan(timeout=0)
         with mock.patch.object(media, "datetime") as clock:
+            # A new but equal stamp per reply. PyChromecast 14 calls now(), 13.1.0 utcnow().
             clock.now.side_effect = lambda _zone: datetime.datetime(2026, 1, 1, tzinfo=_zone)
+            clock.utcnow.side_effect = lambda: datetime.datetime(2026, 1, 1)
             reply(_PAUSED_EPISODE)
             reply({"mediaSessionId": 1, "playerState": "PLAYING"})
         assert backend.info("Living Room")["player_state"] == "PLAYING"
