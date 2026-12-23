@@ -87,6 +87,9 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
             return "receipt_missing"
         if ev.receipt_at < bound.receipt_at:
             return "receipt_regressed"
+        if (ev.receipt_at == bound.receipt_at
+                and ev.receipt_deadline > bound.receipt_deadline):
+            return "receipt_deadline_extended"
     if ev.uploads_in_progress:
         return "upload_in_progress"
     if ev.sources_live < max(ev.sources_required, bound.sources_required):
