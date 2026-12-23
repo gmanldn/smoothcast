@@ -1,22 +1,8 @@
 # SmoothCast release updates and single-instance lifecycle
 
-> **P0 lifecycle contract — #579 (23 November 2026).** Users have requested a
-> continuously running managed installation, with rolling background staging
-> from a selectable channel (default **develop**, alternative **main**).
-> **Implemented foundations:** channel selection, read-only candidate discovery,
-> a Preferences status summary, offline generation staging, and a launch-time
-> activation journal. These pieces do not yet constitute an unattended,
-> end-to-end updater. Native restart, playback-safe activation, signed package
-> integration, and the full #579 acceptance matrix remain open; do not
-> advertise a zero-downtime updater until those gates are green.
+**Current status, 9 December 2026:** the canonical runtime is the windowless daemon; no GTK fallback. Installed updates consume verified official `develop`, independent of hosted test promotion (#3829). Staging, identity, forward ancestry, integrity, owner consent, health, rollback and playback/transfer admission remain mandatory. Managed generations preserve exact loaded identity. A real host report in #3756 records two automatic managed activations from 2.6.819 to 2.6.820 and 2.6.821; that is not proof of uninterrupted playback or every platform's updater. Native and cross-generation continuity acceptance remains open (#579, #4377). Do not advertise universal zero downtime.
 
-Status: the S0 safety baseline, P0 channel selection, Preferences status summary,
-offline generation staging, and launch-time activation/acknowledgement are on
-`develop`; none hot-mutate the running process. The GTK flow does not yet drive
-the complete stage/activate/rollback lifecycle, and native restart, MSI and
-end-to-end playback evidence remain unverified. Owner P0: #579; related #138
-(update UI), #540 (stale GUI), #350 (source installations), #533 (Windows MSI),
-#426 (playback handoff). Reviewed 28 November 2026.
+The detailed sections below preserve dated implementation history and owner contracts. References to an active GTK host, historical setup limitations or a pre-cutover target are historical; current behaviour is governed by headless source, [Mesh2 lifecycle](MESH2_LIFECYCLE.md) and newer owner rulings.
 
 ## Installed runtime updates from the web, never from a checkout (#1695)
 
@@ -38,8 +24,9 @@ end-to-end playback evidence remain unverified. Owner P0: #579; related #138
 - `refresh()` only acts on Linux (`target == "linux"` and `/proc`) and returns
   without updating when a SmoothCast GUI is already running.
 
-**Staging flow (current).** `auto_update.latest_qualified_tip` selects the newest
-develop commit whose exact-SHA regression verdict is green;
+**Staging flow (owner ruling #3829, 5 December 2026).** `auto_update.latest_tip`
+selects the exact official remote develop tip, independently of hosted CI and
+test promotion;
 `auto_update.stage_installed` stages it under
 `paths.cache_dir()/staged-develop/<sha12>`, preferring the pinned HTTPS archive
 (`managed_fetch.fetch_stage`: no `git` needed) and cloning only as a fallback
@@ -50,12 +37,135 @@ and `staged.json` beside it records the verdict, restart scope and candidate
 identity. `decide_flip` then returns `none`, `wait` or `start`; install happens
 through the managed-generation path described below.
 
+**Moving tip (#4081, for owner review of #3829/#3877).** The persistent
+supervisor (`activate_service_stage`) activates the prepared, verified stage when
+the official remote develop tip equals it *or the stage is still an ancestor of
+that tip* (`official_ancestor`, proven against a fresh fetch of official develop;
+unknown, offline, rewritten or non-ancestor answers refuse). Demanding the exact
+latest tip chased a tip that advances faster than prepare plus the restart
+window; the next cycle now follows the newer tip. Every other guard (uptime,
+idle/cast admission, retry blocking, receipt verification) is unchanged. Every
+refusal logs a stable `reason=` code once per minute, and the daemon exposes its
+last bounce refusal as `bounce_blocked` in the update status.
+
 **Target (not shipped; do not describe as working).** Windows and macOS
 activation (the installed refresh path is Linux-gated today), a full
 two-consecutive-update native run on each platform, and the open staging
 failures tracked in #580, #2368, #2417 and #2442 (stale "New generation could
 not be prepared"). Those tickets, not this page, decide when staging is fixed;
 the failure cause has not been verified here.
+
+**Historical owner decisions on GTK retirement (3 December 2026; cutover subsequently implemented).**
+The end state is a headless daemon as the default launch path and the web UI as
+the only UI. MPRIS is ported to the daemon. The tray, notifications, global
+shortcuts and desktop drag-drop are dropped. There is no `--gtk` opt-in and no
+automatic fallback to GTK. The ordered plan is `docs/GTK_RETIREMENT.md` (#2007);
+where it still mentions a `--gtk` opt-in or a soak release, this ruling
+supersedes it. #2862 is a temporary stopgap, not the end state. Until cut-over,
+the update text on this page that mentions the GTK window ("running GUI",
+"first-paint acknowledgement") describes the current GTK host.
+
+## Owner ruling: non-disruptive activation and orange update control (5 December 2026, #3877)
+
+This supersedes the blanket prohibition on automatic service bounces below
+**only** when the exact candidate can be applied without affecting casting,
+ongoing transfers, room authority or visible WebUI continuity. No permission
+to interrupt playback, flash a join page, reload a healthy browser, or
+weaken existing update consent, transaction, identity and rollback fences.
+
+- Every integrated ticket retains its canonical source-bound PATCH. The
+  user wants new versions as frequently as every 30 seconds when real work
+  ships; never manufacture version increments on a timer.
+- Discover current-build updates on a nominal 30-second WebUI recheck.
+  Coalesce concurrent polls, retain error backoff and preserve a verified
+  ready candidate rather than making the orange control flicker. Transfer,
+  verification, scheduling and integration can take longer than 30 seconds.
+- Keep the orange-control contract in #3021: checking, available but not
+  downloaded, downloading, verified ready (orange), applying, restart needed
+  (orange), current, and actionable failure. Orange means a verified actionable
+  candidate, not merely an upstream version or staged bytes.
+- A verified non-disruptive candidate may activate automatically about
+  30 seconds after becoming ready, or immediately on an authorised click.
+  Restart only the affected services, and only under proven dependency and
+  ownership isolation. Keep the active cast, transfer, session, current pane
+  and healthy page intact. Do not open another browser or present a splash
+  for a no-restart apply. Display the actually acknowledged applied identity
+  in place while retaining the loaded-process SHA for diagnostics.
+- Unknown or disruptive scope stays staged with the orange manual Update
+  action, subject to existing playback and transaction fences. Do not infer
+  that an idle cast proves a seamless WebUI bounce. Any older automatic
+  restart timeout cannot override these requirements.
+
+**Implementation boundary:** this slice changes the current-build WebUI
+check cadence only. The pure restart classifier and `decide_flip` settle
+contract exist, but the current `run_once` does not pass a verified restart
+scope into the gate or execute a settle action. The installed WebUI runner
+does not expose a qualified non-disruptive apply path. Wire and verify these
+before promising 30-second silent activation. Independent worker/service
+bounce, exact-SHA acknowledgement and flicker-free browser acceptance remain
+open under #3877, #3021 and #1245. Do not relabel the running build merely
+because an update was discovered.
+
+## Owner clarification: automatically rolling independent services (5 December 2026, #3985)
+
+This is the target contract and supersedes manual-confirmation wording for
+ordinary qualified service updates. It does not grant permission to interrupt
+a cast, or imply the present monolithic daemon has been split.
+
+- The casting microservice owns the receiver session, stream endpoint,
+  encoder lifecycle and source clock. Keep this boundary small and stable;
+  no WebUI, discovery, indexing, update fetching or telemetry aggregation in
+  its restart dependency closure. A changed casting generation waits for
+  positively fenced idle (no active, paused, buffering or loading cast).
+  No buffer size or manual confirmation converts active casting into idle.
+- Stage and validate updates automatically. Select only changed services from
+  a verified dependency manifest; unchanged processes must not bounce.
+  Each service must have a proven independent lifecycle and mixed-generation
+  protocol/storage compatibility. Unknown scope is not restart authority.
+- Independently replaceable control and background services may advance while
+  casting continues; preserve room authority, browser authentication, pane,
+  controls, transfer state and the media session. Keep the existing browser
+  loaded, reconnect transport without visual reset, acknowledge actual
+  per-service loaded identities. Show an aggregate applied version only when
+  the relevant generation is actually committed; expose pending cast updates.
+- Where a control-plane handoff depends on buffering, use freshly measured
+  contiguous playable wall-clock seconds, minus measurement age, strictly
+  exceeding measured restart/reconnect/rollback budget plus margin. The pure
+  planner uses a conservative initial maximum age of two seconds. Unknown
+  evidence defers that handoff; it does not stop the media plane.
+- Give media work scheduling and I/O precedence over staging and maintenance,
+  without unbounded real-time priority. Pin the active media generation and
+  protect its endpoint, process birth identity and receiver ownership until
+  playback ends. Roll back only the failed service; never issue STOP/LOAD
+  merely to update.
+
+**Owner reconfirmation (5 December 2026, #4377):** automatic buffer-protected
+activation is required, not merely manual activation or idle-only control-plane
+updates. Demonstrated continuity is the admission criterion; buffering is
+measured, not inferred. Unknown, stale or insufficient evidence defers the
+affected service without interrupting playback or uploads. This ruling does
+not authorise bouncing the active casting owner, bypassing consent, reloading
+the healthy browser or reporting a newer build before exact acknowledgement.
+
+The casting owner participates in a cooperative handshake: PREPARE names
+the exact candidate, affected service and unique operation reservation;
+the worker continues serving and grows a bounded playable buffer. READY
+acknowledges the same operation, worker instance and media epoch, with fresh
+monotonic sample and expiry covering the complete handoff/rollback budget.
+Seek, LOAD, ownership change or worker replacement invalidates the epoch.
+The owner must consume the reservation once and revalidate immediately before
+the bounce; on timeout or insufficient buffer abort preparation and keep
+playback running. Reattach and acknowledge the new service without STOP/LOAD.
+`admit_prepared_service` validates the receipt, not the IPC authentication,
+reservation or actual worker buffering. Those remain execution requirements.
+
+Implementation status: `src/upgrade_plan.py:admit_service_step` is the pure
+admission contract for one exact candidate and affected service. Its inputs
+must be produced by the real supervisor and revalidated under an owner-fenced
+reservation before any process operation. It does not perform restarts.
+`#3994` addresses equivalent-build settlement; `#626`, `#1245` and `#1235`
+remain execution and resource-priority work. Do not advertise partial rolling
+activation until process-isolation and synthetic playback continuity tests pass.
 
 ## Who restarts a running GUI (owner ruling, 3 December 2026, #1973/#2438)
 
@@ -67,27 +177,67 @@ staged build waits for the user's Update press, which uses the manual
 inside the process restart themselves; that does not load changed code, so a
 code update takes effect at that user-initiated restart (or the next launch).
 
-## Regression qualification (P0, 28 November 2026)
+## Persistent pnode installation and service-owned updates (#3788)
 
-A new trusted stage rejects incomplete or invalid committer date/time before
-exporting files. Automatic activation requires the candidate's exact SHA to have
-a successful Linux/macOS/Windows regression verdict alongside trust, health and
-rollback checks. `setup/auto_update.py:qualified_regression` reads the
-push-triggered `develop-regressions.yml` verdict from the public Actions API and
-fails closed when it is pending, failed, missing, rate-limited or unreadable.
-The installed runner (`src/update_installed.py`) applies the same verdict before
-it advertises a staged build as ready, and the detached `--apply` helper checks
-it again before touching the install. Before any switch the updater also runs
-`setup/auto_update.py:health_probe`: every staged source must parse and the
-runtime must pass the GUI-free GTK/cast/media-tools probe; otherwise the current
-build keeps running. The last verdict is mirrored into an owner-only
-`staged.json` beside the stage so Preferences can say "staged, waiting for its
-safety check" offline; that marker never authorises activation. A successful
-install that does not acknowledge first paint is restored from an owner-only
-pre-update source snapshot and relaunched, unless a live GUI is still running.
-Wiring the managed generation activation/rollback path and native launcher
-evidence remain open under #580–#582. Portable tests alone do not prove
-zero-downtime playback.
+**Owner ruling, 5 December 2026; required target, not yet shipped.** Every
+native installer must offer explicit opt-in to an unattended, boot-start,
+self-updating node. Ordinary installation is the default. The installer must
+explain continued LAN availability, background resource use, automatic
+locally verified develop updates, safe restart behaviour and the means to disable/uninstall.
+Never silently opt in during upgrade or noninteractive installation. Preserve
+the existing explicit choice on upgrade and make unsupported functionality
+clear rather than offering a nonfunctional checkbox.
+
+Platform service ownership must use native facilities: Linux systemd user
+service with verified linger; macOS launchd with an appropriate least-privilege
+identity; Windows service manager or equivalent boot task with the same
+installation identity. Login-only startup does not satisfy boot-before-login.
+The supervisor must select a verified managed generation, expose truthful
+readiness, never open a browser, and refuse a second owner. Do not promise
+native boot parity until verified on each platform.
+
+The existing Linux boot service (#3728) deliberately fences installation
+updates while registered, including during restart gaps. Keep that safety
+interlock until the service-owned update transaction replaces it:
+
+1. Discover and stage the exact official candidate without mutating live code.
+2. Verify the exact official develop SHA, local stage integrity and runtime health.
+3. Reserve idle ownership atomically, including pending LOADs, receiver
+   transitions and transfers. Active work defers restart; no silent interruption.
+4. Under a durable service-owned activation transaction, stop the old owner,
+   select the verified immutable generation and restart through the supervisor,
+   not through a competing detached launcher.
+5. Confirm the new exact running SHA and usable endpoint before committing
+   success. On failure, restore the verified previous generation and restart
+   under the same supervisor. Bound retries and expose actionable diagnostics.
+
+Only one installation transaction and one primary may exist at a time.
+The WebUI reports the real running/staged/qualified/activating/rollback state.
+Manual update actions must use the same service authority, not bypass its
+maintenance fence. Persistent-node updates must not depend on an open browser,
+a desktop login or a local development checkout. Native acceptance requires
+two consecutive updates, failed-candidate rollback, reboot before login,
+live-playback deferral, explicit decline, upgrade consent preservation and
+disable/uninstall on each supported platform. Routine tests use fake managers,
+isolated roots and no real service registration.
+
+## Separate deployment and release qualification (P0, 5 December 2026, #3829)
+
+Installed updates follow the official develop tip. No lookup of test, no
+fallback to an older green candidate, and no hosted Actions verdict can delay
+activation. Explicit automatic-update consent still applies. The installed
+runner and detached apply helper repeat local health and exact staged revision
+and forward ancestry checks; failure preserves the current generation. Keep
+the playback/transfer fences, atomic activation, exact new-build acknowledgement
+and rollback. The staged marker is advisory, never authority to activate.
+Older managed updater generations must not regain control of the timer unless
+they implement this policy. Older already-installed clients may require the
+official installer to migrate.
+
+Full three-OS hosted regression qualification continues independently to
+advance test for owner-reviewed main integration. Its evidence remains
+mandatory for release acceptance, not a dependency of installed develop
+updates. Native package and service parity remain unverified.
 
 ## Non-negotiable contracts
 
@@ -212,6 +362,39 @@ per generation, activation/rollback journal and exact new-generation health
 acknowledgement before enabling background installation. Native MSI/package
 installs follow their own signed installer mechanisms.
 
+### What counts as idle before the single daemon restarts (#5600)
+
+The installed daemon is still one process, so an update restart cuts everything
+it serves. Until the casting and mesh services have their own lifecycles, the
+idle gate is the only protection. `portal_update_runner.attach_daemon` asks one
+predicate before preparing, before reserving admission and again before quitting;
+`network_recovery.recover_if_idle` asks the same one. It is busy while any of
+these is true:
+
+- the room owns a cast that is loading, playing, paused or buffering;
+- a browser upload, link download or inbound mesh copy is in flight;
+- a room screen reports `loading`, `playing`, `paused` or `buffering`
+  (`portal_update_runner.WATCHING_STATES`); a screen that stops polling
+  expires after `portal_screens.SCREEN_TTL`;
+- a media body is being delivered (`media_activity`, fed by `portal_media`
+  and the mesh file relay: browser playback, a
+  converted stream, or a mesh peer reading or relaying a file), or one of at
+  least `LINGER_MIN_BYTES` ended less than `LINGER_SECONDS` ago. The linger
+  covers the gap between one player's range requests. Smaller reads never
+  linger, so periodic probes cannot hold an update off for ever.
+
+A clip that a guest's browser has already buffered completely has no stream
+open, so the gate cannot see it once the linger has passed (measured with
+Chrome: a 1.8 MB clip stops holding the gate 30 s after download; a 114 MB film
+holds one connection, and the gate, through play, a 50 s pause and resume). The
+page covers that case: on a changed build it leaves a local player that reports
+`scLocalPreview.active()` alone and reloads only when that playback ends or is
+stopped.
+
+Unreadable evidence counts as busy. This only defers the restart; it does not
+keep a stream alive across one. Another app's cast on the receiver is observed,
+not owned, and does not defer the restart.
+
 ### Restart scope (#1971)
 
 `setup/restart_scope.py:classify` decides whether a candidate patch needs a GUI
@@ -320,6 +503,6 @@ refused. The git clone path remains only as a fallback inside `auto_update.stage
 See the section at the top for the full no-checkout rule.
 
 Not yet proven: activation on Windows and macOS (`auto_update.main` and
-`installed_update.refresh` are still Linux-gated), and `latest_qualified_tip`'s history walk
+`installed_update.refresh` are still Linux-gated), and the historical `latest_qualified_tip` diagnostic history walk
 still wants a git cache (it degrades to the plain tip without one). Needs a native
 two-consecutive-update run on each platform.

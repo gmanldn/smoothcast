@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import pytest
 import portal
+import portal_pool_panel
 
 
 class Elements(HTMLParser):
@@ -42,6 +43,19 @@ def test_upload_journey_and_queue_accessibility():
     assert 'body.queue_command_id=' in portal._HTML
     assert "Queue action was not applied:" in portal._HTML
     assert "Play requested; waiting for the TV or speaker to start." in portal._HTML
+
+
+def test_smart_share_is_separate_arbitrary_file_flow_with_reselect():
+    page = Elements()
+    page.feed(portal_pool_panel.panel_html())
+    assert "smartShareOpen" in page.ids and "smartShareResults" in page.ids
+    assert "smartShareLinks" in page.ids
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    assert 'files.removeAttribute("accept")' in script
+    assert 'request("POST","/api/share"' in script
+    assert "notLocalBody.reselect_id=pendingReselectShareId" in script
+    assert "shareBody.reselect_id=pendingReselectShareId" in script
+    assert "Not local · link can pull while this page keeps the source open" in script
 
 
 def test_real_browser_progress_code_reports_only_acknowledged_bytes():
@@ -95,6 +109,45 @@ assert.equal(el.uploadProgress.value,0,"invalid byte count must never be display
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
                    check=True, timeout=30, text=True)
+
+def test_stalled_transfer_stops_showing_a_stale_rate_and_eta():
+    """A paused or stalled upload must not keep advertising its last speed and 'remaining' time (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("const TRANSFER_STAGES="):
+                    script.index("const MAX_UPLOAD_CHUNK_BYTES=")]
+    harness = """
+const assert=require("node:assert/strict");
+let now=0;const performance={now:()=>now};
+const el={transferSteps:{children:[]},uploadQueue:{checked:true},
+  transferDestination:{},transferPercent:{},transferBytes:{},transferRate:{},
+  transferEta:{},transferStage:{},uploadProgress:{max:1,value:0}};
+const $=id=>el[id];
+const clock=s=>String(s);
+let batchCastTargetName=null;
+function localUploadProgress(){}
+let pendingUpload=null;
+"""
+    checks = """
+const TOTAL=10485760;
+transferView("transfer",0,TOTAL);
+now=1000;transferView("transfer",1048576,TOTAL);
+assert(el.transferRate.textContent.includes("/s")&&el.transferEta.textContent.includes("remaining"));
+now=2000;transferView("transfer",2097152,TOTAL);
+// The connection goes quiet; a later call with the same byte count (pause, retry note) must not repeat the old rate.
+now=12000;transferView("transfer",2097152,TOTAL,"Paused — Resume available");
+assert(!el.transferRate.textContent.includes("MiB/s"),"stale rate: "+el.transferRate.textContent);
+assert(!el.transferEta.textContent.includes("remaining"),"stale ETA: "+el.transferEta.textContent);
+assert.equal(el.transferRate.textContent,"Waiting for data…");
+// Progress resumes: a fresh rate is measured from the stall point, not averaged over the silence.
+now=13000;transferView("transfer",3145728,TOTAL);
+assert(el.transferRate.textContent.includes("MiB/s"),el.transferRate.textContent);
+assert(el.transferEta.textContent.includes("remaining"));
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
 
 def test_pause_aborts_chunk_retry_without_implicit_resend():
     if not shutil.which("node"):
@@ -166,6 +219,9 @@ def test_live_monitor_separates_sender_progress_from_host_ack_and_records_failur
                        script.index("function transferView(")]
     validator = script[script.index("function validUploadProgress("):
                        script.index("function validSavedUpload(")]
+    # uploadRequest reads Retry-After through the page-level 429 helpers.
+    retry = script[script.index("function retryAfterSeconds("):
+                   script.index("const STALE_PAGE_COPY=")]
     harness = """
 const assert=require("node:assert/strict");
 const elements={};
@@ -225,7 +281,7 @@ const fetch=async()=>({status:503,ok:false,headers:{get:()=>null},
   assert.equal(transferEvents.length,0);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
-    subprocess.run(["node", "-"], input=harness+formatter+validator+monitor+checks,
+    subprocess.run(["node", "-"], input=harness+retry+formatter+validator+monitor+checks,
                    check=True, timeout=30, text=True)
 
 
@@ -271,6 +327,7 @@ let applied=0,scheduled=0;
 const document={hidden:false};
 const roomEvents={start(){}};
 function scheduleRefresh(){scheduled++}
+function reportRoomInterruption(){throw Error("successful refresh must not report an interruption")}
 function applyStatus(d){assert.equal(d.state.queue_revision,17);applied++;return true}
 const fetch=async()=>({status:200,ok:true,json:async()=>({state:{queue_revision:17}})});
 """
@@ -394,4 +451,253 @@ async function fetch(path,options){
 })().catch(e=>{console.error(e);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_fully_received_queue_upload_recovers_without_source_file():
+    """Run the real recovery helper; no file access and no receiver required."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    start = script.index("function savedUploadMatchesStatus(")
+    end = script.index("async function restoreUpload(", start)
+    progress = script[script.index("function validUploadProgress("):
+                      script.index("function validSavedUpload(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",calls=[],fail=false,change=false;
+const record={id:"A".repeat(32),name:"film.mkv",size:100};
+const state={id:record.id,name:record.name,size:100,received:100,committed:100,
+  queue_only:true,ready_to_cast:false,receipt_saved:false,dispatch_state:"not_submitted",complete:false};
+let result={...state,receipt_saved:true,dispatch_state:"accepted",complete:true};
+async function completeUpload(path,queue,headers,session){
+  calls.push(["complete",path,queue,session]);
+  if(fail)throw Error("disk full");
+  if(change)csrf="new-session";
+}
+async function uploadRequest(method,path){calls.push([method,path]);return result}
+"""
+    checks = r"""
+(async()=>{
+  assert.equal(await recoverFullQueueUpload(record,state,"session"),result);
+  assert.equal(calls.length,2); assert.equal(calls[0][2],true);
+  assert(savedUploadMatchesStatus({...record,name:"  cafe\u0301.mkv "},{...state,name:"café.mkv"}));
+  for(const invalid of [{received:99},{size:101},{id:"B".repeat(32)},
+      {name:"other.mkv"},{queue_only:false},{ready_to_cast:true},{receipt_saved:undefined}]){
+    calls=[];
+    assert.equal(await recoverFullQueueUpload(record,{...state,...invalid},"session"),null);
+    assert.equal(calls.length,0);
+  }
+  calls=[];fail=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/disk full/);
+  assert.equal(calls.length,1);fail=false;
+  result={...result,receipt_saved:false};calls=[];
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/not confirmed/);
+  assert.equal(calls.length,2);
+  calls=[];change=true;
+  await assert.rejects(recoverFullQueueUpload(record,state,"session"),/access changed/);
+  assert.equal(calls.length,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+progress+script[start:end]+checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_restore_keeps_checkpoint_when_current_node_cannot_find_it():
+    """A node-local miss must leave the checkpoint available for a later reconnect."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for browser upload recovery contract")
+    script = portal._HTML
+    restore = script[script.index("async function restoreUpload("):
+                     script.index("function updateUploadControls(", script.index("async function restoreUpload("))]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",uploading=false,pendingUpload=null,stalePage=false;
+const first={id:"A".repeat(32),name:"offline.mkv",size:100,started:2};
+const second={id:"B".repeat(32),name:"reachable.mkv",size:100,started:1};
+const records=[first,second], requested=[], deleted=[], messages=[];
+let originalNode=false;
+function updateUploadControls(){}
+function finishUpload(){uploading=false}
+function validSavedUpload(){return true}
+function savedUploadMatchesStatus(){return true}
+function savedUploadReceipt(){return false}
+function validUploadChunkSize(){return true}
+function initialUploadChunkSize(){return 1024}
+function monitorText(){}
+function transferEvent(){}
+function transferView(){}
+function setLocalUploads(){}
+function showError(field,message){messages.push(message)}
+const checkbox={};
+function $(){return checkbox}
+async function uploadStorage(mode,operation){
+  return operation({getAll:()=>records,delete:id=>deleted.push(id)});
+}
+async function uploadRequest(method,path){
+  requested.push(path);
+  if(path.endsWith(first.id)&&!originalNode)throw Object.assign(Error("Missing"),{status:404});
+  return {received:42,chunk_size:1024,queue_only:true};
+}
+(async()=>{
+  await restoreUpload();
+  assert.equal(requested.length,2);
+  assert.deepEqual(deleted,[]);
+  assert.equal(pendingUpload.id,second.id);
+  assert(!messages.some(message=>message.includes(first.name)));
+  originalNode=true;
+  pendingUpload=null;
+  await restoreUpload();
+  assert.equal(pendingUpload.id,first.id);
+  assert.equal(pendingUpload.received,42);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=restore+harness, text=True, check=True, timeout=30)
+
+
+def test_status_401_reconciles_cookie_without_masking_joined_room():
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for headless browser contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("async function refresh()"):
+                    script.index("function initials(")]
+    harness = r"""
+const assert=require("node:assert/strict");
+let csrf="session",stalePage=false,busy=false,statusRequest=null,statusTimer=null;
+let statusFailures=0,rejoining=false,scheduled=0,stops=0,splashes=0,expired=0,probes=0;
+let result=true,dashboard={hidden:false};
+const document={hidden:false},$=id=>dashboard;
+const window={scBootShow(){splashes++}};
+const roomEvents={stop(){stops++}};
+const stale=[],notices=[];
+function scheduleRefresh(){scheduled++}
+function reloadForChangedBuild(){return false}
+function rejoinName(){return ""}  // PIN room: never a passwordless new login.
+function setRoomLive(live,why){stale.push(live)}
+function reportRoomInterruption(why,message){notices.push(message)}
+async function rejoinAfterRestart(saved){assert.equal(saved,"");probes++;return result}
+function expireSession(){expired++}
+function applyStatus(){throw Error("401 response must not apply a room snapshot")}
+function retryAfterSeconds(){throw Error("401 response must not enter rate-limit handling")}
+const fetch=async()=>({status:401,ok:false,json:async()=>({error:"expired"})});
+"""
+    checks = r"""
+(async()=>{
+  await refresh();
+  assert.equal(probes,1);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(stops,1);assert.deepEqual(stale,[false]);assert.equal(statusFailures,1);
+  result=null;await refresh();
+  assert.equal(probes,2);assert.equal(expired,0);assert.equal(splashes,0);
+  assert.equal(notices.length,1);assert.equal(statusFailures,2);
+  result=false;await refresh();
+  assert.equal(expired,1);assert.equal(splashes,0);
+  assert.equal(scheduled,3);assert.equal(statusRequest,null);
+  dashboard.hidden=true;result=null;await refresh();
+  assert.equal(splashes,1);assert.equal(expired,1);
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_byte_formatter_never_shows_1024_of_a_unit():
+    """#6481: a value that rounds to 1024 must move up a unit."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("function fileUnits(")
+    helper = script[start:script.index("function transferView(", start)]
+    checks = """
+const assert=require("node:assert/strict");
+assert.equal(fileUnits(1048500),"1.0 MiB");
+assert.equal(fileUnits(1024*1024-1),"1.0 MiB");
+assert.equal(fileUnits(1024*1024*1024-1),"1.0 GiB");
+assert.equal(fileUnits(1023.4*1024),"1023 KiB");
+assert.equal(fileUnits(1536),"1.5 KiB");
+assert.equal(fileUnits(1023),"1023 B");
+assert.equal(fileUnits(1024),"1.0 KiB");
+assert.equal(fileUnits(5*1024**4),"5.0 TiB");
+assert.equal(fileUnits(1024**5),"1024 TiB");
+"""
+    subprocess.run(["node", "-"], input=helper + checks, check=True, timeout=30, text=True)
+
+
+def test_dropping_the_same_file_twice_selects_it_once_and_says_so():
+    """A duplicate in one drop must not become two uploads or two 'incoming' rows (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    helper = script[script.index("function selectQueueFiles("):
+                    script.index("uploadPanel.addEventListener(\"dragover\"")]
+    harness = """
+const assert=require("node:assert/strict");
+class DataTransfer{constructor(){this._f=[];this.items={add:f=>this._f.push(f)}}get files(){return this._f}}
+globalThis.DataTransfer=DataTransfer;
+let quickCastIntent=true;
+const el={uploadQueue:{checked:false},uploadButton:{focus(){}},
+  videoFile:{files:null,dispatchEvent(){this.changed=(this.changed||0)+1}}};
+const $=id=>el[id];
+const uploadPanel={scrollIntoView(){}};
+class Event{constructor(t){this.type=t}}
+"""
+    checks = """
+const f=(name,size,lastModified)=>({name,size,lastModified});
+const A=f("a.mp4",10,1),A2=f("a.mp4",10,1),B=f("a.mp4",11,1),C=f("c.mp4",10,1);
+let said="";
+selectQueueFiles([A,A2,B,C],t=>{said=t});
+assert.deepEqual(Array.from(el.videoFile.files).map(x=>x.size+x.name),["10a.mp4","11a.mp4","10c.mp4"]);
+assert(/1 duplicate/.test(said),said);
+said="";
+selectQueueFiles([A,C],t=>{said=t});
+assert.equal(Array.from(el.videoFile.files).length,2);
+assert(!/duplicate/.test(said),said);
+"""
+    subprocess.run(["node", "-"], input=harness+helper+checks,
+                   check=True, timeout=30, text=True)
+
+
+def test_chunk_reconnect_resumes_from_the_host_offset_without_duplicating_bytes():
+    """After a dropped connection the chunk is re-sent only if the host did not get it (#570)."""
+    if not shutil.which("node"):
+        pytest.skip("Node.js needed for the headless JS contract")
+    script = portal._HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    segment = script[script.index("async function sendChunk("):
+                     script.index("// The final room action", script.index("async function sendChunk("))]
+    harness = """
+const assert=require("node:assert/strict");
+let pauseRequested=false,cancelUpload=false,csrf="session";
+const realSetTimeout=setTimeout;
+globalThis.setTimeout=(fn)=>realSetTimeout(fn,0);
+const file={size:12,slice:(a,b)=>({start:a,end:b})};
+let puts,gets,hostReceived,scenario;
+async function uploadRequest(method){
+  if(method==="PUT"){
+    puts++;
+    if(puts===1){
+      if(scenario==="lost")throw Object.assign(Error("network"),{});
+      if(scenario==="landed"){hostReceived=12;throw Object.assign(Error("network"),{});}
+      if(scenario==="moved"){hostReceived=4;throw Object.assign(Error("network"),{});}
+    }
+    hostReceived=12;return {received:12};
+  }
+  gets++;return {received:hostReceived};
+}
+function showError(){}
+function reset(s){scenario=s;puts=0;gets=0;hostReceived=0}
+"""
+    checks = """
+(async()=>{
+ reset("lost");
+ assert.equal((await sendChunk("/p",file,0,12)).received,12);
+ assert.equal(puts,2,"lost chunk is sent again exactly once");
+ reset("landed");
+ assert.equal((await sendChunk("/p",file,0,12)).received,12);
+ assert.equal(puts,1,"a chunk the host already holds is never re-sent");
+ assert.equal(gets,1);
+ reset("moved");
+ await assert.rejects(sendChunk("/p",file,0,12),e=>e.offsetMismatch===true);
+ assert.equal(puts,1,"a moved host offset stops the upload instead of overwriting");
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness+segment+checks,
                    check=True, timeout=30, text=True)

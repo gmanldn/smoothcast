@@ -8,18 +8,27 @@ seeded RNG from the top-K so it isn't monotonous. Hard rules: no artist twice in
 from __future__ import annotations
 
 import random
+import unicodedata
+from typing import AbstractSet
 
 W = {"genre": 3.0, "artist": 2.0, "year": 1.0, "tempo": 1.0, "loudness": 0.5}
 ARTIST_GAP, REPEAT_S, TOP_K = 3, 4 * 3600.0, 5
 FEEDBACK_STEP, FEEDBACK_MAX = 0.25, 2.0
 
 
+def _fold(text: object) -> str:
+    """Tag comparison key: tag editors differ in case, accent form and invisible characters."""
+    text = unicodedata.normalize("NFC", str(text or ""))
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return " ".join(text.casefold().split())
+
+
 def similarity(seed: dict, t: dict, w: dict | None = None) -> float:
     w = w or W
-    sg, tg = set(map(str.lower, seed.get("genres") or [])), set(map(str.lower, t.get("genres") or []))
+    sg, tg = set(map(_fold, seed.get("genres") or [])), set(map(_fold, t.get("genres") or []))
     genre = len(sg & tg) / len(sg | tg) if sg | tg else 0.0
-    sa = {x for x in (seed.get("artist"), seed.get("album_artist")) if x}
-    ta = {x for x in (t.get("artist"), t.get("album_artist")) if x}
+    sa = {_fold(x) for x in (seed.get("artist"), seed.get("album_artist")) if x}
+    ta = {_fold(x) for x in (t.get("artist"), t.get("album_artist")) if x}
     artist = 1.0 if sa & ta else 0.0
     year = max(0.0, 1 - abs(seed["year"] - t["year"]) / 5) if seed.get("year") and t.get("year") else 0.0
     tempo = max(0.0, 1 - abs(seed["bpm"] - t["bpm"]) / 30) if seed.get("bpm") and t.get("bpm") else 0.0
@@ -29,10 +38,10 @@ def similarity(seed: dict, t: dict, w: dict | None = None) -> float:
 
 def seed_profile(kind: str, value: str, library: list[dict]) -> dict:
     """Seed from a track id, album, artist or genre -> a pseudo-track averaging what matches."""
-    v = (value or "").lower()
-    pick = {"track": lambda t: t["id"] == value, "album": lambda t: (t.get("album") or "").lower() == v,
-            "artist": lambda t: (t.get("artist") or "").lower() == v or (t.get("album_artist") or "").lower() == v,
-            "genre": lambda t: v in {g.lower() for g in t.get("genres") or []}}.get(kind)
+    v = _fold(value)
+    pick = {"track": lambda t: t["id"] == value, "album": lambda t: _fold(t.get("album")) == v,
+            "artist": lambda t: _fold(t.get("artist")) == v or _fold(t.get("album_artist")) == v,
+            "genre": lambda t: v in {_fold(g) for g in t.get("genres") or []}}.get(kind)
     rows = [t for t in library if pick and pick(t)]
     if not rows:
         return {}
@@ -60,10 +69,10 @@ class Station:
             return False                                       # kids limits / privacy filter first
         if any(i == t["id"] and now - at < REPEAT_S for i, _, at in self.played):
             return False
-        recent = [a for _, a, _ in self.played[-ARTIST_GAP:]]
-        return not (t.get("artist") and t["artist"] in recent)
+        recent = [_fold(a) for _, a, _ in self.played[-ARTIST_GAP:]]
+        return not (t.get("artist") and _fold(t["artist"]) in recent)
 
-    def next(self, now: float, allow=None, exclude: set[str] = frozenset()) -> dict | None:
+    def next(self, now: float, allow=None, exclude: AbstractSet[str] = frozenset()) -> dict | None:
         cands = [t for t in self.library if t["id"] not in exclude and self._allowed(t, now, allow)]
         if not cands:
             return None

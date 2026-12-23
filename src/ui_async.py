@@ -29,7 +29,8 @@ def _owner():
 
 
 def _log_job_error(message, *, exc_info=False):
-    error_log.log(message, exc_info=exc_info, code="runtime.background_job_failed")
+    error_log.log(error_log.site_tag("ui_async") + str(message), exc_info=exc_info,
+                  code="runtime.background_job_failed")
 
 
 class Async:

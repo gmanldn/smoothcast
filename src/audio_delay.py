@@ -62,22 +62,24 @@ def filters(delay_ms: object) -> list[str]:
     return []
 
 
-def get(cfg: object, path: object) -> int:
-    """Saved delay for a film (0 when none or when the stored value is bad)."""
+def get(cfg: object, path: object, default_ms: object = 0) -> int:
+    """Saved per-film delay, falling back to the configured default."""
+    default = normalize(default_ms)
     saved = cfg.get(CONFIG_KEY) if isinstance(cfg, dict) else None
     if not isinstance(saved, dict):
-        return 0
-    return normalize(saved.get(str(path), 0))
+        return default
+    return normalize(saved.get(str(path), default))
 
 
-def put(cfg: MutableMapping, path: object, delay_ms: object) -> int:
-    """Store (or clear, at zero) a film's delay; returns the stored value."""
+def put(cfg: MutableMapping, path: object, delay_ms: object, *, default_ms: object = 0) -> int:
+    """Store a film override; zero clears it unless it must override a nonzero default."""
     ms = normalize(delay_ms)
+    keep_zero = normalize(default_ms) != 0
     current = cfg.get(CONFIG_KEY)
     saved = dict(current) if isinstance(current, dict) else {}
     key = str(path)
     saved.pop(key, None)  # re-insert so the newest entry is kept last
-    if ms != 0:
+    if ms != 0 or keep_zero:
         while len(saved) >= MAX_ENTRIES:
             saved.pop(next(iter(saved)))
         saved[key] = ms

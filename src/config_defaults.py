@@ -14,8 +14,27 @@ DEFAULTS: dict = {
     "quality_auto": True,  # benchmark-derived software tier; explicit quality wins (#515)
     "audio": "dialogue",
     "audio_gain": 6.0,
+    "compressor_preset": "legacy",  # legacy | named preset | custom (#6225)
+    # Custom compressor values, read only when compressor_preset is "custom".
+    "compressor_threshold_db": 0.0, "compressor_ratio": 1.0, "compressor_attack_ms": 20.0,
+    "compressor_release_ms": 250.0, "compressor_knee_db": 0.0, "compressor_mix": 1.0,
+    "compressor_makeup_db": 0.0, "compressor_output_gain_db": 0.0,
     "audio_loudness": "off",  # EBU R128 programme/album (#139)
     "music_autogain": False,
+    "subtitle_boost_db": 0.0,  # saved only; encoder wiring pending (#6227)
+    "audio_sync_ms": 0.0,  # default lip-sync offset; per-film saved delay takes precedence (#6227)
+    "ducking_db": -12.0,  # saved only; encoder wiring pending (#6227)
+    # Live master strip (#5044): Top/Mid/Bass tone plus Trim, dB, 0 is neutral.
+    # Autogain is the default; the first manual change switches the strip to manual.
+    "strip_mode": "autogain",
+    "strip_bass": 0.0,
+    "strip_mid": 0.0,
+    "strip_top": 0.0,
+    "strip_trim": 0.0,
+    # Channel EQ (#6224): preset name or "custom"; flat emits no filter.
+    "eq_preset": "flat",
+    "eq_bypass": False,
+    "eq_bands": [],
     "subs": "auto",
     "subs_path": "",
     "subtitle_track_by_file": {},
@@ -38,14 +57,16 @@ DEFAULTS: dict = {
     # Normal media capabilities; qualified workers and per-request consent still apply.
     "acquisition_defaults_applied": True,
     "portal_link_youtube": True,
-    "external_duration_lookup": False,  # explicit consent to public video metadata lookup
-    "external_title_duration_lookup": False,  # separate consent to send media titles
+    "external_duration_lookup": True,  # public video metadata lookup; owner can disable
+    "external_title_duration_lookup": True,  # recognised titles only; separate owner switch
     "portal_link_magnet": True,
     "mesh_remote_acquisition": True,
     "mesh_accept_acquisition": True,
     "library_indexer": True,
+    "survey_scan": True,  # Room site survey light LAN sweep (#710); passive reads always run
     "library_folders": [],
     "keep_streaming": True,
+    "prefetch_next_item": False,  # host-only; speculative next-item prefetch (#8193)
     "color_scheme": "prefer-dark",
     "accent": "default",  # Accent preset; "default" = no override (#135).
     "density": "comfortable",  # compact | comfortable | spacious (#136).
@@ -65,6 +86,7 @@ DEFAULTS: dict = {
     "picture_contrast": 1.0,
     "picture_saturation": 1.0,
     "picture_hue": 0.0,
+    "picture_enhancement": "off",  # Optional, CPU-bounded Cast filters; local preview is unchanged (#6380).
     "picture_by_file": {},  # per-film colour preset; global controls are the fallback (#112)
     "sleep_timer_minutes": 0,
     "sleep_timer_deadline": 0.0,
@@ -78,7 +100,8 @@ DEFAULTS: dict = {
     "auto_update_installed": False,  # Desktop toggle: developer-channel auto staging installed.
     "release_check_verify": True,  # Fresh consent; legacy verify_updates is ignored (#138).
     "hls_port": 8767,  # Preferred HLS port; a free one is used if taken (#231).
-    "portal_port": 0,  # Choose one random high room port and persist it (#456).
+    "portal_port": 0,  # Automatic: prefer 666 on the chosen LAN interface.
+    "portal_port_custom": False,  # Distinguish explicit choices from legacy persisted auto ports.
     "lower_ffmpeg_priority": True,  # Run FFmpeg at below-normal priority (#247).
     "preferred_audio_languages": [],  # e.g. ["ja", "en"]; empty = file default (#38)
     "preferred_subtitle_languages": [],  # e.g. ["en"]; empty = previous behaviour (#38)
@@ -86,5 +109,6 @@ DEFAULTS: dict = {
     "auto_crop": False,  # Detect and crop black bars before casting (#54).
     "auto_deinterlace": False,  # Deinterlace only when the film is clearly interlaced (#54).
     "cache_cap_mb": 8192,  # Scratch cap per DLNA conversion; 0 = unlimited (#277).
+    "mesh_cache_gb": 20,  # Most disk the mesh cache folder may hold; 0 = keep nothing (#5547).
     "screenshot_dir": "",  # Last frame-capture folder; empty falls back to Pictures.
 }

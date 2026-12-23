@@ -44,3 +44,27 @@ def test_decisions_gate_starts_only_and_override_is_explicit():
 def test_kid_listing_hides_blocked_items():
     items = [{"id": 1, "ratings": ["G"]}, {"id": 2, "ratings": ["18"]}, {"id": 3, "ratings": []}]
     assert [i["id"] for i in kl.filter_listing(items, L)] == [1]
+
+
+UNREADABLE = "This profile's limits could not be read, so playback can't start."
+
+
+@pytest.mark.parametrize("limits", [
+    {"budget_minutes": float("nan")}, {"budget_minutes": "60"}, {"budget_minutes": True},
+    {"budget_minutes": -5}, {"budget_minutes": float("inf")},
+    {"bedtime": {"sat": [["abc", "07:00"]]}}, {"bedtime": {"sat": [["22:00"]]}},
+    {"bedtime": {"sat": "21:00"}}, {"bedtime": [1]}, {"bedtime": {"sat": [["25:00", "07:00"]]}},
+    {"bedtime": {"sat": [["21:75", "07:00"]]}}, [1]])
+def test_unreadable_limits_fail_closed_for_starts_only(limits):
+    day = at(5, 10)
+    assert kl.decide("play", "Sam", limits, day, used_minutes=1) == (False, UNREADABLE)
+    assert kl.decide("pause", "Sam", limits, day, used_minutes=1)[0]
+    assert kl.decide("play", "Sam", limits, day, used_minutes=1, override=True)[0]
+
+
+def test_absent_limits_and_unusable_usage_still_behave():
+    day = at(5, 10)
+    for limits in ({}, {"budget_minutes": None}, {"bedtime": None}, {"bedtime": {}}):
+        assert kl.decide("play", "Sam", limits, day, used_minutes=1)[0]
+    assert kl.decide("play", "Sam", {"budget_minutes": 60}, day, used_minutes=float("nan")) == (False, UNREADABLE)
+    assert kl.decide("play", "Sam", {"budget_minutes": 0}, day, used_minutes=0)[0] is False

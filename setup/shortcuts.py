@@ -17,6 +17,8 @@ import sys
 import tempfile
 import xml.parsers.expat
 
+import web_first
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -27,12 +29,13 @@ def install_linux() -> None:
     )
 
 
-def app_launcher(python: Path, launch_script: Path) -> str:
-    """Shell script for a user-local macOS .app launcher."""
+def app_launcher(python: Path, launch_script: Path, web: list[str] | None = None) -> str:
+    """Shell script for a user-local macOS .app launcher (``web``: web-first flags)."""
+    flags = "".join(f"{shlex.quote(flag)} " for flag in web or ())
     return (
         "#!/bin/sh\n"
         f"exec {shlex.quote(str(python))} "
-        f"{shlex.quote(str(launch_script))} \"$@\"\n"
+        f"{shlex.quote(str(launch_script))} {flags}\"$@\"\n"
     )
 
 
@@ -90,7 +93,8 @@ def install_macos(*, home: Path | None = None) -> Path:
         executable = staging / "Contents" / "MacOS" / "SmoothCast"
         executable.parent.mkdir(parents=True)
         executable.write_text(
-            app_launcher(Path(sys.executable), ROOT / "sc.py"),
+            app_launcher(Path(sys.executable), ROOT / "sc.py",
+                         web_first.web_arguments(ROOT)),
             encoding="utf-8",
         )
         executable.chmod(0o755)
@@ -147,9 +151,13 @@ def _version() -> str:
         return "1.0.0"
 
 
+_PS_QUOTES = "'\u2018\u2019\u201a\u201b"
+
+
 def ps_literal(value: str | Path) -> str:
     """Single-quote a Windows PowerShell literal; do not evaluate paths."""
-    return "'" + str(value).replace("'", "''") + "'"
+    # PowerShell also treats the typographic single quotes as quote characters.
+    return "'" + "".join(c * 2 if c in _PS_QUOTES else c for c in str(value)) + "'"
 
 
 def windows_shortcut_command(

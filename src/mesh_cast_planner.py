@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import re
 from typing import Literal
 
+import energy_aware
 from mesh_visibility import VisibilityMatrix, candidate_routes
 
 Mode = Literal["direct", "range_proxy", "remux", "transcode", "live_relay"]
@@ -52,6 +53,10 @@ class Capacity:
     can_reach_source: bool
     lease_approved: bool
     rtt_ms: int
+    # Optional energy hints (#428); absent means awake and idle, so ordering is unchanged.
+    on_battery: bool | None = None
+    cpu_load_1m: float | None = None
+    user_active: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -140,7 +145,7 @@ def select(request: Request, matrix: VisibilityMatrix,
             return _error("target_busy")
         return _error("target_unreachable")
     capacities = {n.node_id: n for n in nodes}
-    eligible: list[tuple[int, int, str, Plan]] = []
+    eligible: list[tuple[int, int, int, str, Plan]] = []
     reasons: set[str] = set()
     for candidate in routes.candidates[:MAX_NODES]:
         cap = capacities.get(candidate.node_id)
@@ -162,7 +167,9 @@ def select(request: Request, matrix: VisibilityMatrix,
             continue
         plan = Plan(cap.node_id, request.target_id, mode,
                     request.source_node_id, request.current_session)
-        eligible.append((_COST[mode], cap.rtt_ms, cap.node_id, plan))
+        energy = energy_aware.score(energy_aware.fields(
+            cap.on_battery, cap.cpu_load_1m, cap.user_active))
+        eligible.append((_COST[mode], energy, cap.rtt_ms, cap.node_id, plan))
     if not eligible:
         # Fail closed; an unverified lease outranks all optimisations.
         for code in ("lease_unverified", "source_unreachable", "resource_exhausted",
@@ -173,6 +180,6 @@ def select(request: Request, matrix: VisibilityMatrix,
     if (isinstance(current, Plan) and current.requires_preflight
             and current.source_node_id == request.source_node_id
             and current.session_id == request.current_session):
-        if any(plan == current for _cost, _rtt, _node, plan in eligible):
+        if any(item[4] == current for item in eligible):
             return current
-    return min(eligible, key=lambda item: item[:3])[3]
+    return min(eligible, key=lambda item: item[:4])[4]

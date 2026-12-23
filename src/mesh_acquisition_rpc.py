@@ -16,6 +16,7 @@ import re
 from typing import Callable
 
 import mesh_acquisition_assignment as core
+import update_admission
 
 WIRE_VERSION = 1
 KINDS = ("youtube", "magnet")
@@ -89,6 +90,7 @@ class WorkerService:
         self._start, self._stop, self._ticket = start, stop, ticket
         self._discard = discard
 
+    @update_admission.shared.wrap(lambda: {"ok": False, "verdict": "busy"})
     def handle(self, message: object, sender: str | None = None) -> dict:
         try:
             msg = parse(message)

@@ -28,7 +28,7 @@ ALLOWED = {
 
 def _counts() -> dict[str, int]:
     return {path.name: path.read_text(encoding="utf-8").count("os.replace(")
-            for path in (ROOT / "src").glob("*.py")}
+            for path in sorted((ROOT / "src").glob("*.py"))}
 
 
 def test_no_new_raw_os_replace_writers():

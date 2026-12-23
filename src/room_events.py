@@ -204,6 +204,22 @@ class QueueStore:
                 if isinstance(p, str) and p and p not in items))
             if new:
                 yield Event(seq, "added", new)
+        elif kind == "add_at":
+            # Durable priority enqueue (#4407): insert new paths at an explicit
+            # position (0 = front, len(items) = end) instead of always appending.
+            # One "replaced" event keeps the resulting order replayable and the
+            # command idempotent, exactly like the other single-event commands.
+            position = args[1]
+            if not _is_index(position):
+                raise ValueError("add_at needs an integer position")
+            new = tuple(dict.fromkeys(
+                p for p in _path_list(args[0])
+                if isinstance(p, str) and p and p not in items))
+            if new:
+                at = max(0, min(position, len(items)))
+                ordered = list(items)
+                ordered[at:at] = new
+                yield Event(seq, "replaced", tuple(ordered))
         elif kind == "remove":
             index = args[0]
             if _is_index(index) and 0 <= index < len(items):

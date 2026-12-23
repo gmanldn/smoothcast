@@ -41,6 +41,9 @@ ACTIVITY_DETAIL_KEYS = frozenset({
     "app_version", "build_commit", "channel",       # install identity
     "reason", "result", "protocol",                 # controlled outcome vocabulary
     "duration_ms",                                   # optional measurement
+    # Service-runner boot telemetry (#3765): timings, counts and fixed labels only.
+    "ready_ms", "portal_ms", "receiver_ms", "receiver", "restarts", "exit_class",
+    "shutdown_ms", "daemons", "windows", "blocker_pid", "blocker_profile",
 })
 # The value redactor strips media paths and tokens but not network identifiers,
 # so the boundary also rejects a URL scheme or an IPv4 literal in a value.
@@ -123,30 +126,66 @@ def _refuse_privileged_default_store(path: Path | None) -> None:
 
 
 def _connect(path: Path) -> sqlite3.Connection:
-    connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000,
-                                 isolation_level=None)
-    connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-    _enable_write_ahead_log(connection)
-    connection.execute("PRAGMA synchronous=NORMAL")
-    return connection
+    """Open a write transaction with a single bounded initial lock budget."""
+    deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
+    # The WAL retry loop owns its wait; a SQLite busy handler on every
+    # attempt would multiply the configured timeout by _WAL_ATTEMPTS.
+    connection = sqlite3.connect(path, timeout=0, isolation_level=None)
+    try:
+        connection.execute("PRAGMA busy_timeout=0")
+        _enable_write_ahead_log(connection, deadline=deadline)
+        # Keep SQLite's internal busy handler disabled until admission.
+        # Its cumulative sleep schedule is platform-dependent and a delayed
+        # native retry can start another wait after our deadline has passed.
+        _admit_statement(connection, "PRAGMA synchronous=NORMAL", deadline)
+        connection.execute("PRAGMA busy_timeout=0")
+        _admit_statement(connection, "BEGIN IMMEDIATE", deadline)
+        # Once admitted, normal transaction operations retain their existing
+        # busy policy (including commit in rollback-journal mode).
+        connection.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        return connection
+    except BaseException:  # noqa: BLE001 - close partially opened connection even on interruption, then re-raise
+        connection.close()
+        raise
 
 
-def _enable_write_ahead_log(connection: sqlite3.Connection) -> None:
-    """Best-effort WAL switch that tolerates a concurrent first-time opener.
+def _admit_statement(connection: sqlite3.Connection, sql: str, deadline: float) -> None:
+    """Retry only lock contention, with no new wait after the shared deadline."""
+    while True:
+        try:
+            connection.execute(sql)
+            return
+        except sqlite3.OperationalError as exc:
+            code = getattr(exc, "sqlite_errorcode", None)
+            # Python 3.10 has no sqlite_errorcode; recognise SQLite's standard
+            # lock wording rather than retrying corruption or I/O failures.
+            locked = (code & 0xff in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                      if isinstance(code, int) else
+                      str(exc).lower().startswith(("database is locked", "database table is locked",
+                                                  "database schema is locked")))
+            remaining = deadline - time.monotonic()
+            if not locked or remaining <= 0:
+                raise
+            time.sleep(min(_WAL_RETRY_SECONDS, remaining))
+            if time.monotonic() >= deadline:
+                raise
 
-    A journal-mode change needs an exclusive lock and may return SQLITE_BUSY
-    without invoking the busy handler, so retry; if another connection still
-    holds the lock, keep the default rollback journal rather than failing the
-    install. Serialization is unaffected: writers already take BEGIN IMMEDIATE.
-    """
+
+def _enable_write_ahead_log(connection: sqlite3.Connection, *, deadline: float | None = None) -> None:
+    """Best-effort WAL switch, retrying within the caller's nonblocking budget."""
+    if deadline is None:
+        deadline = time.monotonic() + BUSY_TIMEOUT_MS / 1000
     for attempt in range(_WAL_ATTEMPTS):
+        if time.monotonic() >= deadline:
+            return
         try:
             connection.execute("PRAGMA journal_mode=WAL")
             return
         except sqlite3.OperationalError:
-            if attempt + 1 == _WAL_ATTEMPTS:
+            remaining = deadline - time.monotonic()
+            if attempt + 1 == _WAL_ATTEMPTS or remaining <= 0:
                 return
-            time.sleep(_WAL_RETRY_SECONDS)
+            time.sleep(min(_WAL_RETRY_SECONDS, remaining))
 
 
 def _connect_reader(path: Path) -> sqlite3.Connection:
@@ -230,6 +269,19 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _usable_install_id(value: object) -> bool:
+    """A stored id is kept only if it is a bounded, printable, encodable string."""
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        return False
+    if value != value.strip() or not value.isprintable():
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeError:
+        return False
+    return True
+
+
 def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[str, str]:
     """Create/migrate atomically and refresh safe install facts.
 
@@ -251,7 +303,6 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
             pass
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
         if schema > SCHEMA_VERSION:
             raise RuntimeError(f"install database schema {schema} is newer than this app")
@@ -270,7 +321,8 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
         old = dict(connection.execute("SELECT key, value FROM metadata"))
         facts = _system_facts()
         facts.update({
-            "install_id": old.get("install_id") or str(uuid.uuid4()),
+            "install_id": (old["install_id"] if _usable_install_id(old.get("install_id"))
+                           else str(uuid.uuid4())),
             "first_seen": old.get("first_seen") or now,
             "last_seen": now,
             "app_version": version.__version__,
@@ -318,8 +370,8 @@ def initialize(path: Path | None = None, *, record_start: bool = True) -> dict[s
                 }, separators=(",", ":"))),
             )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
@@ -378,7 +430,6 @@ def record_successful_activation(*, app_version: str | None = None,
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         schema = connection.execute("PRAGMA user_version").fetchone()[0]
         if schema != SCHEMA_VERSION:
             raise RuntimeError("installed state is not initialized for this schema")
@@ -406,8 +457,8 @@ def record_successful_activation(*, app_version: str | None = None,
                 (time.time(), "activation_success", payload),
             )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
@@ -435,29 +486,33 @@ def _redact_value(value: Any) -> Any:
     return value
 
 
-def append_activity(event_type: str, details: dict[str, Any] | None = None,
-                    *, path: Path | None = None, limit: int = ACTIVITY_LIMIT) -> int:
-    """Append one compact event, trim oldest rows, and return its row id."""
+def _activity_payload(event_type: str, details: dict[str, Any] | None) -> str:
     if not isinstance(event_type, str) or not event_type or len(event_type) > 64:
         raise ValueError("event_type must contain 1 to 64 characters")
-    if limit < 1:
-        raise ValueError("limit must be positive")
     payload = json.dumps(_redact_value(details or {}), ensure_ascii=True,
                          separators=(",", ":"), sort_keys=True)
     if len(payload) > DETAIL_LIMIT:
         raise ValueError(f"activity details exceed {DETAIL_LIMIT} characters")
+    return payload
+
+
+def append_activity(event_type: str, details: dict[str, Any] | None = None,
+                    *, path: Path | None = None, limit: int = ACTIVITY_LIMIT) -> int:
+    """Append one compact event, trim oldest rows, and return its row id."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    payload = _activity_payload(event_type, details)
     _refuse_privileged_default_store(path)
     target = Path(path) if path is not None else database_path()
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute(
             "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
             (time.time(), event_type, payload),
         )
         connection.execute(
-            "DELETE FROM activity WHERE id NOT IN "
-            "(SELECT id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT ?)",
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
             (ACTIVITY_LIMIT,),
         )
         connection.execute("DELETE FROM activity WHERE occurred_at < ?",
@@ -471,6 +526,37 @@ def append_activity(event_type: str, details: dict[str, Any] | None = None,
         connection.close()
 
 
+def append_activity_batch(events: tuple[tuple[str, dict[str, Any]], ...],
+                          *, path: Path | None = None) -> int:
+    """Persist one recorder batch atomically and trim activity once per transaction."""
+    if not events:
+        return 0
+    prepared = [(event_type, _activity_payload(event_type, details))
+                for event_type, details in events]
+    _refuse_privileged_default_store(path)
+    target = Path(path) if path is not None else database_path()
+    connection = _connect(target)
+    try:
+        connection.executemany(
+            "INSERT INTO activity(occurred_at, event_type, details_json) VALUES (?, ?, ?)",
+            ((time.time(), event_type, payload) for event_type, payload in prepared),
+        )
+        connection.execute(
+            "DELETE FROM activity WHERE (occurred_at, id) <= "
+            "(SELECT occurred_at, id FROM activity ORDER BY occurred_at DESC, id DESC LIMIT 1 OFFSET ?)",
+            (ACTIVITY_LIMIT,),
+        )
+        connection.execute("DELETE FROM activity WHERE occurred_at < ?",
+                           (time.time() - ACTIVITY_MAX_AGE_S,))
+        connection.commit()
+        return len(prepared)
+    except BaseException:  # noqa: BLE001 - roll back the complete batch on any failure
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+
 def clear_activity(*, path: Path | None = None) -> int:
     """Delete every local activity row (never install identity) and return the count."""
     target = Path(path) if path is not None else database_path()
@@ -478,7 +564,6 @@ def clear_activity(*, path: Path | None = None) -> int:
         return 0
     connection = _connect(target)
     try:
-        connection.execute("BEGIN IMMEDIATE")
         cursor = connection.execute("DELETE FROM activity")
         connection.commit()
         return int(cursor.rowcount)
@@ -504,6 +589,7 @@ def start_activity_recorder(*, runtime=None, after_drain=None) -> None:
 
         _recorder = activity_recorder.start(
             lambda event_type, details: append_activity(event_type, details),
+            batch_sink=lambda events: append_activity_batch(events),
             after_drain=after_drain,
             **({} if runtime is None else {"runtime": runtime}))
     except Exception:  # noqa: BLE001 - diagnostics must never affect activation or playback

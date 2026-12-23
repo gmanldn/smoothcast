@@ -3,7 +3,7 @@
 This is an **unabridged** snapshot of the former root `AGENTS.md`, retained for
 task-specific retrieval. New sessions read the small root `AGENTS.md` first,
 then consult this file only for relevant implementation history or edge cases.
-Current root rules override outdated historical notes below.
+Current root rules override outdated historical notes below. For testing and releases, [CI2](CANONICAL_TEST_SYSTEM.md) is canonical; old latch, hosted promotion and test-branch instructions are not agent policy.
 
 > **Historical archive notice (18 November 2026):** This unabridged source
 > documents the *former* `IMPROVEMENTS.md` workflow, which was migrated to

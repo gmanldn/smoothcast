@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import portal
+from gui_source import requires_gui_modules
 
 FUNCTION = next(line for line in portal._HTML.splitlines() if line.startswith("function projectPosition("))
 
@@ -47,7 +48,11 @@ def test_page_wires_projection_to_a_timer_without_overwriting_scrubs():
     paint = next(line for line in html.splitlines() if line.startswith("function paintPlayhead("))
     # The seek control is painted only when the guest is not editing it.
     assert 'if(!editingControls.has("seek")){' in paint
-    assert '$("seek").value' in paint
+    # The real timer/DOM contract below executes this function and verifies
+    # that a local scrub is not overwritten. Keep the binding check independent
+    # of the local variable used for the seek element.
+    assert 'seek=$("seek")' in paint
+    assert 'seek.value=value' in paint
     assert "trackPlayhead(s)" in html
 
 
@@ -100,6 +105,7 @@ def test_room_snapshot_version_fences_delayed_status_messages():
 
  
 
+@requires_gui_modules("cast_portal.py")
 def test_server_snapshot_uses_tracked_source_playback_rate():
     # Extract the GTK method as source, never import gi, start a window or touch a receiver.
     from types import SimpleNamespace
@@ -126,13 +132,14 @@ def test_server_snapshot_uses_tracked_source_playback_rate():
         "portal_tracks": __import__("portal_tracks"),
         "portal_track_choices": __import__("portal_track_choices"),
         "recovery_view": __import__("recovery_view"),
+        "portal_status_view": __import__("portal_status_view"),
     }
     exec(compile("class Window:\n" + textwrap.indent(method, "    "),
                  "<isolated-room-status>", "exec"), namespace)
     window = namespace["Window"]()
     window.w = window
-    import cast_portal_host
-    window._portal_timing = cast_portal_host.PortalHostController(window)._portal_timing
+    import portal_host_core
+    window._portal_timing = lambda: portal_host_core.portal_timing(window)
     window._closing = False
     window._portal = None
     window.tracker = SimpleNamespace(value=lambda: 18.0, duration=120.0,
@@ -233,7 +240,12 @@ def test_scrub_wiring_previews_without_network_and_cancels_escape():
     assert 'function commitSeekPreview(){' in html
     assert 'function cancelSeekPreview(){' in html
     assert '"seek").addEventListener("input",()=>{' in html
-    assert 'if(!seekCanceled)$("elapsed").textContent=clock(' in html
+    start = html.index('$("seek").addEventListener("input",()=>{')
+    end = html.index('$("seek").addEventListener("pointercancel"', start)
+    input_handler = html[start:end]
+    assert 'if(!seekCanceled){' in input_handler
+    assert '$("elapsed").textContent=clock(value)' in input_handler
+    assert 'act(' not in input_handler and 'post(' not in input_handler
     assert '"seek").addEventListener("pointercancel",cancelSeekPreview)' in html
     assert 'event.key==="Escape"' in html
     assert '"seek").addEventListener("change",commitSeekPreview)' in html
@@ -315,6 +327,7 @@ def test_playhead_sources_never_probe_media():
         assert "ffprobe" not in (root / name).read_text("utf-8"), name
 
 
+@requires_gui_modules("cast_widgets.py")
 def test_unknown_length_external_stream_shows_a_moving_marker_not_a_made_up_length():
     import portal
     text = portal._HTML
@@ -418,7 +431,7 @@ assert.equal(delays.at(-1),250,"unknown duration never runs the fast tick");
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
-def test_now_playing_title_only_formats_release_style_episode_names():
+def test_now_playing_title_only_formats_release_style_names():
     script = _js_function("nowPlayingTitle") + """
 const assert=require("node:assert/strict");
 assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARBG"),
@@ -426,6 +439,20 @@ assert.equal(nowPlayingTitle("Curb.Your.Enthusiasm.S04E05.1080p.WEBRip.x265-RARB
 assert.equal(nowPlayingTitle("Mr. Robot"),"Mr. Robot");
 assert.equal(nowPlayingTitle("A.B.S01E02.Documentary"),"A.B.S01E02.Documentary");
 assert.equal(nowPlayingTitle("Nothing playing"),"Nothing playing");
+assert.equal(nowPlayingTitle("Promising Young Woman 2020 1080p BluRay DDP 5 1 10bit H 265-iVy.mkv"),"Promising Young Woman (2020)");
+assert.equal(nowPlayingTitle("2001 A Space Odyssey 1968 2160p BluRay.mkv"),"2001 A Space Odyssey (1968)");
+// Episode titles between the episode number and the quality tag are kept, not dropped.
+assert.equal(nowPlayingTitle("The.Expanse.S02E05.Home.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb[eztv].mkv"),
+             "The Expanse · S02 E05 · Home");
+assert.equal(nowPlayingTitle("Doctor.Who.S01E10.The.Doctor.Dances.REPACK.720p.HDTV.x264.mkv"),
+             "Doctor Who · S01 E10 · The Doctor Dances");
+// Films: dotted name, year, then a quality tag.
+assert.equal(nowPlayingTitle("Big.Buck.Bunny.2008.1080p.BluRay.x264-GRP.mkv"),"Big Buck Bunny (2008)");
+assert.equal(nowPlayingTitle("2001.A.Space.Odyssey.1968.2160p.BluRay.mkv"),"2001 A Space Odyssey (1968)");
+// No quality tag, no rewrite: a plain dotted name or a year alone stays as given.
+assert.equal(nowPlayingTitle("Holiday.2019.Family.Video.mp4"),"Holiday.2019.Family.Video.mp4");
+assert.equal(nowPlayingTitle("The.Show.S01E02.Seven.Words.Is.Too.Many.For.A.Title.1080p.WEBRip"),
+             "The.Show.S01E02.Seven.Words.Is.Too.Many.For.A.Title.1080p.WEBRip");
 """
     subprocess.run(["node", "-"], input=script, check=True, text=True, timeout=30)
 
@@ -438,3 +465,27 @@ def test_now_playing_uses_one_timeline_and_keeps_diagnostics_available():
     assert 'duration>0?(estimated?s.length_label:clock(duration))' in html
     assert '<summary>Playback activity</summary><ol id="activityLog"' in html
     assert 'titleNode.title=titleCopy' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_external_view_freezes_buffering_and_projects_reported_rate():
+    source = portal._HTML
+    view = source[source.index("function liveView("):source.index("function renderNowIdentity(")]
+    scenario = r"""
+const assert=require("node:assert/strict");
+const raw={state:"EXTERNAL",external:{title:"Film",position:60,duration:600,rate:2,buffering:true}};
+let s=liveView(raw);
+assert.equal(s.state,"BUFFERING");
+assert.equal(projectPosition(s,0,5000),60);
+raw.external.buffering=false;
+s=liveView(raw);
+assert.equal(s.state,"PLAYING");
+assert.equal(projectPosition(s,0,5000),70);
+raw.external.paused=true;
+assert.equal(projectPosition(liveView(raw),0,5000),60);
+raw.external.rate=99;raw.external.paused=false;
+assert.equal(projectPosition(liveView(raw),0,5000),65);
+"""
+    result = subprocess.run(["node", "-"], input=view+"\n"+FUNCTION+"\n"+scenario,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

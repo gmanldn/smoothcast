@@ -1,37 +1,36 @@
 # Testing SmoothCast
 
-## Optional manual validation
+> **Canonical system (#7065):** release candidates come from the runner snapshot cycle and only its `promote.py` cuts MINOR releases; the latch/`test` flow below is a supporting signal. See [canonical test system](CANONICAL_TEST_SYSTEM.md).
 
-Ticket code is integrated through automatically completed PRs targeting
-`develop`; agents do not push directly to it. The push-triggered `Develop
-regression gate` runs the exact-SHA Linux, macOS and Windows test matrix plus
-Windows artifact qualification. Its `Exact-SHA regression verdict` job is the
-authoritative software gate; optional local tests do not replace it. The
-separate `Verify SmoothCast` workflow is manually dispatched and diagnostic.
-An untested, pending or failed commit must be labelled **unverified** or
-**failed**, never green. See [exact-head regression diagnostic](CI_HEAD_VERDICT.md).
+## Current workflow
 
-When validation is requested, use targeted headless checks first:
+Ticket source is submitted in a private `sc/issue-N-*` branch and PR to
+`develop`. Only the serial coordinator allocates the source-bound PATCH and
+merges. The cheap per-push checks are not the full hosted qualification:
+`qualify-test.yml` serially runs full regressions, Verify and browser journeys
+against an immutable exact SHA; CI alone advances `test`. Owner-only main.
+See [release flow](RELEASE_FLOW.md) for strict exact-SHA qualification. The owner has lifted the #4787 release freeze; normal backlog prioritization applies.
 
 ```sh
 python3 -m compileall -q src scripts setup tests
-python3 -m py_compile smoothcast
-ruff check src scripts setup tests smoothcast setup.py
+ruff check src scripts setup tests
 mypy
 python3 -m pytest -q tests/test_relevant_feature.py
-# Optional large/manual verification run:
+# Explicit full headless suite, within host resource limits:
 python3 -m pytest -q tests -n auto
 ```
 
-`python3 scripts/agent.py ship --skip-checks` publishes the ticket branch and
-requests automatic PR merge with optional local checks marked unverified;
-plain `ship` retains optional affected checks. PATCH and changelog bookkeeping
-runs on the private ticket branch before PR integration. PATCH allocation
-failure alone falls back to the unchanged valid version and does not block
-source integration.
-Never open or focus the real GUI, control a television, or treat green
-automated tests as physical-device qualification. See
-[agent testing safety](agents/testing.md).
+Use targeted headless checks; record unrun checks UNVERIFIED.
+`agent.py ship --skip-checks` does not waive identity, lease or integration
+guards. Never launch the real app, access live media or control real receivers.
+The normal runtime is GTK-free. References to retired GTK tooling below are
+historical test-development context, not launch instructions.
+
+Local batch certification reuses positive dependency-keyed evidence (#4790,
+#4935); partially completed, skipped or ambiguous results are not reusable
+passes. Hosted strict 2.7 qualification still runs its mandatory suites and
+requires exact-run evidence; never substitute cached booleans. See
+[agent safety](agents/testing.md).
 
 ## Google Cast protocol fake
 
@@ -132,20 +131,13 @@ importable rather than the CI flag: where PyGObject loads, the skip is disabled,
 install still fails loudly. A job that must prove GTK coverage (the gate's GTK lane) asserts the
 import in its own step, so a machine without GTK can never silently report GTK tests as passed.
 
-## Optional isolated public GTK lane
+## No GTK lane
 
-Hosted Linux provisions native GTK. The optional extra full GTK lane is disabled
-by default. Enable it only with a dedicated, disposable, isolated public CI
-worker carrying the `smoothcast-public-isolated` label. Never register a
-private development runner with this public repository, or share its host
-account, credentials, home directory or caches. Event filters alone are not
-a security boundary.
-
-The repository variable `SELFHOSTED_GTK=1` enables the additional lane. Once
-enabled its failure fails the exact-SHA verdict. Public customers do not need
-private infrastructure to build, test or use SmoothCast. Private reviewed
-native verification may provide early feedback but cannot qualify a public
-deployment; the hosted Linux, macOS and Windows verdict remains authoritative.
+The required hosted regression suite uses Python 3.13 without PyGObject on
+Linux, macOS and Windows, and asserts `gi` is absent. There is no isolated GTK
+lane, private runner or `SELFHOSTED_GTK` variable (removed with #3813). Public
+customers do not need private infrastructure to build, test or use SmoothCast;
+the hosted Linux, macOS and Windows verdict is authoritative.
 
 ## Per-feature test notes
 
@@ -187,3 +179,134 @@ an exclusive mode-0600 file; do not bypass it when persisting private media
 paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
+
+## Ship slots (#3271)
+
+`agent.py ship` takes one of `SMOOTHCAST_SHIP_SLOTS` (default 3) host-wide slots, FIFO; `--urgent` or `SMOOTHCAST_SHIP_URGENT=1` goes next. It prints `ship queued: position N of M` every 15 s and exits 4 `ship queue timeout: UNVERIFIED` after `SMOOTHCAST_SHIP_WAIT` (default 1200 s); `--dry-run` takes none.
+
+## Host test permits (#3271, #3444)
+
+- One pool per account: `~/.cache/smoothcast/process-budget` (real home, so `TMPDIR` or a swapped
+  `HOME` never forks it; only `SMOOTHCAST_PROCESS_BUDGET_DIR` moves it). Capacity: one heavy run per
+  two CPUs (#7361; memory still caps it) and micro runs on half the CPUs, so a 4-CPU host runs two bounded
+  agent suites in parallel. Only the snapshot cycle is single-file (its own lock, not this permit).
+  Do not set `TMPDIR` for test runs; the plugin already moves test temp to disk.
+- A parent that already holds a permit (`process_budget.run_bounded`, `agent.py ship`,
+  `batch_certify`) exports `SMOOTHCAST_PERMIT_HELD=1`; the child pytest then takes none.
+- Opt out for a one-off (for example a test of the plugin itself): `SMOOTHCAST_PYTEST_PERMIT=0`.
+- The opt-out is a host-gated courtesy for nested runs, not a bypass: when load1 is above
+  `SMOOTHCAST_PYTEST_GATE_LOAD` (default 16) or MemAvailable is below
+  `SMOOTHCAST_PYTEST_GATE_MIN_MEM_MIB` (default 1024) the run takes a permit anyway (or exits 3
+  UNVERIFIED after `SMOOTHCAST_PYTEST_PERMIT_WAIT`). `SMOOTHCAST_PYTEST_GATE=0` disables the gate.
+  A parent-held permit (`SMOOTHCAST_PERMIT_HELD`) is never gated, so nested runs and the micro lane are unchanged.
+- Weight: named test files whose source mentions `sc_core_daemon`, `daemon_isolation`, `headless_e2e`,
+  `mark.e2e`/`mark.major_browser` or `playwright` start real daemons or browsers. They add
+  `SMOOTHCAST_PYTEST_DAEMON_WEIGHT` (default 1) slots to the permit weight and never take the micro lane.
+  Directory and testpaths runs are not scanned (their weight is the worker count).
+- Identical runs: a run with explicit arguments takes an advisory lock keyed on HEAD, the uncommitted
+  diff, untracked names and the pytest arguments (`<budget dir>/identical-<key>.lock`). A second
+  identical run prints "identical test run already running" and waits (serialized, never a reused
+  result) before taking its permit, so it never doubles the load.
+- Ship's local checks run the impact-selected files with `-x` (stop at the first failure) and a
+  `SMOOTHCAST_SHIP_CHECK_SECONDS` cap (default 90). Files not finished are UNVERIFIED and deferred to
+  batch_certify / hosted CI (#3539); never a pass.
+- Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
+  static, because any conftest change makes `impact_select` run the full suite.
+
+**Micro lane (#3444).** `agent.py ship` runs compile, `ruff check` and serial pytest over 1-3 files
+(`process_budget.micro_eligible`) on a separate micro permit pool (`<budget dir>/micro`,
+its own FIFO queue), so they no longer wait behind a batch or bare pytest session that
+holds every heavy slot. Capacity is `min(4, CPUs, (MemAvailable - 600 MiB) // 320 MiB)`
+with no floor: at 0 (low memory, or no Linux `/proc`) the ordinary heavy permit is used.
+Every micro process tree, including descendants that start their own session, is sampled
+every 0.2 s and killed above 320 MiB (`memory-cap`); that check reruns once under a heavy
+permit, so a cap kill is never a pass. Evidence (4-CPU/8 GiB host, peak process-tree RSS):
+1-3 file pytest p50 90 MiB, p95 97, max 196 (n=30); 8-file batch groups max 261. In a
+4-ship simulation with one of two heavy slots held, UNVERIFIED checks fell from 3/12 to
+0/12; with both held, from 18/18 to 4/18 (the remaining ones were pytest waits).
+
+**Tiny lane (#3533).** `compileall` and `ruff check` try a third pool first (`<budget dir>/tiny`,
+capacity `min(4, CPUs, (MemAvailable - 600 MiB) // 96 MiB)`, tree RSS capped at 96 MiB; measured
+peak 18-31 MiB, under 1 s). After #3481 every compile/ruff UNVERIFIED at ship was a wait for a micro
+slot held by a 1-3 file pytest run. A busy tiny queue or a cap kill continues on the micro path with
+the wait and time that remain, so it is never a pass.
+
+Bare `pytest` runs use the same lane (#3472): a serial run naming only 1-3 test files
+(`tests/test_x.py[::node]`) takes a micro permit in its own queue (`micro/sessions`, never
+slot 0, which stays free for ship checks) and is held to the same cap: exceeding it stops the
+run with exit 3 and an UNVERIFIED message (rerun with `SMOOTHCAST_PYTEST_LANE=heavy`).
+Directories, `-n`, 4+ files, testpaths and `SMOOTHCAST_BROWSER_SMOKE` runs stay heavy.
+
+## Conflict-marker guard (#3441)
+
+`agent.py ship` scans the files changed against develop with `scripts/ci/conflict_markers.py`. The scan takes no permit and also runs under `--skip-checks` and on the queue path. It exits 1 naming each file and line for a column-0 `<<<<<<< ` or `>>>>>>> ` line, or for `=======` / `|||||||` inside an open block. The fast CI lane runs the same check over the tracked tree. When a parse failure forces `impact_select` to select the full suite, it prints a `WARNING` naming the file.
+
+## Browser-journey closure evidence (#3595)
+
+The portable regression lanes always skip the opt-in real-browser suites (the files
+`scripts/ci/major_browser_smoke.py` runs), and a skipped case is never a pass, so a
+deferred-closure receipt that names one without a platform can never close. Name it
+`linux:tests/test_major_browser_journeys_x.py[::test]` in `finish --defer-close --tests`.
+`reconcile --check-tests` then checks that selector only against the
+`browser-journeys-<sha>` JUnit uploaded by qualify-test's advisory "Browser journeys
+(advisory evidence)" job in the same run. A missing artifact, a missing case, or a
+failed, errored or skipped case still refuses, and the error says which. That job runs
+`major_browser_smoke.py` on hosted Ubuntu with Chromium, never gates promotion and
+never disqualifies the run. Portable selectors still need all three platforms.
+
+## Live-node verification and host constraints
+
+**Verified facts — do not re-investigate:**
+
+- The every-30 s self-update only **stages**: its journal says *"boot service owns restart
+  authority; disable it for maintenance. No update applied."* The gate
+  (`setup/auto_update.py:decide_flip`) returns `wait` for a running primary (#1973/#2438) and
+  applies a `restart_scope=="none"` candidate with no process action (#1976), so staging a
+  develop build never drops a live stream.
+- Promotion CI (qualify, regressions, browser journeys) runs on **GitHub-hosted** runners, not
+  here; the self-hosted runner serves the private `gmanldn/smoothcast-runner` repo only.
+
+**Confirm a clean session:** `systemctl --user show smoothcast-core -p NRestarts -p
+ActiveEnterTimestamp` and `journalctl --user -u smoothcast-core --since <start>` — a clean run
+adds no `smoothcast-core` restart.
+
+**Known gap (owner-level):** `earlyoom` here is `--prefer ^(python3|...)$` and the node runs as
+`python3` (`oom_score_adj=200`), so heavy local load under memory pressure can get it killed
+and drop the stream; keep local load minimal until the core is excluded from `earlyoom`.
+
+
+## Fake receiver test harness
+
+**Fake receivers (#278):** `tests/fake_receivers.py` provides `FakeDlnaRenderer`
+(loopback HTTP/SOAP; `allow_loopback()`) and `FakeCast` (POSIX `catt` stand-in).
+Clock: `advance(seconds)`; script `fail`/`drop`/`go_offline`/`delay`; inspect
+`calls`. Six DLNA profiles and loopback-only `fetch_media()` cover token media.
+SSDP discovery uses loopback; CLI: `python3 tests/fake_receivers.py --help`. See
+the [profile guide](fake_receivers.md); device testing remains required.
+
+## UI action category regression contracts (#7413, #7550)
+
+For each changed control, test the user-visible outcome through the real
+handler/route, not a label, selector or mock call. Use an independent
+state/permission/action matrix: allowed and refused, success, failure, repeat
+clicks, repaint and recovery, for every equivalent pane or provider. Keep
+deterministic action tests in Ring1 (real renderer, fake DOM and providers);
+served-browser and HTTP qualification stays in Rings 2/3. A skipped test is
+UNVERIFIED. Break a binding once to prove the test notices.
+Reference: `tests/test_ring1_queue_actions.py`.
+
+
+## Branding category regression contracts (#8042)
+
+Treat branding as semantic categories rather than individual screenshots:
+wordmarks, taglines, shared emblems, pane titles/navigation, accent and glow
+roles, entry controls, and accessibility overrides. Maintain independent
+inventories of equivalent surfaces (including splash and standalone screens).
+Test the whole category on each change, with a documented exception for
+intentional differences. Keep text/markup, registered token bindings and
+negative controls in the existing Ring1 branding gate; retain computed
+browser style, responsive geometry, reduced motion and forced-colour
+qualification in higher rings. Rebranding should normally alter semantic
+palette values, not dozens of selectors or hard-coded colours. Update an
+owner-approved golden value deliberately, never weaken contrast or delete
+an existing regression simply to make a new palette pass.

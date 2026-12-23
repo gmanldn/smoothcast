@@ -9,6 +9,7 @@ class Fake:
         self.ok, self.start_error, self.hang = healthy, start_error, hang
         self.starts = self.stops = 0
         self.release = threading.Event()
+        self.hang_s = 5.0
 
     def start(self):
         self.starts += 1
@@ -21,7 +22,7 @@ class Fake:
     def stop(self):
         self.stops += 1
         if self.hang:
-            self.release.wait(5)
+            self.release.wait(self.hang_s)
 
 
 def test_start_and_clean_stop():
@@ -85,12 +86,13 @@ def test_inflight_probe_cannot_retire_service_after_explicit_stop_and_start():
 
 def test_hung_stop_is_abandoned_within_the_hard_deadline():
     fake = Fake(hang=True)
+    fake.hang_s = 30.0
     s = sv.Supervisor()
     s.add("portal", fake, hard=0.2)
     s.start("portal")
     began = time.monotonic()
     assert s.stop("portal") == sv.STUCK
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 10.0  # a stop that waits the hang out costs 30 s
     fake.release.set()
 
 
@@ -247,12 +249,13 @@ def test_hung_stop_after_runtime_shutdown_is_still_bounded():
     task_runtime.shared().shutdown(0.5)
     try:
         fake = Fake(hang=True)
+        fake.hang_s = 30.0
         s = sv.Supervisor()
         s.add("portal", fake, hard=0.2)
         s.start("portal")
         began = time.monotonic()
         assert s.stop("portal") == sv.STUCK
-        assert time.monotonic() - began < 2
+        assert time.monotonic() - began < 10  # a stop that waits the hang out costs 30 s
         assert fake.stops == 1
         fake.release.set()
     finally:
@@ -260,19 +263,31 @@ def test_hung_stop_after_runtime_shutdown_is_still_bounded():
 
 
 def test_tick_probes_hung_services_concurrently():
+    # Oracle: probes overlap (counted in flight), not wall time, which depends on host load.
     fakes = [Fake() for _ in range(4)]
     release = threading.Event()
+    lock = threading.Lock()
+    in_flight = [0, 0]  # current, peak
+
+    def hung_probe():
+        with lock:
+            in_flight[0] += 1
+            in_flight[1] = max(in_flight[1], in_flight[0])
+        try:
+            return release.wait(5) and True
+        finally:
+            with lock:
+                in_flight[0] -= 1
+
     for f in fakes:
-        f.healthy = lambda: release.wait(5) and True
+        f.healthy = hung_probe
     s = sv.Supervisor()
     for i, f in enumerate(fakes):
         s.add(f"svc{i}", f, graceful=0.3, hard=0.05)
         s.start(f"svc{i}")
-    began = time.monotonic()
     states = s.tick()
-    elapsed = time.monotonic() - began
     release.set()
-    assert elapsed < 0.3 * 4 * 0.75        # not the sum of four probe deadlines
+    assert in_flight[1] >= 2, "probes ran one after another (peak in flight was 1)"
     assert set(states.values()) <= {sv.FAILED, sv.STUCK}
 
 
@@ -327,10 +342,11 @@ class SlowStart(Fake):
         self.fail_late = fail_late
         self.running = False
         self.stopped = threading.Event()
+        self.start_wait = 5.0
 
     def start(self):
         self.starts += 1
-        self.gate.wait(5)
+        self.gate.wait(self.start_wait)
         if self.fail_late:
             raise RuntimeError("late boom")
         self.running = True
@@ -343,11 +359,12 @@ class SlowStart(Fake):
 
 def test_hung_start_is_bounded_and_late_start_is_stopped():
     fake = SlowStart()
+    fake.start_wait = 30.0
     s = sv.Supervisor(clock=lambda: 0.0)
     s.add("portal", fake, start_timeout=0.1)
     began = time.monotonic()
     assert s.start("portal") == sv.FAILED
-    assert time.monotonic() - began < 1.0
+    assert time.monotonic() - began < 10.0  # waiting the slow start out costs 30 s
     assert "timed out" in s._services["portal"].last_error
     fake.gate.set()  # the abandoned start now completes
     assert fake.stopped.wait(2)

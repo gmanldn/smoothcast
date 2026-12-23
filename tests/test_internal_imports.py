@@ -45,7 +45,7 @@ def _top_level_names(tree: ast.Module) -> set[str] | None:
 
 
 def test_local_from_imports_resolve() -> None:
-    modules = {path.stem: path for path in SRC.glob("*.py")}
+    modules = {path.stem: path for path in sorted(SRC.glob("*.py"))}
     defined = {stem: _top_level_names(ast.parse(path.read_text(encoding="utf-8")))
                for stem, path in modules.items()}
     problems = []

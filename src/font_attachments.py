@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import pathlib
 import subprocess
+import threading
 from dataclasses import dataclass
 
 import cache_privacy
+import media_probe_runner
 import media_tools
 
 FONT_EXTENSIONS = frozenset({".ttf", ".otf", ".ttc", ".otc"})
@@ -63,13 +65,13 @@ def list_fonts(path: pathlib.Path) -> list[FontAttachment]:
     probe yields no fonts instead of breaking the cast.
     """
     try:
-        result = subprocess.run(
+        result = media_probe_runner._ffprobe_cancellable(
             [
                 media_tools.resolve_media_tool("ffprobe"), "-v", "error",
                 "-show_entries", "stream=index,codec_type:stream_tags=filename,mimetype",
                 "-of", "json", str(path),
             ],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=False,
+            threading.Event(),
         )
     except Exception:  # noqa: BLE001 - a probe failure must never break a cast
         return []
@@ -106,6 +108,14 @@ def _has_font_magic(path: pathlib.Path) -> bool:
     return header in _FONT_MAGIC
 
 
+def _discard(path: pathlib.Path) -> None:
+    """Best-effort removal; a leftover partial must not turn a skipped font into a failed cast."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: pathlib.Path) -> bool:
     """Extract one attachment, returning True only for a valid bounded font.
 
@@ -126,14 +136,14 @@ def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: 
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
         )
     except Exception:  # noqa: BLE001 - a failed dump must never break a cast
-        destination.unlink(missing_ok=True)
+        _discard(destination)
         return False
     try:
         size = destination.stat().st_size
     except OSError:
         return False
     if result.returncode != 0 or size <= 0 or size > MAX_FONT_BYTES or not _has_font_magic(destination):
-        destination.unlink(missing_ok=True)
+        _discard(destination)
         return False
     return True
 

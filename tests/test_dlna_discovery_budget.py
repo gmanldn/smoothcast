@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import dlna
 import errors
 from async_jobs import UserFacingError
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 
 DESCRIPTION = b"""<?xml version="1.0"?>
@@ -224,6 +224,41 @@ class DeadlineTests(unittest.TestCase):
         delayed["future"].set_result(delayed_result)
         self.assertEqual(found, before_late_completion)
 
+    def test_real_nested_description_path_survives_saturated_network_pool(self):
+        # #3872: the real dlna.discover runs inside a discovery protocol worker
+        # and nests its description GETs; a saturated general network pool and
+        # several slow descriptions must not starve the fast renderer.
+        import device_discovery_core
+        import task_runtime
+
+        runtime = task_runtime.Runtime()
+        release = threading.Event()
+        self.addCleanup(runtime.shutdown)
+        self.addCleanup(release.set)
+        busy = [threading.Event() for _ in range(task_runtime.LIMITS["network"])]
+        for ready in busy:
+            runtime.submit("network", runtime.scope(),
+                           lambda _s, ready=ready: (ready.set(), release.wait(5)))
+        self.assertTrue(all(ready.wait(2) for ready in busy))
+
+        fake = FakeSsdpSocket([reply("192.168.12.10"), reply("192.168.12.11"),
+                               reply("192.168.12.12"), reply("192.168.12.13")])
+
+        def fetch(url, *, expected_host, timeout=4.0):
+            if expected_host != "192.168.12.13":
+                release.wait(5.0)  # outlives the scan budget
+            return DESCRIPTION
+
+        started = time.monotonic()
+        with mock.patch.object(dlna.socket, "socket", return_value=fake), \
+             mock.patch.object(dlna.task_runtime, "shared", return_value=runtime), \
+             mock.patch.object(dlna, "_http_get", side_effect=fetch):
+            cast, renderers = device_discovery_core.scan_receivers(
+                lambda: [], lambda: dlna.discover(timeout=0.5), runtime)
+        self.assertLess(time.monotonic() - started, 3.0)  # hang guard only
+        self.assertEqual(cast, [])
+        self.assertEqual([device.host for device in renderers], ["192.168.12.13"])
+
 
 class RescanOwnershipTests(unittest.TestCase):
     def make_window(self, *, cast_scan=None, dlna_discover=None):
@@ -263,6 +298,7 @@ class RescanOwnershipTests(unittest.TestCase):
         window._scan_failed = lambda message: published.append(("error", message))
         return window, callbacks, published
 
+    @requires_gui_modules("cast_discovery.py")
     def test_completed_scan_is_published_before_the_queued_refresh_runs(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -276,6 +312,7 @@ class RescanOwnershipTests(unittest.TestCase):
         callbacks[1][1]((["current"], []))
         self.assertEqual(published, [(["stale"], []), (["current"], [])])
 
+    @requires_gui_modules("cast_discovery.py")
     def test_close_drops_scan_callbacks_without_touching_window(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -284,6 +321,7 @@ class RescanOwnershipTests(unittest.TestCase):
         self.assertEqual(published, [])
         self.assertFalse(window.scan_busy)
 
+    @requires_gui_modules("cast_discovery.py")
     def test_failed_earlier_scan_starts_queued_refresh(self):
         window, callbacks, published = self.make_window()
         window.scan_devices()
@@ -294,6 +332,7 @@ class RescanOwnershipTests(unittest.TestCase):
         callbacks[1][1]((["new"], []))
         self.assertEqual(published, [(["new"], [])])
 
+    @requires_gui_modules("cast_discovery.py")
     def test_total_discovery_failure_uses_catalogue_copy_and_code(self):
         def fail(message):
             raise OSError(message)

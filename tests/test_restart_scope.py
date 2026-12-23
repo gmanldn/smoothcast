@@ -282,3 +282,175 @@ def test_version_fixture_hashes_are_inline_and_parseable():
         source = text.encode("utf-8")
         assert hashlib.sha256(source).hexdigest()
         assert rs.version_identity_only(source, source)
+
+
+@pytest.mark.parametrize("value", ["compute_version()", "True", "-1", "1.0", "'40'", "39 + 1"])
+def test_executable_or_noncanonical_version_identity_requires_core(value):
+    changed = VERSION_OLD.replace("PATCH = 39", f"PATCH = {value}")
+    assert not rs.version_identity_only(VERSION_OLD.encode(), changed.encode())
+
+
+def test_duplicate_identity_and_invalid_allocation_require_core():
+    duplicate = VERSION_OLD.replace("PATCH = 39", "PATCH = 39\nPATCH = 40")
+    assert not rs.version_identity_only(duplicate.encode(), duplicate.encode())
+    allocation = VERSION_OLD.replace('"1c56bf789c853f51dd7bd97589625d9ef8edbf03"', '"not-a-sha"')
+    assert not rs.version_identity_only(VERSION_OLD.encode(), allocation.encode())
+
+
+def test_encoding_cookie_that_changes_code_semantics_requires_core():
+    old = ("# coding: utf-8\n" + VERSION_OLD + "\nmessage = 'café'\n").encode()
+    new = old.replace(b"coding: utf-8", b"coding: latin-1")
+    assert not rs.version_identity_only(old, new)
+
+
+@pytest.mark.parametrize("error", [OSError, ValueError, TypeError, RecursionError])
+@pytest.mark.parametrize("side", ["old", "new"])
+def test_unreadable_version_is_not_positive_restart_proof(error, side):
+    def broken(_path):
+        raise error("unavailable")
+    old = manifest(**{VERSION_PATH: DIG_A})
+    new = manifest(**{VERSION_PATH: DIG_B})
+    verdict = rs.classify(old, new,
+                          read_old=broken if side == "old" else lambda _: VERSION_OLD.encode(),
+                          read_new=broken if side == "new" else lambda _: VERSION_IDENTITY_NEW.encode())
+    assert verdict.scope == rs.SCOPE_CORE
+    assert verdict.reason == "unreadable_version"
+    assert verdict.core_paths == (VERSION_PATH,)
+
+
+def test_missing_version_bytes_do_not_supply_positive_restart_proof():
+    verdict = classify(manifest(**{VERSION_PATH: DIG_A}),
+                       manifest(**{VERSION_PATH: DIG_B}), VERSION_OLD.encode(), None)
+    assert verdict.reason == "unreadable_version"
+
+
+def test_ast_comparison_recursion_fails_closed(monkeypatch):
+    def too_deep(*args, **kwargs):
+        raise RecursionError("deep AST")
+    monkeypatch.setattr(rs.ast, "dump", too_deep)
+    assert not rs.version_identity_only(VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+
+
+# #8232: advisory plans must retain the complete old AND new dependency closure.
+def _service_views(*, shared=False, removed=False, extra=None):
+    import service_restart_scope as ss
+
+    roots = {name: ("src/" + name + ".py",) for name in ss.SERVICES}
+    edges = {path[0]: () for path in roots.values()}
+    edges["src/portal.py"] = ("src/web_helper.py",)
+    edges["src/web_helper.py"] = ("src/deep.py",)
+    edges["src/deep.py"] = ()
+    if shared:
+        edges["src/cast-agent.py"] = ("src/deep.py",)
+    if removed:
+        edges["src/portal.py"] = ()
+        del edges["src/web_helper.py"]
+        del edges["src/deep.py"]
+    files = {name: entry() for name in edges}
+    if extra:
+        files.update(extra)
+    return files, ss.DependencyView(ss.manifest_digest(rs._validated(files)), roots, edges)
+
+
+def _service_plan(old, new, old_view, new_view, old_bytes=None, new_bytes=None):
+    import service_restart_scope as ss
+
+    return ss.plan(old, new, old_view=old_view, new_view=new_view,
+                   read_old=lambda _: old_bytes, read_new=lambda _: new_bytes)
+
+
+def _bind_service_view(view, files):
+    from dataclasses import replace
+    import service_restart_scope as ss
+
+    return replace(view, manifest_digest=ss.manifest_digest(rs._validated(files)))
+
+
+@pytest.mark.parametrize("shared,expected", [(False, ("portal",)),
+                                            (True, ("portal", "cast-agent"))])
+def test_transitive_shared_dependencies_expand_restart_scope(shared, expected):
+    old, view = _service_views(shared=shared)
+    new = {**old, "src/deep.py": entry(DIG_B)}
+    verdict = _service_plan(old, new, view, _bind_service_view(view, new))
+    assert verdict.selective and verdict.affected == expected
+
+
+def test_removed_dependencies_are_still_owned_by_the_old_generation():
+    old, before = _service_views()
+    new, after = _service_views(removed=True)
+    new["src/portal.py"] = entry(DIG_B)
+    verdict = _service_plan(old, new, before, _bind_service_view(after, new))
+    assert verdict.selective and verdict.affected == ("portal",)
+
+
+def test_added_dependency_is_owned_by_the_new_generation():
+    old, before = _service_views(removed=True)
+    new, after = _service_views()
+    new["src/portal.py"] = entry(DIG_B)
+    assert _service_plan(old, new, before, _bind_service_view(after, new)).affected == ("portal",)
+
+
+def test_dependency_cycles_terminate_and_keep_transitive_owners():
+    from dataclasses import replace
+    old, view = _service_views(shared=True)
+    view = replace(view, edges={**view.edges, "src/deep.py": ("src/web_helper.py",)})
+    new = {**old, "src/deep.py": entry(DIG_B)}
+    assert _service_plan(old, new, view, _bind_service_view(view, new)).affected == ("portal", "cast-agent")
+
+
+@pytest.mark.parametrize("defect", ["missing", "stale", "dangling", "unknown", "unmapped"])
+def test_incomplete_dependency_evidence_never_proves_selective_restart(defect):
+    from dataclasses import replace
+    import service_restart_scope as ss
+
+    old, before = _service_views()
+    new = {**old, "src/deep.py": entry(DIG_B)}
+    after = _bind_service_view(before, new)
+    if defect == "missing":
+        after = None
+    elif defect == "stale":
+        after = before
+    elif defect == "dangling":
+        after = replace(after, edges={**after.edges, "src/deep.py": ("src/missing.py",)})
+    elif defect == "unknown":
+        after = replace(after, roots={**after.roots, "unrecognised": ("src/deep.py",)})
+    else:
+        new["data/unknown.dat"] = entry(DIG_B)
+        after = _bind_service_view(after, new)
+    verdict = _service_plan(old, new, before, after)
+    assert not verdict.selective
+    assert verdict.affected == ss.SERVICES
+
+
+def test_version_only_and_docs_can_settle_without_dependency_inventory():
+    before, after = VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode()
+    old = {VERSION_PATH: entry(hashlib.sha256(before).hexdigest(), len(before)),
+           "docs/readme.md": entry()}
+    new = {VERSION_PATH: entry(hashlib.sha256(after).hexdigest(), len(after)),
+           "docs/readme.md": entry(DIG_B)}
+    verdict = _service_plan(old, new, None, None, before, after)
+    assert verdict.affected == ()
+    assert verdict.reason == "non_loaded_only"
+
+
+def test_plan_never_uses_truncated_legacy_change_diagnostics():
+    from dataclasses import replace
+    old, before = _service_views(extra={f"src/z{i:03}.py": entry() for i in range(60)})
+    paths = tuple(name for name in old if name.startswith("src/z"))
+    edges = {**before.edges, **{path: () for path in paths}}
+    edges["src/portal.py"] += paths[:-1]
+    edges["src/cast-agent.py"] = paths[-1:]
+    before = replace(before, edges=edges)
+    new = {**old, **{name: entry(DIG_B) for name in paths}}
+    verdict = _service_plan(old, new, before, _bind_service_view(before, new))
+    assert verdict.affected == ("portal", "cast-agent")
+    assert verdict.selective
+
+
+def test_version_equivalence_requires_bytes_matching_both_manifests():
+    import service_restart_scope as ss
+    old = {VERSION_PATH: entry()}
+    new = {VERSION_PATH: entry(DIG_B)}
+    verdict = _service_plan(old, new, None, None, VERSION_OLD.encode(), VERSION_IDENTITY_NEW.encode())
+    assert verdict.affected == ss.SERVICES
+    assert not verdict.selective

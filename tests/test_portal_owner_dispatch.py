@@ -146,3 +146,27 @@ def test_portal_dispatch_uses_real_independent_owner(monkeypatch):
         assert result != caller
     finally:
         assert owner.shutdown(2)
+
+@pytest.mark.parametrize("operation,expected", [
+    ("queue_remove", ["mutated", "published", "completed"]),
+    ("queue_move", ["mutated", "published", "completed"]),
+    ("queue_next", ["mutated", "published", "completed"]),
+    ("queue_clear", ["mutated", "published", "completed"]),
+    ("queue_add_key", ["mutated", "published", "completed"]),
+    ("command", ["mutated", "completed", "published"]),
+])
+def test_queue_acknowledgement_follows_publication(monkeypatch, operation, expected):
+    order = []
+    original_event = threading.Event
+
+    class ObservedEvent(original_event):
+        def set(self):
+            order.append("completed")
+            super().set()
+
+    monkeypatch.setattr(portal_dispatch, "threading", SimpleNamespace(Event=ObservedEvent))
+    host = SimpleNamespace(_portal_handle=lambda *_: order.append("mutated") or "accepted",
+                           _publish_portal_status=lambda: order.append("published"))
+    scheduler = SimpleNamespace(idle_add=lambda callback: callback())
+    assert portal_dispatch.dispatch(host, operation, {}, scheduler=scheduler) == "accepted"
+    assert order == expected

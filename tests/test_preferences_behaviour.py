@@ -16,7 +16,7 @@ from unittest import mock
 import picture_adjustments
 import portal_room
 import preference_choices
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,6 +52,7 @@ def extracted_preferences(*names):
     return namespace["Methods"]
 
 
+@requires_gui_modules("cast_ui.py")
 def test_preferences_open_reuses_window_and_resynchronises_without_casting():
     source = main_window_methods()
     methods = "class UI:\n" + "\n".join(
@@ -84,6 +85,7 @@ def test_preferences_open_reuses_window_and_resynchronises_without_casting():
         assert len(created) == 2  # fresh view after an actual close
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_reopening_reads_latest_config_and_updates_on_main_context():
     UI = extracted_preferences("sync_from_owner", "_sync_update_status", "_sync_auto_staging")
     prefs = UI()
@@ -136,6 +138,7 @@ def test_reopening_reads_latest_config_and_updates_on_main_context():
     prefs.gain.set_value.assert_called_with(12.0)
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_rejected_manual_update_check_restores_retry_button():
     UI = extracted_preferences("_check_updates_now")
     UI._check_updates_now.__globals__["_ROOT"] = ROOT
@@ -165,6 +168,7 @@ def test_rejected_manual_update_check_restores_retry_button():
     )
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_auto_staging_consent_is_shown_only_for_enabled_linux_timer(tmp_path, monkeypatch):
     UI = extracted_preferences("_auto_stage_timer_installed")
     helper = UI._auto_stage_timer_installed
@@ -184,6 +188,7 @@ def test_auto_staging_consent_is_shown_only_for_enabled_linux_timer(tmp_path, mo
     assert helper() is False
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_auto_staging_toggle_persists_consent_only_for_develop(monkeypatch):
     UI = extracted_preferences("_set_auto_staging", "_auto_stage_timer_installed")
     prefs = UI()
@@ -205,6 +210,7 @@ def test_auto_staging_toggle_persists_consent_only_for_develop(monkeypatch):
     save.assert_not_called()
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_unaccepted_manual_update_check_restores_retry_button():
     UI = extracted_preferences("_check_updates_now")
     UI._check_updates_now.__globals__["_ROOT"] = ROOT
@@ -235,6 +241,7 @@ def test_unaccepted_manual_update_check_restores_retry_button():
     )
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_preferences_choices_delegate_to_existing_owner_callbacks():
     UI = extracted_preferences("_change_choice", "_change_switch", "_change_gain")
     prefs = UI()
@@ -278,6 +285,7 @@ def test_preferences_choices_delegate_to_existing_owner_callbacks():
     owner.gain_spin.set_value.assert_called_once()
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_subtitle_selection_is_opt_in_and_cancel_path_reuses_owner():
     UI = extracted_preferences("_change_choice", "_subtitle_selected")
     prefs = UI()
@@ -303,6 +311,7 @@ def test_subtitle_selection_is_opt_in_and_cancel_path_reuses_owner():
     prefs.sync_from_owner.assert_called_once()
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_picture_changes_are_saved_per_film_and_reset_clears_only_that_film():
     UI = extracted_preferences("_picture_changed", "_reset_picture")
     prefs = UI()
@@ -332,6 +341,7 @@ def test_picture_changes_are_saved_per_film_and_reset_clears_only_that_film():
     save.assert_called_once_with(prefs.owner.cfg)
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_picture_changes_without_a_film_update_the_global_defaults():
     UI = extracted_preferences("_picture_changed")
     prefs = UI()
@@ -345,6 +355,7 @@ def test_picture_changes_without_a_film_update_the_global_defaults():
     assert "picture_by_file" not in prefs.owner.cfg
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_picture_change_reconciles_with_the_live_room_command():
     UI = extracted_preferences("_picture_changed")
     prefs = UI()
@@ -372,6 +383,7 @@ def test_picture_change_reconciles_with_the_live_room_command():
     prefs._refresh_picture_preview.assert_called_once_with()
 
 
+@requires_gui_modules("preferences_picture_ui.py", "preferences_tracks_ui.py", "preferences_update_ui.py", "preferences_ui.py")
 def test_cancelling_a_manual_update_check_restores_retry_and_ignores_late_result():
     UI = extracted_preferences("_check_updates_now", "_cancel_update_check")
     UI._check_updates_now.__globals__["_ROOT"] = ROOT

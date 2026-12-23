@@ -8,6 +8,7 @@ badge, and ``conditional_headers`` / ``handle_response`` implement ETag / If-Mod
 from __future__ import annotations
 
 import re
+from datetime import timezone
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
@@ -33,6 +34,17 @@ def _depth_ok(root: ET.Element) -> bool:
             return False
         stack.extend((c, d + 1) for c in el)
     return True
+
+
+def _pub_timestamp(text: str | None) -> float | None:
+    """Epoch seconds for a feed date; an offset-less ("-0000") date is UTC, never the host zone."""
+    try:
+        moment = parsedate_to_datetime(text)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment.timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def _dur(text: str | None) -> float | None:
@@ -76,10 +88,7 @@ def parse_feed(data: bytes) -> tuple[dict | None, str]:
                 if url and (typ.startswith(AUDIO_TYPES) or _AUDIO_EXT.search(url)):
                     enc = url
             elif n in ("pubdate", "published", "updated"):
-                try:
-                    pub = parsedate_to_datetime(c.text).timestamp()
-                except (TypeError, ValueError):
-                    pub = None
+                pub = _pub_timestamp(c.text)
             elif n == "duration":
                 dur = _dur(c.text)
         if enc:

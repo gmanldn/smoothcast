@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 
+import errors
 import frozen_runtime
 import paths
 import task_runtime
@@ -70,11 +71,22 @@ def _run(args: list[str], timeout: float = 10) -> subprocess.CompletedProcess:
     )
 
 
+_cast_helper: Callable[[list[str]], list[str]] | None = None
+
+
+def set_cast_helper(builder: Callable[[list[str]], list[str]] | None) -> None:
+    """Route the raw ``catt ... cast`` subprocess through another helper (headless core, #2007)."""
+    global _cast_helper
+    _cast_helper = builder
+
+
 def catt_command(args: list[str]) -> list[str]:
     # All catt invocations (including the encoder's raw cast subprocess) must
     # use the same receiver route. Keep the public/session identity unchanged.
     if len(args) >= 2 and args[0] == "-d" and isinstance(_backend, CattBackend):
         args = [args[0], _backend.receiver_route(args[1]), *args[2:]]
+    if args and _cast_helper is not None and "cast" in args[:3]:
+        return _cast_helper(args)
     if args and demo_mode.active() and "cast" in args[:3]:
         return [sys.executable, str(pathlib.Path(__file__).with_name("demo_cast_helper.py")), *args]
     return frozen_runtime.catt_command(str(CATT), args)
@@ -110,7 +122,7 @@ def _catt_scan(timeout: float = 30) -> list[Device]:
         raise CastError((result.stderr or "device scan failed").strip())
     try:
         data = json.loads(result.stdout or "{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         raise CastError("device scan returned invalid output") from None
     if not isinstance(data, dict):
         raise CastError("device scan returned an unexpected payload")
@@ -222,7 +234,7 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
         return None
     try:
         payload = json.loads(result.stdout or "{}")
-    except ValueError:
+    except (ValueError, RecursionError):
         _info_failed(device, "status helper returned unreadable output")
         return None
     if not isinstance(payload, dict) or not payload:
@@ -234,8 +246,6 @@ def _catt_info(device: str, timeout: float = 8) -> ReceiverInfo | None:
 
 def _record_code(code: str, context: object) -> None:
     """Tag catt failures with the same catalogue codes as the PyChromecast backend (#207)."""
-    import errors
-
     errors.record(code, context)
 
 
@@ -325,6 +335,17 @@ class CattBackend:
             self._verified_hosts[device] = (host, now)
         return host
 
+    def observe_discovered(self, host: str, timeout: float = 8) -> ReceiverInfo | None:
+        """Background observation uses only the shared read-only mirror."""
+        target = _private_ipv4(host)
+        if target is None or timeout < 0.5:
+            return None
+        return self._mirror.info(target, min(timeout, 4.0))
+
+    def passive_reachable(self, host: str, port: int) -> bool:
+        """Read existing compatibility status evidence, without network I/O."""
+        return port == 8009 and self._mirror.passive_reachable(host)
+
     def reset_status_route(self, device: str) -> None:
         """Forget the kept status connection so the next read reconnects."""
         host = self._mirror_routes.pop(device, None)
@@ -332,16 +353,26 @@ class CattBackend:
             self._mirror.forget(host)
 
     def scan(self, timeout: float = 30) -> list[Device]:
+        deadline = time.monotonic() + max(0.0, timeout)
+        failed = False
         try:
             devices = _passive_cast_scan(timeout)
-        except Exception:  # noqa: BLE001 - fall back to the compatibility scan on any discovery failure
-            # Older/broken discovery environments retain the compatibility
-            # path. Its JSON keys collapse duplicate names, so do not use
-            # that result as evidence for an automatic IP route.
-            self._advertisements = ()
-            return _catt_scan(timeout)
-        self._advertisements = tuple(devices)
-        return devices
+        except Exception:  # noqa: BLE001 - compatibility scan on discovery failure
+            devices = []
+            failed = True
+        if devices:
+            self._advertisements = tuple(devices)
+            return devices
+        # Empty multicast results can be transient. Try the existing
+        # compatibility route within the original budget, not just on error.
+        # Its JSON keys collapse duplicate names: never grant route authority.
+        self._advertisements = ()
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            return _catt_scan(remaining)
+        if failed:
+            raise errors.coded(CastError("Cast discovery budget expired"), "discovery.failed")
+        return []
 
     def receiver_route(self, name: str) -> str:
         """Avoid repeated mDNS lookups only for a uniquely verified receiver."""
@@ -547,6 +578,8 @@ _CATT_MEDIA_KEYS = (
 
 
 _MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
+# How long a freshly joined media app may take to report its session before it counts as idle.
+_SESSION_GRACE_S = 1.5
 
 
 class _StatusMirror:
@@ -563,6 +596,7 @@ class _StatusMirror:
         self._host_locks = tuple(threading.RLock() for _ in range(8))
         self._closed = False
         self._casts: dict[str, object] = {}
+        self._reachability: dict[str, tuple[object, float]] = {}
 
     def info(self, host: str, timeout: float) -> ReceiverInfo | None:
         with self._host_lock(host):
@@ -602,6 +636,10 @@ class _StatusMirror:
                 _info_failed(host, f"direct status connection failed: {type(exc).__name__}")
                 return None
             if status is not None:
+                if reused:
+                    with self._lock:
+                        if not self._closed and self._casts.get(host) is chromecast:
+                            self._reachability[host] = (chromecast, time.monotonic())
                 return status
             self._drop(host)
             if deadline - time.monotonic() < 1.0:
@@ -612,7 +650,7 @@ class _StatusMirror:
     @staticmethod
     def _observe(cc: Any, deadline: float, *, reused: bool) -> ReceiverInfo | None:
         """Current status, or None when a *reused* connection proved stale."""
-        from pychromecast_backend import PyChromecastBackend
+        from pychromecast_backend import PyChromecastBackend, _request_passive_media_status
 
         cc.wait(timeout=max(0.1, deadline - time.monotonic()))
         client = getattr(cc, "socket_client", None)
@@ -630,38 +668,57 @@ class _StatusMirror:
         cast_status = cc.status
         media = cc.media_controller
         app_id = getattr(cast_status, "app_id", None)
+        identity = (app_id, getattr(cast_status, "session_id", None))
+        previous = getattr(cc, "_sc_observed_app_session", None)
         no_session = getattr(media.status, "media_session_id", None) is None
         namespaces = getattr(client, "app_namespaces", None) or ()
+        if (reused and previous is not None and previous != identity
+                and app_id and _MEDIA_NAMESPACE in namespaces):
+            # A live socket is not proof its cached media belongs to the new app.
+            # Rejoin through the existing bounded recovery before publishing it.
+            return None
         if app_id and no_session and _MEDIA_NAMESPACE in namespaces:
             # A freshly joined media app reports its session shortly after. Apps
             # without a media channel (backdrop, launcher) never will: do not wait.
             try:
-                media.update_status()
+                _request_passive_media_status(cc)
             except Exception as exc:  # noqa: BLE001 - a failed media status refresh is logged; polling continues
                 log_backend_failure(f"media status refresh failed: {exc}")
-            wait_until = min(deadline, time.monotonic() + 1.5)
+            # A connection that already saw this same app without a session knows
+            # the app is idle: waiting again (or reconnecting) every poll gains nothing.
+            idle_known = reused and getattr(cc, "_sc_idle_app", None) == app_id
+            wait_until = min(deadline, time.monotonic() + (0.0 if idle_known else _SESSION_GRACE_S))
             while (time.monotonic() < wait_until
                    and getattr(media.status, "media_session_id", None) is None):
                 time.sleep(0.05)
-            if reused and getattr(media.status, "media_session_id", None) is None:
-                # Alive but never joined the running app's media channel: only a
-                # fresh connection can recover it.
-                return None
+            if getattr(media.status, "media_session_id", None) is None:
+                if reused and not idle_known:
+                    # Alive but never joined the running app's media channel: only a
+                    # fresh connection can recover it.
+                    return None
+                cc._sc_idle_app = app_id  # a fresh join that found no session
+        # Receiver app evidence wins over stale media-controller cache. Do not
+        # reinsert raw CATT fields after the status adapter invalidated media.
+        media_status = media.status
+        no_app = cast_status is not None and hasattr(cast_status, "app_id") and not app_id
+        no_channel = client is not None and hasattr(client, "app_namespaces") and _MEDIA_NAMESPACE not in namespaces
+        if no_app or no_channel:
+            media_status = None
         status = PyChromecastBackend._status_dict(
-            cast(Any, None), media.status, cast_status)
+            cast(Any, None), media_status, cast_status)
         # A kept connection's last report ages; extrapolate like the receiver.
-        adjusted = getattr(media.status, "adjusted_current_time", None)
+        adjusted = getattr(media_status, "adjusted_current_time", None)
         if isinstance(adjusted, (int, float)) and "current_time" in status:
             status["current_time"] = adjusted
-        for key in ("display_name", "status_text"):
-            value = getattr(cast_status, key, None)
-            if value:
-                status[key] = value  # type: ignore[literal-required]
         # Same media keys as `catt info -j`, so every caller sees one shape.
         for key in _CATT_MEDIA_KEYS:
-            value = getattr(media.status, key, None)
+            value = getattr(media_status, key, None)
             if value is not None and key not in status:
                 status[key] = value  # type: ignore[literal-required]
+        current = cc.status
+        if (getattr(current, "app_id", None), getattr(current, "session_id", None)) != identity:
+            return None  # app changed during observation; never publish a mixed sample
+        cc._sc_observed_app_session = identity
         return status
 
     @staticmethod
@@ -670,6 +727,17 @@ class _StatusMirror:
             cast(Any, chromecast).disconnect(timeout=1)
         except Exception as exc:  # noqa: BLE001 - a failed disconnect is logged
             log_backend_failure(f"receiver disconnect failed: {exc}")
+
+    def passive_reachable(self, host: str) -> bool:
+        """Recent acknowledged status on the current socket, without waiting on I/O."""
+        with self._lock:
+            evidence = self._reachability.get(host)
+            if (self._closed or evidence is None
+                    or self._casts.get(host) is not evidence[0]
+                    or not 0 <= time.monotonic() - evidence[1] <= 30.0):
+                return False
+            client = getattr(evidence[0], "socket_client", None)
+            return getattr(client, "is_connected", False) is True
 
     def connected(self, host: str) -> bool:
         """True only while the kept socket is live; stale caches never answer."""
@@ -689,6 +757,7 @@ class _StatusMirror:
         with self._host_lock(host):
             with self._lock:
                 chromecast = self._casts.pop(host, None)
+                self._reachability.pop(host, None)
             if chromecast is not None:
                 try:
                     cast(Any, chromecast).disconnect(timeout=1)
@@ -701,6 +770,7 @@ class _StatusMirror:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._reachability.clear()
             hosts = list(self._casts)
         for host in hosts:
             self._drop(host)
@@ -742,6 +812,20 @@ def configure_backend(name: str | None = None) -> None:
         use_pychromecast_backend()
     else:
         raise ValueError("SMOOTHCAST_CAST_BACKEND must be 'catt' or 'pychromecast'")
+
+
+def observe_discovered(host: str, timeout: float = 8) -> ReceiverInfo | None:
+    """Read discovered receiver status without compatibility helper fallback."""
+    reader = getattr(_backend, "observe_discovered", None)
+    if callable(reader):
+        return reader(host, timeout=timeout)
+    return _backend.info(host, timeout=timeout)
+
+
+def passive_reachable(host: str, port: int) -> bool:
+    """Optional backend-local evidence; never connect or issue a command."""
+    reader = getattr(_backend, "passive_reachable", None)
+    return callable(reader) and reader(host, port) is True
 
 
 def supports_push_status() -> bool:
@@ -864,7 +948,9 @@ def command(device: str, *args: str, timeout: float = 12) -> tuple[bool, str]:
 
 
 def _is_idempotent(args: tuple[str, ...]) -> bool:
-    if args in {("play",), ("pause",), ("stop",)}:
+    # STOP is only idempotent within a particular media session. After a
+    # timeout its outcome is unknown; a second STOP could stop a new cast.
+    if args in {("play",), ("pause",)}:
         return True
     if len(args) != 2:
         return False
@@ -877,7 +963,7 @@ def _is_idempotent(args: tuple[str, ...]) -> bool:
 
 
 def idempotent_command(device: str, *args: str) -> tuple[bool, str]:
-    """Retry one timed-out absolute transport/volume command exactly once."""
+    """Retry one eligible timed-out command exactly once; never retry STOP."""
     if not device.strip():
         return False, NO_DEVICE_MESSAGE
     retryable = _is_idempotent(args)

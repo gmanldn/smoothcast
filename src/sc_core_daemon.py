@@ -12,68 +12,102 @@ import signal
 import sys
 import threading
 from pathlib import Path
-from collections.abc import Mapping
-from typing import Any
 
-import local_api
-import headless_owner
+import boot_telemetry
+import daemon_launch
+import daemon_telemetry
+import portal
+import headless_portal
+import headless_state
 import local_api_transport
+import owner_arbitration
 import sc_core
+import sc_core_steps
+import shutdown_plan
 
+MAX_SOCKET_PATH = owner_arbitration.MAX_SOCKET_PATH
 ALREADY_RUNNING = 3  # exit status when another live core owns this user's socket
 
 
-def socket_path(env: Mapping[str, str] | None = None) -> Path:
-    source: Mapping[str, str] = os.environ if env is None else env
-    base = source.get("XDG_RUNTIME_DIR") or f"/tmp/smoothcast-{os.getuid()}"
-    return Path(base) / "smoothcast" / "core.sock"
+socket_path = owner_arbitration.socket_path
+make_ports = sc_core_steps.make_ports
+make_handler = sc_core_steps.make_handler
 
 
-def make_ports(stop: threading.Event) -> sc_core.CorePorts:
-    return sc_core.CorePorts(
-        closing=stop.is_set,
-        ensure_mesh=lambda address: None,
-        mesh_summary=lambda: {},
-        cast_summary=lambda: {},
-    )
-
-
-def make_handler(core: sc_core.ScCore, owner: headless_owner.HeadlessOwner | None = None):
-    owner = owner if owner is not None else headless_owner.HeadlessOwner()
-
-    def handle(command: str, args: dict) -> Any:
-        if command == "status":
-            return {**core.snapshot(), "room": owner.snapshot()}
-        if command in local_api.COMMANDS:
-            return owner.handle(command, args)
-        return {"accepted": False, "reason": "unknown_command", "command": "unknown"}
-    return handle
-
-
-def run(path: Path | None = None, stop: threading.Event | None = None) -> int:
+def run(path: Path | None = None, stop: threading.Event | None = None,
+        timer: boot_telemetry.BootTimer | None = None) -> int:
     stop = stop or threading.Event()
-    core = sc_core.ScCore(ports=make_ports(stop))
-    server = local_api_transport.LocalApiServer(path or socket_path(), make_handler(core))
-    try:
-        # Take the per-user singleton lock before the coordinator (and its
-        # liveness beat) starts, so a refused duplicate never runs one.
-        server.start()
-    except local_api_transport.AlreadyRunning:
-        print("smoothcast core is already running for this user", file=sys.stderr)
+    timer = timer or boot_telemetry.BootTimer()  # ms since process start (#3765)
+    receiver = os.environ.get("SMOOTHCAST_RECEIVER", "").strip()
+    owner = sc_core_steps.make_owner()
+    receiver_port = sc_core_steps.make_receiver(receiver)
+    checkpoint = sc_core_steps.ProfileCheckpoint(headless_state.QueueCheckpoint(owner))
+    hosted: list[headless_portal.HostedPortal] = []  # filled once the portal is up
+    core = sc_core.ScCore(ports=make_ports(stop, hosted))  # each tick keeps the room's mesh alive
+    publish = sc_core_steps.publisher(checkpoint, hosted)
+    owner.on_change = publish  # receiver-status outcomes (#3369) reach the portal too
+    owner.on_attached = checkpoint.resume_playback  # a restored guest cast resumes once
+    path = path or socket_path()
+    server = local_api_transport.LocalApiServer(
+        path, make_handler(core, owner, publish, checkpoint))
+    if not sc_core_steps.claim(server, path):
         return ALREADY_RUNNING
+    owner_fd = sc_core_steps.claim_profile(owner, receiver_port, checkpoint)
+    receiver_state = ("not_owner" if owner_fd is None else
+                      "attached" if receiver_port is not None else "none_configured")
+    timer.mark("receiver")
+    # Only the claimed core classifies the previous exit and marks this run live: a crash
+    # or SIGKILL leaves it 'running', so the next start counts it unclean (#465).
+    shutdown_plan.begin_ledger()
+    daemon_telemetry.start()  # only a claimed core counts a start (#3330)
     try:
+        checkpoint.restore()  # only the profile owner reads the queue a previous run saved
+        if owner.has_receiver:
+            owner.spawn_resume(checkpoint.resume_playback)  # a receiver bound before the restore
+        try:
+            portal_host = headless_portal.serve(owner, os.environ)
+            if portal_host is not None:
+                hosted.append(portal_host)
+                if owner_fd is not None:
+                    import portal_update_runner
+                    portal_update_runner.attach_daemon(portal_host, owner, stop, os.environ)
+                checkpoint.bind_portal(portal_host.host)
+                sc_core_steps.bind_settings(owner, portal_host.host)
+                portal_host.persist_port()
+                headless_portal.start_mpris(portal_host)
+                portal_host.publish_endpoint()
+                timer.mark("portal")
+                portal_host.on_pin_rotated = lambda _pin: portal_host.publish_endpoint()
+        except (OSError, ValueError, portal.PortalError) as exc:
+            print(f"smoothcast core could not host the portal: {exc}", file=sys.stderr)
+            return 1
         core.start()
-        stop.wait()
+        sc_core_steps.start_install_store()
+        daemon_launch.publish_build_identity()
+        boot_telemetry.note_boot(timer, receiver_state)
+        sc_core_steps.wait_for_stop(stop, hosted, owner, owner_fd is not None, os.environ)
     finally:
-        server.close()
-        core.stop()
+        # Each later step must still run when an earlier one raises: the counted start
+        # needs its stop, and the per-user ownership lock must not outlive the exit.
+        try:
+            sc_core_steps.shutdown(owner, hosted, server, core, checkpoint)
+        finally:
+            try:
+                daemon_telemetry.stop()
+            finally:
+                owner_arbitration.release(owner_fd)
     return 0
 
 
 def main() -> int:
+    import portal_host_failures
+    portal_host_failures.install()  # escaped failures reach the host's page, not only the log (#3413)
     stop = threading.Event()
-    for name in ("SIGINT", "SIGTERM"):
-        signal.signal(getattr(signal, name), lambda *_: stop.set())
+    # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            signal.signal(number, lambda *_: stop.set())
     return run(stop=stop)
 
 

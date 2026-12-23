@@ -17,16 +17,20 @@ snapshot reports ``alive``, ``seq``, ``uptime_s``, ``beat_age_ms``,
 
 For an out-of-process supervisor (the #1232/#692 direction) the current beat is
 mirrored to a bounded, atomic, owner-only ``core-liveness.json`` in the
-per-user state dir. The mirror is written only after the in-memory beat
-advances, is a single small rename and is never fsynced: a lost, torn or
-foreign mirror reads as not-alive, while a failed write can never stop the
-thread. ``gui_age_ms`` is the only value posted by the GUI; it is optional and
-never required for the core beat.
+per-user state dir. The in-memory beat still advances every ``INTERVAL_S``, but
+the mirror is rewritten at most once per ``MIRROR_INTERVAL_S`` (10 s) while
+idle, so an idle daemon does not rename the file 86,400 times a day (#3626).
+The record carries ``interval_s = MIRROR_INTERVAL_S`` so a reader derives the
+30 s staleness window from the file itself. The mirror is a single small rename
+and is never fsynced: a lost, torn or foreign mirror reads as not-alive while a
+failed write can never stop the thread. ``gui_age_ms`` is the only value posted
+by the GUI; it is optional and never required for the core beat.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -41,6 +45,7 @@ import task_runtime
 INTERVAL_S = 1.0           # seconds between beats
 JOIN_TIMEOUT_S = 0.2       # short: shutdown plans give each step <= 0.4 s
 STALE_INTERVALS = 3.0      # a beat older than three intervals is not alive
+MIRROR_INTERVAL_S = 10.0   # disk mirror cadence; the in-memory beat stays at INTERVAL_S
 FILE_NAME = "core-liveness.json"
 FILE_SCHEMA = 1
 MAX_FILE_BYTES = 512       # the fixed record is ~150 bytes; bound any read/write
@@ -63,7 +68,7 @@ def _resolve_path(path: object) -> Path | None:
 def _bounded(value: Any, limit: int = MAX_SEQ) -> int:
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     return max(0, min(number, limit))
 
@@ -99,6 +104,7 @@ class CoreLiveness:
         self._started_mono = _STARTING
         self._beat_at: float | None = None
         self._gui_at: float | None = None
+        self._mirror_at: float | None = None
         self.epoch = secrets.token_hex(4)
         self.seq = 0
         self.errors = 0
@@ -197,14 +203,24 @@ class CoreLiveness:
             self.beat()
 
     def _publish(self) -> None:
-        """Best-effort atomic mirror of the current beat; never raises."""
+        """Best-effort atomic mirror of the current beat; never raises.
+
+        The in-memory beat advances every ``INTERVAL_S``, but the disk mirror is
+        rewritten at most once per ``MIRROR_INTERVAL_S`` while idle (#3626); a
+        reader stays correct because the record carries that longer interval.
+        """
         path = self._path
         if path is None:
             return
+        now = self._clock()
         wall = self._wall()
         with self._lock:
+            previous = self._mirror_at
+            if previous is not None and now - previous < MIRROR_INTERVAL_S:
+                return
+            self._mirror_at = now
             record = {"schema": FILE_SCHEMA, "epoch": self.epoch, "seq": self.seq,
-                      "at": float(wall), "interval_s": round(self._interval, 3),
+                      "at": float(wall), "interval_s": round(MIRROR_INTERVAL_S, 3),
                       "pid": os.getpid()}
         payload = json.dumps(record, separators=(",", ":"), sort_keys=True).encode("ascii")
         if len(payload) > MAX_FILE_BYTES:
@@ -229,7 +245,7 @@ class CoreLiveness:
 
 def _replace_atomically(path: Path, payload: bytes) -> None:
     """Write one bounded owner-only record and rename it over *path*."""
-    # A heartbeat, rewritten every interval: atomic but not fsynced, as before.
+    # A heartbeat, mirrored at most every MIRROR_INTERVAL_S: atomic but not fsynced.
     store.replace_bytes(path, payload, durable=False)
 
 
@@ -256,26 +272,39 @@ def _load(path: Path) -> tuple[dict[str, Any] | None, str]:
 
 
 def read_beat(path: object = _DEFAULT, *, now: float | None = None) -> dict[str, Any]:
-    """Fresh published beat, or a not-alive record for missing/corrupt/stale.
+    """Validate the bounded mirror before treating it as a current heartbeat.
 
-    Never raises and never trusts an unbounded file: a supervisor that cannot
-    prove the core is current must see ``alive=False``, never a guess.
+    Freshness is evidence of a recent publication, not proof of PID identity
+    or authority to stop/restart a process.
     """
-    target = _resolve_path(path)
-    if target is None:
-        return _not_alive("disabled")
     try:
+        target = _resolve_path(path)
+        if target is None:
+            return _not_alive("disabled")
         record, reason = _load(target)
         if record is None:
             return _not_alive(reason)
-        at = float(record["at"])
-        seq = _bounded(record.get("seq"))
-        interval = max(0.01, min(float(record.get("interval_s", INTERVAL_S)), 3600.0))
-    except (KeyError, TypeError, ValueError):
+        schema, seq, pid, epoch = (record.get(k) for k in ("schema", "seq", "pid", "epoch"))
+        if (type(schema) is not int or schema != FILE_SCHEMA
+                or type(seq) is not int or not 1 <= seq <= MAX_SEQ
+                or type(pid) is not int or pid <= 0
+                or not isinstance(epoch, str) or len(epoch) != 8
+                or any(c not in "0123456789abcdef" for c in epoch)):
+            return _not_alive("corrupt")
+        at, interval = record["at"], record["interval_s"]
+        moment = time.time() if now is None else now
+        if any(type(v) not in (int, float) or not math.isfinite(v)
+               for v in (at, interval, moment)):
+            return _not_alive("corrupt")
+        if not 0.01 <= interval <= 3600.0:
+            return _not_alive("corrupt")
+        age = moment - at
+        if not math.isfinite(age):
+            return _not_alive("corrupt")
+        # Clamp before multiplication/int conversion, even for huge finite ages.
+        age_ms = int(min(max(age, 0.0), MAX_AGE_MS / 1000) * 1000)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return _not_alive("corrupt")
-    moment = time.time() if now is None else float(now)
-    age = moment - at
-    age_ms = _age_ms(moment, at)
     if age < -1.0 or age > interval * STALE_INTERVALS:
         return _not_alive("stale", seq=seq, interval_s=interval, age_ms=age_ms)
     return {"alive": True, "seq": seq, "age_ms": age_ms,

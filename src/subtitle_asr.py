@@ -1,0 +1,117 @@
+"""Policy core for opt-in local speech-recognition subtitles (#8530).
+
+Pure and GTK-free. It decides *whether* a transcription job may start, which
+language it runs in, and which recognised cues may be accepted for the media
+that is playing now. It never captures audio or talks to a receiver.
+
+* Off by default; any remote service needs separate explicit consent.
+* Only the authorised current media audio is a valid source.
+* Transcription (same language) is never labelled translation.
+* Language choices come from the installed model's capability only.
+* Work is bounded; late results for a superseded generation are dropped.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Iterable
+
+MAX_QUEUED_SEGMENTS = 8
+MAX_CUE_SECONDS = 15.0
+MIN_CONFIDENCE = 0.35
+VALID_SOURCES = frozenset({"media_audio"})
+AUTO = "auto"
+
+
+class AsrRefused(ValueError):
+    """Raised when a job must not start."""
+
+
+@dataclass(frozen=True)
+class AsrRequest:
+    enabled: bool = False
+    source: str = "media_audio"
+    language: str = AUTO
+    task: str = "transcribe"  # or "translate"
+    remote: bool = False
+    remote_consent: bool = False
+    has_usable_track: bool = False
+
+
+def available_languages(model_languages: Iterable[str]) -> tuple[str, ...]:
+    """Explicit choices: auto plus exactly what the installed model supports."""
+    seen = sorted({str(x).strip().lower() for x in model_languages if str(x).strip()})
+    return (AUTO, *[x for x in seen if x != AUTO])
+
+
+def validate(req: AsrRequest, model_languages: Iterable[str]) -> AsrRequest:
+    if not req.enabled:
+        raise AsrRefused("speech subtitles are off")
+    if req.has_usable_track:
+        raise AsrRefused("a usable subtitle track already exists")
+    if req.source not in VALID_SOURCES:
+        raise AsrRefused("only current media audio may be transcribed")
+    if req.task not in ("transcribe", "translate"):
+        raise AsrRefused("unknown task")
+    if req.remote and not req.remote_consent:
+        raise AsrRefused("remote recognition needs explicit consent")
+    lang = (req.language or AUTO).strip().lower()
+    if lang not in available_languages(model_languages):
+        raise AsrRefused(f"language {lang!r} is unsupported by the installed model")
+    if lang == AUTO and req.task == "translate":
+        pass  # translation target is fixed by the model; source may be detected
+    return AsrRequest(True, req.source, lang, req.task, req.remote,
+                      req.remote_consent, False)
+
+
+@dataclass(frozen=True)
+class Cue:
+    start: float
+    end: float
+    text: str
+    confidence: float = 1.0
+    language: str = ""
+    translated: bool = False
+
+
+class CueSession:
+    """Accepts recognised cues for one (source, generation); fenced on change."""
+
+    def __init__(self, source_id: str, duration: float | None = None) -> None:
+        self.source_id = source_id
+        self.generation = 0
+        self.duration = duration
+        self.cues: list[Cue] = []
+        self.pending = 0
+
+    def fence(self) -> int:
+        """Seek or rolling update: invalidate in-flight work, keep nothing stale."""
+        self.generation += 1
+        self.pending = 0
+        self.cues = []
+        return self.generation
+
+    def try_enqueue(self) -> bool:
+        if self.pending >= MAX_QUEUED_SEGMENTS:
+            return False
+        self.pending += 1
+        return True
+
+    def accept(self, source_id: str, generation: int, cue: Cue) -> bool:
+        if self.pending:
+            self.pending -= 1
+        if source_id != self.source_id or generation != self.generation:
+            return False
+        text = " ".join(cue.text.split())
+        if not text or cue.confidence < MIN_CONFIDENCE:
+            return False
+        start, end = max(0.0, cue.start), cue.end
+        if self.duration is not None:
+            end = min(end, self.duration)
+        if end <= start or end - start > MAX_CUE_SECONDS:
+            return False
+        if self.cues and start < self.cues[-1].end:
+            start = self.cues[-1].end  # no overlap from rolling updates
+            if end <= start:
+                return False
+        self.cues.append(Cue(start, end, text, cue.confidence, cue.language, cue.translated))
+        return True

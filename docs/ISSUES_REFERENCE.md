@@ -125,3 +125,6 @@ invalidating pending verification receipts without necessity.
    If superseded, close as duplicate/not planned with a link, not by deleting
    history. Reopen regressions rather than reintroducing a second backlog.
 
+## Issue size history
+
+Historical byte counts (113 issues, 18 Nov 2026): metadata ≈36 KB, bodies ≈143 KB, `--limit 30` ≈2.6 KB, `--show N` ≈1.2 KB. These are byte counts, **not** provider-billed tokens.

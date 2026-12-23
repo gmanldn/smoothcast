@@ -36,7 +36,7 @@ class ListFontsTests(unittest.TestCase):
             _attachment(4, "no-extension", "font/ttf"),
         )
         with mock.patch.object(
-            font_attachments.subprocess, "run",
+            font_attachments.media_probe_runner, "_ffprobe_cancellable",
             return_value=mock.Mock(returncode=0, stdout=payload),
         ):
             fonts = font_attachments.list_fonts(Path("/film.mkv"))
@@ -52,22 +52,23 @@ class ListFontsTests(unittest.TestCase):
             _attachment(2, "notes.txt"),
         )
         with mock.patch.object(
-            font_attachments.subprocess, "run",
+            font_attachments.media_probe_runner, "_ffprobe_cancellable",
             return_value=mock.Mock(returncode=0, stdout=payload),
         ):
             self.assertEqual(font_attachments.list_fonts(Path("/film.mkv")), [])
         with mock.patch.object(
-            font_attachments.subprocess, "run",
+            font_attachments.media_probe_runner, "_ffprobe_cancellable",
             return_value=mock.Mock(returncode=1, stdout=""),
         ):
             self.assertEqual(font_attachments.list_fonts(Path("/film.mkv")), [])
         with mock.patch.object(
-            font_attachments.subprocess, "run",
+            font_attachments.media_probe_runner, "_ffprobe_cancellable",
             return_value=mock.Mock(returncode=0, stdout="{not json"),
         ):
             self.assertEqual(font_attachments.list_fonts(Path("/film.mkv")), [])
         with mock.patch.object(
-            font_attachments.subprocess, "run", side_effect=OSError("no ffprobe"),
+            font_attachments.media_probe_runner, "_ffprobe_cancellable",
+            side_effect=OSError("no ffprobe"),
         ):
             self.assertEqual(font_attachments.list_fonts(Path("/film.mkv")), [])
 
@@ -75,7 +76,7 @@ class ListFontsTests(unittest.TestCase):
 def _fake_ffmpeg(payload: str, font_bytes: bytes):
     """Dispatch ffprobe to *payload* and ffmpeg to a written *font_bytes*."""
 
-    def fake_run(command, **_kwargs):
+    def fake_run(command, *_args, **_kwargs):
         if "ffprobe" in command[0]:
             return mock.Mock(returncode=0, stdout=payload)
         destination = Path(command[command.index("-dump_attachment:t:0") + 1])
@@ -92,10 +93,10 @@ class PrepareFontsTests(unittest.TestCase):
             parent = Path(folder)
             source = parent / "film.mkv"
             source.write_bytes(b"mkv")
-            with mock.patch.object(
-                font_attachments.subprocess, "run",
-                side_effect=_fake_ffmpeg(payload, b"\x00\x01\x00\x00" + b"font" * 4),
-            ):
+            fake = _fake_ffmpeg(payload, b"\x00\x01\x00\x00" + b"font" * 4)
+            with mock.patch.object(font_attachments.subprocess, "run", side_effect=fake), \
+                    mock.patch.object(font_attachments.media_probe_runner,
+                                      "_ffprobe_cancellable", side_effect=fake):
                 directory = font_attachments.prepare_fonts(source, parent, "abc123")
             self.assertIsNotNone(directory)
             assert directory is not None
@@ -112,10 +113,10 @@ class PrepareFontsTests(unittest.TestCase):
                     parent = Path(folder)
                     source = parent / "film.mkv"
                     source.write_bytes(b"mkv")
-                    with mock.patch.object(
-                        font_attachments.subprocess, "run",
-                        side_effect=_fake_ffmpeg(payload, payload_bytes),
-                    ):
+                    fake = _fake_ffmpeg(payload, payload_bytes)
+                    with mock.patch.object(font_attachments.subprocess, "run", side_effect=fake), \
+                            mock.patch.object(font_attachments.media_probe_runner,
+                                              "_ffprobe_cancellable", side_effect=fake):
                         self.assertIsNone(
                             font_attachments.prepare_fonts(source, parent, "abc123"))
 

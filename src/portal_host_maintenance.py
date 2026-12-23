@@ -13,16 +13,14 @@ import os
 import pathlib
 import threading
 
+import portal_host_session
+
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 _write_lock = threading.Lock()
 
 
 def _is_host(handler) -> bool:
-    server = handler.server
-    try:
-        return bool(server.session_key_is_host(server._session_key(handler._cookie_token() or "")))
-    except Exception:  # noqa: BLE001 - an unreadable session is never the host
-        return False
+    return portal_host_session.is_host(handler)
 
 
 def write_diagnostics() -> dict:
@@ -62,10 +60,47 @@ def link_setup_status() -> dict:
                 "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
 
 
-def start_link_setup() -> dict:
+_READINESS_TEXT = {
+    "ready": "Isolation qualified and this room can now download links.",
+    "owner_off": "Isolation qualified, but link downloads are off in Settings. "
+                 "Turn them on there; SmoothCast will not change it for you.",
+    "restart_needed": "Isolation qualified, but this room is still running with the old worker. "
+                      "Restart SmoothCast on the host at a quiet moment to use it.",
+    "search_only": "Isolation qualified, but this room can search only; downloads are not ready. "
+                   "Check the missing tools in Settings, then retry setup.",
+    "unavailable": "Isolation qualified, but this room is stopping or unavailable. Restart SmoothCast on the host.",
+}
+
+
+def _peer_room_message(room) -> str:
+    """Qualification is not proof the running room can admit a download."""
+    provider = getattr(room, "link_readiness_provider", None)
+    kinds = getattr(provider, "kinds", None)
+    if kinds is not None and "magnet" not in kinds:
+        return ("BitTorrent worker qualified. Owner permission is off in this room; "
+                "review Shared room settings and restart the room when idle if enabled.")
+    jobs = getattr(room, "link_jobs", None)
+    if jobs is not None and jobs.capabilities().get("magnet") is True:
+        return "BitTorrent worker qualified and available in this room."
+    if "magnet" in getattr(room, "link_restart_kinds", ()):
+        return ("BitTorrent worker qualified, but downloads are not available in this room: it is still "
+                "running with its earlier worker. Existing jobs were preserved. "
+                "Restart SmoothCast on the host at a quiet moment.")
+    if kinds is None:
+        return ("BitTorrent worker qualified; live room readiness could not be confirmed. "
+                "Check the room worker in Maintenance.")
+    return ("BitTorrent worker qualified, but downloads are not available in this room yet. "
+            "Existing jobs were preserved. Check worker diagnostics; restart the room when idle if needed.")
+
+
+def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
     """Install and attack-test the link-isolation launcher off the request thread."""
     import link_setup
-    if link_setup.link_provision.unsupported_reason():
+    if peer:
+        reason = link_setup.link_provision.unsupported_reason(peer=True)
+        if reason:
+            return {"ok": False, "status": 409, "error": "BitTorrent setup unavailable: " + reason + "."}
+    elif link_setup.link_provision.unsupported_reason():
         return {"ok": False, "status": 409, "error": link_setup_status()["message"]}
     with _link_lock:
         if _link["state"] == "running":
@@ -73,10 +108,27 @@ def start_link_setup() -> dict:
         _link.update(state="running", message="Testing isolation… this takes a few seconds.")
 
     def done(ok: bool, text: str) -> None:
+        if ok:
+            try:
+                if peer:
+                    if callable(on_ready):
+                        on_ready()
+                    text = _peer_room_message(room)
+                elif callable(on_ready):
+                    state = on_ready()
+                    text = _READINESS_TEXT.get(state, text)
+                else:
+                    text = ("Isolation qualified, but this room cannot report download readiness. "
+                            "Restart SmoothCast on the host, then check downloads.")
+            except Exception:  # noqa: BLE001 - report failure without exposing paths
+                ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
             _link.update(state="ok" if ok else "failed", message=text)
 
-    link_setup.start_setup(done)
+    if peer:
+        link_setup.start_setup(done, peer=True)
+    else:
+        link_setup.start_setup(done)
     return {"ok": True, "status": 202, "state": "running"}
 
 
@@ -85,7 +137,12 @@ def link_setup_response(handler) -> None:
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    result = start_link_setup()
+    peer = getattr(handler, "_body_cache", {}).get("peer", False)
+    if type(peer) is not bool:
+        handler._error(400, "Invalid link isolation setup mode")
+        return
+    result = start_link_setup(getattr(handler.server, "refresh_link_readiness", None),
+                              peer=peer, room=handler.server)
     if result.pop("ok"):
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
@@ -106,19 +163,39 @@ def browse_response(handler) -> None:
         handler._error(400, str(exc))
 
 
+def _owner_state(handler, operation: str, payload: dict) -> dict | None:
+    """Run one owner operation, answering a civil error if it returns no mapping.
+
+    The owner answers with the new state as a mapping. A differently wired host
+    can return something else, and that must fail as one polite message rather
+    than an unhandled ``TypeError`` raised while building the response body.
+    """
+    from portal_errors import PortalRequestError
+    try:
+        state = handler.server.dispatch(operation, payload)
+    except PortalRequestError as exc:
+        handler._error(exc.status, str(exc))
+        return None
+    if not isinstance(state, dict):
+        handler._error(500, "SmoothCast could not read that setting just now.")
+        return None
+    return state
+
+
 def folders_response(handler) -> None:
     """Answer ``POST /api/update {action: folders, op, ...}`` through the app owner."""
     if not _is_host(handler):
         handler._error(403, "Only the host computer can use this")
         return
-    from portal_errors import PortalRequestError
     body = handler._body_cache
+    if not isinstance(body.get("op"), str):
+        handler._error(400, "Unknown folder action.")
+        return
     payload = {k: body[k] for k in ("op", "id", "path", "label", "kind", "shared") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
-    try:
-        handler._send(200, {"ok": True, **handler.server.dispatch("host_folders", payload)})
-    except PortalRequestError as exc:
-        handler._error(exc.status, str(exc))
+    state = _owner_state(handler, "host_folders", payload)
+    if state is not None:
+        handler._send(200, {"ok": True, **state})
 
 
 _BENCHMARK_LOCK = threading.Lock()
@@ -149,6 +226,9 @@ def playback_response(handler) -> None:
         return
     from portal_errors import PortalRequestError
     body = handler._body_cache
+    if not isinstance(body.get("op"), str):
+        handler._error(400, "Unknown playback action.")
+        return
     payload = {k: body[k] for k in ("op", "speed", "minutes", "index", "name", "path", "folder") if k in body}
     payload["_portal_auth_key"] = handler.server._session_key(handler._cookie_token() or "")
     try:
@@ -180,7 +260,9 @@ def playback_response(handler) -> None:
                 handler._error(400, "Could not read this media file. Check that it is still available.")
                 return
             payload.update(path=target["path"], position=target["position"], digest=digest)
-        result = handler.server.dispatch("host_playback", payload)
+        result = _owner_state(handler, "host_playback", payload)
+        if result is None:
+            return
         result.pop("target", None)
         handler._send(200, {"ok": True, **result})
     except PortalRequestError as exc:
@@ -191,9 +273,70 @@ ACTIONS = {
     "playback": "playback_response",
     "link_setup": "link_setup_response",
     "diagnostics": "diagnostics_response",
+    "diagnostics_preview": "diagnostics_preview_response",
     "browse": "browse_response",
     "folders": "folders_response",
+    "console": "console_response",
+    "signal": "signal_response",
+    "music_order": "music_order_response",
+    "threads": "threads_response",
+    "failures": "failures_response",
+    "store_notice": "store_notice_response",
 }
+
+
+def store_notice_response(handler) -> None:
+    """``POST /api/update {action: store_notice}``: host-only set-aside banner (#2094)."""
+    import portal_host_store_notice
+    portal_host_store_notice.store_notice_response(handler)
+
+
+def failures_response(handler) -> None:
+    """``POST /api/update {action: failures}``: host-only unexpected-failure notices (#3413)."""
+    import portal_host_failures
+    portal_host_failures.failures_response(handler)
+
+
+def threads_response(handler) -> None:
+    """``POST /api/update {action: threads}``: host-only thread liveness (#3187)."""
+    import portal_host_threads
+    portal_host_threads.threads_response(handler)
+
+
+def music_order_response(handler) -> None:
+    """``POST /api/update {action: music_order}``: pure ordering, any paired session (#3063)."""
+    import portal_music_folder
+    portal_music_folder.music_order_response(handler)
+
+
+def console_response(handler) -> None:
+    """Answer ``POST /api/update {action: console}``: the redacted live casting console.
+
+    Host session only. Read-only, bounded to the newest 60 lines, no new polling:
+    the page asks when the panel opens, on Refresh and when the activity log changes.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import console_log
+    since = handler._body_cache.get("since")
+    since = since if isinstance(since, int) and not isinstance(since, bool) and since >= 0 else 0
+    snap = console_log.shared().snapshot(since)
+    handler._send(200, {"ok": True, "revision": snap["revision"],
+                        "lines": [{"seq": r["seq"], "at": r["at"], "count": r["count"],
+                                   "text": console_log.format_line(r)} for r in snap["lines"]]})
+
+
+def signal_response(handler) -> None:
+    """Answer ``POST /api/update {action: signal}``: the live audio-signal meter (#3064).
+
+    Host session only and read-only. The page asks only while its panel is open.
+    """
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import signal_meter_log
+    handler._send(200, {"ok": True, **signal_meter_log.shared().snapshot()})
 
 
 def diagnostics_response(handler) -> None:
@@ -206,6 +349,22 @@ def diagnostics_response(handler) -> None:
         handler._send(result.pop("status"), {"ok": True, **result})
     else:
         handler._error(result["status"], result["error"])
+
+
+def diagnostics_preview_response(handler) -> None:
+    """``POST /api/update {action: diagnostics_preview}``: host-only, bounded, redacted, writes nothing (#5145)."""
+    if not _is_host(handler):
+        handler._error(403, "Only the host computer can use this")
+        return
+    import diagnostics_preview
+    import paths
+    try:
+        preview = diagnostics_preview.preview_default(paths.cache_dir())
+    except Exception:  # noqa: BLE001 - a diagnostics failure must never surface a path or break playback
+        handler._error(500, "Could not prepare the diagnostics preview")
+        return
+    handler._send(200, {"ok": True, **preview,
+                        "note": "Media paths and tokens are removed. Nothing is sent anywhere."})
 
 
 def panel_html() -> str:
@@ -255,11 +414,23 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
 <span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
-<button id="hostLinkSetup" type="button" class="secondary">Set up</button></div>
+<span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
+<button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
-<button id="hostDiagnosticsSave" type="button" class="secondary">Save</button>
+<span><button id="hostDiagnosticsPreview" type="button" class="secondary">Preview</button>
+<button id="hostDiagnosticsSave" type="button" class="secondary">Save</button></span>
+<span id="hostDiagnosticsPreviewNote" class="field-hint" role="status"></span>
+<pre id="hostDiagnosticsPreviewText" hidden tabindex="0" aria-label="Diagnostics preview" style="max-height:16em;overflow:auto;white-space:pre-wrap"></pre>
 <span class="field-hint">Writes recent cast attempts and timings to the home folder on the SmoothCast computer with media paths and tokens removed. Nothing is sent anywhere.</span></div>
-<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
+<details id="hostConsole" class="host-setting"><summary><strong>Casting console</strong> <span class="field-hint">Recent casting events, newest last</span></summary>
+<p id="hostConsoleEmpty" class="field-hint" role="status">No casting activity yet.</p>
+<ol id="hostConsoleLog" aria-label="Casting console" aria-live="off" tabindex="0" style="list-style:none;margin:6px 0;padding:6px 10px;max-height:12em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace"></ol>
+<button id="hostConsoleRefresh" type="button" class="secondary">Refresh</button>
+<span class="field-hint">Paths, links, addresses and tokens are hidden. Use Clear activity to empty it.</span></details>
+<details id="hostSignal" class="host-setting"><summary><strong>Audio signal</strong> <span class="field-hint">Real-time input, processed output and headroom</span></summary>
+<p id="hostSignalHint" class="field-hint" role="status">Meter becomes active while analysing audio.</p>
+<div id="hostSignalBars" role="group" aria-label="Audio signal levels" style="display:grid;grid-template-columns:7em 1fr 5em;gap:4px 8px;align-items:center;margin:6px 0"></div></details>
+__THREADS_PANEL__<details id="hostReleaseNotes" class="host-setting"><summary><strong>What's new</strong> <span class="field-hint">Recent changes in this build</span></summary>
 <ul id="hostReleaseNotesList"><li class="empty">Loading…</li></ul></details>
 <p id="hostMaintenanceStatus" class="field-hint" role="status" aria-live="polite"></p>
 <script type="text/javascript">
@@ -268,25 +439,39 @@ const box=document.getElementById("hostMaintenance"),gate=document.getElementByI
 if(!box||!gate)return;
 const status=document.getElementById("hostMaintenanceStatus"),list=document.getElementById("hostReleaseNotesList");
 const upStatus=document.getElementById("hostUpdateStatus"),upCheck=document.getElementById("hostUpdateCheck"),upApply=document.getElementById("hostUpdateApply");
-const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup");
+const linkStatus=document.getElementById("hostLinkSetupStatus"),linkButton=document.getElementById("hostLinkSetup"),peerButton=document.getElementById("hostPeerSetup");
 let loaded=false;
 function showUpdate(d){
   const h=d.home,words=h?h.headline+(h.detail?" - "+h.detail:""):(d.message||"Not checked yet.");
   upStatus.textContent=words+(d.channel?" Channel: "+d.channel+".":"");
   upApply.hidden=!(d.state==="available"&&d.can_start);
   upCheck.disabled=d.state==="updating"||d.state==="restarting";
+  upCheck.hidden=d.state==="unavailable";
 }
-async function loadUpdate(){
+async function loadUpdate(shared=false){
   try{
-    const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
-    const d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    let d=null;
+    // Opening Settings reuses the room's own update read when it is in flight or fresh,
+    // instead of a second GET /api/update for the same facts (#3478).
+    if(shared){
+      if(window.scUpdateInflight)await window.scUpdateInflight;
+      const snap=window.scUpdateSnapshot;
+      if(snap&&Date.now()-snap.at<10000)d=snap.d;
+    }
+    if(!d){
+      const r=await fetch("/api/update",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+      d=await r.json();if(!r.ok)throw Error(d.error||"Update status is unavailable");
+    }
     showUpdate(d);
-    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running"}
+    if(d.link_setup){linkStatus.textContent=d.link_setup.message||linkStatus.textContent;linkButton.disabled=!d.link_setup.supported||d.link_setup.state==="running";if(peerButton)peerButton.disabled=linkButton.disabled}
     if(!loaded){loaded=true;list.replaceChildren(...(d.notes&&d.notes.length?d.notes:["No release notes in this build."]).map(text=>{const li=document.createElement("li");li.textContent=text;return li}))}
     return d;
   }catch(error){upStatus.textContent=error.message||"Update status is unavailable"}
 }
-function sync(){box.hidden=gate.hidden;if(!gate.hidden)void loadUpdate()}
+var playbackStarted=false;
+// Not at parse time: the room script that defines post() runs after this panel.
+function startPlayback(){if(playbackStarted)return;playbackStarted=true;void loadPlayback()}
+function sync(){box.hidden=gate.hidden;if(!gate.hidden){void loadUpdate(true);startPlayback()}}
 new MutationObserver(sync).observe(gate,{attributes:true,attributeFilter:["hidden"]});sync();
 upCheck.addEventListener("click",async()=>{
   upCheck.disabled=true;upStatus.textContent="Checking for updates… playback is not interrupted.";
@@ -301,7 +486,9 @@ upApply.addEventListener("click",async()=>{
   try{
     let d=await post("/api/update",{});
     if(d.needs_confirmation){if(!confirm(d.message+" Update anyway?")){return}d=await post("/api/update",{confirmed:true})}
-    upStatus.textContent=d.message||"Restarting SmoothCast…";void scReloadWhenBack(()=>{void loadUpdate()});
+    upStatus.textContent=d?.message||"Checking update status…";
+    if(d?.ok===true&&d.restarted===true)void scReloadWhenBack(()=>{void loadUpdate()});
+    else await loadUpdate();
   }catch(error){upStatus.textContent=error.message||"Could not update."}
   finally{upApply.disabled=false}
 });
@@ -339,7 +526,7 @@ async function loadPlayback(){
       go.textContent=b.name+" — "+b.media+" ("+fmt(b.position)+")";go.addEventListener("click",()=>run({op:"bookmark_open",index:b.index},"Jumping to the bookmark…"));li.append(go);return li}));
     if(!d.bookmarks.length){const li=document.createElement("li");li.className="empty";li.textContent="No bookmarks yet.";marks.append(li)}
   };
-  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done)}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
+  const run=async(body,done)=>{mnote.textContent=done||"";try{const d=await post("/api/update",{action:"playback",...body});apply(d);drawMarks(d);drawFavs(d);drawRecents(d);note2(done);if(d.speed_note)mnote.textContent=d.speed_note}catch(error){note.textContent=error.message||"Could not change that.";mnote.textContent=error.message||"Could not change that."}};
   const note2=done=>{if(done)mnote.textContent=done.replace("…",".")};
   const favs=document.getElementById("hostFavouriteList"),hk=document.getElementById("hostHousekeepStatus");
   const recents=document.getElementById("hostRecentList");
@@ -386,10 +573,11 @@ async function loadPlayback(){
 function addDesktopShortcuts(){
   if(window.__scDesktopKeys)return;window.__scDesktopKeys=true;
   const click=sel=>{const b=document.querySelector(sel);if(b&&!b.disabled)b.click()};
-  const seekBy=(delta,absolute)=>{
+  const seekBy=(delta,absolute,fraction)=>{
     const state=shortcutState;
     if(busy||stalePage||!csrf||!state||!state.active||!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0||
       typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(fraction!==undefined)absolute=state.duration*fraction;  // digits 1-9: that tenth of the film, as on the desktop
     const at=Math.max(0,Math.min(state.duration,absolute===undefined?Number(document.getElementById("seek").value)+delta:absolute));
     if(!Number.isFinite(at))return;
     void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
@@ -397,7 +585,9 @@ function addDesktopShortcuts(){
   };
   window.addEventListener("keydown",event=>{
     if(event.defaultPrevented||event.repeat||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
-    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,[contenteditable],[role=textbox],[role=slider]"))return;
+    if(event.target instanceof Element&&event.target.closest("input,textarea,select,button,summary,[contenteditable],[role=textbox],[role=slider]"))return;
+    // Keys pressed inside a local player belong to that player, never to the room's TV (#5586).
+    if(event.target instanceof Element&&event.target.closest("#openLocal,#localPreview"))return;
     if(document.querySelector("dialog[open]"))return;
     const key=event.key.length===1?event.key.toLowerCase():event.key,shift=event.shiftKey;
     let handled=true;
@@ -413,6 +603,7 @@ function addDesktopShortcuts(){
     else if(key===",")seekBy(-1);
     else if(key===".")seekBy(1);
     else if(key==="Home")seekBy(0,0);
+    else if(/^[1-9]$/.test(key))seekBy(0,undefined,Number(key)/10);
     else if(key==="g")click('[data-subtitle-delay="-1"]');
     else if(key==="h")click('[data-subtitle-delay="1"]');
     else if(key==="/"){const box=document.getElementById("findInput");if(box&&!box.closest("[hidden]"))box.focus();else handled=false}
@@ -438,6 +629,32 @@ function addAudioSync(){
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAudioSync);else addAudioSync();
+function addAbRepeat(){
+  const row=document.getElementById("audioTrackRow");
+  if(!row||document.getElementById("abRepeatRow"))return;
+  const box=document.createElement("div");box.id="abRepeatRow";box.setAttribute("role","group");box.setAttribute("aria-label","A–B loop");
+  const abButton=(label,title)=>{const b=document.createElement("button");b.type="button";b.className="secondary";b.disabled=true;b.title=title;b.textContent=label;return b};
+  const markA=abButton("Mark A","Set the loop start at the current position"),
+    markB=abButton("Mark B","Set the loop end at the current position"),
+    clear=abButton("Clear A–B","Stop looping and forget both marks");
+  // Literal ids, so the parity ratchet can see them in the served page.
+  markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
+  box.append(markA,markB,clear);
+  const send=op=>{
+    const state=shortcutState;
+    if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    void act("ab_repeat",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+      expected_session_id:state.session_id,expected_revision:state.revision,payload:{op}});
+  };
+  markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
+  row.after(box);
+  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active)&&!busy;
+    box.hidden=!shortcutState||!shortcutState.active;
+    markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
+    markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
+  setInterval(sync,1000);sync();
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();
 function addSettingsSearch(){
   const heading=document.getElementById("hostSettingsHeading");
   if(!heading||document.getElementById("hostSettingsSearch"))return;
@@ -459,15 +676,73 @@ function addSettingsSearch(){
   });
 }
 addSettingsSearch();
-void loadPlayback();
-linkButton.addEventListener("click",async()=>{
-  linkButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
+async function setupLinkWorker(peer=false){
+  linkButton.disabled=true;if(peerButton)peerButton.disabled=true;linkStatus.textContent="Testing isolation… this takes a few seconds.";
   try{
-    await post("/api/update",{action:"link_setup"});
+    await post("/api/update",peer?{action:"link_setup",peer:true}:{action:"link_setup"});
     for(let n=0;n<40;n++){await new Promise(done=>setTimeout(done,2000));const d=await loadUpdate();if(d&&d.link_setup&&d.link_setup.state!=="running")break}
   }catch(error){linkStatus.textContent=error.message||"Could not start link isolation setup."}
   finally{loadUpdate()}
-});
+}
+linkButton.addEventListener("click",()=>setupLinkWorker());
+if(peerButton)peerButton.addEventListener("click",()=>setupLinkWorker(true));
+(()=>{
+  const box=document.getElementById("hostConsole"),log=document.getElementById("hostConsoleLog"),empty=document.getElementById("hostConsoleEmpty");
+  const refresh=document.getElementById("hostConsoleRefresh");
+  if(!box||!log||!empty||!refresh)return;
+  let revision=-1,timer=0,busy=false;
+  async function load(){
+    if(busy||!box.open)return;busy=true;
+    try{
+      const d=await post("/api/update",{action:"console"});
+      if(d.revision!==revision){
+        revision=d.revision;const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-4;
+        log.replaceChildren(...d.lines.map(l=>{const li=document.createElement("li");li.textContent=l.text;return li}));
+        empty.textContent="No casting activity yet.";empty.hidden=d.lines.length>0;if(stick)log.scrollTop=log.scrollHeight;
+      }
+    }catch(error){empty.hidden=false;empty.textContent=error.message||"The casting console is unavailable."}
+    finally{busy=false}
+  }
+  const soon=()=>{clearTimeout(timer);timer=setTimeout(load,1000)};
+  box.addEventListener("toggle",()=>{if(box.open)void load()});
+  refresh.addEventListener("click",()=>void load());
+  const feed=document.getElementById("activityLog");
+  if(feed)new MutationObserver(()=>{if(box.open)soon()}).observe(feed,{childList:true});
+  document.getElementById("hostActivityClear")?.addEventListener("click",()=>{revision=-1;setTimeout(load,300)});
+})();
+(()=>{
+  const box=document.getElementById("hostSignal"),bars=document.getElementById("hostSignalBars"),hint=document.getElementById("hostSignalHint");
+  if(!box||!bars||!hint)return;
+  const rows=[["in_l","Input L"],["in_r","Input R"],["out_l","Output L"],["out_r","Output R"],["master","Master / 0 dBFS"]];
+  const fills={},texts={};
+  for(const [key,label] of rows){
+    const name=document.createElement("span");name.textContent=label;
+    const track=document.createElement("div");track.setAttribute("role","meter");track.setAttribute("aria-label",label);
+    track.setAttribute("aria-valuemin","-60");track.setAttribute("aria-valuemax","6");
+    track.style.cssText="height:10px;background:rgba(127,127,127,.25);border-radius:5px;overflow:hidden";
+    const fill=document.createElement("div");fill.style.cssText="height:100%;width:0;background:#3dc75c";track.append(fill);
+    const text=document.createElement("span");text.className="field-hint";text.textContent="\u2212\u221e";
+    fills[key]=[fill,track];texts[key]=text;bars.append(name,track,text);
+  }
+  let timer=0,busy=false;
+  function paint(d){
+    for(const [key] of rows){
+      const v=d.levels?d.levels[key]:null,[fill,track]=fills[key];
+      const pct=v===null?0:Math.max(0,Math.min(100,(v+60)/66*100));
+      fill.style.width=pct+"%";fill.style.background=v!==null&&v>-1?"#ed473d":v!==null&&v>-12?"#facc29":"#3dc75c";
+      track.setAttribute("aria-valuenow",v===null?"-60":String(v));
+      texts[key].textContent=v===null?"\u2212\u221e":v.toFixed(1)+" dB";
+    }
+    hint.textContent=d.active?(d.hint||"Analysing audio."):"Meter becomes active while analysing audio.";
+  }
+  async function tick(){
+    clearTimeout(timer);if(!box.open||document.hidden)return;
+    if(!busy){busy=true;try{paint(await post("/api/update",{action:"signal"}))}catch(error){hint.textContent=error.message||"The meter is unavailable."}finally{busy=false}}
+    timer=setTimeout(tick,500);
+  }
+  box.addEventListener("toggle",()=>{if(box.open)void tick();else clearTimeout(timer)});
+  document.addEventListener("visibilitychange",()=>{if(box.open&&!document.hidden)void tick()});
+})();
 const save=document.getElementById("hostDiagnosticsSave");
 save.addEventListener("click",async()=>{
   save.disabled=true;status.textContent="Saving diagnostics bundle…";
@@ -477,5 +752,49 @@ save.addEventListener("click",async()=>{
   }catch(error){status.textContent=error.message||"Could not save the diagnostics bundle."}
   finally{save.disabled=false}
 });
+__PREVIEW_SCRIPT__
 })();
-</script></section>"""
+__THREADS_SCRIPT__</script></section>"""
+
+
+# Read-only on-screen preview (#5145): text only, no copy or download control, never innerHTML.
+PREVIEW_SCRIPT = r"""(()=>{
+const button=document.getElementById("hostDiagnosticsPreview"),shown=document.getElementById("hostDiagnosticsPreviewText"),
+  hint=document.getElementById("hostDiagnosticsPreviewNote");
+if(!button||!shown||!hint)return;
+button.addEventListener("click",async()=>{
+  if(button.disabled)return;
+  button.disabled=true;hint.textContent="Preparing preview\u2026";
+  try{
+    const d=await post("/api/update",{action:"diagnostics_preview"});
+    shown.textContent=String(d.text||"");shown.hidden=false;
+    hint.textContent=(d.truncated?"Shortened here; the saved bundle holds more. ":"")+(d.note||"");
+  }catch(error){shown.textContent="";shown.hidden=true;hint.textContent="Could not prepare the diagnostics preview."}
+  finally{button.disabled=false}
+});
+})();"""
+
+
+def _with_threads(html: str) -> str:
+    import portal_host_threads
+    return (html.replace("__THREADS_PANEL__", portal_host_threads.PANEL)
+                .replace("__THREADS_SCRIPT__", portal_host_threads.SCRIPT))
+
+
+_PANEL = _with_threads(_PANEL).replace("__PREVIEW_SCRIPT__", PREVIEW_SCRIPT)
+
+
+def _with_store_notice(html: str) -> str:
+    import portal_host_store_notice
+    return html + portal_host_store_notice.PANEL
+
+
+_PANEL = _with_store_notice(_PANEL)
+
+
+def _with_failure_notice(html: str) -> str:
+    import portal_host_failures
+    return html + portal_host_failures.PANEL
+
+
+_PANEL = _with_failure_notice(_PANEL)

@@ -42,7 +42,7 @@ _HOST_TYPES = frozenset({"report", "finished", "failed"})
 
 class AcquisitionBridge:
     def __init__(self, *, clock, rpc, members, record, own, version: str,
-                 call_soon: Callable[[Callable[[], None]], None],
+                 call_soon: Callable[[Callable[[], None]], bool | None],
                  on_loop: Callable[[], bool] = lambda: False,
                  disabled=lambda _node: frozenset(),
                  accept: Callable[[], bool] = lambda: False,
@@ -211,7 +211,10 @@ class AcquisitionBridge:
             outcome.append((value, error))
             done.set()
 
-        self.call_soon(lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        admitted = self.call_soon(
+            lambda: self.rpc.call(peer.endpoint, RPC_KIND, body, replied, timeout=TIMEOUT))
+        if admitted is False:
+            raise ConnectionError("mesh loop refused acquisition dispatch")
         if not done.wait(TIMEOUT + 1.0) or not outcome:
             raise ConnectionError("no answer from peer")
         value, error = outcome[0]

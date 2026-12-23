@@ -17,6 +17,7 @@ import time
 import unittest
 from unittest import mock
 
+import media_probe_runner
 import streamer
 import failure_boundary
 
@@ -29,7 +30,7 @@ def completed(stdout: str, returncode: int = 0):
 
 class FfprobeErrorTests(unittest.TestCase):
     def probe(self, **run_kwargs) -> streamer.StreamError:
-        with mock.patch.object(streamer.subprocess, "run", **run_kwargs):
+        with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", **run_kwargs):
             with self.assertRaises(streamer.StreamError) as caught:
                 streamer.ffprobe(MEDIA)
         return caught.exception
@@ -80,7 +81,7 @@ class FfprobeErrorTests(unittest.TestCase):
                 "disposition": {"attached_pic": 0},
             }],
         })
-        with mock.patch.object(streamer.subprocess, "run",
+        with mock.patch.object(media_probe_runner, "_ffprobe_cancellable",
                                return_value=completed(payload)):
             media = streamer.ffprobe(MEDIA)
         self.assertEqual(media.duration, 12.5)
@@ -112,54 +113,44 @@ class FfprobeErrorTests(unittest.TestCase):
         self.assertIn("timed out", str(caught.exception))
         self.assertLess(time.monotonic() - started, 30)  # hang guard only
 
+    def _spawn_recorder(self, cancel_after_spawn=None):
+        real = subprocess.Popen
+        spawned = []
+
+        def popen(*args, **kwargs):
+            proc = real(*args, **kwargs)
+            spawned.append(proc)
+            if cancel_after_spawn is not None:
+                cancel_after_spawn.set()
+            return proc
+
+        return spawned, popen
+
     def test_cancellation_at_probe_completion_discards_metadata(self):
         cancel = threading.Event()
-        proc = mock.Mock(returncode=0)
-
-        def complete(**kwargs):
-            cancel.set()
-            return "{}", ""
-
-        proc.communicate.side_effect = complete
-        with mock.patch.object(streamer.subprocess, "Popen", return_value=proc):
+        spawned, popen = self._spawn_recorder(cancel)
+        with mock.patch.object(media_probe_runner.subprocess, "Popen", popen):
             with self.assertRaisesRegex(streamer.StreamError, "prewarm cancelled"):
-                streamer.ffprobe(MEDIA, cancel=cancel)
-        proc.communicate.assert_called_once()
-        proc.terminate.assert_not_called()
-        proc.kill.assert_not_called()
+                streamer._ffprobe_cancellable(
+                    [sys.executable, "-c", "print('{}')"], cancel)
+        self.assertIsNotNone(spawned[0].poll())  # reaped, nothing left running
 
     def test_cancelled_probe_escalates_and_reaps_before_next_probe(self):
-        for needs_kill in (False, True):
-            with self.subTest(needs_kill=needs_kill):
-                cancel = threading.Event()
-                proc = mock.Mock(returncode=0)
-
-                def block(**kwargs):
-                    cancel.set()
-                    raise subprocess.TimeoutExpired("ffprobe", 0.1)
-
-                calls = []
-
-                def communicate(**kwargs):
-                    calls.append(kwargs)
-                    if len(calls) == 1:
-                        return block(**kwargs)
-                    if needs_kill and len(calls) == 2:
-                        raise subprocess.TimeoutExpired("ffprobe", 1)
-                    return "", ""
-
-                proc.communicate.side_effect = communicate
-                next_proc = mock.Mock(returncode=0)
-                next_proc.communicate.return_value = ("{}", "")
-                with mock.patch.object(streamer.subprocess, "Popen",
-                                       side_effect=[proc, next_proc]):
-                    with self.assertRaisesRegex(streamer.StreamError, "prewarm cancelled"):
-                        streamer._ffprobe_cancellable(["ffprobe"], cancel)
-                    result = streamer._ffprobe_cancellable(["ffprobe"], threading.Event())
-                proc.terminate.assert_called_once()
-                self.assertEqual(proc.kill.call_count, int(needs_kill))
-                self.assertEqual(len(calls), 3 if needs_kill else 2)
-                self.assertEqual(result.stdout, "{}")
+        cancel = threading.Event()
+        spawned, popen = self._spawn_recorder()
+        timer = threading.Timer(0.15, cancel.set)
+        timer.start()
+        try:
+            with mock.patch.object(media_probe_runner.subprocess, "Popen", popen):
+                with self.assertRaisesRegex(streamer.StreamError, "prewarm cancelled"):
+                    streamer._ffprobe_cancellable(
+                        [sys.executable, "-c", "import time; time.sleep(60)"], cancel)
+                self.assertIsNotNone(spawned[0].poll())  # killed and reaped
+                result = streamer._ffprobe_cancellable(
+                    [sys.executable, "-c", "print('{}')"], threading.Event())
+        finally:
+            timer.cancel()
+        self.assertEqual(result.stdout.strip(), "{}")
 
     def test_cover_art_only_file_still_reports_its_own_error(self):
         payload = json.dumps({

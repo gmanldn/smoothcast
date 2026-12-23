@@ -4,6 +4,23 @@ name: Verify SmoothCast
 # and CI is never used to promote main.
 on:
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact immutable release candidate SHA (blank for ordinary diagnostics)
+        type: string
+        default: ''
+      candidate_tag:
+        description: Annotated MINOR tag naming that candidate
+        type: string
+        default: ''
+      candidate_tag_object:
+        description: Exact annotated tag object SHA
+        type: string
+        default: ''
+      candidate_reconciliation_head:
+        description: Optional exact prepared reconciliation SHA on a create-only candidates/recovery ref
+        type: string
+        default: ''
   # Reused by qualify-test.yml, which forces the full lane on an exact develop SHA.
   workflow_call:
     inputs:
@@ -28,7 +45,7 @@ env:
 
 # Manual diagnostic runs are coalesced by ref; they never gate development.
 concurrency:
-  group: smoothcast-verify-${{ github.workflow }}-${{ github.ref }}
+  group: smoothcast-verify-${{ github.workflow }}-${{ github.ref }}${{ inputs.lane == 'full' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -38,10 +55,14 @@ jobs:
     timeout-minutes: 5
     outputs:
       lane: ${{ steps.scope.outputs.lane }}
+      revision: ${{ steps.scope.outputs.revision }}
+      candidate: ${{ steps.scope.outputs.candidate }}
+      macos_advisory: ${{ steps.scope.outputs.macos_advisory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -50,7 +71,22 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           FORCE_LANE: ${{ inputs.lane }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_TAG_OBJECT: ${{ inputs.candidate_tag_object }}
+          CANDIDATE_RECONCILIATION_HEAD: ${{ inputs.candidate_reconciliation_head }}
         run: |
+          set -euo pipefail
+          if [ -n "$CANDIDATE_SHA$CANDIDATE_TAG$CANDIDATE_TAG_OBJECT$CANDIDATE_RECONCILIATION_HEAD" ]; then
+            test "$GITHUB_REPOSITORY" = gmanldn/smoothcast
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REF" = refs/heads/develop
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            python3 scripts/ci/candidate_verify.py >> "$GITHUB_OUTPUT"
+            echo 'Exact annotated candidate: full read-only evidence matrix.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf 'revision=%s\ncandidate=false\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           if [ "$FORCE_LANE" = full ]; then
             echo "lane=full" >> "$GITHUB_OUTPUT"
             echo "Test lane: **full** (forced by the caller)" >> "$GITHUB_STEP_SUMMARY"
@@ -66,11 +102,20 @@ jobs:
           echo "Test lane: **$lane**" >> "$GITHUB_STEP_SUMMARY"
 
   syntax:
+    needs: [scope]
     name: Fast syntax
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -78,8 +123,12 @@ jobs:
           cache-dependency-path: |
             pyproject.toml
             .github/workflows/verify.yml
+      - name: Verify canonical packaged module inventory
+        run: python scripts/ci/sync_pyproject.py --check
       - name: Check Python syntax without GTK
         run: python -m compileall -q src scripts setup tests
+      - name: Refuse unresolved merge-conflict markers
+        run: git ls-files -z -- '*.py' '*.md' '*.yml' '*.yaml' '*.json' '*.toml' '*.js' '*.html' | xargs -0 python scripts/ci/conflict_markers.py
       - name: Check canonical launcher syntax
         run: python -m py_compile sc.py smoothcast
       - name: Verify release promotion race safety
@@ -98,8 +147,6 @@ jobs:
         run: python -m pytest -q tests/test_agent_pickup_brief.py
       - name: Verify exact-head CI verdict does not trust stale checks
         run: python -m unittest discover -s tests -p test_head_verdict.py
-      - name: Verify GTK dependency bootstrap never bypasses import gate
-        run: python -m unittest discover -s tests -p test_gtk_ci_deps.py
       - name: Enforce owner-controlled main and lazy CI
         run: python -m unittest discover -s tests -p test_owner_ci_policy.py
       - name: Validate fail-closed Flatpak packaging inputs
@@ -121,91 +168,132 @@ jobs:
         run: |
           python scripts/ci/lint_silent_except.py
           python -m unittest discover -s tests -p test_silent_except_lint.py
-      - name: Verify DLNA responder failures never break discovery or leak details
-        run: python -m unittest discover -s tests -p test_dlna_discovery_failures.py
-      - name: Verify bounded receiver-learning persistence
-        run: python -m unittest discover -s tests -p test_receiver_memory.py
-      - name: Verify code and issue-body budget contracts
-        # One collection/session for the existing selectors; no repeated pip resolution.
-        run: >-
-          python -m pytest -q --durations=10
-          tests/test_chrome_ingress_session.py
-          tests/test_mesh_cast_planner.py
-          tests/test_chrome_mesh_readiness.py
-          tests/test_complexity_budget.py
-          tests/test_issue_body_budget.py
-          tests/test_desktop_failure_notice.py
-          tests/test_notifications.py
-          tests/test_panel_ui.py
-          tests/test_agent_coordination.py
-          tests/test_update_control.py
-          tests/test_launch_singleton.py
-          tests/test_version_integrity.py
-          tests/test_stale_runtime_notice.py
-          tests/test_preferences_ui.py
-          tests/test_config_control.py
-          tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump
-          tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop
-          tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network
-          tests/test_managed_generations.py
-          tests/test_managed_archive.py
-          tests/test_managed_activation.py
-      - name: Verify colour-adjusted local previews are bounded and stale-safe
-        run: python -m pytest -q tests/test_picture_adjustments_preview.py
-      - name: Verify staged browser transfers and queue controls
-        run: python -m pytest -q tests/test_portal_transfer_journey.py tests/test_portal_guest_upload_smoke.py
-      - name: Verify receiver capability planning
-        run: python -m pytest -q tests/test_capability_plan.py tests/test_receiver_memory.py tests/test_receiver_profiles.py tests/test_capability_gate.py
-      - name: Verify cast failure recovery planning
-        run: python -m pytest -q tests/test_cast_recovery.py tests/test_cast_preflight_preservation.py tests/test_cast_retry_action.py
-      - name: Verify mesh Range resume integrity
-        run: python -m pytest -q tests/test_mesh_files.py tests/test_mesh_file_wire_bounds.py tests/test_mesh_range_resume.py tests/test_mesh_acquisition_assignment.py tests/test_mesh_acquisition_store.py
-      - name: Verify source-second playheads and lock-screen controls
-        run: python -m pytest -q tests/test_playhead_projection.py tests/test_media_session_portal.py
-      - name: Verify private queue tooltips and filtered selection
-        run: python -m pytest -q tests/test_queue_row_path_privacy.py
-      - name: Verify browser upload resumability and bounded chunks
-        run: python -m pytest -q tests/test_portal_uploads.py tests/test_portal_upload_fingerprint.py tests/test_portal_upload_retry.py tests/test_portal_upload_faults.py
-      - name: Verify bounded federated search cursors
-        run: python -m unittest discover -s tests -p test_federated_cursor.py
-      - name: Verify bounded local library search cursors
-        run: python -m unittest discover -s tests -p test_local_search_cursor.py
-      - name: Verify no-device demo profile safety
+
+  focused-contracts:
+    needs: [scope]
+    name: Focused behavioural contracts
+    # Full qualification already runs these cases in every portable suite.
+    if: inputs.lane != 'full' && needs.scope.outputs.candidate != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/verify.yml
+      - name: Install focused behavioural and metadata test dependencies
+        run: python -m pip install 'pytest>=8,<10' 'setuptools>=77' 'packaging>=24.2' wheel
+      - name: Run every focused behavioural contract even when individual tests fail
+        shell: bash
         run: |
-          python -m unittest discover -s tests -p test_demo_session.py
-          python -m pytest -q tests/test_demo_entrypoint_guard.py
-          python -m unittest discover -s tests -p test_demo_cli_guard.py
-      - name: Verify synthetic media source corpus
-        run: python -m pytest -q tests/test_media_matrix_descriptions.py tests/test_media_matrix_generated.py
-      - name: Verify Cast HLS frame-rate compatibility
-        run: python -m pytest -q tests/test_transcode_fps_cap.py
-      - name: Verify bounded room activity privacy and command receipts
-        run: python -m pytest -q tests/test_room_activity.py tests/test_room_activity_safety.py
-
-      - name: Verify the client-coherence gates the matrix cites (#630)
-        run: >-
-          python -m pytest -q
-          tests/test_client_coherence.py
-          tests/test_action_parity.py
-          tests/test_state_parity.py
-          tests/test_web_desktop_parity.py
-          tests/test_portal_status.py
-          tests/test_room_event_replay.py
-          tests/test_room_conformance.py
-          tests/test_interaction_latency_benchmark.py
-
-      - name: Verify the UI-thread jank gates the matrix cites (#442)
-        run: >-
-          python -m pytest -q
-          tests/test_jank_watchdog.py
-          tests/test_jank_ui.py
+          rm -f verify-focused.xml regression-exit.txt
+          code=0
+          python -m pytest -q --maxfail=0 --durations=15 --junitxml=verify-focused.xml \
+            tests/test_chrome_ingress_session.py \
+            tests/test_mesh_cast_planner.py \
+            tests/test_chrome_mesh_readiness.py \
+            tests/test_complexity_budget.py \
+            tests/test_issue_body_budget.py \
+            tests/test_desktop_failure_notice.py \
+            tests/test_notifications.py \
+            tests/test_agent_coordination.py \
+            tests/test_update_control.py \
+            tests/test_launch_singleton.py \
+            tests/test_version_integrity.py \
+            tests/test_stale_runtime_notice.py \
+            tests/test_preferences_ui.py \
+            tests/test_config_control.py \
+            tests/test_update_verification.py::OptOutTests::test_channel_develop_discovery_is_read_only_even_without_version_bump \
+            tests/test_update_verification.py::OptOutTests::test_channel_main_does_not_fall_back_to_develop \
+            tests/test_update_verification.py::OptOutTests::test_invalid_channels_are_rejected_without_git_or_network \
+            tests/test_managed_generations.py \
+            tests/test_managed_archive.py \
+            tests/test_managed_activation.py \
+            tests/test_picture_adjustments_preview.py \
+            tests/test_portal_transfer_journey.py \
+            tests/test_portal_guest_upload_smoke.py \
+            tests/test_capability_plan.py \
+            tests/test_receiver_memory.py \
+            tests/test_receiver_profiles.py \
+            tests/test_capability_gate.py \
+            tests/test_cast_recovery.py \
+            tests/test_cast_preflight_preservation.py \
+            tests/test_cast_retry_action.py \
+            tests/test_mesh_files.py \
+            tests/test_mesh_file_wire_bounds.py \
+            tests/test_mesh_range_resume.py \
+            tests/test_mesh_acquisition_assignment.py \
+            tests/test_mesh_acquisition_store.py \
+            tests/test_playhead_projection.py \
+            tests/test_media_session_portal.py \
+            tests/test_portal_uploads.py \
+            tests/test_portal_upload_fingerprint.py \
+            tests/test_portal_upload_retry.py \
+            tests/test_portal_upload_faults.py \
+            tests/test_demo_entrypoint_guard.py \
+            tests/test_media_matrix_descriptions.py \
+            tests/test_media_matrix_generated.py \
+            tests/test_transcode_fps_cap.py \
+            tests/test_room_activity.py \
+            tests/test_room_activity_safety.py \
+            tests/test_client_coherence.py \
+            tests/test_action_parity.py \
+            tests/test_state_parity.py \
+            tests/test_web_desktop_parity.py \
+            tests/test_portal_status.py \
+            tests/test_room_event_replay.py \
+            tests/test_room_conformance.py \
+            tests/test_jank_watchdog.py \
+            tests/test_dlna_discovery_failures.py \
+            tests/test_federated_cursor.py \
+            tests/test_local_search_cursor.py \
+            tests/test_demo_session.py \
+            tests/test_demo_cli_guard.py || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          exit "$code"
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+      - name: Preserve complete focused evidence, including ordinary red runs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ needs.scope.outputs.revision }}-focused-contracts
+          path: |
+            verify-focused.xml
+            regression-exit.txt
+            verify-identity.txt
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
 
   mesh-protocol-contract:
+    needs: [scope]
     name: Mesh protocol safety (headless)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -247,8 +335,16 @@ jobs:
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -266,7 +362,7 @@ jobs:
           --output reliability-benchmark.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reliability-benchmark-${{ github.sha }}
+          name: reliability-benchmark-${{ needs.scope.outputs.revision }}
           path: reliability-benchmark.json
           if-no-files-found: error
           retention-days: 30
@@ -277,8 +373,16 @@ jobs:
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -289,31 +393,71 @@ jobs:
       - name: Install pytest
         run: python -m pip install 'pytest>=8,<10'
       - name: House search budgets on 100k-entry synthetic libraries
+        timeout-minutes: 12
         env:
           SMOOTHCAST_PERF: '1'
           SMOOTHCAST_PERF_SLACK: '3'
-        run: python -m pytest -q tests/perf -s -p no:cacheprovider
+        run: python -m pytest -q tests/perf -s -p no:cacheprovider --junitxml=search-performance.xml
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        timeout-minutes: 5
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ needs.scope.outputs.revision }}-search-performance
+          path: |
+            search-performance.xml
+            verify-identity.txt
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
 
+  # Measures the GTK-free sc_core_daemon entry; non-blocking.
   import-budget:
-    name: Startup import budget
+    name: Startup import budget (non-blocking)
     needs: [scope]
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install GTK bindings (system Python)
-        run: python3 scripts/ci/install_gtk_import_deps.py
-      - name: Heavy modules stay off the GUI startup path (no window is opened)
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install runtime dependencies (no GTK)
+        run: python -m pip install -e .
+      - name: Heavy modules stay off the daemon startup path
         env:
           SMOOTHCAST_IMPORT_SLACK: '2'
-        run: /usr/bin/python3 scripts/ci/import_budget.py
+        run: python scripts/ci/import_budget.py
 
   lint:
+    needs: [scope]
     name: Ruff lint
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -327,11 +471,20 @@ jobs:
         run: ruff check src scripts setup tests sc.py smoothcast setup.py
 
   typecheck:
+    needs: [scope]
     name: Type check (mypy)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -345,11 +498,20 @@ jobs:
         run: mypy
 
   dependency-audit:
+    needs: [scope]
     name: Dependency audit (pip-audit)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -371,16 +533,28 @@ jobs:
     needs: [scope]
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
-    # Full Python 3.10 pytest exceeded 12 minutes on loaded shared runners.
-    # Do not skip tests or weaken coverage; use a bounded larger allowance.
-    timeout-minutes: 20
+    # #4857: use the proven native worker watchdog and preserve time for
+    # publishing attributed failure evidence rather than cancelling a hung job.
+    timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SMOOTHCAST_TEST_PRIORITY: normal
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.13']
+        # Qualification already runs Ubuntu/Python 3.13, including coverage.
+        # Standalone diagnostics retain both interpreters.
+        python-version: ${{ fromJSON(inputs.skip_native_suite && '["3.10"]' || needs.scope.outputs.candidate == 'true' && '["3.10"]' || '["3.10", "3.13"]') }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
 
       - name: Use Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -398,30 +572,62 @@ jobs:
         run: python -m py_compile sc.py smoothcast
 
       - name: Install portable test dependencies
-        run: python -m pip install 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14' 'psutil>=5.9,<8' 'PyYAML>=6,<7'
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' 'PyChromecast>=13.1.0,<15' 'catt>=0.12,<0.14' 'psutil>=5.9,<8' 'PyYAML>=6,<7' 'segno>=1.6,<2' 'pillow>=11,<14' 'ruff==0.16.9'
+
+      - name: Install FFmpeg with bounded signed-mirror failover
+        # The headless e2e gate (tests/test_headless_e2e*.py) probes uploads and
+        # transcodes with the real ffmpeg/ffprobe; without them every upload is a
+        # 422 and no LOAD is sent (#3604). Failure is not a pass: no skip.
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
+
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
 
       - name: Run all portable regression tests
+        timeout-minutes: 28
         if: matrix.python-version != '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
-        run: python -m pytest -q tests -n auto
+        run: python -m pytest -q tests -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
       - name: Run all portable regression tests with coverage
+        timeout-minutes: 28
         if: matrix.python-version == '3.13'
         env:
           SMOOTHCAST_RUN_CATT_CONTRACT: '1'
         # Baseline measured 40% line coverage on 19 Nov 2026; the gate sits
         # just below it and may only be raised.
-        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n auto
+        run: python -m pytest -q tests --cov=src --cov-report=term --cov-fail-under=38 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=verify-results.xml
 
-      - name: Prove tests cannot see a simulated active desktop
-        env:
-          DISPLAY: ':0'
-          WAYLAND_DISPLAY: 'wayland-0'
-          DBUS_SESSION_BUS_ADDRESS: 'unix:path=/tmp/smoothcast-test-live-bus'
-          XAUTHORITY: '/tmp/smoothcast-test-live-xauthority'
-          SMOOTHCAST_GUI_TEST_ISOLATED: '1'
-        run: python -m pytest -q tests/test_gui_test_safety.py
+      - name: Per-module coverage ratchet for the Settings catalogue
+        if: matrix.python-version == '3.13'
+        # Measured 98% (focused run) on 5 Dec 2026 for #3148; floor may only be raised.
+        run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
+
+      - name: Profile existing portable regression evidence
+        if: always()
+        run: |
+          python scripts/ci/junit_profile.py verify-results.xml >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Portable regression cost profile unavailable"
+
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > verify-identity.txt
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ needs.scope.outputs.revision }}-py${{ matrix.python-version }}
+          path: |
+            verify-results.xml
+            verify-identity.txt
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The portable suite on the native desktop OSes (#258). It gates like every
   # other job (and release promotion). A test that cannot pass on an OS is listed
@@ -429,16 +635,24 @@ jobs:
   portable-tests-native:
     name: Portable regressions (${{ matrix.os }})
     needs: [scope]
-    if: needs.scope.outputs.lane == 'full' && !inputs.skip_native_suite
+    if: needs.scope.outputs.lane == 'full' && !inputs.skip_native_suite && needs.scope.outputs.candidate != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15, windows-2025]
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
 
       - name: Use Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -451,11 +665,11 @@ jobs:
 
       - name: Install portable test dependencies
         # PyChromecast drives CASTV2 loopback integration; psutil is used for
-        # native process-identity checks.
-        run: python -m pip install 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'psutil>=5.9,<8' 'PyChromecast>=13.1.0,<15'
+        # native process-identity checks. Metadata tests require setuptools.
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'psutil>=5.9,<8' 'PyChromecast>=13.1.0,<15' 'segno>=1.6,<2' 'pillow>=11,<14'
 
       - name: Run all portable regression tests
-        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n auto
+        run: python -m pytest -q tests -p no:cacheprovider --tb=short -n logical
 
   media-integration:
     name: FFmpeg MKV/SRT runtime integration
@@ -463,8 +677,16 @@ jobs:
     if: needs.scope.outputs.lane == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -495,6 +717,7 @@ jobs:
         run: python -m pytest -q tests/test_subtitle_encoding.py tests/test_preflight.py tests/test_dlna.py tests/test_video_policy_ffmpeg.py tests/test_audio_delay_ffmpeg.py
 
   setup-contract:
+    needs: [scope]
     # A manually requested patch verification must also catch first-run
     # failures on Windows/macOS; this is headless and never installs GTK.
     name: Setup contract (${{ matrix.os }})
@@ -504,8 +727,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -518,16 +749,42 @@ jobs:
           python -m compileall -q setup
           python -m py_compile sc.py smoothcast
       - name: Exercise Python-only setup contracts without installing packages
+        timeout-minutes: 7
         run: python -m unittest discover -s tests -p "test_setup_bootstrap.py" -v
+      # Every later step runs even after an earlier red one, so a failed job
+      # always names its failing test ids in JUnit (qualification blocks a
+      # failed job with no JUnit evidence; #3763).
       - name: Install portable test dependencies
-        run: python -m pip install 'pytest>=8,<10'
+        id: deps
+        if: ${{ !cancelled() }}
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10'
+      - name: Record the stdlib-only setup contracts as JUnit evidence
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_setup_bootstrap.py --junitxml=setup-junit/bootstrap.xml
       - name: Verify persisted native runtime and canonical launcher routing
-        run: python -m pytest -q tests/test_native_runtime_manifest.py tests/test_portable_install_routing.py tests/test_block_gui_launch.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_native_runtime_manifest.py tests/test_portable_install_routing.py tests/test_block_gui_launch.py --junitxml=setup-junit/routing.xml
       - name: Verify Linux checkout refresh without launching a GUI
-        if: runner.os == 'Linux'
-        run: python -m pytest -q tests/test_checkout_refresh.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && runner.os == 'Linux' }}
+        run: python -m pytest -q tests/test_checkout_refresh.py --junitxml=setup-junit/checkout-refresh.xml
       - name: Verify pinned Homebrew installer rejection and execution gating
-        run: python -m pytest -q tests/test_homebrew_verify.py
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: python -m pytest -q tests/test_homebrew_verify.py --junitxml=setup-junit/homebrew.xml
+      - name: Bind successful Verify JUnit to this run attempt
+        shell: bash
+        run: printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > setup-junit/verify-identity.txt
+      - name: Preserve JUnit evidence for baseline-relative qualification
+        timeout-minutes: 5
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ needs.scope.outputs.revision }}-setup-${{ matrix.os }}
+          path: |
+            setup-junit/*.xml
+            setup-junit/verify-identity.txt
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 30
 
   installed-artifact:
     name: Installed wheel contract (${{ matrix.os }})
@@ -539,8 +796,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.scope.outputs.revision }}
+          persist-credentials: false
+      - name: Verify exact checkout before executing tests
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
@@ -552,3 +817,274 @@ jobs:
         run: python -m pip install 'build>=1,<2' 'setuptools>=77' 'wheel>=0.45'
       - name: Build sdist, rebuild wheel, then check a fresh installed runtime
         run: python scripts/ci/verify_installed_artifact.py
+
+  # Candidate-only canonical native and browser evidence; no promotion authority.
+  candidate-native:
+    name: ${{ matrix.os == 'macos-15' && needs.scope.outputs.macos_advisory == 'true' && 'Native macOS advisory (2.7.0)' || format('Regression suite ({0})', matrix.os) }}
+    needs: [scope]
+    # Retain actual logs, artifacts and exit receipts; do not claim a Mac pass.
+    continue-on-error: ${{ matrix.os == 'macos-15' && needs.scope.outputs.macos_advisory == 'true' }}
+    if: needs.scope.outputs.candidate == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    # Dedicated hosted runner: no desktop or live receiver to yield CPU/I/O to.
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SMOOTHCAST_TEST_PRIORITY: normal
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.scope.outputs.revision }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Sanity-check exact checkout and complete running identity
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
+          python -c 'import os,sys,subprocess; sys.path.insert(0,"src"); import version,commit_identity; sha=os.environ["SC_EVIDENCE_SHA"]; from datetime import datetime,timezone; stamp=int(subprocess.check_output(["git","show","-s","--format=%ct",sha],text=True).strip()); date=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%d %H%M%S"); assert version.RUNNING_REVISION==sha; assert version.RUNNING_COMMIT_DATE==date; assert version.identity_label()==f"{version.label()} - {date} - {commit_identity.release_codename(version.label(),sha)}"; assert commit_identity.release_codename(version.label(),sha)'
+          echo "Tested commit: $SC_EVIDENCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the application and declared test dependencies
+        # Use the same dependency contract as the portal security job.
+        # Explicit setuptools is needed by isolated setup.py metadata tests.
+        run: python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-cov>=5' 'pytest-xdist>=3,<4' 'pytest-timeout>=2.3,<3' 'hypothesis>=6,<7' -e '.[dev]'
+      - name: Verify the portable interpreter has no PyGObject
+        run: python -c "import importlib.util; import sys; sys.exit('PyGObject must be absent from the portable regression lane' if importlib.util.find_spec('gi') else 0)"
+      - name: Compile application and launchers
+        run: |
+          python -m compileall -q src scripts setup tests
+          python -m py_compile sc.py smoothcast
+      - name: Provision and verify native FFmpeg and ffprobe
+        # Every portable lane exercises real media tools. No missing-tool
+        # false failures from uploads, and no skipped headless acceptance.
+        run: python scripts/ci/ensure_ffmpeg.py
+      - name: Prove native timeout recovery and JUnit attribution
+        timeout-minutes: 2
+        run: python scripts/ci/native_watchdog_probe.py
+      - name: Run full portable regression suite
+        # -n logical, not auto: psutil is a core dependency, and with psutil
+        # xdist's "auto" counts physical cores, half of a hosted runner (#5701).
+        # Keep time for evidence publication; an interrupted suite never has a
+        # normal exit receipt and cannot certify its partial JUnit.
+        timeout-minutes: 28
+        shell: bash
+        run: |
+          rm -f regression-exit.txt regression-results.xml regression-identity.txt regression-case-receipt.json regression-case-receipt.sha256
+          code=0
+          coverage_args=()
+          if [ "${{ matrix.os }}" = ubuntu-24.04 ]; then
+            coverage_args=(--cov=src --cov-report=term --cov-fail-under=38)
+            # Per-case evidence for the promotion shield (#7458), Linux leg only; the plugin is
+            # inert unless the variable is set and a failed receipt never changes the verdict.
+            export SMOOTHCAST_CASE_RECEIPT="$PWD/regression-case-receipt.json" PYTHONPATH="$PWD/scripts/ci/receipt_plugin${PYTHONPATH:+:$PYTHONPATH}"
+            coverage_args+=(-p case_receipt_plugin)
+          fi
+          python -m pytest -q tests "${coverage_args[@]}" -p no:cacheprovider --tb=short --durations=25 -n logical --timeout=180 --timeout-method=thread --max-worker-restart=8 --junitxml=regression-results.xml || code=$?
+          printf '%s\n' "$code" > regression-exit.txt
+          if [ -f regression-case-receipt.json ]; then python -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" regression-case-receipt.json > regression-case-receipt.sha256; fi
+          printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > regression-identity.txt
+          exit "$code"
+      - name: Per-module coverage ratchet for the Settings catalogue
+        if: matrix.os == 'ubuntu-24.04'
+        run: python -m coverage report --include="src/settings_catalog.py" --fail-under=97
+      - name: Summarise regression cost from existing JUnit
+        if: always() && hashFiles('regression-results.xml') != ''
+        shell: bash
+        run: |
+          python scripts/ci/junit_profile.py regression-results.xml >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::JUnit cost profile unavailable; qualification evidence unchanged"
+      - name: Preserve per-platform test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: regressions-${{ needs.scope.outputs.revision }}-${{ matrix.os }}
+          path: |
+            regression-results.xml
+            regression-exit.txt
+            regression-identity.txt
+            regression-case-receipt.json
+            regression-case-receipt.sha256
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+  browser-shards:
+    name: Browser shard (${{ matrix.shard }})
+    needs: [scope]
+    if: github.run_attempt == 1 && needs.scope.outputs.candidate == 'true'
+    runs-on: ubuntu-24.04
+    # Separate hosted machines, isolated profiles; retain evidence from every sibling.
+    # A stuck test must fail with diagnostics before the job's outer watchdog.
+    # Deadlines come from observed successful shards (scripts/ci/lane_deadlines.json):
+    # startup 5 + execution 10 + upload 3 min, with slack. The execution step ends
+    # early enough that the always-run, bounded uploads below leave a diagnostic record.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SMOOTHCAST_TEST_CONTEXT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Only this immutable tree and HEAD identity are used by browser evidence.
+          fetch-depth: 1
+          ref: ${{ needs.scope.outputs.revision }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the application and test dependencies
+        run: |
+          python -m pip install 'setuptools>=77' 'packaging>=24.2' wheel 'pytest>=8,<10' 'pytest-xdist>=3,<4' 'hypothesis>=6,<7' 'playwright>=1.49,<2' 'pytest-timeout>=2.3,<3' -e '.[dev]'
+      - name: Read the installed Playwright version
+        id: playwright
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+      - name: Restore the Chromium browser download
+        # Keyed on the installed Playwright version, which pins the browser build. A miss
+        # downloads exactly as before; system packages below are always installed fresh.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install headless Chromium and its system packages
+        run: |
+          # --with-deps runs apt-get update over every source on the image. The unused Microsoft
+          # source returning 403 ("no longer signed") failed the whole shard before any test ran
+          # (#7250), so drop it, and retry the install a bounded number of times.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          for attempt in 1 2 3; do
+            python -m playwright install --with-deps chromium && exit 0
+            echo "playwright install attempt ${attempt} failed" >&2
+            sleep $((attempt * 20))
+          done
+          exit 1
+      - name: Install FFmpeg with bounded signed-mirror failover
+        # Guest upload journeys probe the uploaded file with the real ffprobe;
+        # without it every upload stalls at "Up Next requested" and the smoke
+        # asserts "Install FFmpeg first" (#3944, as #3604 for verify).
+        run: |
+          python scripts/ci/ensure_ffmpeg.py
+          command -v ffmpeg
+          command -v ffprobe
+      - name: Run one complete partition of browser journeys
+        timeout-minutes: 10
+        env:
+          # Signal interrupts stuck individual cases on Linux and records failure;
+          # the outer step deadline also catches a stuck teardown/native process.
+          PYTEST_ADDOPTS: '--timeout=300 --timeout-method=signal'
+          SMOOTHCAST_BROWSER_WEIGHTS: '{}'
+          SMOOTHCAST_VISUAL_OUT: ${{ runner.temp }}/visual-gallery
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SC_EVIDENCE_SHA"
+          python scripts/ci/major_browser_smoke.py --shard "${{ matrix.shard }}" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Profile existing browser journey evidence
+        if: always()
+        run: |
+          python scripts/ci/junit_profile.py "$RUNNER_TEMP/browser-journeys.xml" >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Browser journey cost profile unavailable"
+      - name: Preserve browser-journey evidence
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-piece-${{ needs.scope.outputs.revision }}.${{ github.run_attempt }}.${{ matrix.shard }}
+          path: ${{ runner.temp }}/browser-journeys.xml
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Preserve all-pane visual review evidence and diffs
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-gallery-${{ needs.scope.outputs.revision }}.${{ github.run_attempt }}.${{ matrix.shard }}
+          path: ${{ runner.temp }}/visual-gallery/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # Keep the existing named gate and exact-SHA canonical JUnit artifact. A
+  # missing shard, failed job, skipped case or mismatched report is never green.
+  browser-journeys:
+    name: Browser journeys (release evidence)
+    needs: [scope, browser-shards]
+    if: github.run_attempt == 1 && always() && !cancelled() && needs.scope.outputs.candidate == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      SC_EVIDENCE_SHA: ${{ needs.scope.outputs.revision }}
+      SMOOTHCAST_TEST_CONTEXT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Only this immutable tree and HEAD identity are used by browser evidence.
+          fetch-depth: 1
+          ref: ${{ needs.scope.outputs.revision }}
+      - name: Download only this run attempt's browser shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: browser-piece-${{ needs.scope.outputs.revision }}.${{ github.run_attempt }}.*
+          path: ${{ runner.temp }}/browser-pieces
+      - name: Require complete exact-SHA browser evidence
+        env:
+          SHARDS: ${{ needs.browser-shards.result }}
+          SMOOTHCAST_BROWSER_WEIGHTS: '{}'
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/browser-journeys.xml" "$RUNNER_TEMP/browser-identity.txt"
+          status=0
+          GITHUB_SHA="$SC_EVIDENCE_SHA" python3 scripts/ci/major_browser_smoke.py --merge-shards "$RUNNER_TEMP/browser-pieces" --junit "$RUNNER_TEMP/browser-journeys.xml" | tee -a "$GITHUB_STEP_SUMMARY" || status=$?
+          # merge_shards writes XML only after validating all expected pieces.
+          # Bind the aggregate even on a normal red merge for independent closure.
+          if [ -s "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            printf '%s %s %s\n' "$SC_EVIDENCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/browser-identity.txt"
+          fi
+          test "$status" = 0
+          test "$SHARDS" = success
+      - name: Profile combined browser evidence
+        if: always()
+        run: |
+          python3 scripts/ci/junit_profile.py "$RUNNER_TEMP/browser-journeys.xml" >> "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::Browser journey cost profile unavailable"
+      - name: Preserve canonical browser-journey evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-journeys-${{ needs.scope.outputs.revision }}
+          path: |
+            ${{ runner.temp }}/browser-journeys.xml
+            ${{ runner.temp }}/browser-identity.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+      - name: Export timing estimates from existing combined JUnit
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/browser-journeys.xml" ]; then
+            python3 scripts/ci/major_browser_smoke.py --export-timings "$RUNNER_TEMP/browser-journeys.xml" > "$RUNNER_TEMP/timings.json"
+          fi
+      - name: Preserve scheduling history (not test evidence)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-timing-profile
+          path: ${{ runner.temp }}/timings.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30
+

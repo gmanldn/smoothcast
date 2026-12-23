@@ -10,6 +10,10 @@ on:
         description: Run only Windows packaging and lifecycle qualification
         type: boolean
         default: false
+      qualification:
+        description: Keep the full qualification run isolated from standalone builds
+        type: boolean
+        default: false
   push:
     branches: [develop]
     paths:
@@ -36,10 +40,11 @@ on:
 permissions:
   contents: read
 
-# Coalesce manual requests per ref, retain tag-specific release builds.
+# Coalesce manual requests per ref and keep tag builds separate.
+# Only superseded standalone pushes to develop may cancel an in-progress package run.
 concurrency:
-  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.windows_only && github.sha || 'standalone' }}
-  cancel-in-progress: false
+  group: smoothcast-package-${{ github.event_name }}-${{ github.ref }}-${{ inputs.qualification && format('qualify-{0}', github.run_id) || inputs.windows_only && format('windows-{0}-{1}', github.sha, github.run_id) || 'standalone' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && !inputs.qualification && !inputs.windows_only }}
 
 # Never start the actual GUI or contact a receiver during artifact checks.
 env:
@@ -50,60 +55,89 @@ jobs:
     if: ${{ !inputs.windows_only }}
     name: PyInstaller / Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install GTK4/libadwaita, Python GI and media prerequisites
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-package-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pip-${{ runner.os }}-package-
+      - name: Install Python and media prerequisites
         run: |
+          # The hosted runner image may include a Microsoft apt feed that
+          # returns 403. This job only needs Ubuntu packages, so remove that
+          # unrelated feed before updating the signed Ubuntu repositories.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              echo "Removing unavailable hosted-runner apt source: $source"
+              sudo rm -- "$source"
+            fi
+          done
           sudo apt-get update
-          sudo apt-get install -y python3-gi python3-venv gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-good libgtk-4-media-gstreamer ffmpeg
+          sudo apt-get install -y python3-venv ffmpeg
       - name: Build and smoke native package without a desktop
         run: |
-          /usr/bin/python3 -m venv --system-site-packages .packaging-venv
+          /usr/bin/python3 -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
           .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
+          test -s dist/smoothcast-linux.tar.gz
+          test -s dist/smoothcast-linux.tar.gz.sha256
+          (cd dist && sha256sum -c smoothcast-linux.tar.gz.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-linux
           path: |
-            dist/*.tar.gz
-            dist/*.sha256
+            dist/smoothcast-linux.tar.gz
+            dist/smoothcast-linux.tar.gz.sha256
           if-no-files-found: error
 
   macos:
     if: ${{ !inputs.windows_only }}
     name: PyInstaller / macOS
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Homebrew's matching native Python and GTK runtime
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/pip
+          key: pip-${{ runner.os }}-package-${{ hashFiles('pyproject.toml') }}
+          restore-keys: pip-${{ runner.os }}-package-
+      - name: Install Homebrew Python and FFmpeg
         run: |
-          brew install python pygobject3 gtk4 libadwaita gstreamer gst-plugins-good ffmpeg
+          brew install python ffmpeg
       - name: Build and smoke native package without a desktop
         run: |
           BREW_PYTHON="$(brew --prefix)/bin/python3"
-          "$BREW_PYTHON" -m venv --system-site-packages .packaging-venv
+          "$BREW_PYTHON" -m venv .packaging-venv
           .packaging-venv/bin/python -m pip install -e '.[packaging]' pytest
           .packaging-venv/bin/python -m pytest -q tests/test_frozen_runtime.py
           .packaging-venv/bin/python scripts/build_release.py
           .packaging-venv/bin/python scripts/ci/archive_frozen_artifact.py
           .packaging-venv/bin/python scripts/ci/build_macos_dmg.py
+          test -s dist/smoothcast-darwin.tar.gz
+          test -s dist/smoothcast-darwin.tar.gz.sha256
+          test -s dist/smoothcast-macos.dmg
+          test -s dist/smoothcast-macos.dmg.sha256
+          (cd dist && shasum -a 256 -c smoothcast-darwin.tar.gz.sha256 && shasum -a 256 -c smoothcast-macos.dmg.sha256)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoothcast-macos
           path: |
-            dist/*.tar.gz
-            dist/*.sha256
-            dist/*.dmg
+            dist/smoothcast-darwin.tar.gz
+            dist/smoothcast-darwin.tar.gz.sha256
+            dist/smoothcast-macos.dmg
+            dist/smoothcast-macos.dmg.sha256
           if-no-files-found: error
 
   windows:
     name: PyInstaller / Windows UCRT64
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 42
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
@@ -114,14 +148,10 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pip
             mingw-w64-ucrt-x86_64-python-psutil
-            mingw-w64-ucrt-x86_64-python-gobject
             mingw-w64-ucrt-x86_64-python-pillow
             mingw-w64-ucrt-x86_64-python-zeroconf
             mingw-w64-ucrt-x86_64-pyinstaller
             mingw-w64-ucrt-x86_64-yt-dlp
-            mingw-w64-ucrt-x86_64-gtk4
-            mingw-w64-ucrt-x86_64-libadwaita
-            mingw-w64-ucrt-x86_64-gstreamer
             mingw-w64-ucrt-x86_64-ffmpeg
       # Pinned WiX v6 CLI tool (#534). The build script refuses other majors.
       - name: Install pinned WiX v6
@@ -214,7 +244,7 @@ jobs:
     name: Windows MSI / install repair uninstall
     needs: windows
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 19
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -250,9 +280,11 @@ jobs:
           # later cmdlets succeed; the checksum failure above is intentional.
           $global:LASTEXITCODE = 0
       - name: Install, repair and uninstall exact MSI (headless)
+        timeout-minutes: 16
         shell: pwsh
         run: py -3 scripts/ci/smoke_windows_msi.py --disposable-ci --candidate-dir candidate --report dist/windows-msi-test-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         if: always()
         with:
           name: windows-msi-lifecycle
@@ -276,6 +308,7 @@ jobs:
       # Damaged earlier copy, default repair after damage, leftovers at
       # uninstall and a refused all-users install, on the exact candidate (#532).
       - name: Install, repair and remove the exact MSI on a dirty target (headless)
+        timeout-minutes: 14
         shell: pwsh
         run: py -3 scripts/ci/msi_adverse_matrix.py --candidate-dir candidate --report dist/windows-msi-adverse-results.json
       # A real non-admin local account with a non-ASCII name and a fresh profile (#532).
@@ -289,6 +322,7 @@ jobs:
         shell: pwsh
         run: py -3 scripts/ci/msi_footprint.py --candidate-dir candidate --report dist/windows-msi-footprint-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         if: always()
         with:
           name: windows-msi-adverse-evidence
@@ -305,7 +339,7 @@ jobs:
     name: Windows MSI / A-B upgrade and downgrade rejection
     needs: windows
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -313,6 +347,7 @@ jobs:
           name: smoothcast-windows-upgrade-fixtures
           path: fixtures
       - name: Upgrade A to B and reject downgrade (headless)
+        timeout-minutes: 17
         shell: pwsh
         run: |
           $a = @(Get-ChildItem -LiteralPath 'fixtures/a' -Filter '*.msi' -File)
@@ -323,6 +358,7 @@ jobs:
           } else { throw 'Invalid A fixture filename' }
           py -3 scripts/ci/msi_upgrade_matrix.py --fixture-a $a[0].FullName --fixture-b $b[0].FullName --base-version $baseVersion --commit "$env:GITHUB_SHA" --runner "$env:RUNNER_NAME" --os-build ([System.Environment]::OSVersion.VersionString) --report dist/windows-msi-upgrade-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         if: always()
         with:
           name: windows-msi-upgrade-evidence
@@ -335,7 +371,7 @@ jobs:
     name: Windows MSI / Wine lifecycle (hosted Linux)
     needs: windows
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 33
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -352,12 +388,23 @@ jobs:
       - name: Provision Wine and isolated virtual display
         run: |
           sudo dpkg --add-architecture i386
+          # The Wine lane also uses only Ubuntu packages; avoid an unrelated
+          # hosted-runner Microsoft feed blocking apt update with HTTP 403.
+          for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$source" ] || continue
+            if grep -qF 'packages.microsoft.com' "$source"; then
+              echo "Removing unavailable hosted-runner apt source: $source"
+              sudo rm -- "$source"
+            fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386 xvfb xauth
       - name: Run actual Windows MSI and installed CLI under Wine
+        timeout-minutes: 30
         run: |
           xvfb-run -a python3 scripts/ci/smoke_wine_msi.py --candidate-dir candidate --report dist/wine-msi-results.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
         if: always()
         with:
           name: wine-msi-evidence-${{ github.sha }}

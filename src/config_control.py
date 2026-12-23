@@ -5,19 +5,21 @@ One malformed value must not discard other valid settings.
 """
 from __future__ import annotations
 
+from collections import deque
 from copy import deepcopy
 from contextlib import contextmanager
 import errno
-from itertools import islice
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import stat
 import threading
 import time
 from collections.abc import Callable, Iterator
 import aspect_override
+import parametric_eq
 import picture_adjustments
 import store
 import task_runtime
@@ -25,6 +27,7 @@ import task_runtime
 import audio_delay
 import bookmarks
 import cache_policy
+import config_read
 import subtitle_delay
 import subtitle_search
 import accent
@@ -39,6 +42,7 @@ import watch_history
 
 _OPTIONS = {
     "quality": frozenset({"high", "balanced", "saver"}),
+    "picture_enhancement": frozenset(picture_adjustments.ENHANCEMENT_PRESETS),
     "audio": frozenset({"original", "dialogue", "night"}),
     "audio_loudness": frozenset(loudness.TARGETS),
     "subs": frozenset({"off", "auto", "pick", "embedded"}),
@@ -118,12 +122,17 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 ][:limit]
         elif key in {"preferred_audio_languages", "preferred_subtitle_languages"}:
             cfg[key] = language_prefs.clean_languages(value)
+        elif key == "eq_bands":
+            try:
+                cfg[key] = parametric_eq.parse_bands(value) if value else []
+            except ValueError:
+                pass  # a damaged curve reverts to none; the preset still applies
         elif key == "language_overrides":
             cfg[key] = language_prefs.clean_overrides(value)
         elif key in _LIMITED_MAPS:
             if isinstance(value, dict):
                 clean: dict = {}
-                for path, selection in islice(value.items(), _MAX_ITEMS):
+                for path, selection in deque(value.items(), maxlen=_MAX_ITEMS):  # newest kept (#5979)
                     if not isinstance(path, str) or not 0 < len(path) <= _MAX_PATH:
                         continue
                     if key in {"positions", "device_last_used"}:
@@ -134,7 +143,7 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 and -subtitle_delay.LIMIT_MS <= selection <= subtitle_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "audio_delay_by_file":
-                        if (type(selection) is int and selection != 0
+                        if (type(selection) is int
                                 and -audio_delay.LIMIT_MS <= selection <= audio_delay.LIMIT_MS):
                             clean[path] = selection
                     elif key == "picture_by_file":
@@ -144,6 +153,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                                 for name, item in selection.items()
                                 if name in picture_adjustments.DEFAULTS
                             }
+                            enhancement = picture_adjustments._preset(
+                                selection.get(picture_adjustments.ENHANCEMENT_KEY))
+                            if enhancement is not None:
+                                preset[picture_adjustments.ENHANCEMENT_KEY] = enhancement
                             if preset:
                                 clean[path] = preset
                     elif type(selection) is int and -1 <= selection <= 1024:
@@ -163,9 +176,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
                 (0, 1440) if key == "sleep_timer_minutes" else (
                 (0, 600) if key == "sleep_fade_seconds" else (
                     (0, cache_policy.MAX_CAP_MB) if key == "cache_cap_mb" else (
+                    (0, cache_policy.MAX_MESH_CACHE_GB) if key == "mesh_cache_gb" else (
                         (1024, 65535) if key == "hls_port" else (
                             (0, 65535) if key == "portal_port" else (1, 10000)
-                        ))))
+                        )))))
             )
             if type(value) is int and lo <= value <= hi:
                 if key != "portal_port" or value == 0 or 49152 <= value <= 65535:
@@ -173,7 +187,10 @@ def sanitise_config(raw: object, defaults: dict) -> dict:
         elif type(baseline) is float:
             bounds = {
                 "audio_gain": (0, 24),
+                "ducking_db": (-24, 0),
                 "playback_speed": (0.5, 2),
+                "subtitle_boost_db": (0, 12),
+                "audio_sync_ms": (-5000, 5000),
                 "sleep_timer_deadline": (0, 1e12),
             }
             lo, hi = bounds.get(key, (-1e12, 1e12))
@@ -276,12 +293,26 @@ def _advisory_lock(path: Path) -> Iterator[None]:
 _RETRY_TRANSIENT_READS = os.name == "nt"
 
 
+def _read_bounded_text(path: Path) -> str:
+    """The file's text, or ``ValueError`` when it exceeds the shared config cap.
+
+    An oversized settings file is corrupt, not a reason to buffer gigabytes at
+    start-up; callers already treat ``ValueError`` as corrupt (#693).
+    """
+    limit = config_read.MAX_CONFIG_BYTES
+    with open(path, "rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("settings file exceeds the size limit")
+    return data.decode("utf-8-sig")  # tolerate the BOM Windows editors add
+
+
 def _read_text_retrying(path: Path) -> str:
     deadline = time.monotonic() + (2.0 if _RETRY_TRANSIENT_READS else 0.0)
     delay = 0.005
     while True:
         try:
-            return path.read_text(encoding="utf-8")
+            return _read_bounded_text(path)
         except PermissionError:
             if time.monotonic() >= deadline:
                 raise
@@ -315,9 +346,34 @@ def _atomic_write(path: Path, cfg: dict) -> None:
     # exclusive 0600 temp, fsync, Windows-safe rename); the directory fsync
     # that orders the rename stays here.
     """Durably replace a config without sharing a temporary pathname."""
-    payload = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
-    store.replace_bytes(path, payload.encode("utf-8"))
+    text = json.dumps(cfg, indent=1, ensure_ascii=False, allow_nan=False) + "\n"
+    try:
+        payload = text.encode("utf-8")
+    except UnicodeEncodeError:
+        # A non-UTF-8 filename is a lone surrogate (os.fsdecode). Raw UTF-8 cannot hold it and
+        # refused every later save; ASCII escapes round-trip it losslessly through json.loads.
+        payload = (json.dumps(cfg, indent=1, ensure_ascii=True, allow_nan=False) + "\n").encode("ascii")
+    if _already_current(path, payload):
+        # Nothing changed (the normal case at every exit): skip two fsyncs, which
+        # stall the 1 s shutdown budget when the disk is busy.
+        return
+    store.replace_bytes(path, payload)
     _fsync_directory(path.parent)
+
+
+def _already_current(path: Path, payload: bytes) -> bool:
+    """True when *path* already holds exactly *payload* with its owner-only mode."""
+    try:
+        info = path.lstat()          # a symlink is replaced by the write path: never skip
+        if not stat.S_ISREG(info.st_mode):
+            return False
+        if len(payload) != info.st_size:
+            return False
+        if os.name != "nt" and info.st_mode & 0o777 != 0o600:
+            return False
+        return path.read_bytes() == payload
+    except OSError:
+        return False
 
 
 def _as_current_config(raw: dict | None, defaults: dict) -> dict:
@@ -361,12 +417,30 @@ def migrate(raw: dict) -> tuple[dict, int]:
 def _backup(path: Path, label: str) -> bool:
     """Keep one copy of the original; an existing backup is never replaced."""
     target = path.with_name(f"{path.name}.{label}.bak")
+    temporary = path.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         if target.exists():
             return False
-        shutil.copy2(path, target)
+        # Copy beside the target and publish only a complete, synced file: a full
+        # disk must not leave a torn backup that blocks the real one forever.
+        shutil.copy2(path, temporary)
+        with open(temporary, "rb") as written:
+            os.fsync(written.fileno())
+        try:
+            os.link(temporary, target)   # exclusive: an existing backup is never replaced
+        except FileExistsError:
+            return False
+        except OSError:
+            if target.exists():
+                return False
+            store.promote_file(temporary, target)   # no hard links on this filesystem
     except OSError:
         return False
+    finally:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
     return True
 
 
@@ -378,7 +452,7 @@ def load_file(path: Path, defaults: dict) -> dict:
         _PROTECTED.discard(key)
         _CORRUPT_BACKED_UP.discard(key)
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(_read_text_retrying(path))
     except FileNotFoundError:
         return _remember(path, sanitise_config({}, defaults))
     except OSError:
@@ -499,6 +573,9 @@ def refresh_file(path: Path, cfg: dict, defaults: dict) -> bool:
     return True
 
 
+WRITER_IDLE_EXIT_S = 2.0
+
+
 class DebouncedWriter:
     """Coalesce bursty config updates onto one serialized background writer."""
 
@@ -545,7 +622,13 @@ class DebouncedWriter:
             while not scope.cancelled:
                 with self._condition:
                     while self._pending is None and not scope.cancelled:
-                        self._condition.wait(0.25)
+                        if not self._condition.wait(WRITER_IDLE_EXIT_S) and self._pending is None:
+                            # Retire atomically with admission; a new submit owns a new scope.
+                            if self._thread is threading.current_thread():
+                                self._thread = None
+                                self._scope = None
+                            scope.cancel()
+                            return
                     if scope.cancelled:
                         return
                     sequence, cfg, deadline = self._pending

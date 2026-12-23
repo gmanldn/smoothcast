@@ -39,6 +39,8 @@ from mesh_rpc import RpcRouter
 
 ALIVE, SUSPECT, DEAD = "alive", "suspect", "dead"
 MAX_TOMBSTONES = mesh_model.MAX_NODES
+CONTROL_DEADLINE_S = 0.1
+CONTROL_PRESSURE_S = 5.0
 
 
 @dataclass
@@ -124,6 +126,8 @@ class Member:
     probing: bool = False
     probe_token: int = 0
     probe_started: float = 0.0
+    # Actual first-hand evidence only: never refreshed by a witness or wake grace.
+    last_direct_heard: float | None = None
 
     @property
     def endpoint(self) -> str:
@@ -183,6 +187,7 @@ class Membership:
         self._last_tick = 0.0
         self._drift_base = 0.0
         self._probe_serial = 0
+        self._control_pressure_at: float | None = None
         rpc.register("ping", self._on_ping)
         rpc.register("pingreq", self._on_pingreq)
 
@@ -202,6 +207,16 @@ class Membership:
             self._timer = None
 
     # -- inspection ---------------------------------------------------------
+    def control_pressure(self) -> bool:
+        """Recent adverse probe evidence; False does not imply a healthy link.
+
+        One immutable timestamp, owned by this loop generation. Safe for a
+        background sender to read without enumerating the mutable peer table.
+        """
+        at = self._control_pressure_at
+        return (not self._closed and at is not None
+                and 0 <= self._clock.monotonic() - at < CONTROL_PRESSURE_S)
+
     def members(self, *, include_dead: bool = False) -> list[Member]:
         return sorted((m for m in self._members.values()
                        if include_dead or m.status != DEAD), key=lambda m: m.node_id)
@@ -269,7 +284,7 @@ class Membership:
         member = self._members.get(event.node_id)
         if event.why == "moved" and member is not None and member.boot_id == event.boot_id:
             member.address, member.port = event.address, event.port
-            member.last_heard = now
+            member.last_heard = member.last_direct_heard = now
             self._clear_suspicion(member, refuted=False)
             self._emit_safe(NodeMoved(event.node_id, event.boot_id, event.address, event.port))
             return
@@ -286,7 +301,7 @@ class Membership:
                 return                          # refuse the newest; keep the mesh
             self._members[event.node_id] = Member(
                 event.node_id, event.boot_id, event.boot_epoch, event.incarnation,
-                event.rev, event.address, event.port, now)
+                event.rev, event.address, event.port, now, last_direct_heard=now)
             self._emit_safe(NodeUp(event.node_id, event.boot_id, event.address,
                                    event.port, why))
             return
@@ -295,6 +310,7 @@ class Membership:
             member.incarnation, member.rev = event.incarnation, event.rev
             member.address, member.port = event.address, event.port
             member.last_heard, member.status, member.probing = now, ALIVE, False
+            member.last_direct_heard = now
             self._next_token(member)
             self._emit_safe(NodeUp(event.node_id, event.boot_id, event.address,
                                    event.port, "restart"))
@@ -308,7 +324,7 @@ class Membership:
         if member.boot_id != beat.boot_id:
             return
         now = self._clock.monotonic()
-        member.last_heard = now
+        member.last_heard = member.last_direct_heard = now
         member.rev = max(member.rev, beat.rev)
         if beat.port:
             member.port = beat.port
@@ -380,6 +396,7 @@ class Membership:
         self.stats.probes += 1
         node_id, boot_id = member.node_id, member.boot_id
         token = member.probe_token
+        endpoint, started = member.endpoint, self._clock.monotonic()
         body: dict[str, Any] = {"from": self._beacon.local.node_id}
         if suspect_incarnation is not None:
             body["suspect"] = suspect_incarnation
@@ -390,12 +407,20 @@ class Membership:
                     or current.probe_token != token):
                 return
             if value is None and error == "busy":
+                if current.endpoint == endpoint:
+                    self._control_pressure_at = self._clock.monotonic()
                 self.stats.probe_busy += 1
                 done(None)
                 return
             ok = (value is not None and value.get("node_id") == node_id
                   and value.get("boot_id") == boot_id)
+            now = self._clock.monotonic()
+            if current.endpoint == endpoint and (
+                    (ok and now - started >= CONTROL_DEADLINE_S)
+                    or (value is None and error == "timeout")):
+                self._control_pressure_at = now
             if ok and value is not None:
+                current.last_direct_heard = now
                 inc = value.get("incarnation")
                 if type(inc) is int and current.incarnation < inc <= mesh_model._MAX_COUNTER:
                     current.incarnation = inc
@@ -405,13 +430,14 @@ class Membership:
                 self.stats.probe_failures += 1
             done(bool(ok))
 
-        self._rpc.call(member.endpoint, "ping", body, reply, timeout)
+        self._rpc.call(endpoint, "ping", body, reply, timeout)
 
     def _on_ping(self, _source: str, body: dict[str, Any]) -> dict[str, Any]:
         local = self._beacon.local
         suspect = body.get("suspect")
-        if (type(suspect) is int and local.incarnation <= suspect < mesh_model._MAX_COUNTER):
-            # Someone suspects us: refute by raising our incarnation.
+        if (type(suspect) is int and suspect == local.incarnation < mesh_model._MAX_COUNTER):
+            # Someone suspects us: refute by raising our incarnation. A genuine
+            # suspicion only carries a value we announced; never adopt a forged one.
             self._beacon.update_local(incarnation=suspect + 1)
         return {"node_id": local.node_id, "boot_id": local.boot_id,
                 "incarnation": local.incarnation}
@@ -422,13 +448,15 @@ class Membership:
         if not isinstance(node_id, str):
             return {"ok": False}
         member = self._members.get(node_id)
-        if member is None:
+        if member is None or ("boot_id" in body and body["boot_id"] != member.boot_id):
             return {"ok": False}
         # The transport's request handler is synchronous, so a helper vouches from
         # first-hand evidence: "I heard this node's own beat a moment ago". A node
         # that crashed stopped beating seconds ago and is therefore not vouched for.
-        recent = self._clock.monotonic() - member.last_heard
-        return {"ok": member.status == ALIVE and recent <= self.config.witness_recency_s}
+        heard = member.last_direct_heard
+        recent = None if heard is None else self._clock.monotonic() - heard
+        return {"ok": member.status == ALIVE and recent is not None
+                and 0 <= recent <= self.config.witness_recency_s}
 
     def _tick(self) -> None:
         if self._closed:
@@ -460,8 +488,10 @@ class Membership:
     def _on_local_pause(self, now: float) -> None:
         """We slept (or the wall clock jumped): peers are not at fault."""
         self.stats.wakes += 1
+        self._control_pressure_at = None
         for member in self._members.values():
             member.last_heard = now + self.config.wake_grace_s - self.config.suspect_after_s
+            member.last_direct_heard = None  # monotonic time may have paused during sleep
             self._clear_suspicion(member, refuted=False)
         self._beacon.notify_wake()
 
@@ -506,10 +536,11 @@ class Membership:
         node_id = target.node_id
 
         def reply(value: dict[str, Any] | None, _error: str | None) -> None:
-            if value is not None and value.get("ok") is True:
+            if not self._closed and value is not None and value.get("ok") is True:
                 self._indirect_verdict(node_id, token, True, indirect=True)
 
-        self._rpc.call(helper.endpoint, "pingreq", {"target": node_id}, reply,
+        self._rpc.call(helper.endpoint, "pingreq",
+                       {"target": node_id, "boot_id": target.boot_id}, reply,
                        self.config.probe_timeout_s)
 
     def _indirect_verdict(self, node_id: str, token: int, alive: bool | None,

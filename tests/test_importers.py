@@ -176,13 +176,29 @@ def test_verbose_listing_survives_surrogate_titles_and_paths(tmp_path, monkeypat
     xdg = tmp_path / "xdg"
     (xdg / "cast-control").mkdir(parents=True)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    media = tmp_path / "media"
+    media = tmp_path / "média"
     media.mkdir()
-    try:
-        with open(os.path.join(os.fsencode(media), b"Arrival (2016)\xff.mkv"), "wb") as handle:
-            handle.write(b"x")
-    except OSError:
-        pytest.skip("filesystem rejects non-UTF-8 names")
+    if sys.platform == "win32":
+        # Windows cannot create arbitrary POSIX byte names. Exercise a real
+        # native Unicode scan, then inject malformed text at the scan boundary
+        # so the same matching and strict stdout code is tested on every OS.
+        native = media / "Arrival (2016).mkv"
+        native.write_bytes(b"x")
+        real_scan = importers.scan
+
+        def scan_with_surrogate(folders):
+            paths = real_scan(folders)
+            assert len(paths) == 1 and Path(paths[0]) == native
+            path = Path(paths[0])
+            return [str(path.with_name(path.stem + "\udcff" + path.suffix))]
+
+        monkeypatch.setattr(importers, "scan", scan_with_surrogate)
+    else:
+        try:
+            with open(os.path.join(os.fsencode(media), b"Arrival (2016)\xff.mkv"), "wb") as handle:
+                handle.write(b"x")
+        except OSError:
+            pytest.skip("filesystem rejects non-UTF-8 names")
     source = tmp_path / "items.json"
     source.write_text(json.dumps({"Items": [
         {"Name": "Arrival", "Type": "Movie", "ProductionYear": 2016, "UserData": {"Played": True}},
@@ -194,3 +210,5 @@ def test_verbose_listing_survives_surrogate_titles_and_paths(tmp_path, monkeypat
     out.flush()
     text = out.buffer.getvalue().decode("utf-8")
     assert "\\ud800" in text and "\\udcff" in text
+    assert "1 matched, 0 ambiguous, 1 unmatched" in text
+    assert "Dry run: nothing written." in text

@@ -37,8 +37,8 @@ def test_a_hung_threaded_step_is_abandoned_logged_by_name_and_does_not_block_the
     release, logs = threading.Event(), []
     plan = sp.ShutdownPlan(log=logs.append)
     started = time.monotonic()
-    assert plan.run("portal_socket", lambda: release.wait(5), deadline=0.1, threaded=True) is False
-    assert time.monotonic() - started < 1.0                              # the hang was not waited out
+    assert plan.run("portal_socket", lambda: release.wait(30), deadline=0.1, threaded=True) is False
+    assert time.monotonic() - started < 10.0                             # the hang (30 s) was not waited out
     assert any("portal_socket" in line and "abandoned" in line for line in logs)
     assert plan.report()["overruns"] == ["portal_socket"]
     release.set()
@@ -175,14 +175,15 @@ def test_headless_core_quits_inside_the_budget_and_leaves_nothing_behind(tmp_pat
 
 
 def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
-    text = (Path(__file__).resolve().parents[1] / "src" / "cast_lifecycle.py").read_text(encoding="utf-8")
-    body = text.split("def _on_close", 1)[1].split("def _finish_delayed_close", 1)[0]
+    # The sequencing lives in the GTK-free core (#3070).
+    text = (Path(__file__).resolve().parents[1] / "src" / "lifecycle_core.py").read_text(encoding="utf-8")
+    body = text.split("def shutdown", 1)[1].split("def flush_stale_state", 1)[0]
     steps = [line.split('"')[1] for line in body.splitlines() if "plan.run(" in line]
     assert steps == ["ui_timers", "metrics", "background_work", "join_slate", "sc_core", "portal",
                      "house_services", "supervisor", "receiver_watch", "media", "settings", "activity"]
     assert body.index('plan.run("sc_core"') < body.index('plan.run("portal"')
     assert body.index('plan.run("portal"') < body.index('plan.run("house_services"')
-    assert body.rstrip().endswith("return False") and "w._finish_shutdown()" in body
+    assert body.rstrip().endswith("return False") and "host._finish_shutdown()" in body
     # #1849: the portal stop blocks on the mesh goodbye and a 3 s bounded server
     # stop, so it must never run inline on the GTK main loop (a non-threaded step
     # cannot be preempted by its deadline and wedges the window).
@@ -192,7 +193,17 @@ def test_lifecycle_close_uses_named_steps_and_records_a_clean_exit():
     timers = (Path(__file__).resolve().parents[1] / "src" / "cast_ui_timers.py").read_text(encoding="utf-8")
     stop_timers = timers.split("def _stop_ui_timers", 1)[1].split("def ", 1)[0]
     assert "_portal_activity_timer" in stop_timers and "owner_loop.source_remove" in stop_timers
-    host = (Path(__file__).resolve().parents[1] / "src" / "cast_portal_host.py").read_text(encoding="utf-8")
-    assert "ShutdownLedger().end(report)" in host
-    control = (Path(__file__).resolve().parents[1] / "src" / "cast_control.py").read_text(encoding="utf-8")
-    assert "shutdown_plan.begin_ledger()" in control
+    # The clean-exit record lives in the GTK-free portal_host_core (#2007 slice 4);
+    # every windowless host must finish through it.
+    src = Path(__file__).resolve().parents[1] / "src"
+    core = (src / "portal_host_core.py").read_text(encoding="utf-8")
+    finish = core.split("def finish_shutdown", 1)[1].split("\ndef ", 1)[0]
+    assert "ShutdownLedger().end(report)" in finish
+    host = (src / "cast_host.py").read_text(encoding="utf-8")
+    method = host.split("def _finish_shutdown(", 1)[1].split("\n    def ", 1)[0]
+    assert "portal_host_core.finish_shutdown(self)" in method
+    daemon_exit = (src / "headless_lifecycle.py").read_text(encoding="utf-8")
+    record = daemon_exit.split("def record_clean(", 1)[1].split("\n\n\n", 1)[0]
+    assert "portal_host_core.finish_shutdown(self)" in record
+    daemon = (src / "sc_core_daemon.py").read_text(encoding="utf-8")
+    assert "shutdown_plan.begin_ledger()" in daemon
