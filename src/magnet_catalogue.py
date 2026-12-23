@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import math
 import re
 import sqlite3
 import time
@@ -337,6 +338,37 @@ def cached_results(text: str, policy: dict) -> list[dict]:
         error_log.log_throttled("magnet-catalogue-read", "Magnet catalogue retrieval unavailable",
                                 code="media.catalogue_read")
         return []
+
+
+def has_fresh_observation(provider: str, digest: str, *, max_age: float,
+                          now: float | None = None) -> bool | None:
+    """Whether a reviewed publisher receipt is fresh enough to skip revalidation.
+
+    A missing, expired, future-dated or malformed receipt returns False so the
+    bounded catalogue worker can refresh it. None means storage or clock
+    evidence could not be read; callers must not treat that as permission to
+    replace the last-good row.
+    """
+    if (provider not in _PROVIDERS or identity(digest) is None
+            or type(max_age) not in (int, float) or max_age < 0):
+        return None
+    observed_now = time.time() if now is None else now
+    if type(observed_now) not in (int, float) or not math.isfinite(observed_now):
+        return None
+    try:
+        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
+                              timeout=0.15)
+        rows = catalogue.lookup(digest)
+        row = next((item for item in rows if item.get("provider") == provider), None)
+        if row is None:
+            return False
+        last_seen = row.get("last_seen")
+        if type(last_seen) is not int:
+            return False
+        age = observed_now - last_seen
+        return 0 <= age <= max_age
+    except (OSError, sqlite3.Error):
+        return None
 
 
 def has_observation(provider: str, digest: str) -> bool | None:
