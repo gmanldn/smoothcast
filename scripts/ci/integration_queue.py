@@ -1608,16 +1608,17 @@ _dependabot_due = float("-inf")
 
 
 def adopt_dependabot(holder, *, clock=time.monotonic):
-    """Hourly, under the lease: queue green Dependabot bumps (#8743). Never stops the queue."""
+    """Hourly adoption; return whether this pass acquired the enrolment lease."""
     global _dependabot_due
     if clock() < _dependabot_due or not lease_acquire(holder):
-        return
+        return False
     _dependabot_due = clock() + DEPENDABOT_INTERVAL
     try:
         dependabot_adopt.adopt(gh=lambda *args: run("gh", *args), git=git, merge_tree=merge_tree,
                                commit_tree=commit_tree, repo=REPO, label=LABEL)
     except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"Dependabot adoption deferred: {exc}", flush=True)
+    return True
 
 
 STUCK_INTERVAL = 600.0
@@ -1625,11 +1626,11 @@ _stuck_due = float("-inf")
 
 
 def watch_stuck(holder, *, clock=time.monotonic):
-    """Every ten minutes, under the lease: surface stuck PRs (#8746). Never stops the queue."""
+    """Periodic stuck-PR notices; return whether this pass acquired the lease."""
     global _stuck_due
     state = _conflicts_path()
     if state is None or clock() < _stuck_due or not lease_acquire(holder):
-        return
+        return False
     _stuck_due = clock() + STUCK_INTERVAL
     memo_path = state.with_name("sc-integration-stuck.json")
     try:
@@ -1640,6 +1641,7 @@ def watch_stuck(holder, *, clock=time.monotonic):
         conflicts_store(seen, memo_path)
     except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"stuck PR check deferred: {exc}", flush=True)
+    return True
 
 
 def main():
@@ -1689,8 +1691,11 @@ def main():
                 else:
                     try:
                         if args.apply and args.watch:
-                            adopt_dependabot(holder)
-                            watch_stuck(holder)
+                            # A successful maintenance acquisition already
+                            # advertises this holder. This is historical
+                            # enrolment only, never cached mutation authority.
+                            advertised = adopt_dependabot(holder) or advertised
+                            advertised = watch_stuck(holder) or advertised
                         rows = queued_numbers()
                         if args.apply and not advertised and not rows:
                             # Preserve automatic discovery on newly enrolled hosts.
