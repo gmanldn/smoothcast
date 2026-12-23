@@ -511,6 +511,43 @@ def test_agent_launch_refuses_unverified_or_changed_generation(world, monkeypatc
     with pytest.raises(ValueError, match="changed during verification"):
         service.start_experimental_agent(root, commit, run=run)
 
+def test_agent_generation_is_durably_pinned_before_manager_submission(world, monkeypatch):
+    import managed_retire
+
+    root, _, _, _ = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    seen = []
+
+    def ambiguous(command, **kwargs):
+        seen.append(managed_retire.pinned_generations(root))
+        raise subprocess.TimeoutExpired(command, 15)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        service.start_experimental_agent(root, commit, run=ambiguous)
+    assert seen == [{commit}]
+    # An unknown submission outcome never releases the protection.
+    assert managed_retire.pinned_generations(root) == {commit}
+
+
+@pytest.mark.parametrize("refusal", ["pin", "verification"])
+def test_agent_launch_refusal_neither_submits_nor_pins(world, monkeypatch, refusal):
+    import managed_retire
+
+    root, _, calls, run = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    if refusal == "pin":
+        # Verification passes, then an activation is in flight at pin time.
+        monkeypatch.setattr(service.ma, "pending_transaction", lambda _: {"state": "switched"})
+        error, message = service.ma.ActivationError, "not settled active"
+    else:
+        monkeypatch.setattr(service.managed_startup, "_generation_launch", lambda *a, **k: None)
+        error, message = ValueError, "failed verification"
+    with pytest.raises(error, match=message):
+        service.start_experimental_agent(root, commit, run=run)
+    assert calls == []
+    assert managed_retire.pinned_generations(root) == set()
+
+
 def test_agent_launcher_verifies_real_staged_manifest_before_manager(world, tmp_path, monkeypatch):
     import hashlib
     import cast_agent_service as service
