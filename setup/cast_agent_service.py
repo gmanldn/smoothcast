@@ -18,6 +18,7 @@ import sys
 import uuid
 
 import managed_activation as ma
+import managed_retire
 import managed_startup
 
 UNIT = "smoothcast-cast-agent.service"
@@ -119,9 +120,12 @@ def launch_command(root: Path, commit: str, *, target: str | None = None,
 
 def start_experimental_agent(root: Path, commit: str, *, target: str | None = None,
                              address: str | None = None, run=subprocess.run) -> None:
-    """Submit once to the user manager; no automatic retry, stop or fallback."""
+    """Pin the generation, then submit once; no retry, unpin, stop or fallback."""
     if (not sys.platform.startswith("linux")
             or (os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1" and run is subprocess.run)):
         raise OSError("independent service launch requires a Linux user manager")
-    run(launch_command(root, commit, target=target, address=address), check=True, timeout=15,
-        capture_output=True, text=True)
+    command = launch_command(root, commit, target=target, address=address)
+    # Durable before submission (#8334): an ambiguous manager reply or a dead
+    # worker must not let retirement remove the release it may execute.
+    managed_retire.pin_active_generation(Path(root), commit)
+    run(command, check=True, timeout=15, capture_output=True, text=True)
