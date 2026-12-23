@@ -7,7 +7,9 @@ Dry run unless ``--apply``. A worktree is removable only when ALL hold:
   * its tree is clean (``git status --porcelain`` empty, untracked files included);
   * no live lease on its issue (unknown lease state keeps everything);
   * its exact HEAD is proven safe: reachable from ``origin/develop``, or the
-    head of a MERGED/CLOSED PR (so the commits survive on GitHub).
+    head of a MERGED/CLOSED PR (so the commits survive on GitHub);
+  * nothing else still uses it: proven test processes running out of it are
+    stopped first, any other user keeps it (``worktree_reaper``, #3640).
 Anything else (dirty, unpushed, unmerged, leased) is kept and reported.
 """
 from __future__ import annotations
@@ -19,7 +21,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import worktree_reaper
+
 REMOVABLE = ("merged", "merged-pr", "closed-pr")
+IN_USE = "a process still uses it"
 
 
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess:
@@ -77,6 +83,12 @@ def prune(root: Path, *, apply: bool, here: Path, live: set[int] | None) -> list
     report = []
     for path in worktrees(root)[1:]:
         verdict, reason = classify(root, path, here=here, owner=owner, live=live, prs=prs)
+        if verdict in REMOVABLE:
+            reaped = worktree_reaper.reap_under(path, dry_run=not apply)
+            for note in reaped.lines(dry_run=not apply):
+                print(note)
+            if reaped.blocking:
+                verdict, reason = "keep", IN_USE
         if verdict in REMOVABLE and apply:
             done = _run(root, "worktree", "remove", str(path))  # never --force
             if done.returncode:
@@ -102,12 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     scripts = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(scripts))
-    import agent  # noqa: E402  (read-only use of its lease helpers)
+    import agent  # read-only use of its lease helpers
     root = Path(agent.ROOT)
     report = prune(root, apply=args.apply, here=Path.cwd().resolve(), live=live_issues(agent))
     gone = [r for r in report if r[1] in REMOVABLE]
     for path, verdict, reason in report:
-        if verdict in REMOVABLE or reason in ("dirty", "unmerged or unpushed commits"):
+        if verdict in REMOVABLE or reason in ("dirty", "unmerged or unpushed commits", IN_USE):
             print(f"{'removed' if args.apply else 'would remove'}" if verdict in REMOVABLE else "kept",
                   Path(path).name, f"[{verdict if verdict in REMOVABLE else reason}]")
     print(f"{len(gone)} of {len(report)} worktrees {'removed' if args.apply else 'removable (dry run)'}")

@@ -43,6 +43,7 @@ from ci import regression_attribution, selective_receipt
 from ci import tmp_clean
 from ci import pipeline_lag
 from ci import fast_gate
+from ci import worktree_reaper
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "gmanldn/smoothcast"
@@ -4838,6 +4839,14 @@ def prune_merged_worktrees(remote: str, *, here: Path, live: set[int],
             continue
         branch = subprocess.run(["git", "-C", str(path), "branch", "--show-current"],
                                 capture_output=True, text=True).stdout.strip()
+        # Proven test daemons still running out of the tree are stopped first;
+        # any other user of it keeps the worktree (#3640).
+        reaped = worktree_reaper.reap_under(path, dry_run=dry_run)
+        for note in reaped.lines(dry_run=dry_run):
+            print(f"  {note}")
+        if reaped.blocking:
+            kept += 1
+            continue
         if not dry_run:
             if subprocess.run(["git", "worktree", "remove", str(path)], cwd=ROOT,
                               capture_output=True, text=True).returncode:
