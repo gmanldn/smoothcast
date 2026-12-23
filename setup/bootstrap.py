@@ -815,6 +815,11 @@ def main(argv: list[str] | None = None) -> int:
                         install_location.remember_directory(args.target, destination)
                 say(f"SmoothCast location: {destination}")
                 return 0
+        if not args.check:
+            # Direct and delegated in-place provisioning must both honour
+            # durable playback protection before any runtime or package writes.
+            # This preflight is not a substitute for a lifetime admission lock.
+            install_location._refuse_pinned_runtime(ROOT)
         install = {"linux": install_linux, "macos": install_macos,
                    "windows": install_windows}[args.target]
         python, env = install(check=args.check)
