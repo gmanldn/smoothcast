@@ -380,7 +380,8 @@ CSS += r"""
   padding:var(--sc-space-sm) var(--sc-space-md);text-align:center;text-decoration:none;
   background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));
   color:var(--entry-text);border:2px solid var(--entry-outline);
-  border-radius:var(--sc-radius-button);font-weight:750;font-size:.85rem;line-height:1.15;
+  border-radius:var(--sc-radius-button);font-weight:800;font-size:1.0625rem;line-height:1.15;
+  white-space:normal;overflow-wrap:anywhere;
   box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 22%,transparent),
              0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
   cursor:pointer;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease;
@@ -424,15 +425,15 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
 """
 
 
-# Compact desktop entry row (#5924): keep the owner-approved invitation style
-# while reducing label wrapping and maintaining 44px interactive targets.
+# Owner typography: +25% over the original .85rem/.8rem sizes, extra bold.
+# Compact desktop entry row (#5924): retain wrapping and 44px targets.
 CSS += r"""
 #dashboard #homePanel #playback #quickCastCard .actions > [data-entry-action]{
   box-sizing:border-box;min-height:44px;padding:0 var(--sc-space-xs);
-  font-size:.8rem;line-height:1.1;white-space:normal;text-wrap:balance;
+  font-size:1rem;line-height:1.1;white-space:normal;text-wrap:balance;
 }
 @media(max-width:480px){
- #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{font-size:.8rem;line-height:1.1}
+ #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{font-size:1rem;line-height:1.1}
 }
 """
 

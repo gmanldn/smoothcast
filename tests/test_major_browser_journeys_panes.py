@@ -136,9 +136,18 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                               transport:!!e.closest('.np-transport'), action:e.dataset.action,
                               persistent:e.dataset.entryPaint,
                               bg:s.backgroundImage, ink:s.color, fill:s.backgroundColor,
-                              radius:s.borderTopLeftRadius, shadow:s.boxShadow};
+                              radius:s.borderTopLeftRadius, shadow:s.boxShadow,
+                              size:parseFloat(s.fontSize), weight:s.fontWeight,
+                              family:s.fontFamily, inherited:getComputedStyle(e.parentElement).fontFamily,
+                              rootSize:parseFloat(getComputedStyle(document.documentElement).fontSize),
+                              compact:matchMedia('(max-width:480px)').matches ||
+                                      !!e.closest('#quickCastCard .actions')};
                     }""")
                     assert state["radius"] == "12px", (pane, state)
+                    assert state["weight"] == "800", (pane, state)
+                    assert state["family"] == state["inherited"], (pane, state)
+                    assert state["size"] == pytest.approx(
+                        state["rootSize"] * (1 if state["compact"] else 1.0625), abs=0.02), (pane, state)
                     persistent = pane == "homePanel" and state["transport"] and state["action"] in (
                         "previous", "play_pause", "next", "stop")
                     assert (state.get("persistent") == "persistent") == persistent, (pane, state)
