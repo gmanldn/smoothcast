@@ -206,17 +206,19 @@ def _lock_path(destination: Path) -> Path:
 
 
 @contextmanager
-def _transaction_lock(destination: Path, *, update: bool = False, runtime: bool = False):
+def _transaction_lock(destination: Path, *, update: bool = False, runtime: bool = False,
+                      provisioning: bool = False):
     """Persistent sibling inode; the OS releases the lock on process exit.
 
     Do not unlink the lock file: another process might already have opened it.
     This serializes cooperating source-copy installers, not live GUI lifetimes.
     """
     path = _lock_path(destination)
-    if update and runtime:
+    if sum((update, runtime, provisioning)) > 1:
         raise ValueError("Installation lock scope must be unique")
-    if update or runtime:
-        path = path.with_name(path.name + (".update" if update else ".runtime"))
+    if update or runtime or provisioning:
+        suffix = ".update" if update else ".runtime" if runtime else ".provisioning"
+        path = path.with_name(path.name + suffix)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise OSError(f"Refusing linked installation lock: {path}")
@@ -332,6 +334,24 @@ def playback_runtime_lock(destination: Path):
         yield
 
 
+@contextmanager
+def bootstrap_runtime_lock(destination: Path):
+    """Actual bootstrap writer owns this lock, independently of its parent.
+
+    Worker admission takes runtime then provisioning; bootstrap takes only
+    provisioning because a source-copy parent can already own runtime.
+    Never infer delegated ownership from environment variables.
+    """
+    with _transaction_lock(destination, provisioning=True):
+        yield
+
+
+@contextmanager
+def playback_admission_lock(destination: Path):
+    """Exclude source replacement and bootstrap provisioning before worker pinning."""
+    with playback_runtime_lock(destination), bootstrap_runtime_lock(destination):
+        yield
+
 def _refuse_pinned_runtime(destination: Path) -> None:
     import managed_activation
     import managed_retire
@@ -349,7 +369,7 @@ def unpinned_playback_runtimes(*roots: Path):
     """Fence destructive maintenance across all known installation roots."""
     with ExitStack() as locks:
         for root in sorted({path.resolve() for path in roots}):
-            locks.enter_context(playback_runtime_lock(root))
+            locks.enter_context(playback_admission_lock(root))
             _refuse_pinned_runtime(root)
         yield
 
