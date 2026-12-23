@@ -1,4 +1,6 @@
 """Host lock/unlock control (#2887, #2882) through the GTK-free seam (#2007)."""
+import shutil
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -97,3 +99,27 @@ def test_rejected_job_reports_and_writes_nothing(host, monkeypatch):
     assert toasts[-1][1] is True
     assert _shown(window) is None
     assert not server.guest_policy_path.exists()
+
+
+def test_lock_status_is_not_requested_after_the_session_expires():
+    """The page clears its token on expiry; a status read then is only ever a 403."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    panel = portal_room_lock._PANEL
+    script = panel.split('<script type="text/javascript">', 1)[1].split("</script>", 1)[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+const nodes={},posts=[],ticks=[];
+const document={hidden:false,getElementById:id=>nodes[id]||(nodes[id]={hidden:false,addEventListener(){},setAttribute(){}})};
+const post=async path=>{posts.push(path);return {locked:false}};
+const setInterval=fn=>ticks.push(fn);
+let csrf="",lastRoom={can_rename:true};
+"""
+    checks = r"""
+(async()=>{
+  await ticks[0]();assert.deepEqual(posts,[]);
+  csrf="rejoined";await ticks[0]();assert.deepEqual(posts,["/api/room/access"]);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run([node, "-"], input=harness + script + checks, check=True, text=True, timeout=60)
