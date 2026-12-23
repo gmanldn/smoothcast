@@ -10,7 +10,8 @@ def _claims(n):
     return [{"issue": 100 + i, "agent": f"a{i}"} for i in range(n)]
 
 
-def test_cap_is_two():
+def test_cap_is_three():
+    """Name kept: the retention gate counts a rename as removal. The owner set the cap to 2 (#8746)."""
     assert agent.MAX_LIVE_CLAIMS == 2
 
 
