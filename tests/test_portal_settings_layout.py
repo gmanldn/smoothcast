@@ -109,3 +109,26 @@ def test_my_trackers_rows_and_add_area_are_compact():
     css = portal_page_css.CSS
     assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm)" in css
     assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
+
+
+def _media_blocks(css, query):
+    """Bodies of every ``query`` block, matched by brace depth."""
+    for chunk in css.split(query + "{")[1:]:
+        depth = 1
+        for index, char in enumerate(chunk):
+            depth += {"{": 1, "}": -1}.get(char, 0)
+            if not depth:
+                yield chunk[:index]
+                break
+
+
+def test_phone_settings_rows_and_tracker_buttons_keep_44px_tap_targets():
+    import portal
+
+    phone = "".join(_media_blocks(portal._page().decode("utf-8"), "@media(max-width:480px)"))
+    prefix = "#advancedPanel#advancedPanel .preference-map "
+    rule = (prefix + ":is(.queue-actions,p,.tracker-row-actions)>button,"
+            + prefix + '.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])),'
+            + prefix + '.queue-actions>input:not([type="checkbox"],[type="radio"])'
+            + "{min-height:44px;min-width:44px}")
+    assert rule in phone
