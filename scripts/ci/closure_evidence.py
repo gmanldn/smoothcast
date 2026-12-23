@@ -93,6 +93,17 @@ class EvidenceError(RuntimeError):
     """Required evidence is missing, ambiguous or not passing."""
 
 
+def qualification_branch(branch: object, sha: str) -> bool:
+    """Refs whose qualify-test runs may prove closure of *sha* (#8686).
+
+    ``develop``, or the ``candidate/<x.y.z>-<sha12>`` snapshot ref named for exactly
+    that commit (``settled_candidate.branch_name``). Callers still match the full SHA.
+    """
+    return branch == "develop" or (
+        isinstance(branch, str) and _SHA.fullmatch(sha) is not None
+        and re.fullmatch(rf"candidate/[0-9]+\.[0-9]+\.[0-9]+-{sha[:12]}", branch) is not None)
+
+
 def selectors(text: str) -> list[tuple[tuple[str, ...], str, tuple[str, ...]]]:
     """Whitespace-separated pytest paths/node IDs; optional linux:/macos:/windows:.
 
@@ -347,7 +358,7 @@ def _browser_attempt(repository: str, sha: str, run_id: int, run) -> int:
         row = json.loads(proc.stdout)
         attempt = row.get("run_attempt")
         if (row.get("id") != run_id or row.get("head_sha") != sha
-                or row.get("head_branch") != "develop"
+                or not qualification_branch(row.get("head_branch"), sha)
                 or not str(row.get("path")).endswith(".github/workflows/qualify-test.yml")
                 or type(attempt) is not int or attempt <= 0):
             raise EvidenceError("browser run identity mismatch")
@@ -455,7 +466,7 @@ def fetch_snapshot_reports(repository: str, sha: str, run_id: int, *, run=subpro
         payload = json.loads(jobs.stdout)
         rows = payload["jobs"]
         if (identity["id"] != run_id or identity["head_sha"] != sha
-                or identity["head_branch"] != "develop"
+                or not qualification_branch(identity["head_branch"], sha)
                 or identity.get("event") not in ("push", "schedule", "workflow_dispatch")
                 or not str(identity["path"]).endswith(".github/workflows/qualify-test.yml")
                 or not isinstance(rows, list) or len(rows) >= 100

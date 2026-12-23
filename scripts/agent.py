@@ -4340,6 +4340,8 @@ def regression_run(sha: str) -> str | None:
 def qualification_run(sha: str) -> str | None:
     """A qualify-test run at ``sha`` that really ran its lanes and promoted ``test``.
 
+    The run may be on ``develop`` or on this commit's candidate ref (#8686).
+
     A superseded or already-promoted head also ends "success" with its lanes
     skipped, so the run conclusion alone proves nothing: require the promote
     job and every regression suite job to have succeeded, or (baseline-relative
@@ -4347,11 +4349,12 @@ def qualification_run(sha: str) -> str | None:
     to have run while the run itself is red only on baseline-known test ids.
     """
     payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
-                 f"?head_sha={sha}&branch=develop&status=completed&per_page=20")
+                 f"?head_sha={sha}&status=completed&per_page=20")
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
     for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
                       key=lambda r: r["id"], reverse=True):
-        if (run.get("head_sha") != sha or run.get("head_branch") != "develop"
+        if (run.get("head_sha") != sha
+                or not closure_evidence.qualification_branch(run.get("head_branch"), sha)
                 or run.get("event") not in ("push", "schedule", "workflow_dispatch")
                 or run.get("status") != "completed"
                 or run.get("conclusion") not in ("success", "failure")):
@@ -4374,7 +4377,7 @@ def qualification_run(sha: str) -> str | None:
 def snapshot_run(sha: str, run_id: int) -> str | None:
     """This qualify-test run, while it is still running, once its suites produced JUnit (#3766).
 
-    The closure job runs inside qualification. Require exact develop identity,
+    The closure job runs inside qualification. Require exact develop or candidate identity,
     no observed acceptance suite still running, and at least one normal suite
     completion. Missing/cancelled suites prove nothing; each required selector
     must still have positive evidence in its declared platform report.
@@ -4383,7 +4386,7 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
         return None
     run = gh(f"repos/{REPO}/actions/runs/{run_id}")
     if (not isinstance(run, dict) or run.get("id") != run_id or run.get("head_sha") != sha
-            or run.get("head_branch") != "develop"
+            or not closure_evidence.qualification_branch(run.get("head_branch"), sha)
             or not str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
             or run.get("event") not in ("push", "schedule", "workflow_dispatch")):
         return None
@@ -4409,7 +4412,8 @@ def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
         return False
     run = gh(f"repos/{REPO}/actions/runs/{run_id}")
     return (isinstance(run, dict) and run.get("id") == run_id
-            and run.get("head_sha") == sha and run.get("head_branch") == "develop"
+            and run.get("head_sha") == sha
+            and closure_evidence.qualification_branch(run.get("head_branch"), sha)
             and str(run.get("path") or "").endswith(f".github/workflows/{QUALIFY_WORKFLOW}")
             and run.get("event") in ("push", "schedule", "workflow_dispatch")
             and run.get("run_attempt") == attempt)
@@ -5191,6 +5195,14 @@ def cmd_prune(a: argparse.Namespace) -> int:
     return 0
 
 
+class _JoinValues(argparse.Action):
+    """Keep every repeated value on one line: a dropped one silently weakens closure (#8686)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        joined = f"{getattr(namespace, self.dest, '')} {values}"
+        setattr(namespace, self.dest, " ".join(joined.splitlines()).strip())
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -5292,7 +5304,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="this slice shipped nothing; two distinct agents doing so stops redispatch")
     finish.add_argument("--satisfied-by", default="",
                         help="full develop SHA that satisfied a ticket no commit names")
-    finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
+    finish.add_argument("--tests", default="", action=_JoinValues,
+                        help="required regression paths/node IDs for deferred closure; repeats accumulate")
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
     reconcile.add_argument("numbers", nargs="*", type=int, help="explicit issues; default recent queue")

@@ -96,8 +96,9 @@ python3 scripts/agent.py reconcile 123 --tested-sha FULL_TESTED_SHA --close \
   --verification "tests/test_feature.py::test_case passed; relevant JUnit reviewed"
 ```
 
-`--check-tests` verifies the named cases in the exact run's Linux, macOS and
-Windows JUnit; missing, skipped or failed cases block closure. Sweep and selector details:
+`--check-tests` verifies named cases in the run's Linux, macOS and Windows
+JUnit (`develop` or the SHA's `candidate/` ref, #8686); missing/skipped/
+failed cases block closure. Details:
 [COORDINATION](../COORDINATION.md#reconciliation-details).
 
 
