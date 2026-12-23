@@ -14,6 +14,7 @@ import subprocess
 import pytest
 
 from test_agent_lifecycle import agent, commit, run, seed_git, ticket
+import integration_queue
 
 
 @pytest.fixture(autouse=True)
@@ -343,7 +344,18 @@ def coordinator_candidate(coordinator, worker, task, merges: int) -> str:
         run(coordinator, "push", "-q", "origin", "develop")
         run(coordinator, "checkout", "-q", "cand")
         run(coordinator, "merge", "-q", "--no-ff", "-m", agent.INTEGRATION_MERGE, "develop")
-    return add_coordinator_patch(coordinator, branch)
+    return allocate(coordinator, branch)
+
+
+def allocate(coordinator, branch: str, *push_args: str) -> str:
+    """The coordinator's real PATCH commit: exact shipment_source content."""
+    parent = run(coordinator, "rev-parse", "HEAD")
+    version = coordinator / "src/version.py"
+    version.write_text(agent.ship_patch.shipment_source(version.read_text(), parent))
+    run(coordinator, "commit", "-qam",
+        f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+    run(coordinator, "push", "-q", *push_args, "origin", f"HEAD:{branch}")
+    return run(coordinator, "rev-parse", "HEAD")
 
 
 @pytest.mark.parametrize("already_adopted", [False, True])
@@ -385,6 +397,12 @@ def test_conflict_on_a_candidate_is_repaired_by_recover_merge_and_ship(monkeypat
     assert "handed to serial integration" in capsys.readouterr().out
     assert run(remote, "rev-parse", task["branch"]) == head != tip
     assert task["pending_pr"]["sha"] == head
+    # The coordinator's own preparation and identity validation accept that head.
+    run(coordinator, "fetch", "-q", "origin", "develop", task["branch"])
+    monkeypatch.chdir(coordinator)
+    candidate = integration_queue.prepare(run(coordinator, "rev-parse", "origin/develop"),
+                                          head, task["branch"])
+    assert run(coordinator, "rev-parse", f"{candidate}^") == head
 
 
 def test_fix_on_a_candidate_waits_for_develop_to_pass_its_patch(monkeypatch, tmp_path, capsys):
@@ -398,3 +416,38 @@ def test_fix_on_a_candidate_waits_for_develop_to_pass_its_patch(monkeypatch, tmp
 
     assert "coordinator's unlanded PATCH" in capsys.readouterr().out
     assert run(remote, "rev-parse", task["branch"]) == tip
+
+
+@pytest.mark.parametrize("merged", [False, True])
+def test_superseded_candidate_in_the_worktree_is_dropped_not_refused(
+        monkeypatch, tmp_path, capsys, merged):
+    """#8863: the worker adopted one candidate, then the coordinator allocated a newer one."""
+    _r, coordinator, worker, task, source, row = follow_up(monkeypatch, tmp_path)
+    stale = coordinator_candidate(coordinator, worker, task, 1)
+    run(worker, "fetch", "-q", "origin", task["branch"])
+    run(worker, "merge", "-q", "--ff-only", stale)
+    run(coordinator, "checkout", "-q", "develop")
+    commit(coordinator, "newer.txt", "develop moved again\n")
+    run(coordinator, "push", "-q", "origin", "develop")
+    run(coordinator, "checkout", "-q", "cand")
+    run(coordinator, "reset", "-q", "--hard", "HEAD^")  # the coordinator discards its PATCH
+    run(coordinator, "merge", "-q", "--no-ff", "-m", agent.INTEGRATION_MERGE, "develop")
+    newer = row["headRefOid"] = allocate(coordinator, task["branch"], "-f")
+    if merged:
+        run(coordinator, "checkout", "-q", "develop")
+        run(coordinator, "merge", "-q", "--no-ff", "-m", "Merge queued ticket", newer)
+        run(coordinator, "push", "-q", "origin", "develop")
+        row.update(state="MERGED", mergeCommit={"oid": run(coordinator, "rev-parse", "HEAD")})
+        monkeypatch.setattr(agent, "publish_ship_handover", lambda *_a: True)
+        monkeypatch.setattr(agent, "release_after_merge", lambda *_a: None)
+
+    assert agent.resume_queued_shipment(task) == (0 if merged else 7)
+
+    out = capsys.readouterr().out
+    assert ("integrated at" if merged else "handed to serial integration") in out
+    if merged:
+        assert run(worker, "rev-parse", "HEAD") == row["mergeCommit"]["oid"]
+    else:
+        assert task["pending_pr"]["sha"] == source
+    assert subprocess.run(["git", "-C", str(worker), "merge-base", "--is-ancestor",
+                           stale, "HEAD"]).returncode == 1

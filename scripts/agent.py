@@ -3371,6 +3371,23 @@ def coordinator_advanced(source: str, tip: str) -> bool:
             and only_coordinator_commits(source, tip, "origin/develop"))
 
 
+def drop_superseded_candidate(source: str, tip: str) -> bool:
+    """Drop a checked-out candidate PATCH the coordinator has since replaced with *tip* (#8842).
+
+    Only that exact generated version-only commit goes, and only when everything
+    beneath it is already inside *tip*; a later fast-forward then loses nothing.
+    """
+    head = git("rev-parse", "HEAD").strip()
+    if (_ancestor(head, tip) or not ship_patch.is_generated_head(ROOT)
+            or not _ancestor(source, "HEAD^") or not _ancestor("HEAD^", tip)):
+        return False
+    try:
+        return ship_patch.recover_private_patch(ROOT, tip)
+    except ship_patch.PatchAllocationError as exc:
+        print(f"superseded candidate kept: {exc}")
+        return False
+
+
 def published_patch_commit(sha: str, remote_tip: str) -> bool:
     """A coordinator PATCH commit already on the remote ticket branch: history, not a source edit."""
     return bool(remote_tip) and (
@@ -3600,8 +3617,9 @@ def resume_queued_shipment(task: dict) -> int:
                 row = dict(row, headRefOid=source)
             elif (local_head != pr_head
                     and not _git_rc("fetch", "-q", "origin", branch).returncode
-                    and _ancestor(local_head, pr_head)
-                    and coordinator_advanced(source, pr_head)):
+                    and coordinator_advanced(source, pr_head)
+                    and (_ancestor(local_head, pr_head)
+                         or drop_superseded_candidate(source, pr_head))):
                 pass  # The coordinator's own candidate for this source: keep the receipt.
             elif local_head != pr_head:
                 if (local_head != source
@@ -3679,6 +3697,7 @@ def resume_queued_shipment(task: dict) -> int:
             return 7
         # A restart after this fast-forward can still match the durable merge
         # SHA. The local branch never loses source commits.
+        drop_superseded_candidate(source, head)
         git("merge", "--ff-only", merge)
         verification = (str(receipt.get("verification") or "not run (unverified)")
                         + "; source checks only; integrated tree UNVERIFIED")
@@ -3996,9 +4015,10 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if "src/version.py" in changed:
             print("RELEASE METADATA REFUSED: final PATCH is allocated by the coordinator, not source edits.")
             if followup_pr is not None:
-                print("  your branch still carries the coordinator's unlanded PATCH. Once develop has "
-                      "reached that version: git fetch origin develop && git merge origin/develop "
-                      "(keep develop's src/version.py), then agent.py ship. Do not force-push.")
+                print("  your branch still carries the coordinator's unlanded PATCH. Do not force-push. "
+                      f"Remove the {QUEUE_LABEL} label from PR #{followup_pr} so it is not re-allocated, "
+                      "wait until develop reaches that version, then git fetch origin develop && "
+                      "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
