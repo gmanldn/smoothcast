@@ -12,8 +12,8 @@ import sys
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS / "ci")]
 
-import approve_visual  # noqa: E402
-import stuck_prs  # noqa: E402
+import approve_visual
+import stuck_prs
 
 HEAD = "a" * 40
 NOW = 100_000.0
