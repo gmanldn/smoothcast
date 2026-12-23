@@ -107,7 +107,7 @@ def for_external(external):
 
 
 _LIVE_SLOTS = threading.BoundedSemaphore(2)
-LIVE_SECONDS = 6.0
+LIVE_SECONDS = 10.0  # #8869: a misspelled title needs three rounds of film lookups
 _KINDS = frozenset(("series", "episode", "programme", "film", "music", "book"))
 
 
