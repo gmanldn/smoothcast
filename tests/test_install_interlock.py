@@ -115,6 +115,31 @@ class InstallInterlockTests(unittest.TestCase):
         self.assertEqual(notices, ["wait"])
         self.assertEqual(check.call_count, 3)
 
+    def test_runtime_lock_excludes_source_copy_but_not_other_installations(self):
+        source = self.root / "checkout"
+        with install_location.playback_runtime_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                with install_location.installed_sources(source, self.destination):
+                    self.fail("source replacement during worker admission")
+            with install_location.playback_runtime_lock(self.root / "other"):
+                pass
+        self.assertFalse(self.destination.exists())
+
+    def test_pinned_or_malformed_runtime_refuses_source_copy(self):
+        import managed_retire
+
+        pins = self.destination / managed_retire.PIN_DIRECTORY
+        pins.mkdir(parents=True)
+        source = self.root / "checkout"
+        for name, reason in (("a" * 40, "pinned"), ("malformed", "unreadable")):
+            with self.subTest(name=name):
+                marker = pins / name
+                marker.touch()
+                with self.assertRaisesRegex(install_location.InstallBusy, reason):
+                    with install_location.installed_sources(source, self.destination):
+                        self.fail("source transaction entered protected runtime")
+                marker.unlink()
+
     def test_lock_covers_source_transaction_and_rollback(self):
         source = self.root / "checkout"
         (source / "src").mkdir(parents=True)
@@ -123,6 +148,9 @@ class InstallInterlockTests(unittest.TestCase):
             with install_location.installed_sources(source, self.destination):
                 with self.assertRaises(install_location.InstallBusy):
                     install_location.check_install_idle(self.destination)
+                with self.assertRaises(install_location.InstallBusy):
+                    with install_location.playback_runtime_lock(self.destination):
+                        self.fail("worker admitted during source replacement")
                 raise RuntimeError("rollback")
         self.assertFalse(self.destination.exists())
         install_location.check_install_idle(self.destination)

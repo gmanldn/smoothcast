@@ -206,15 +206,17 @@ def _lock_path(destination: Path) -> Path:
 
 
 @contextmanager
-def _transaction_lock(destination: Path, *, update: bool = False):
+def _transaction_lock(destination: Path, *, update: bool = False, runtime: bool = False):
     """Persistent sibling inode; the OS releases the lock on process exit.
 
     Do not unlink the lock file: another process might already have opened it.
     This serializes cooperating source-copy installers, not live GUI lifetimes.
     """
     path = _lock_path(destination)
-    if update:
-        path = path.with_name(path.name + ".update")
+    if update and runtime:
+        raise ValueError("Installation lock scope must be unique")
+    if update or runtime:
+        path = path.with_name(path.name + (".update" if update else ".runtime"))
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
         raise OSError(f"Refusing linked installation lock: {path}")
@@ -320,12 +322,36 @@ def wait_install_idle(destination: Path, *, allow_update: bool = False,
 
 
 @contextmanager
+def playback_runtime_lock(destination: Path):
+    """Serialize runtime-mutating installers with playback worker admission.
+
+    Separate from the persistent node's lifetime source/update locks. Never
+    hold this lock while waiting for a conflicting source transaction.
+    """
+    with _transaction_lock(destination, runtime=True):
+        yield
+
+
+def _refuse_pinned_runtime(destination: Path) -> None:
+    import managed_activation
+    import managed_retire
+
+    try:
+        pinned = managed_retire.pinned_generations(destination)
+    except (OSError, managed_activation.ActivationError) as exc:
+        raise InstallBusy("Playback runtime protection is unreadable") from exc
+    if pinned:
+        raise InstallBusy("Playback generation is pinned; runtime replacement deferred")
+
+
+@contextmanager
 def installed_sources(source: Path, destination: Path):
     """Serialize the complete source transaction, including child bootstrap."""
     if destination.is_symlink():
         raise ValueError("Refusing to install through a symbolic link")
-    with _transaction_lock(destination):
+    with _transaction_lock(destination), playback_runtime_lock(destination):
         _refuse_service_maintenance(destination)
+        _refuse_pinned_runtime(destination)
         with _installed_sources(source, destination):
             yield
 
