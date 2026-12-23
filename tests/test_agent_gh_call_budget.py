@@ -41,6 +41,7 @@ def recorder(tmp_path, monkeypatch):
     monkeypatch.setenv("SC_FEED_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(td, "_run_gh", fake)
     agent._feed_memo.clear()
+    agent._issue_memo.clear()
     agent._feed_dir_cache.clear()
     monkeypatch.setattr(agent, "FEED_SHARED_TTL_S", 0)
     return calls
@@ -58,3 +59,27 @@ def test_digest_next_stays_inside_its_call_budget(recorder, capsys):
     total = sum(recorder.values())
     print("digest --next", total, dict(recorder))
     assert 0 < total <= BUDGET["digest --next"], dict(recorder)
+
+
+def test_repeated_issue_reads_in_one_command_cost_one_call_each(recorder):
+    for _ in range(2):
+        agent.gh(f"repos/{agent.ISSUE_REPO}/issues/7")
+        agent.issue_comments(7)
+    assert dict(recorder) == {"GET repos/gmanldn/smoothcast/issues/#": 1,
+                              "GET repos/gmanldn/smoothcast/issues/#/comments": 1}
+
+
+def test_issue_reads_are_fresh_after_a_write_here_or_in_another_worker(recorder):
+    agent.issue_comments(7)
+    agent.gh("-X", "POST", f"repos/{agent.ISSUE_REPO}/issues/7/comments", "-f", "body=claim")
+    agent.issue_comments(7)
+    agent._mark_feed_stale()          # what another worker's gh() write leaves behind
+    agent.issue_comments(7)
+    assert recorder["GET repos/gmanldn/smoothcast/issues/#/comments"] == 3
+
+
+def test_issue_memo_is_off_with_the_feed_cache(recorder, monkeypatch):
+    monkeypatch.setenv("SC_FEED_CACHE", "off")
+    agent.issue_comments(7)
+    agent.issue_comments(7)
+    assert recorder["GET repos/gmanldn/smoothcast/issues/#/comments"] == 2
