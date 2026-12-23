@@ -2551,7 +2551,13 @@ class _Handler(BaseHTTPRequestHandler):
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
+                cast = body.get("cast_when_ready")
+                if cast is not None and "room:write" not in self.server.participant_capabilities(
+                        self.server.session_participant(self._cookie_token()) or "",
+                        host=self.server.session_key_is_host(owner)):
+                    return self._error(403, "This action requires the room:write capability",
+                                       code="portal.missing_capability")
+                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
             except link_acquisition.LinkError as exc:
@@ -2863,10 +2869,10 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path):
-                # Existing authenticated GTK queue authority; never cast now.
+            def deliver(owner, path, cast=None):
+                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
                 self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link",
+                                                   "_portal_source": "link", "_portal_link_cast": cast,
                                                    "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
                 self.uploads.root / "link-acquisitions", provider, deliver,

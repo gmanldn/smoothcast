@@ -295,6 +295,26 @@ def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
     assert net.calls[-1][1]["url"] == "magnet:?xt=urn:btih:" + MAGNET_ID
 
 
+@pytest.mark.parametrize("via_bar", [False, True])
+def test_magnet_cast_now_confirms_the_tv_and_sends_one_ranked_request(room_page, via_bar):
+    page, net = room_page
+    net.reply("/api/link-jobs", {"message": "Download accepted"})
+    page.route(re.compile(r".*/api/uploads/target$"),
+               lambda route: _json(route, {"receiver": "TV", "target_id": "f" * 64, "active": False}))
+    page.on("dialog", lambda dialog: dialog.accept())
+    _external_results(page, net)
+    if via_bar:
+        page.locator("#magnetResultsPanel .find-pick").first.check()
+        page.locator(".find-bar").get_by_role("button", name="Cast now").click()
+    else:
+        page.locator("#magnetResultsPanel .queue-actions").get_by_role("button", name="Cast").click()
+    expect(page.locator("#magnetSearchStatus")).to_have_text(
+        "Download requested; casts when ready if the TV is free.")
+    assert net.count("/api/link-jobs") == 1
+    intent = net.calls[-1][1]["cast_when_ready"]
+    assert (intent["target"], intent["rank"]) == ("f" * 64, 0)
+
+
 def test_magnet_add_failure_offers_retry_download(room_page):
     page, net = room_page
     net.reply("/api/link-jobs", (500, {"error": "Download could not start."}))

@@ -9,7 +9,8 @@ server directly, so ``DaemonLinks`` does the same three things for it:
 - the provider comes from the same owner switches (``portal_link_youtube`` /
   ``portal_link_magnet``, read once: they apply after a room restart);
 - finished downloads join Up Next through the server's own ``queue_add``
-  dispatch with the requesting session as owner, never cast at once;
+  dispatch with the requesting session as owner; only an explicit "Cast now"
+  casts them, and only if the TV is then free (#8641);
 - search qualification (``link_setup.prepare_room``) runs on its own daemon
   thread, never blocks serving and never raises into the daemon.
 
@@ -146,10 +147,10 @@ class DaemonLinks:
                     or any(provider.capabilities().values())):
                 return
 
-            def deliver(owner, path) -> None:
-                # The room's authenticated queue authority; never cast now.
+            def deliver(owner, path, cast=None) -> None:
+                # The room's authenticated queue authority; casts only for "Cast now" (#8641).
                 server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                              "_portal_source": "link",
+                                              "_portal_source": "link", "_portal_link_cast": cast,
                                               "_portal_auth_key": owner})
 
             server.link_jobs = link_acquisition.LinkJobs(
