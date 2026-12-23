@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -34,24 +35,30 @@ def is_frozen_worker(path: str, *, cache_root: str | None = None) -> bool:
     return bool(root) and "/".join(parts[:-2]) == root
 
 
-def _collect_local(module: Path, src_dir: Path, found: dict[str, bytes]) -> None:
-    """Gather *module* and every repository-local module it imports, transitively."""
-    if module.name in found or not module.is_file():
-        return
-    try:
+def _collect_local(script: Path, src_dir: Path, found: dict[str, bytes]) -> None:
+    """Collect the flat local import closure, failing on incomplete evidence."""
+    # Inventory before reading: an observed dependency that disappears during
+    # preparation must not be mistaken for an external library.
+    local = {entry.name: entry for entry in src_dir.iterdir() if entry.suffix == ".py"}
+    pending = [script.name]
+    while pending:
+        name = pending.pop()
+        if name in found or name not in local:
+            continue
+        module = local[name]
+        if not stat.S_ISREG(module.lstat().st_mode):
+            raise OSError("nonregular local worker source")
         source = module.read_bytes()
-        tree = ast.parse(source.decode("utf-8", "replace"))
-    except (OSError, SyntaxError, ValueError):
-        return
-    found[module.name] = source
-    for node in ast.walk(tree):
-        names: list[str] = []
-        if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names = [node.module]
-        for dotted in names:
-            _collect_local(src_dir / f"{dotted.split('.')[0]}.py", src_dir, found)
+        tree = ast.parse(source, filename=str(module))
+        found[name] = source
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            else:
+                continue
+            pending.extend(f"{dotted.split('.')[0]}.py" for dotted in names)
 
 
 def _matches_snapshot(target: Path, modules: dict[str, bytes]) -> bool:
@@ -87,7 +94,10 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
     script = Path(script)
     src_dir = script.parent
     modules: dict[str, bytes] = {}
-    _collect_local(script, src_dir, modules)
+    try:
+        _collect_local(script, src_dir, modules)
+    except (OSError, SyntaxError, ValueError, RecursionError):
+        return script
     if script.name not in modules:
         return script
     digest = hashlib.sha256()

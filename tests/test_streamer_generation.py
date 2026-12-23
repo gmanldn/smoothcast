@@ -282,3 +282,68 @@ def test_concurrent_publisher_with_incomplete_closure_is_not_reused(tmp_path, mo
     assert len(remaining) == 1 and remaining[0].name.startswith(sg.GENERATION_PREFIX)
     assert list(remaining[0].iterdir()) == [remaining[0] / "server.py"]
     assert not prunes
+
+
+@pytest.mark.parametrize("failure", ["invalid_syntax", "invalid_encoding", "unreadable",
+                                     "disappeared", "nonregular", "inventory"])
+def test_incomplete_local_import_closure_is_not_published(tmp_path, monkeypatch, failure):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    script, cache = src / "server.py", tmp_path / "cache"
+    dependency = src / "error_log.py"
+    read = Path.read_bytes
+    iterate = Path.iterdir
+    prunes = []
+
+    if failure == "invalid_syntax":
+        dependency.write_bytes(b"def broken(\n")
+    elif failure == "invalid_encoding":
+        dependency.write_bytes(b"# coding: ascii\n# \xff\n")
+    elif failure == "nonregular":
+        dependency.unlink()
+        dependency.mkdir()
+
+    def read_source(path):
+        if path == dependency and failure == "unreadable":
+            raise PermissionError("dependency unreadable")
+        if path == script and failure == "disappeared":
+            dependency.unlink()
+        return read(path)
+
+    def inventory(path):
+        if path == src and failure == "inventory":
+            raise PermissionError("source inventory unavailable")
+        return iterate(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_source)
+    monkeypatch.setattr(Path, "iterdir", inventory)
+    monkeypatch.setattr(sg, "prune_generations", lambda *args: prunes.append(args))
+    assert sg.freeze_worker(script, cache) == script
+    assert not cache.exists() and not prunes
+
+
+def test_cyclic_local_imports_are_collected_once(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    script = src / "server.py"
+    script.write_bytes(b"import dependency\nimport json\n")
+    dependency = src / "dependency.py"
+    dependency.write_bytes(b"import server\n")
+    frozen = sg.freeze_worker(script, tmp_path / "cache")
+    assert frozen != script
+    assert sorted(p.name for p in frozen.parent.iterdir()) == ["dependency.py", "server.py"]
+    assert (frozen.parent / dependency.name).read_bytes() == dependency.read_bytes()
+
+
+def test_deep_local_import_chain_does_not_use_python_recursion(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    script = src / "server.py"
+    script.write_bytes(b"import dependency_0\n")
+    for i in range(1100):
+        (src / f"dependency_{i}.py").write_text(
+            f"import dependency_{i + 1}\n" if i < 1099 else "import json\n", encoding="utf-8")
+    found = {}
+    sg._collect_local(script, src, found)
+    assert len(found) == 1101
