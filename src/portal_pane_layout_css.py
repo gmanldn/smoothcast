@@ -25,6 +25,8 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}
 /* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
 @media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* The tagline gives up its width first; a wider font must not push the wordmark under it. */
+@media(min-width:380px) and (max-width:560px){#appBar .site-tagline{flex-shrink:99}}
 /* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
 @media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
 /* Enlarged text can leave no room beside the wordmark: below a readable width the tagline takes its
