@@ -56,3 +56,17 @@ def test_app_only_no_false_title(title):
 def test_bad_art_and_position():
     r = _go(_raw(artworkUrl="http://10.0.0.5/a.jpg", position=9999, duration=100))
     assert r["art"] is None and r["position"] is None
+
+
+@pytest.mark.parametrize("overrides", [
+    {"audience": []}, {"revoked": "true"}, {"expires_at": float("inf")},
+    {"expires_at": True}, {"expires_at": 10**400},
+])
+def test_malformed_consent_never_publishes_native_playback(overrides):
+    assert _go(_raw(observed_at=0), enr={**ENR, **overrides}, now=0) is None
+
+
+def test_malformed_adapter_or_observation_clock_is_rejected():
+    assert _go(_raw(), adapter=[]) is None
+    assert _go(_raw(observed_at=10**400)) is None
+    assert _go(_raw(), now=float("nan")) is None
