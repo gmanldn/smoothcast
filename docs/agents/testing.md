@@ -15,6 +15,8 @@ mutation/smoke dispositions per affected component. Reuse dependency-keyed
 positive evidence only as allowed; never stale/negative results as passes.
 The object-only validator and the coordinator's declaration audit are non-gating: they report structure and self-reported evidence, not qualification. The [review tripwires](../TEST_IMPACT.md#review-tripwires) audit also runs there; answer findings with evidence.
 
+**Affected-test selection (#8840):** `scripts/ci/impact_select.py` selects the full suite when a change touches what conftest runs for every test: module level, hooks, helpers, autouse-fixture imports and fixture-loaded modules whose import changes outside state. Fixtures must stay plain `@pytest.fixture` / `(autouse=True)` for their lazy imports to be narrowed; other forms count as always run. Python changes always owe the early-guard and checkout-walking tests. Residual: a fixture-only transitive import could affect a test that never imports it. The nightly audit judges only the runs' combined change, which is often fail-closed, so it is weak evidence here.
+
 **Owner policy (28 Nov 2026):** lazy scheduling. Link behaviour to regressions; run headless or record UNVERIFIED. PR integration is not qualification. MINOR/MAJOR need full regression since the last qualified ancestor. Proven baseline red stays recorded; new failures block checked shipments.
 
 **Clean-install (#4595):** [owner contract](preferences.md#clean-install-and-restart-contract) for launcher/setup/update: verified fresh source, quiesce before locks,

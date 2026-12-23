@@ -131,6 +131,10 @@ def key_for(test: str, idx: imp.Index) -> str | None:
     context = idx._result_cache_context
     if context is None:
         return None
+    if idx.always_owed(test):  # it observes files it never imports: any edit is a new run
+        if not hasattr(idx, "_result_cache_tree_key"):
+            idx._result_cache_tree_key = _hash_paths(context, idx, set(idx.records))
+        return idx._result_cache_tree_key
     # The shared fixture closure is transitively closed. For a test already
     # inside it, the old union is exactly shared, including the test itself.
     # Reuse only that identical fingerprint, not another test's pass verdict.

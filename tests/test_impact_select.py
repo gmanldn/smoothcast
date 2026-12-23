@@ -331,3 +331,119 @@ def test_fake_receiver_import_is_indexed(tmp_path):
                             "tests/test_fake.py": "from fakecast.receiver import Receiver\n"})
     sel = imp.select(["fakecast/receiver.py"], repo)
     assert not sel.full and sel.tests == ["tests/test_fake.py"]
+
+
+# --- what conftest really runs for every test (#8840) ---------------------------------------
+
+LAZY = {
+    "src/leaf.py": "X = 1\n",
+    "src/heavy.py": "def deep():\n    import leaf\ndef probe(): pass\n",
+    "src/other.py": "Z = 1\n",
+    "tests/test_heavy.py": "import heavy\n",
+    "tests/test_other.py": "import other\n",
+}
+AUTOUSE = ("import pytest\n\n@pytest.fixture(autouse=True)\ndef _stub(monkeypatch):\n"
+           "    import heavy\n    monkeypatch.setattr(heavy, 'probe', None)\n")
+
+
+def test_autouse_patch_import_keeps_only_the_module_itself_shared(tmp_path):
+    repo = _repo(tmp_path, {**LAZY, "tests/conftest.py": AUTOUSE})
+    sel = imp.select(["src/leaf.py"], repo)
+    assert not sel.full and sel.tests == ["tests/test_heavy.py"]
+    assert imp.select(["src/heavy.py"], repo).full
+    assert "src/leaf.py" in imp.build_index(repo).shared  # the pass cache still keys on it
+
+
+@pytest.mark.parametrize("conftest", [
+    "import heavy\n",
+    "def _roots():\n    import heavy\nROOTS = _roots()\n",           # helper run at module level
+    "def pytest_configure(config):\n    import heavy\n",
+    "import pytest\n@pytest.fixture(name='x')\ndef _f():\n    import heavy\n",  # unrecognised form
+    "import pytest\n@pytest.fixture(autouse=True)\ndef _f():\n    import heavy\n    heavy.probe()\n",
+    "pytest_plugins = ['heavy']\n",
+])
+def test_code_conftest_runs_keeps_its_whole_closure_shared(tmp_path, conftest):
+    repo = _repo(tmp_path, {**LAZY, "tests/conftest.py": conftest})
+    assert imp.select(["src/leaf.py"], repo).full
+
+
+def test_opt_in_fixture_imports_follow_the_tests_that_ask(tmp_path):
+    repo = _repo(tmp_path, {
+        **LAZY,
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef runtime():\n    import heavy\n",
+        "tests/test_asks.py": "def test_a(runtime): pass\n",
+        "tests/test_marks.py": "import pytest\npytestmark = pytest.mark.usefixtures('runtime')\n",
+        "tests/test_computed.py": "def test_c(request): request.getfixturevalue('run' + 'time')\n",
+    })
+    sel = imp.select(["src/leaf.py"], repo)
+    assert not sel.full
+    assert sel.tests == ["tests/test_asks.py", "tests/test_computed.py", "tests/test_heavy.py",
+                         "tests/test_marks.py"]
+
+
+@pytest.mark.parametrize("effect", ["import atexit\natexit.register(print)\n",
+                                    "import os\nos.environ['A'] = '1'\n"])
+def test_lazy_import_that_changes_other_state_stays_shared(tmp_path, effect):
+    repo = _repo(tmp_path, {**LAZY, "src/leaf.py": effect, "tests/conftest.py": AUTOUSE})
+    assert imp.select(["src/leaf.py"], repo).full
+
+
+def test_fixture_only_import_reached_by_no_test_fails_closed(tmp_path):
+    files = {k: v for k, v in LAZY.items() if k != "tests/test_heavy.py"}
+    walk = "from pathlib import Path\nFILES = list(Path(__file__).parent.rglob('*.py'))\n"
+    repo = _repo(tmp_path, {**files, "tests/conftest.py": AUTOUSE, "tests/test_walk.py": walk})
+    assert imp.select(["src/leaf.py"], repo).full
+
+
+def test_conftest_data_file_fails_closed(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "tests/conftest.py": "P = 'quarantine.json'\n"})
+    assert imp.select(["tests/quarantine.json"], repo).full
+
+
+def test_stdlib_submodule_import_is_not_a_repo_module(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "src/server.py": "", "tests/test_http.py": "import http.server\n"})
+    assert imp.select(["src/server.py"], repo).tests == []
+
+
+@pytest.mark.parametrize("extra, bounded", [("", True), ("_LAZY['x'] = 'other'\n", False)])
+def test_lazy_reexport_table_is_bounded_only_while_constant(tmp_path, extra, bounded):
+    loader = ("import importlib\n_LAZY = {'leaf': ('X',)}\n" + extra +
+              "def __getattr__(name):\n    for module, names in _LAZY.items():\n"
+              "        if name in names:\n            return getattr(importlib.import_module(module), name)\n")
+    repo = _repo(tmp_path, {**LAZY, "src/loader.py": loader, "tests/test_loader.py": "import loader\n"})
+    assert ("tests/test_loader.py" in imp.select(["src/other.py"], repo).tests) is not bounded
+    assert "tests/test_loader.py" in imp.select(["src/leaf.py"], repo).tests
+
+
+def test_tree_walking_tests_are_owed_for_any_python_change(tmp_path):
+    walk = "from pathlib import Path\nFILES = list(Path(__file__).parent.rglob('*.py'))\n"
+    repo = _repo(tmp_path, {**BASE, "docs/a.md": "x", "tests/test_ratchet.py": walk})
+    sel = imp.select(["src/lonely.py"], repo, max_depth=1)
+    assert "tests/test_ratchet.py" in sel.deferred
+    assert "tests/test_ratchet.py" in imp.select(["src/lonely.py"], repo).tests
+    assert imp.select(["docs/a.md"], repo).tests == []
+
+
+def test_fixture_built_on_a_fixture_is_not_narrowed(tmp_path):
+    conftest = ("import pytest\n@pytest.fixture\ndef inner():\n    import heavy\n"
+                "@pytest.fixture\ndef outer(inner): pass\n")
+    repo = _repo(tmp_path, {**LAZY, "tests/conftest.py": conftest})
+    assert imp.select(["src/leaf.py"], repo).full
+
+
+def test_pass_cache_does_not_reuse_a_tree_walking_test_after_an_unimported_edit(tmp_path):
+    import result_cache as rc
+    walk = "from pathlib import Path\nFILES = list(Path(__file__).parent.rglob('*.py'))\n"
+    repo = _repo(tmp_path, {**BASE, "tests/test_ratchet.py": walk})
+    before = imp.build_index(repo)
+    keys = {t: rc.key_for(t, before) for t in ("tests/test_ratchet.py", "tests/test_top.py")}
+    (repo / "src/lonely.py").write_text("Y = 3\n")
+    after = imp.build_index(repo)
+    assert rc.key_for("tests/test_ratchet.py", after) != keys["tests/test_ratchet.py"]
+    assert rc.key_for("tests/test_top.py", after) == keys["tests/test_top.py"]
+
+
+def test_import_time_decorator_registration_stays_shared(tmp_path):
+    effect = "import atexit\n@atexit.register\ndef bye(): pass\n"
+    repo = _repo(tmp_path, {**LAZY, "src/leaf.py": effect, "tests/conftest.py": AUTOUSE})
+    assert imp.select(["src/leaf.py"], repo).full
