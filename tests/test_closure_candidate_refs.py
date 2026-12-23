@@ -152,3 +152,54 @@ def test_repeated_tests_options_accumulate_on_the_required_tests_line():
     assert [module for _, module, _ in E.selectors(args.tests)] == [
         "tests.test_a", "tests.test_b", "tests.test_c"]
     assert agent.build_parser().parse_args(base).tests == ""
+
+
+def test_comma_joined_selectors_are_refused_but_parameter_ids_are_not():
+    with pytest.raises(E.EvidenceError, match="not commas"):
+        E.selectors("tests/test_a.py::test_x,tests/test_b.py::test_y")
+    with pytest.raises(E.EvidenceError, match="not commas"):
+        E.selectors("tests/test_a.py::test_x[1],tests/test_b.py::test_y[2]")
+    assert E.selectors("'tests/test_a.py::test_x[1,2]'")[0][2] == ("test_x[1,2]",)
+
+
+def test_finish_reposts_corrected_receipt_and_partial_handover_supersedes_it(monkeypatch, tmp_path):
+    monkeypatch.setattr(agent, "ROOT", tmp_path)
+    monkeypatch.setattr(agent, "private_task", lambda: {"issue": 584, "branch": "sc/issue-584-test"})
+    monkeypatch.setattr(agent, "ensure_live_task_claim", lambda *a, **k: True)
+    monkeypatch.setattr(agent, "git", lambda *a, **k: "sc/issue-584-test" if a[0] == "branch"
+                        else "" if a[0] == "status" else SHA)
+    monkeypatch.setattr(agent, "ticket_commits", lambda *a: [SHA])
+    monkeypatch.setattr(agent, "owner_checkout", lambda: None)
+    monkeypatch.setattr(agent, "load_issue", lambda n: {"title": "t", "body": "b"})
+    monkeypatch.setattr(agent, "release", lambda *a: None)
+    monkeypatch.setattr(agent, "reclaim_issue_worktrees", lambda n: None)
+    monkeypatch.setenv("SC_AGENT", "agent-test584")
+    monkeypatch.setattr(agent.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0))
+    state: list[str] = []
+
+    def gh(*args):
+        if args[0].endswith("/comments?per_page=100"):
+            return [{"id": i, "body": b, "author_association": "OWNER"} for i, b in enumerate(state, 1)]
+        if args[:2] == ("-X", "POST"):
+            if args[2].endswith("/comments"):
+                state.append(args[-1][5:])
+            return {"id": len(state)}
+        raise AssertionError(args)
+
+    monkeypatch.setattr(agent, "gh", gh)
+
+    def finish(*extra):
+        args = agent.build_parser().parse_args(["finish", "--done", "d", *extra])
+        assert agent.cmd_finish(args) == 0
+        return len(state)
+
+    def deferred(tests):
+        return finish("--next", "none", "--defer-close", "--checklist", "c", "--tests", tests)
+
+    assert deferred("tests/test_a.py") == 1
+    assert deferred("tests/test_a.py") == 1
+    assert deferred("tests/test_a.py tests/test_b.py") == 2
+    assert deferred("tests/test_a.py") == 3
+    assert finish("--next", "criterion 2 is not covered") == 4
+    assert agent.deferred_candidate(584, gh("x/comments?per_page=100")) is None
+    assert finish("--next", "criterion 2 is not covered") == 4
