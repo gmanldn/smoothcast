@@ -15,6 +15,7 @@ import cast_agent_client as agent_ipc
 from cast_agent_port import RealAgentReceiverPort
 import cast_agent_protocol as agent_proto
 import early_cast_policy
+from federated_search import FederatedSearch, merge
 import find_query
 import find_schema as fs
 import link_acquisition as links
@@ -23,6 +24,8 @@ import playback_state
 import portal_uploads
 import update_admission
 from magnet_cache import Cache
+import mesh_cast_planner as planner
+from mesh_visibility import Seen, TargetEntry
 from portal_upload_activity import room_queue_receipts, room_transfers, upload_summary
 from queue_metadata import portal_queue_id
 
@@ -848,3 +851,57 @@ def test_malformed_reattach_identity_fails_before_ipc(monkeypatch, field, value)
     with pytest.raises(agent_ipc.AgentUnavailable):
         RealAgentReceiverPort(checkpoint)
     assert not observations and not commands
+
+
+@pytest.mark.parametrize("damage,code", [
+    ({"lease_approved": False}, "lease_unverified"),
+    ({"can_reach_source": False}, "source_unreachable"),
+    ({"spare_streams": 0}, "resource_exhausted"),
+    ({"observed_age_ms": planner.MAX_AGE_MS + 1}, "target_unreachable"),
+])
+def test_cast_planner_never_keeps_a_route_that_lost_its_facts(damage, code):
+    matrix = {"tv": TargetEntry("tv", "TV", ("cast",), (), ("h264",),
+                                (Seen("a", "ready", 0),), "ready")}
+    request = planner.Request("tv", "a", "seekable_media", "h264", "s1", "room")
+    node = planner.Capacity("a", 0, frozenset({"h264"}), frozenset(), frozenset(),
+                            1, True, True, True, 2)
+    current = planner.select(request, matrix, (node,))
+    assert current == planner.Plan("a", "tv", "direct", "a", "s1") and current.requires_preflight
+    refused = planner.select(request, matrix, (replace(node, **damage),), current=current)
+    assert isinstance(refused, planner.NoRoute) and refused.code == code
+    renewed = planner.select(replace(request, current_session="s2"), matrix, (node,), current=current)
+    assert renewed.session_id == "s2"
+    both = {"tv": replace(matrix["tv"], seen_by=(Seen("a", "ready", 0), Seen("b", "ready", 0)))}
+    moved = planner.select(request, both, (replace(node, **damage), replace(node, node_id="b")),
+                           current=current)
+    assert moved.processing_node_id == "b"
+
+
+def _federation(status, body):
+    # Boundary methods only: no runtime, threads or peers.
+    service = object.__new__(FederatedSearch)
+    service.fetch = lambda _origin, _path, _query: (status, body)
+    return service
+
+
+def test_find_federation_bounds_and_validates_each_peer_reply():
+    good = [{"content_key": str(n), "kind": "video", "title": "Film"} for n in range(3)]
+    hostile = [{"content_key": "x", "kind": "video", "title": "Film", "copies": []}]
+    rows = _federation(200, {"entries": hostile + good})._ask("peer", "film", 2)
+    assert rows == [{**good[0], "origin_id": "peer"}]
+    for status, body in ((503, {"entries": good}), (200, None), (200, {"entries": "x"})):
+        assert _federation(status, body)._ask("peer", "film", 2) is None
+
+
+def test_find_federation_merges_copies_without_promoting_offline_or_paging_backwards():
+    row = {"content_key": "k", "title": "Film"}
+    rows = merge([], [{**row, "content_key": "gone", "origin_id": "off"},
+                      {**row, "origin_id": "off"}, {**row, "origin_id": "on"},
+                      {**row, "origin_id": "on"}], {"on": {"state": "fresh"}})
+    assert [r["content_key"] for r in rows] == ["k", "gone"]
+    assert [(c["origin"], c["online"]) for c in rows[0]["copies"]] == [("on", True), ("off", False)]
+    service = _federation(200, {})
+    first = service._page(rows, 1, None, [], False, "film")
+    assert service._page(rows, 1, "LTE=", [], False, "film")["groups"] == first["groups"]
+    assert service._page(rows, 1, first["next"], [], False, "film")["groups"] != first["groups"]
+    assert service._page(rows, 1, None, ["off"], False, "film")["partial"] is True
