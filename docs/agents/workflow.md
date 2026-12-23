@@ -82,6 +82,8 @@ Never hold leases to poll CI. Hosted sweeps reconcile named tests (#3766); not C
   the lease is released. Do not queue missing features, hardware acceptance,
   native installer checks or owner decisions as if they only need CI.
 
+Fixed by an unnamed commit: add `--satisfied-by SHA`.
+
 Review once per cycle, not per job:
 
 ```sh
