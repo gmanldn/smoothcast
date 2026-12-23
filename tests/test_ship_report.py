@@ -1,10 +1,13 @@
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path.insert(0, str(ROOT / "scripts"))
+import agent  # noqa: E402
 import ship_report  # noqa: E402
 import ship_telemetry as tel  # noqa: E402
 
@@ -90,3 +93,45 @@ def test_session_records_lease_stats_in_the_ring(tmp_path):
         ns["agent_leases"].LAST_STATS.update(attempts=2, conflicts=1, waited=15.0, acquired=True)
     row = json.loads(ring.read_text().splitlines()[-1])
     assert row["lease"] == {"attempts": 2, "conflicts": 1, "waited": 15.0, "acquired": True}
+
+
+def test_phases_are_exclusive_and_cover_the_whole_session(tmp_path):
+    ring = tmp_path / "ring.jsonl"
+
+    def spin(seconds=0.05):
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            time.sleep(0.005)
+
+    class Slots:
+        @staticmethod
+        def acquire():
+            spin()
+
+    ns = {"ship_slots": Slots, "git": lambda *args: spin()}
+    ns["run_headless_check"] = lambda: (spin(), ns["git"]("fetch"), threading.Thread(
+        target=ns["git"], args=("fetch",)).start())
+    with tel.session("ship", ns, ring):
+        Slots.acquire()
+        tel.mark("guards")
+        spin()
+        ns["run_headless_check"]()
+        spin()
+    tel.mark("after")  # no session: ignored
+    row = json.loads(ring.read_text())
+    phases = row["phases"]
+    assert {"slot_wait", "preflight", "guards", "checks", "fetch"} <= set(phases)
+    assert "after" not in phases and row["calls"]["fetch"] == 1  # the worker thread is not counted
+    assert abs(sum(phases.values()) - row["total"]) < 0.02  # no gap and nothing counted twice
+    assert phases["fetch"] >= 0.05 and phases["checks"] < 0.1  # nested time is taken out
+    assert ship_report.summarize([row, {"cmd": "ship", "total": 99, "phases": {}}])["coverage"] >= 0.95
+
+
+def test_tests_for_finds_importers_behind_the_literal_prefilter():
+    tests = {"tests/test_a.py": "x = 1\n  from widget import y\n",
+             "tests/test_b.py": "import widget\n",
+             "tests/test_c.py": "PATH = 'scripts/widget.py'\n",
+             "tests/test_d.py": "# widget is only mentioned\n",
+             "tests/test_widget_x.py": ""}
+    assert agent.tests_for(["scripts/widget.py"], tests) == [
+        "tests/test_widget_x.py", "tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
