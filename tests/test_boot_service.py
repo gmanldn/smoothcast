@@ -86,7 +86,8 @@ def test_service_uses_foreground_boot_and_holds_both_locks(world, monkeypatch):
     boot_service.enable(root, config=config, run=run)
     # Restore these after run_service sets the real environment.
     for key in ("SMOOTHCAST_LAUNCH", "SMOOTHCAST_NO_BROWSER", "SMOOTHCAST_BOOT_FOREGROUND"):
-        monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv(key, "")  # delenv alone records no undo for an absent key
+        monkeypatch.delenv(key)
     def start(args):
         import os
         assert args == ["--boot"]
