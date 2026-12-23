@@ -56,6 +56,9 @@ until the owner has actually approved the reference.
 
 ### Independent coordinator approval
 
+Owner shortcut: `python3 scripts/approve_visual.py <PR>` shows the delta, asks for
+confirmation, records the digest and restarts the coordinator. Agents do not run it.
+
 The serial integration coordinator checks the exact rebased source tree against
 the current develop tree before allocating a PATCH. Changes to the visual
 contract, baseline directory, comparison or capture oracles require a reviewed

@@ -21,6 +21,7 @@ import uuid
 
 import conflict_resolver
 import dependabot_adopt
+import stuck_prs
 import promotion_boundary
 import visual_approval
 import hold_ledger
@@ -1528,7 +1529,7 @@ RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
     "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py",
-    "dependabot_adopt.py"))
+    "dependabot_adopt.py", "stuck_prs.py"))
 
 
 def require_current_runtime(base):
@@ -1619,6 +1620,28 @@ def adopt_dependabot(holder, *, clock=time.monotonic):
         print(f"Dependabot adoption deferred: {exc}", flush=True)
 
 
+STUCK_INTERVAL = 600.0
+_stuck_due = float("-inf")
+
+
+def watch_stuck(holder, *, clock=time.monotonic):
+    """Every ten minutes, under the lease: surface stuck PRs (#8746). Never stops the queue."""
+    global _stuck_due
+    state = _conflicts_path()
+    if state is None or clock() < _stuck_due or not lease_acquire(holder):
+        return
+    _stuck_due = clock() + STUCK_INTERVAL
+    memo_path = state.with_name("sc-integration-stuck.json")
+    try:
+        seen = stuck_prs.check(
+            gh=lambda *args: run("gh", *args), repo=REPO, label=LABEL,
+            conflicts=conflicts_load(), seen=conflicts_load(memo_path), now=time.time(),
+            approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")))
+        conflicts_store(seen, memo_path)
+    except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"stuck PR check deferred: {exc}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="publish and merge opted-in PRs")
@@ -1667,6 +1690,7 @@ def main():
                     try:
                         if args.apply and args.watch:
                             adopt_dependabot(holder)
+                            watch_stuck(holder)
                         rows = queued_numbers()
                         if args.apply and not advertised and not rows:
                             # Preserve automatic discovery on newly enrolled hosts.
