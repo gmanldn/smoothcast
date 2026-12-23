@@ -8,7 +8,8 @@ SPOTIFY = {"player_state": "PAUSED", "current_time": 0.0, "title": "A podcast",
 
 
 def model(now, path=None):
-    made = ExternalPlayback(wall=lambda: now[0])
+    # No background lookups: a worker still importing would outlive its test.
+    made = ExternalPlayback(wall=lambda: now[0], submit=lambda *a, **k: None)
     if path is not None:
         made.remember_pauses(path)
     return made
