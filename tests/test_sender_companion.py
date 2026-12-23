@@ -297,7 +297,7 @@ def test_film_tab_shows_title_length_and_position_then_stops_when_the_cast_chang
     live, room = journey.live, journey.room
     room.model.observe("Living Room TV", MIRROR, ours=False)
     live.evaluate("refresh()")
-    expect(live.locator("#title")).to_have_text("Title unavailable")
+    expect(live.locator("#title")).to_have_text("External Stream")  # web wording (#7929)
     expect(live.locator("#sourceTabText")).to_have_text("Chrome tab mirroring does not tell the TV what is playing.")
     expect(live.locator("#sourceTabLink")).to_be_visible()
     live.evaluate("window.companionJourney = document.querySelector('#playback')")
@@ -333,7 +333,7 @@ def test_film_tab_shows_title_length_and_position_then_stops_when_the_cast_chang
     journey.worker.evaluate("""() => new Promise(done => { const poll = async () =>
         (await chrome.storage.session.get('share')).share ? setTimeout(poll, 100) : done(); poll(); })""")
     live.evaluate("refresh()")
-    expect(live.locator("#title")).to_have_text("Title unavailable")
+    expect(live.locator("#title")).to_have_text("External Stream")  # web wording (#7929)
     again = journey.popup(tab)
     expect(again.locator("#source")).to_be_visible()
     expect(again.locator("#message")).to_contain_text("The cast changed")
@@ -388,7 +388,7 @@ def test_live_stream_reports_a_title_without_inventing_a_length_and_blank_pages_
     assert snapshot["duration"] is None and snapshot["position"] is None
     assert snapshot["duration_label"] == "Source length unknown"
     tab.close()  # closing the tab ends sharing at once
-    _live_shows(journey, title='Title unavailable')
+    _live_shows(journey, title='External Stream')  # web wording (#7929)
 
 
 def test_first_open_offer_explains_opens_the_guide_and_stays_answered(journey):
