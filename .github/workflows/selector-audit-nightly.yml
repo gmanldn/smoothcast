@@ -1,0 +1,57 @@
+name: Test selector audit nightly
+
+# Did affected-test selection miss a test that a full run found red? (#2106)
+# Reads the JUnit of completed full runs; runs no tests and gates nothing.
+on:
+  schedule:
+    - cron: "53 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: smoothcast-selector-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Selector audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Compare the newest full run with what selection picked
+        id: audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 scripts/ci/selector_audit.py --report selector-audit.json
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          { echo '```json'; cat selector-audit.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      - name: Report the miss on an issue
+        if: failure() && steps.audit.outputs.code == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh label create selector-miss --repo "$GITHUB_REPOSITORY" --force --color B60205 \
+            --description "Affected-test selection missed a red test"
+          title="selector-miss at $(python3 -c 'import json; print(json.load(open("selector-audit.json"))["to"][:12])')"
+          known="$(gh issue list --repo "$GITHUB_REPOSITORY" --label selector-miss --state all \
+            --limit 100 --json title --jq '.[].title')"
+          if ! grep -qxF "$title" <<<"$known"; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --label selector-miss --title "$title" \
+              --body-file selector-audit.json
+          fi
