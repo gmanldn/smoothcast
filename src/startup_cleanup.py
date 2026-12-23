@@ -30,6 +30,7 @@ class Process:
     start_ticks: int
     argv: tuple[str, ...]
     scope: str | None = None  # launch-time media worker namespace (#8265)
+    scope_known: bool = True  # None is legacy only after a successful environment read
 
 
 @dataclass
@@ -61,12 +62,14 @@ def process_kind(argv: tuple[str, ...]) -> str | None:
     return kind if kind in {"server", "encoder", "monitor", "local"} else None
 
 def _scope_from_environ(raw: bytes) -> str | None:
-    """Read the inherited worker namespace; absent or unreadable means legacy."""
+    """Distinguish verified absence from malformed or ambiguous scope."""
     prefix = (paths.MEDIA_WORKER_ENV + "=").encode()
-    for item in raw.split(b"\0"):
-        if item.startswith(prefix):
-            return item[len(prefix):].decode("utf-8", "replace")
-    return None
+    values = [item[len(prefix):] for item in raw.split(b"\0") if item.startswith(prefix)]
+    if not values:
+        return None
+    if len(values) != 1 or not re.fullmatch(rb"[0-9a-f]{32}", values[0]):
+        raise ValueError("invalid helper namespace")
+    return values[0].decode("ascii")
 
 
 def _start_ticks(stat_text: str) -> int:
@@ -92,8 +95,8 @@ def inspect_process(pid: int, proc_root: Path = Path("/proc")) -> Process | None
         start_ticks = _start_ticks((location / "stat").read_text())
         try:
             scope = _scope_from_environ((location / "environ").read_bytes())
-        except OSError:
-            scope = None
+        except (OSError, ValueError):
+            return Process(pid, kind, start_ticks, argv, scope_known=False)
         return Process(pid, kind, start_ticks, argv, scope)
     except (OSError, ValueError, IndexError):
         return None
@@ -110,8 +113,11 @@ def inspect_portable(pid: int) -> Process | None:
     ps = process_identity.psutil
     try:
         scope = ps.Process(pid).environ().get(paths.MEDIA_WORKER_ENV)
-    except (OSError, AttributeError, getattr(ps, "Error", OSError)):
-        scope = None  # unreadable environment keeps the historical (unscoped) path
+        if scope is not None and (not isinstance(scope, str) or not re.fullmatch(r"[0-9a-f]{32}", scope)):
+            raise ValueError("invalid helper namespace")
+    except (OSError, ValueError, AttributeError, getattr(ps, "Error", OSError)):
+        return Process(identity.pid, kind, round(identity.created_at * 1_000_000),
+                       identity.argv, scope_known=False)
     return Process(identity.pid, kind, round(identity.created_at * 1_000_000),
                    identity.argv, scope)
 
@@ -142,12 +148,25 @@ def discover(proc_root: Path = Path("/proc")) -> list[Process]:
             if (process := inspect_process(pid, proc_root)) is not None]
 
 
+def _current_process(process: Process, proc_root: Path) -> Process | None:
+    return (inspect_process(process.pid, proc_root)
+            if platform.system() == "Linux" else inspect_portable(process.pid))
+
+
 def _same_process(process: Process, proc_root: Path) -> bool:
-    current = (inspect_process(process.pid, proc_root)
-               if platform.system() == "Linux" else inspect_portable(process.pid))
+    current = _current_process(process, proc_root)
     return bool(current and current.kind == process.kind
                 and current.start_ticks == process.start_ticks
-                and current.argv == process.argv)
+                and current.argv == process.argv
+                and process.scope_known and current.scope_known
+                and current.scope == process.scope)
+
+
+def _scope_conflict(process: Process, proc_root: Path) -> bool:
+    current = _current_process(process, proc_root)
+    return bool(current and current.start_ticks == process.start_ticks
+                and (not current.scope_known or not process.scope_known
+                     or current.scope != process.scope))
 
 
 def _stop_orphans(processes: list[Process], proc_root: Path,
@@ -171,6 +190,14 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
             report.errors.append(f"signal {process.pid}: {exc}")
             return False
 
+    def unresolved_scope(process: Process) -> bool:
+        if not _scope_conflict(process, proc_root):
+            return False
+        if process.pid not in report.unresolved:
+            report.unresolved.append(process.pid)
+            report.errors.append(f"helper {process.pid} namespace unverified; preserving media")
+        return True
+
     def wait_for_exit(pending: list[Process], timeout: float) -> list[Process]:
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
@@ -178,7 +205,7 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
             for process in pending:
                 if _same_process(process, proc_root):
                     remaining.append(process)
-                else:
+                elif not unresolved_scope(process):
                     report.stopped.append(process.pid)
             delay = deadline - time.monotonic()
             if not remaining or delay <= 0:
@@ -191,6 +218,8 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
         if _same_process(process, proc_root):
             send(process, False)
             pending.append(process)
+        else:
+            unresolved_scope(process)
     pending = wait_for_exit(pending, grace)
     for process in pending:
         if _same_process(process, proc_root):
@@ -219,6 +248,14 @@ def cleanup_before_window(
     except ValueError:
         return report  # malformed namespace: never guess which helpers are ours
     discovered = discover(proc_root)
+    unknown = [p.pid for p in discovered if not p.scope_known]
+    if unknown:
+        # An unknown helper could own the live playlist or scratch data. Do
+        # not treat unreadable ownership as an ordinary legacy session.
+        report.preserved = sorted(p.pid for p in discovered)
+        report.unresolved = sorted(unknown)
+        report.errors.append("helper namespace unverified; preserving media")
+        return report
     # Helpers launched under another media worker namespace belong to that
     # worker: never stop them, and keep their scratch (monitor) directories.
     foreign = [p for p in discovered if p.scope != own_scope]
@@ -249,6 +286,8 @@ def cleanup_before_window(
     _stop_orphans([p for p in processes if p.pid not in protected],
                   proc_root, report, grace)
 
+    if any("namespace unverified" in error for error in report.errors):
+        return report  # changed ownership during signal revalidation
     hls_busy = any(by_pid[pid].kind in {"server", "encoder"} for pid in report.unresolved)
     if not hls_busy and (not report.retained_stream or (state and state.mode == "direct")):
         # A retained direct cast needs session.json, but none of the obsolete

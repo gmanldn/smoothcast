@@ -307,8 +307,10 @@ class StartupCleanupTests(unittest.TestCase):
             (location / "stat").write_text(
                 f"{pid} (ffmpeg (worker)) " + " ".join(fields)
             )
+            (location / "environ").write_bytes(b"A=1\0")
             found = cleanup.inspect_process(pid, root)
             self.assertIsNotNone(found)
+            self.assertTrue(found.scope_known)
             self.assertEqual(found.start_ticks, 7319)
             self.assertEqual(found.kind, "encoder")
 
@@ -394,3 +396,66 @@ def test_malformed_namespace_stops_nothing(tmp_path, monkeypatch):
     with mock.patch.object(cleanup, "_stop_orphans") as stop:
         cleanup.cleanup_before_window(keep_streaming=False, temp_root=tmp_path)
     stop.assert_not_called()
+
+
+
+def test_unreadable_proc_namespace_preserves_live_media(tmp_path, monkeypatch):
+    monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
+    monkeypatch.delenv("SMOOTHCAST_MEDIA_WORKER", raising=False)
+    pid = 54721
+    proc = tmp_path / "proc"
+    location = proc / str(pid)
+    location.mkdir(parents=True)
+    (location / "cmdline").write_bytes(b"ffmpeg\0-progress\0" + str(streamer.PROGRESS_FILE).encode() + b"\0")
+    (location / "stat").write_text(f"{pid} (ffmpeg) " + " ".join(["S"] + ["0"] * 18 + ["7319"]))
+    # No readable environ: do not downgrade it to verified legacy.
+    found = cleanup.inspect_process(pid, proc)
+    assert found is not None and not found.scope_known
+    playlist = tmp_path / streamer.HLS_NAME
+    playlist.write_text("still live")
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
+    with mock.patch.object(cleanup.os, "kill") as kill:
+        report = cleanup.cleanup_before_window(keep_streaming=False, proc_root=proc, temp_root=tmp_path)
+    kill.assert_not_called()
+    assert report.unresolved == [pid] and report.preserved == [pid]
+    assert playlist.exists() and report.files_removed == 0
+    (location / "environ").write_bytes(b"A=1\0")
+    assert cleanup.inspect_process(pid, proc).scope_known
+
+
+def test_malformed_and_duplicate_namespaces_are_not_legacy():
+    import pytest
+
+    for raw in (b"SMOOTHCAST_MEDIA_WORKER=\0",
+                b"SMOOTHCAST_MEDIA_WORKER=bad\0",
+                (f"SMOOTHCAST_MEDIA_WORKER={WORKER}\0" * 2).encode()):
+        with pytest.raises(ValueError):
+            cleanup._scope_from_environ(raw)
+
+
+def test_portable_unreadable_namespace_is_unknown(monkeypatch):
+    from types import SimpleNamespace
+
+    identity = SimpleNamespace(pid=400, argv=process(400, "encoder").argv, created_at=1.0)
+    monkeypatch.setattr(cleanup.process_identity, "snapshot", lambda _: identity)
+    fake = mock.Mock()
+    fake.Error = OSError
+    fake.Process.return_value.environ.side_effect = PermissionError("denied")
+    monkeypatch.setattr(cleanup.process_identity, "psutil", fake)
+    found = cleanup.inspect_portable(400)
+    assert found is not None and not found.scope_known
+
+
+def test_namespace_change_before_term_is_unresolved_and_never_signalled(monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
+    old = process(100, "encoder")
+    for current in (replace(old, scope=WORKER), replace(old, scope_known=False)):
+        with mock.patch.object(cleanup, "inspect_process", return_value=current), \
+             mock.patch.object(cleanup.os, "kill") as kill:
+            report = cleanup.CleanupReport()
+            cleanup._stop_orphans([old], Path("/proc"), report, 0)
+        kill.assert_not_called()
+        assert report.unresolved == [old.pid]
+        assert report.stopped == []

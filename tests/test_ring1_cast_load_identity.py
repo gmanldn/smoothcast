@@ -1239,3 +1239,16 @@ def test_prepared_restart_is_bound_to_exact_service_and_cast_role(monkeypatch):
     assert not admit(replace(step, service="cast-agent"), cast, cast_ready).allowed
     assert not admit(replace(step, service="cast-agent", role="casting"),
                      cast, cast_ready).allowed
+
+
+
+def test_core_cleanup_never_signals_helper_with_unknown_namespace(monkeypatch, tmp_path):
+    import startup_cleanup as cleanup
+
+    worker = cleanup.Process(400, "encoder", 1, ("ffmpeg",), scope_known=False)
+    monkeypatch.setattr(cleanup, "discover", lambda _: [worker])
+    monkeypatch.setattr(cleanup, "_stop_orphans", lambda *a: pytest.fail("unknown worker signalled"))
+    monkeypatch.setattr(cleanup.streamer, "load_session", lambda: pytest.fail("unknown media touched"))
+    report = cleanup.cleanup_before_window(keep_streaming=False, temp_root=tmp_path)
+    assert report.preserved == report.unresolved == [400]
+    assert report.stopped == [] and report.files_removed == 0
