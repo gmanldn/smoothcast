@@ -186,14 +186,18 @@ def publish_early(lookup, classify, publish):
             if works and not closed[0]:
                 publish({"works": works, "metadata_coverage": coverage})
 
-    thread = threading.Thread(target=work, name="find-early-works", daemon=True)
+    runtime = task_runtime.shared()
+    # A dedicated runtime-owned thread, not a pool slot: classify() reaches
+    # live_candidates(), which waits on the bounded "find_metadata" pool.
+    thread = runtime.spawn_daemon("find-early-works", runtime.scope(), lambda _: work(),
+                                  thread_name="find-early-works")
 
     def finish():
-        thread.join(LIVE_SECONDS + 1)
+        if thread is not None:  # None: the runtime is already shutting down
+            thread.join(LIVE_SECONDS + 1)
         with send_lock:
             closed[0] = True
 
-    thread.start()
     return once, finish
 
 
