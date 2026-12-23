@@ -6,6 +6,7 @@ in tests/fuzz_corpus/seeds.json (hex bytes) and are replayed on every run.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ import mp4_index
 import peer_protocol
 import portal_media
 import subtitle_encoding
+import tracker_book
 import tracker_probe
 
 SEEDS = json.loads((ROOT / "tests" / "fuzz_corpus" / "seeds.json").read_text())
@@ -223,16 +225,42 @@ def _share_parse(data: bytes) -> None:
     assert out.get("v") == mesh_share_rpc.VERSION and out["t"] in {"ticket", "revoke", "media_revoke"}
 
 
+def _torrent(data: bytes) -> None:
+    parser = bencode_lite.Bencode(data)
+    try:
+        parser.read()
+    except ValueError:
+        pass
+    # Offer the true infohash when there is one, so mutations reach past identity checking.
+    identity = hashlib.sha1(parser.info or b"").hexdigest()
+    try:
+        media = link_acquisition.inspect_torrent(data, identity)
+    except link_acquisition.LinkError as exc:
+        assert exc.status in {413, 422}
+        return
+    assert not media.relative.is_absolute() and ".." not in media.relative.parts
+    assert 0 < media.size and media.offset + media.size <= media.total_length <= link_acquisition.MAX_BYTES
+
+
+def _trackers(data: bytes) -> None:
+    found = tracker_book.parse_list(data.decode("utf-8", "replace"))
+    assert len(found) == len(set(found))
+    assert all(tracker_book.canonical(url) == url for url in found)
+    body, _status, etag = tracker_book.read_reply(data)
+    assert len(body) <= len(data) and etag.isascii() and "\r" not in etag and "\n" not in etag
+
+
 @pytest.mark.parametrize("kind,target,seed_kind", [
     ("bencode", _bencode, "bencode"), ("mp4", _mp4, "mp4"),
     ("range", _range, "range"), ("magnet", _magnet, "magnet"),
     ("scrape", _scrape, "scrape"), ("handshake", _handshake, "handshake"), ("srt_decode", _srt_decode, "srt"), ("srt_cues", _srt_cues, "srt"),
     ("matroska", _matroska, "matroska"), ("playlist", _playlist, "playlist"),
-    ("rpc_decode", _rpc_decode, "rpc"), ("share_parse", _share_parse, "rpc")])
+    ("rpc_decode", _rpc_decode, "rpc"), ("share_parse", _share_parse, "rpc"),
+    ("torrent", _torrent, "torrent"), ("trackers", _trackers, "trackers")])
 def test_byte_parsers_hold_contract_under_mutation(kind, target, seed_kind):
     tracemalloc.start()
     try:
-        tokens = TOKENS if kind in {"bencode", "mp4", "scrape", "matroska"} else TEXT_TOKENS
+        tokens = TOKENS if kind in {"bencode", "mp4", "scrape", "matroska", "torrent"} else TEXT_TOKENS
         for data in inputs(seed_kind, kind, tokens):
             target(data)
         peak = tracemalloc.get_traced_memory()[1]
