@@ -1964,7 +1964,15 @@ const button=()=>queue.children[0].children[1].children[2];
 poll(paused);
 assert.equal(button().hidden,false);
 assert.equal(button().textContent,"Remove");
+els.openUploadEntry=new El("button");
+els.openUploadEntry.focus=options=>{
+  assert.deepEqual(options,{preventScroll:true});
+  document.activeElement=els.openUploadEntry;
+};
+document.activeElement=button();
 button().click();
+assert.equal(document.activeElement,els.openUploadEntry);
+assert.equal(els.queueFeedback.textContent,"Paused external playback hidden from this Queue.");
 poll({...paused,position:20});
 assert.equal(queue.children.length,0);
 poll({...paused,state:"PLAYING"});
