@@ -63,7 +63,8 @@ function identifyRender(d){const s=d&&d.state&&typeof d.state==="object"?d.state
   $("identifyHint").textContent=hint;$("identifyHint").hidden=!hint||!need;
   $("identifyDone").hidden=!confirmed;
   // One automatic guess per stream: search the title the stream itself reports, then ask "Is this X?".
-  const reported=x&&typeof x.title==="string"?x.title.trim():"";
+  // The "Title unavailable" placeholder is not a reported title (#8918).
+  const raw=x&&typeof x.title==="string"?x.title.trim():"",reported=/^(?:media )?title unavailable$/i.test(raw)?"":raw;
   if(need&&session&&!identifyBusy&&!identifyRows.length&&reported.length>=2&&identifyAutoSession!==session){
     identifyAutoSession=session;$("identifyTitle").value=reported.slice(0,120);$("identifyBox").requestSubmit()}}
 $("identifySource").addEventListener("click",()=>{identifyManual=true;$("identifySource").hidden=true;$("identifyTitle").value=identifySourceTitle;$("identifyBox").hidden=false;$("identifyTitle").focus()});
