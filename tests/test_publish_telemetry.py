@@ -2,6 +2,8 @@
 import base64
 import importlib.util
 import json
+import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -595,3 +597,28 @@ def test_single_oversized_snapshot_still_fails_closed(monkeypatch):
                         len(telemetry.encode({"schema": 1, "snapshots": [row]})) - 1)
     with pytest.raises(ValueError, match="oversized telemetry snapshot"):
         telemetry.advance({"schema": 1, "snapshots": []}, row)
+
+
+@pytest.mark.parametrize("jsonl", [False, True])
+def test_error_counts_cover_the_same_period_as_activity(tmp_path, monkeypatch, jsonl):
+    """A burst older than every retained activity row is not reported beside those counts (#8844)."""
+    db = tmp_path / "install-state.sqlite3"
+    telemetry.install_store.initialize(db)
+    assert telemetry.install_store.append_activity("cast_start", path=db)
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", "d" * 40)
+
+    def line(age, code):
+        stamp = datetime.fromtimestamp(time.time() - age).isoformat(timespec="seconds")
+        message = f"[code:{code}] failed"
+        return json.dumps({"ts": stamp, "msg": message}) if jsonl else f"{stamp}  {message}"
+
+    log = tmp_path / "errors.log"
+    log.write_text("\n".join([line(3600, "cast.backend_cleanup_failed")] * 3
+                             + [line(-1, "cast.backend_failure")]) + "\n")
+    assert telemetry.snapshot(db=db, log=log)["errors"] == {"cast.backend_failure": 1}
+
+    # Without activity rows the period falls back to the activity retention age.
+    log.write_text(line(31 * 24 * 3600, "cast.backend_cleanup_failed") + "\n"
+                   + line(3600, "cast.backend_failure") + "\n")
+    missing = tmp_path / "absent.sqlite3"
+    assert telemetry.snapshot(db=missing, log=log)["errors"] == {"cast.backend_failure": 1}

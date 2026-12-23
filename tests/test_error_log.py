@@ -332,3 +332,13 @@ def test_persist_goes_through_store_replace_bytes_and_leaves_no_tmp(tmp_path):
     assert rb.called
     assert not list(tmp_path.glob("*.tmp"))
     assert "one" in (tmp_path / "errors.log").read_text(encoding="utf-8")
+
+
+def test_unittest_runs_never_write_the_real_error_log(monkeypatch):
+    """python -m unittest skips conftest's HOME swap, so the default log moves aside (#8844)."""
+    real = error_log.paths.config_dir() / error_log.FILENAME
+    monkeypatch.setattr(error_log.sys, "argv", ["python3 -m unittest"])
+    redirected = error_log.ErrorLog()._path
+    assert redirected != real and redirected.name == error_log.FILENAME
+    monkeypatch.setattr(error_log.sys, "argv", ["smoothcast"])
+    assert error_log.ErrorLog()._path == real
