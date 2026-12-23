@@ -147,3 +147,52 @@ def test_find_ebook_endpoint_is_narrow_and_read_only():
                   {"country": "XX"}, {"term": "https://private"}, {"callback": "x"}):
         with pytest.raises(ValueError):
             transport.endpoint(base + urlencode({**params, **patch}))
+
+
+@pytest.mark.parametrize("headers,payload,error", [
+    (b"Content-Length: 9999999\r\n", b'{"results":[]}', ValueError),
+    (b"Content-Length: 20\r\n", b'{"results":[]}', OSError),
+    (b"Content-Length: 14\r\n", b'{"results":[]}', None),
+    (b"Transfer-Encoding: chunked\r\n", b'e\r\n{"results":[]}\r\n0\r\n\r\n', None),
+    (b"Transfer-Encoding: chunked\r\n", b'e\r\n{"results":[]}\r\n', OSError),
+    (b"Transfer-Encoding: chunked\r\nContent-Length: 14\r\n",
+     b'e\r\n{"results":[]}\r\n0\r\n\r\n', ValueError),
+    (b"Transfer-Encoding: gzip\r\n", b'{"results":[]}', ValueError),
+    (b"", b"[" * 10000 + b"0" + b"]" * 10000, ValueError),
+])
+def test_real_http_response_requires_complete_framing(monkeypatch, headers, payload, error):
+    """Use the actual HTTPResponse parser, not a BytesIO response imitation."""
+    import http.client
+    import io
+
+    class Wire:
+        def makefile(self, *args, **kwargs):
+            return io.BytesIO(b"HTTP/1.1 200 OK\r\nConnection: close\r\n" + headers
+                              + b"\r\n" + payload)
+
+    closed = []
+
+    class Connection:
+        sock = type("Sock", (), {"settimeout": lambda self, value: None})()
+
+        def connect(self):
+            pass
+
+        def request(self, *args, **kwargs):
+            pass
+
+        def getresponse(self):
+            response = http.client.HTTPResponse(Wire())
+            response.begin()
+            return response
+
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(transport, "_PinnedHTTPS", lambda *args: Connection())
+    if error is None:
+        assert transport.fetch_json(APPLE, lambda: False, time.monotonic() + 10) == {"results": []}
+    else:
+        with pytest.raises(error):
+            transport.fetch_json(APPLE, lambda: False, time.monotonic() + 10)
+    assert closed == [True]

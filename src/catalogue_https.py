@@ -144,6 +144,9 @@ def fetch_json(url, cancelled, deadline):
             if encoding.lower() != "identity":
                 raise ValueError("unexpected catalogue compression")
             length = response.getheader("Content-Length")
+            transfer = response.getheader("Transfer-Encoding")
+            if transfer is not None and (transfer.strip().lower() != "chunked" or length is not None):
+                raise ValueError("invalid catalogue transfer framing")
             if length is not None and (not re.fullmatch(r"\d{1,10}", length)
                                        or int(length) > MAX_BYTES):
                 raise ValueError("catalogue response too large")
@@ -159,7 +162,14 @@ def fetch_json(url, cancelled, deadline):
                 if len(data) > MAX_BYTES:
                     raise ValueError("catalogue response too large")
             _remaining(deadline, cancelled)
-            return json.loads(data)
+            # read1() can silently close at premature EOF, unlike read().
+            # Valid-looking JSON is not evidence of a complete HTTP message.
+            if length is not None and len(data) != int(length):
+                raise OSError("incomplete catalogue response")
+            try:
+                return json.loads(data)
+            except RecursionError as exc:
+                raise ValueError("catalogue JSON nesting too deep") from exc
     except http.client.HTTPException as exc:
         raise OSError("invalid catalogue response") from exc
     finally:
