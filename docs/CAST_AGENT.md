@@ -338,6 +338,13 @@ and is not wired to production launch yet.
 
 ## Experimental Linux service launcher (#8271, 2.9)
 
+Automatic bootstrap fallback now defers shared-runtime repairs whenever durable
+playback generation pins exist or cannot be read (#8334). Compatible immutable
+managed switches remain eligible. This is a conservative runtime protection
+fence, not generation-specific environments or evidence-based pin retirement.
+Explicit operator maintenance and concurrent runtime mutation still require
+separate lifecycle fencing and qualification.
+
 `setup/cast_agent_service.py` submits the existing fake-only agent to a fixed,
 independent systemd user service from the exact verified managed generation.
 There is no automatic boot invocation or core-child fallback. Unlike the
