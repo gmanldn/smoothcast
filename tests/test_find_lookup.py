@@ -325,3 +325,42 @@ def test_cache_lookup_preserves_catalogue_identity_without_forwarding_arbitrary_
     assert "identity_id" not in found and "url" not in found
     from find_classify import matching_works
     assert matching_works("Example", [found])[0]["identity_id"] == "tvmaze:episode:12:s01e002"
+
+
+def test_find_harvest_reuses_canonical_store_without_title_alias(tmp_path):
+    from external_metadata_cache import MetadataCache
+    from find_lookup import with_live_fallback
+
+    path = tmp_path / "metadata.sqlite3"
+    cached = cache_lookup(lambda: path)
+    rows = [
+        {"kind": "film", "title": "Example", "year": 2020, "provider": "Apple",
+         "provider_id": 101, "runtime": 5400, "description": "Catalogue synopsis."},
+        {"kind": "film", "title": "Example", "year": 2020, "provider": "Apple",
+         "provider_id": 102, "runtime": 5500},
+        {"kind": "film", "title": "Example", "year": 2020, "provider": "Untrusted",
+         "provider_id": 103},
+        {"kind": "book", "title": "Example", "provider": "Apple", "provider_id": 104},
+    ]
+    lookup = with_live_fallback(cached, lambda *args: rows, lambda: False, broad=True)
+    assert len(lookup("Example")) == 4
+    fresh = MetadataCache(path)
+    assert fresh.get(("film", "Example", 2020, 0)) is None
+    assert fresh.get_identity("apple:movie:101")["description"] == "Catalogue synopsis."
+    assert fresh.get_identity("apple:movie:102")["runtime"] == 5500
+    assert fresh.get_identity("apple:movie:103") is None
+    assert fresh.get_identity("apple:ebook:104") is None
+    assert len(cache_lookup(lambda: path)("Example")) == 2
+
+
+def test_find_harvest_is_bounded_and_cancellable(tmp_path):
+    from external_metadata_cache import MetadataCache
+
+    path = tmp_path / "metadata.sqlite3"
+    lookup = cache_lookup(lambda: path)
+    rows = [{"kind": "film", "title": "Example", "year": 2020, "provider": "Apple",
+             "provider_id": number} for number in range(1, 15)]
+    lookup.harvest("Example", rows, lambda: True)
+    assert not path.exists()
+    lookup.harvest("Example", rows, lambda: False)
+    assert len(MetadataCache(path).search("Example")) == 8
