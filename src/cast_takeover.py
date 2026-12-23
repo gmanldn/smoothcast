@@ -26,8 +26,11 @@ Caller contract:
     for the current cast keep working. Stop, pause and volume never ask this
     policy for permission.
   * RECONCILE: an old cast reported PLAYING. Re-read the receiver; only if it
-    really shows that cast, restore ``effect.cast`` under a new generation, or
-    stop it when ``effect.cast`` is None. Never resend blindly.
+    really shows that cast, restore ``effect.cast``, or stop it when
+    ``effect.cast`` is None. Never resend blindly: while the current cast's own
+    dispatch has not settled, send nothing for it, fence the late status and wait
+    for that outcome. Restoring it afterwards takes a fresh Intent under a new
+    receiver generation.
   * DISCARD: release that cast's preparation and remove its card.
 """
 from __future__ import annotations
@@ -247,23 +250,30 @@ class TakeoverPolicy:
                create: bool = False) -> tuple[Effect, ...]:
         with self._lock:
             key = (room_id, target_id)
+            now = self._clock()
             tv = self._tvs.get(key)
             if tv is None:
                 if create and len(self._tvs) >= self._max_targets:
-                    return (Effect(CAPACITY),)
-                tv = _Tv()          # kept below only if it ends up holding a cast
-            now = self._clock()
+                    self._sweep(now)
+                    if len(self._tvs) >= self._max_targets:
+                        return (Effect(CAPACITY),)
+                tv = _Tv()          # kept below only if it has something to remember
             out: list[Effect] = []
             if tv.primed is not None and now >= tv.primed.since + PRIMED_TTL:
                 _drop(tv.primed, out)
                 tv.primed = None
             apply(tv, now, out)
             self._advance(tv, now, out)
-            if _held(tv):
-                self._tvs[key] = tv
+            if _held(tv) or now < tv.cooldown_until:
+                self._tvs[key] = tv       # idle does not forget a running cooldown
             else:
-                self._tvs.pop(key, None)  # an idle TV starts its next cast at once
+                self._tvs.pop(key, None)
             return tuple(out)
+
+    def _sweep(self, now: float) -> None:
+        for key, tv in list(self._tvs.items()):
+            if not _held(tv) and now >= tv.cooldown_until:
+                del self._tvs[key]
 
     def _advance(self, tv: _Tv, now: float, out: list[Effect]) -> None:
         waiting = tv.waiting

@@ -124,6 +124,24 @@ def test_cooldown_limits_alternating_casts_and_newest_waiting_wins(policy, clock
     assert start(policy.tick("room", "tv")).cast.intent == cast(4)
 
 
+@pytest.mark.parametrize("idle_by", ["stop", "failed", "ended"])
+def test_cooldown_survives_the_tv_going_idle(policy, clock, idle_by):
+    a = start(policy.admit(cast(1))).cast
+    policy.confirmed(a)
+    b = start(policy.admit(cast(2))).cast  # takeover
+    if idle_by == "stop":
+        policy.stop("room", "tv")
+    else:
+        getattr(policy, idle_by)(b)
+    clock.now += 1
+    c = start(policy.admit(cast(3))).cast  # an idle TV starts at once
+    policy.confirmed(c)
+    clock.now += 4
+    assert policy.admit(cast(4)) == () and view(policy).takeover_in == 10
+    clock.now += 10
+    assert start(policy.tick("room", "tv")).cast.intent == cast(4)
+
+
 def test_repeated_admission_of_a_held_command_is_ignored(policy):
     policy.admit(cast(1))
     assert policy.admit(cast(1)) == () and view(policy).waiting is None
@@ -134,9 +152,11 @@ def test_stop_during_cooldown_clears_everything_and_starts_nothing(policy, clock
     policy.admit(cast(3))
     effects = policy.stop("room", "tv")
     assert kinds(effects) == [DISCARD] * 3
-    assert view(policy) == ct.View() and not policy.holds(cast(1))
+    after = view(policy)
+    assert after.current is None and after.waiting is None and after.primed is None
+    assert after.cooldown_in == ct.COOLDOWN and not policy.holds(cast(1))
     assert policy.next_deadline("room", "tv") is None
-    assert start(policy.admit(cast(4))).cast.intent == cast(4)  # idle: no cooldown
+    assert start(policy.admit(cast(4))).cast.intent == cast(4)  # idle: starts at once
 
 
 def test_late_outcomes_from_a_jumped_cast_change_nothing_current(policy, clock):
@@ -152,7 +172,8 @@ def test_late_confirmation_after_stop_asks_to_reconcile_to_nothing(policy, clock
     a, _ = jumped(policy, clock)
     policy.stop("room", "tv")
     [effect] = policy.confirmed(a)
-    assert effect.kind == RECONCILE and effect.cast is None and view(policy) == ct.View()
+    assert effect.kind == RECONCILE and effect.cast is None
+    assert view(policy).current is None and view(policy).primed is None
 
 
 @pytest.mark.parametrize("event", ["failed", "stopped"])
@@ -229,7 +250,7 @@ def test_primed_cast_expires_and_cannot_return(policy, clock):
     clock.now += ct.PRIMED_TTL
     assert view(policy).primed is None and not policy.holds(cast(1))
     assert kinds(policy.failed(b)) == [DISCARD, DISCARD]
-    assert view(policy) == ct.View()
+    assert view(policy).current is None
 
 
 def test_a_second_tv_is_unaffected(policy, clock):
@@ -247,6 +268,13 @@ def test_capacity_and_input_validation(clock):
     assert kinds(policy.admit(cast(2, "den"))) == [ct.CAPACITY]
     policy.stop("room", "tv")
     assert kinds(policy.admit(cast(2, "den"))) == [START]
+    # An idle TV that is only cooling down gives up its place once that ends.
+    clock.now += ct.STUCK_AFTER
+    assert start(policy.admit(cast(3, "den"))).displaced is not None
+    policy.stop("room", "den")
+    assert kinds(policy.admit(cast(4))) == [ct.CAPACITY]
+    clock.now += ct.COOLDOWN
+    assert kinds(policy.admit(cast(4))) == [START]
     with pytest.raises(ValueError):
         policy.admit(Intent("room", ci.STOP, "x", "tv"))
     with pytest.raises(ValueError):
