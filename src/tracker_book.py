@@ -23,6 +23,8 @@ from store import Store
 MAX_BOOK = 100            # trackers kept at all times
 MAX_ACTIVE = 40           # trackers handed to one worker; each learns the infohash and IP
 MAX_LIST_BYTES = 256 * 1024
+MAX_HELD_URLS = 300       # longer lists are refetched whole rather than held for revalidation
+_ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,128}"\Z')
 REFRESH_SECONDS = 24 * 3600
 RETRY_SECONDS = 3600      # after a failed refresh
 STALE_SECONDS = 14 * 86400
@@ -119,6 +121,14 @@ def parse_list(text: object) -> list[str]:
         if value:
             seen.setdefault(value)
     return list(seen)
+
+
+def read_reply(raw: bytes) -> tuple[bytes, bytes, str]:
+    """Split a conditional fetch into body, status and ETag (the trailing write-out line)."""
+    body, _, tail = raw.rpartition(b"\n")
+    status, _, etag = tail.partition(b" ")
+    etag = etag.decode("ascii", "replace")
+    return body, status, etag if _ETAG.match(etag) else ""
 
 
 def _num(value: object) -> float:
@@ -246,6 +256,19 @@ class Book:
                     result.append(url)
         return result[:limit]
 
+    def held_lists(self) -> dict[str, dict]:
+        """Per feed: the endpoint, its ETag and the list a "not modified" answer stands for."""
+        rows = self.store.read().get("feed_cache")
+        held = {}
+        for name, row in (rows.items() if isinstance(rows, dict) else ()):
+            if (name in SOURCES and isinstance(row, dict) and isinstance(row.get("url"), str)
+                    and isinstance(row.get("etag"), str) and _ETAG.match(row["etag"])
+                    and isinstance(row.get("urls"), list)):
+                urls = [u for u in row["urls"][:MAX_HELD_URLS] if isinstance(u, str) and canonical(u) == u]
+                if urls:
+                    held[name] = {"url": row["url"], "etag": row["etag"], "urls": urls}
+        return held
+
     def chosen_sources(self, data: dict | None = None) -> tuple[str, ...]:
         """Published lists the host has not switched off (all of them by default)."""
         off = (data if data is not None else self.store.read()).get("sources_off")
@@ -315,7 +338,7 @@ class Book:
             raise ValueError("Harvested trackers must be on or off.")
         return self.store.update(lambda data: data.__setitem__("enabled", value))
 
-    def ingest(self, lists: dict[str, list[str]], *, attempted=None) -> int:
+    def ingest(self, lists: dict[str, list[str]], *, attempted=None, held=None) -> int:
         """Merge freshly parsed lists (source name -> canonical URLs); keep the best MAX_BOOK."""
         now = self.clock()
 
@@ -335,6 +358,13 @@ class Book:
             data["trackers"] = dict(keep)
             data["last_attempt"] = data["last_success"] = now
             self._record_feed_attempts(data, attempted, lists, now)
+            cache = data.get("feed_cache")
+            cache = dict(cache) if isinstance(cache, dict) else {}
+            for name in lists:  # a new body replaces or drops the validator; failures keep it
+                cache.pop(name, None)
+                if held and name in held:
+                    cache[name] = held[name]
+            data["feed_cache"] = cache
 
         self.store.update(update)
         return len(self._rows(self.store.read()))
@@ -427,17 +457,34 @@ class Book:
                             for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
-def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
-    """Fetch selected reviewed feeds (all by default) and retain last-good data."""
+def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None) -> int:
+    """Fetch selected reviewed feeds (all by default) and retain last-good data.
+
+    ``conditional(url, limit, etag)`` returns a ``read_reply`` payload and sends
+    ``If-None-Match`` for a non-empty ETag; only the issuing endpoint gets one.
+    """
     book = book or Book()
     chosen = book.chosen_sources()
     selected = tuple(name for name in SOURCES if name in chosen and (sources is None or name in sources))
     lists: dict[str, list[str]] = {}
+    held = book.held_lists() if conditional else {}
+    keep: dict[str, dict] = {}
     for name in selected:
         url, _weight = SOURCES[name]
         for endpoint in (url, *_MIRRORS.get(name, ())):
+            last = held.get(name)
+            sent = last["etag"] if last and last["url"] == endpoint else ""
+            etag = ""
             try:
-                raw = fetch(endpoint, MAX_LIST_BYTES)
+                if conditional:
+                    raw, status, etag = read_reply(conditional(endpoint, MAX_LIST_BYTES, sent))
+                    if status == b"304" and sent:
+                        lists[name], keep[name] = last["urls"], last
+                        break
+                    if status != b"200":
+                        continue
+                else:
+                    raw = fetch(endpoint, MAX_LIST_BYTES)
                 if not isinstance(raw, bytes) or len(raw) > MAX_LIST_BYTES:
                     continue
                 urls = parse_list(raw.decode("utf-8"))
@@ -445,18 +492,20 @@ def refresh(fetch, book: Book | None = None, *, sources=None) -> int:
                 continue
             if urls:
                 lists[name] = urls
+                if etag and len(urls) <= MAX_HELD_URLS:
+                    keep[name] = {"url": endpoint, "etag": etag, "urls": urls}
                 break
     if not lists:
         if selected:
             book.note_failed_refresh(attempted=selected)
         return -1
-    return book.ingest(lists, attempted=selected)
+    return book.ingest(lists, attempted=selected, held=keep)
 
 
 _REFRESH_LOCK = threading.Lock()
 
 
-def refresh_in_background(fetch, book: Book | None = None) -> bool:
+def refresh_in_background(fetch, book: Book | None = None, *, conditional=None) -> bool:
     """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
     if (not book.enabled() or not (book.due() or book.due_for_probe(1))
@@ -467,7 +516,7 @@ def refresh_in_background(fetch, book: Book | None = None) -> bool:
         if book.enabled():
             due = book.due_sources()
             if due:
-                refresh(fetch, book, sources=due)
+                refresh(fetch, book, sources=due, conditional=conditional)
             import tracker_probe  # late: it imports this module
             tracker_probe.probe_due(fetch, book)
 

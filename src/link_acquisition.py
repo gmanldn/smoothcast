@@ -707,7 +707,7 @@ def _curl_reason(code: int) -> str:
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
-                   deadline: float, *, user_agent: str | None = None) -> bytes:
+                   deadline: float, *, user_agent: str | None = None, etag: str | None = None) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
@@ -718,6 +718,11 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                        "--max-filesize", str(limit), "--", url]
             if user_agent is not None:
                 command[3:3] = ["--user-agent", user_agent]
+            if etag is not None:  # conditional fetch: status and ETag trail the body
+                command[3:3] = ["--write-out", "\n%{http_code} %header{etag}"]
+                if etag:
+                    command[3:3] = ["--header", f"If-None-Match: {etag}"]
+                limit += 256
             kwargs = {"start_new_session": True} if os.name == "posix" else {}
             process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                        stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -1561,10 +1566,10 @@ class CommandProvider:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
-        def fetch(url: str, limit: int) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, lambda: False, time.monotonic() + 8)
+        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
+            return _archive_fetch(launcher, curl, url, limit, lambda: False, time.monotonic() + 8, etag=etag)
 
-        tracker_book.refresh_in_background(fetch)
+        tracker_book.refresh_in_background(fetch, conditional=fetch)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
