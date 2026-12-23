@@ -65,7 +65,11 @@ def test_wide_rail_is_136px_column_beside_the_pane(room_page, width, height):
     assert pane["left"] >= nav["right"] - 1, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0 and seen["sideways"] <= 0, seen
     assert page.locator("#projectHeaderControl").is_visible()
-    assert page.locator("#projectHeaderSelect").is_visible()
+    # The fixture has no projects; a blank selector must not consume masthead space.
+    assert page.locator("#projectHeaderSelect").is_hidden()
+    assert page.locator("#projectHeaderEdit").is_visible()
+    assert page.locator("#projectHeaderStatus").bounding_box()["width"] <= 1
+    assert page.locator("#appBar .brand h1").evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= 35
     assert page.locator("#projectHeaderEdit .project-header-edit-full").is_visible()
 
     toggle = page.locator("#roomRailToggle")
