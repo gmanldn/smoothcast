@@ -3,6 +3,7 @@ import threading
 from types import SimpleNamespace
 
 import headless_links
+import portal_host_maintenance
 
 
 class _Provider:
@@ -72,3 +73,27 @@ def test_live_ready_and_closed():
     assert d.refresh_readiness() == "ready"
     d.close()
     assert d.refresh_readiness() == "unavailable"
+
+
+def _peer_after_refresh(live, fresh):
+    class Jobs:
+        def capabilities(self):
+            return dict(live)
+
+    jobs = Jobs()
+    d, server = _links({"youtube", "magnet"}, False, False, jobs=jobs)
+    d._factory = lambda kinds: SimpleNamespace(kinds=frozenset(kinds), capabilities=lambda: dict(fresh))
+    server.link_readiness_provider = d.provider
+    d.refresh_readiness()
+    assert server.link_jobs is jobs  # the live journal is never replaced
+    return portal_host_maintenance._peer_room_message(server)
+
+
+def test_peer_setup_says_restart_needed_when_only_a_new_worker_can_do_bittorrent():
+    message = _peer_after_refresh({"youtube": True, "magnet": False}, {"youtube": True, "magnet": True})
+    assert "Restart SmoothCast on the host" in message and "downloads are not available" in message
+
+
+def test_peer_setup_ignores_a_newly_capable_youtube_worker():
+    message = _peer_after_refresh({"youtube": False, "magnet": False}, {"youtube": True, "magnet": False})
+    assert "downloads are not available" in message and "earlier worker" not in message

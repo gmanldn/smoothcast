@@ -82,6 +82,10 @@ def _peer_room_message(room) -> str:
     jobs = getattr(room, "link_jobs", None)
     if jobs is not None and jobs.capabilities().get("magnet") is True:
         return "BitTorrent worker qualified and available in this room."
+    if "magnet" in getattr(room, "link_restart_kinds", ()):
+        return ("BitTorrent worker qualified, but downloads are not available in this room: it is still "
+                "running with its earlier worker. Existing jobs were preserved. "
+                "Restart SmoothCast on the host at a quiet moment.")
     if kinds is None:
         return ("BitTorrent worker qualified; live room readiness could not be confirmed. "
                 "Check the room worker in Maintenance.")
