@@ -231,6 +231,9 @@ def _store(path: Path | None, updates: dict[str, dict]) -> None:
     _update(path, merge)
 
 
+LEDGER_LOCK_SECONDS = 90
+
+
 def _update(path: Path | None, change: Callable[[dict], dict]) -> dict:
     """Apply ``change(current ledger) -> {sha: entry}`` under the ledger lock; returns the updates."""
     if path is None:
@@ -238,7 +241,9 @@ def _update(path: Path | None, change: Callable[[dict], dict]) -> dict:
     # Worktrees share this ledger. Serialize only the short read/merge/write,
     # never the expensive test run. The kernel releases the lock on crash.
     path.parent.mkdir(parents=True, exist_ok=True)
-    with process_budget.acquire(slots=1, wait=10, root=path.with_name(path.name + ".lock")):
+    # #8882: the ledger is tens of MB and every writer rewrites it, so writers on a
+    # busy host queue well past a few seconds; giving up aborted the whole ship.
+    with process_budget.acquire(slots=1, wait=LEDGER_LOCK_SECONDS, root=path.with_name(path.name + ".lock")):
         data = _load(path, strict=True)
         updates = change(data)
         if not updates:
