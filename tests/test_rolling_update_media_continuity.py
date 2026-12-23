@@ -136,3 +136,28 @@ def test_ownership_change_mid_handoff_aborts_without_touching_stream_then_retrie
     # the retried update still completes with no delivery gap
     s2, _ = replay(1, gated=True, start_buffer=30.0, updates=2)
     assert s2.gap_ticks <= BUDGET_S and s2.stops == 0 and s2.loads == 0
+
+
+def test_repeated_mixed_updates_keep_busy_cast_generation_and_delivery_intact():
+    """Advisory scheduling only; the real process qualification remains separate."""
+    stream = VirtualStream(buffer_s=2.0)
+    generations = {"portal": 0, "core": 0, "cast-agent": 0}
+    for _ in range(3):
+        scope = srs.MixedServicePlan(("portal", "core", "cast-agent"), ())
+        plan = rp.build_mixed(scope, generations, casting_idle=False)
+        assert plan.deferred == (rp.DeferredStep("cast-agent", "casting_not_idle"),)
+        assert tuple(step.service for step in plan.steps) == ("portal", "core")
+        for step in plan.steps:
+            # Model a successful, independently admitted acknowledgement.
+            assert step.from_generation == generations[step.service]
+            stream.down_ticks += RESTART_DOWN_S.get(step.service, 0)
+            stream.tick()
+            generations[step.service] = step.to_generation
+        assert generations["cast-agent"] == 0
+    assert generations == {"portal": 3, "core": 3, "cast-agent": 0}
+    assert stream.gap_ticks == stream.stops == stream.loads == 0
+    # A later, positively idle cast can advance without bouncing the portal.
+    idle = rp.build_mixed(srs.MixedServicePlan(("cast-agent",), ()), generations,
+                          casting_idle=True)
+    assert idle.steps == (rp.RestartStep("cast-agent", 0, 1),)
+    assert idle.deferred == ()
