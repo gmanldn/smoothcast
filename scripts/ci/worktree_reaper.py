@@ -13,8 +13,9 @@ before each signal (so a reused pid can never be hit):
 
 Anything else that looks like it uses the tree (an unmarked process there, an
 argv that names a path inside it, a survivor) is never signalled and keeps the
-worktree. Only linked worktrees are scanned, and the caller and its ancestors are
-spared. Without ``/proc`` nothing is scanned (``verified`` is False) and callers
+worktree, in which case nothing there is signalled at all: only a tree used by
+orphaned test processes alone is cleared. Only linked worktrees are scanned, and
+the caller and its ancestors are spared. Without ``/proc`` nothing is scanned (``verified`` is False) and callers
 remove the worktree as before.
 """
 from __future__ import annotations
@@ -49,7 +50,7 @@ class Report:
         out = [f"{'would stop' if dry_run else 'stopped'} test process {p.pid} ({p.argv}) "
                f"running out of {self.root}" for p in self.stopped]
         out += [f"kept {self.root}: process {p.pid} ({p.argv}) uses it and was not stopped "
-                "(not a proven test process, or it survived)" for p in self.blocking]
+                "(the worktree is in use, or it survived)" for p in self.blocking]
         return out
 
 
@@ -137,8 +138,12 @@ def reap_under(root: Path, *, dry_run: bool = False, grace: float = GRACE_SECOND
     if spared is None:                          # unsure who we are: signal nothing
         report.blocking = found
         return report
-    report.blocking = [p for p in found if not p.provable]
-    targets = [p for p in found if p.provable]
+    if any(not p.provable for p in found):
+        # The tree is staying, so nothing in it is a leftover: a test process
+        # beside another user of the tree is what a live run looks like.
+        report.blocking = found
+        return report
+    targets = found
     if dry_run:
         report.stopped = targets
         return report

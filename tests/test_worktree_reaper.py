@@ -74,22 +74,44 @@ def _pids(processes):
     return sorted(p.pid for p in processes)
 
 
-def test_only_marked_processes_with_cwd_inside_are_signalled(fake, tmp_path):
+def test_orphaned_test_processes_with_cwd_inside_are_stopped(fake, tmp_path):
     sibling = tmp_path / "wt-other"
     sibling.mkdir()
     fake.add(900001)
     fake.add(900002, cwd=fake.tree / "src")
-    fake.add(900003, env=["HOME=/home/owner"])                       # unmarked
-    fake.add(900004, env=["SMOOTHCAST_TEST_CONTEXT=10"])             # not the marker
-    fake.add(900005, cwd=fake.elsewhere, argv=["less", f"{fake.tree}/sc.py"])
     fake.add(900006, cwd=sibling, argv=["python3", f"{sibling}/sc.py"])   # prefix sibling
     fake.add(900007, cwd=fake.elsewhere)                             # unrelated test run
-    fake.add(900008, cwd=f"{fake.tree}/src (deleted)")
     report = fake.reap()
     assert fake.sent == [(900001, signal.SIGTERM), (900002, signal.SIGTERM)]
-    assert _pids(report.stopped) == [900001, 900002]
-    assert _pids(report.blocking) == [900003, 900004, 900005, 900008]
+    assert _pids(report.stopped) == [900001, 900002] and report.blocking == []
     assert fake.closed == [900001, 900002]
+
+
+@pytest.mark.parametrize("other", [
+    {"env": ["HOME=/home/owner"]},                                   # unmarked
+    {"env": ["SMOOTHCAST_TEST_CONTEXT=10"]},                         # not the marker
+    {"cwd": "elsewhere", "argv": "names the tree"},
+    {"cwd": "deleted"},
+])
+def test_any_other_user_of_the_tree_keeps_it_and_nothing_is_signalled(fake, other):
+    kw = dict(other)
+    if kw.get("cwd") == "elsewhere":
+        kw.update(cwd=fake.elsewhere, argv=["less", f"{fake.tree}/sc.py"])
+    elif kw.get("cwd") == "deleted":
+        kw["cwd"] = f"{fake.tree}/src (deleted)"
+    fake.add(900001)
+    fake.add(900003, **kw)
+    report = fake.reap()
+    assert fake.sent == [] and report.stopped == []
+    assert _pids(report.blocking) == [900001, 900003]
+
+
+def test_a_marked_ancestor_of_the_caller_is_spared(fake, monkeypatch):
+    fake.add(900050)                                 # its stat names ppid 1
+    fake.add(900001)
+    monkeypatch.setattr(wr.os, "getppid", lambda: 900050)
+    assert _pids(fake.reap().stopped) == [900001]
+    assert {pid for pid, _ in fake.sent} == {900001}
 
 
 def test_sigterm_survivor_is_killed_and_an_unkillable_one_blocks(fake):
