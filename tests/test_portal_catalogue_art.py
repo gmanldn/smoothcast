@@ -700,3 +700,33 @@ def test_external_cover_worker_uses_shared_knowledge(tmp_path, monkeypatch):
     assert HeadlessPreviewMixin._resolve_external_cover(cover, None, lambda: False, knowledge) == pc.Art(
         JPEG, "image/jpeg")
     assert calls == [(FILM, knowledge)]
+
+
+def test_owned_cover_worker_uses_shared_knowledge(tmp_path, monkeypatch):
+    import settings
+    from headless_portal_preview import HeadlessPreviewMixin
+
+    knowledge = SimpleNamespace(path=tmp_path / "metadata.sqlite3")
+    cover = SimpleNamespace(query=FILM)
+    enabled = [True]
+    calls = []
+
+    def resolve(query, provider, cancelled, source):
+        calls.append((query, provider, source, cancelled()))
+        return pc.Art(JPEG, "image/jpeg")
+
+    monkeypatch.setattr(art, "resolve_with_knowledge", resolve)
+    monkeypatch.setattr(settings.ExternalLookupSettings, "from_config",
+                        lambda cfg: SimpleNamespace(title=enabled[0]))
+    host = SimpleNamespace(
+        _closing=False, cfg={}, owner=SimpleNamespace(external=SimpleNamespace(duration_cache=knowledge)),
+        _prepared_covers=SimpleNamespace(resolve=lambda c, **kw: kw["catalogue_art"](c, lambda: False)))
+    server = SimpleNamespace(link_readiness_provider="provider")
+
+    def run():
+        return HeadlessPreviewMixin._resolve_owned_cover(host, cover, server, lambda: False)
+
+    assert run() == pc.Art(JPEG, "image/jpeg")
+    enabled[0] = False
+    run()
+    assert calls == [(FILM, "provider", knowledge, False), (FILM, "provider", knowledge, True)]
