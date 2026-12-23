@@ -399,9 +399,15 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible,#localFileRecovery [data-entry-action]:focus-visible{
   outline:3px solid var(--button-focus);outline-offset:2px;
 }
-#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]){
   background:var(--button-disabled);color:var(--button-disabled-text);
   box-shadow:none;opacity:1;cursor:default;filter:none;
+}
+/* Persistent primary paint is independent of command availability. Native
+   disabled/ARIA semantics and the shared hover/active fences still apply.
+   No duplicated colour, border, radius or glow declarations. */
+#dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[data-entry-paint="persistent"]:is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action][data-entry-paint="persistent"]:is(:disabled,[aria-disabled="true"]){
+  opacity:1;cursor:default;filter:none;transform:none;
 }
 @media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]),#localFileRecovery [data-entry-action]{
@@ -411,7 +417,7 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
     box-shadow:none;filter:none;
   }
   #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){filter:none;box-shadow:none}
-  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]){
+  #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]){
     background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;
   }
 }

@@ -133,11 +133,16 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                     state = control.evaluate("""e => {
                       const s = getComputedStyle(e);
                       return {disabled:e.matches(':disabled,[aria-disabled=true]'),
+                              transport:!!e.closest('.np-transport'), action:e.dataset.action,
+                              persistent:e.dataset.entryPaint,
                               bg:s.backgroundImage, ink:s.color, fill:s.backgroundColor,
                               radius:s.borderTopLeftRadius, shadow:s.boxShadow};
                     }""")
                     assert state["radius"] == "12px", (pane, state)
-                    if state["disabled"]:
+                    persistent = pane == "homePanel" and state["transport"] and state["action"] in (
+                        "previous", "play_pause", "next", "stop")
+                    assert (state.get("persistent") == "persistent") == persistent, (pane, state)
+                    if state["disabled"] and not persistent:
                         assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
                         assert state["fill"] == "rgb(40, 93, 140)", (pane, state)
                     else:
