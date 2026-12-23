@@ -978,6 +978,12 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             else:
                 futures[provider] = future
 
+        retained_rows = cached(text, policy) if cached is not None else []
+        if cancelled() or scope.revoked:
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if on_source is not None and retained_rows:
+            on_source("retained", [row.copy() for row in retained_rows[:policy["result_limit"]]])
+
         pending = set(futures.values())
         while pending and not cancelled() and not scope.revoked:
             remaining = deadline - time.monotonic()
@@ -1032,9 +1038,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                     registry.record(provider, success=False)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if cached is not None:
-            for row in cached(text, policy):
-                unique.setdefault(row["id"], row)
+        for row in retained_rows:
+            unique.setdefault(row["id"], row)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
