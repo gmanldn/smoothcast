@@ -285,15 +285,21 @@ def update_lock(destination: Path):
 
 
 def check_install_idle(destination: Path, *, allow_update: bool = False) -> None:
-    """Best-effort nonblocking launch preflight; no lifetime mutual exclusion."""
+    """Probe source and provisioning writers; no lifetime mutual exclusion.
+
+    A direct bootstrap can own provisioning without a source-copy parent.
+    The optional update bypass is for staging only, never runtime mutation.
+    """
     source_path = _lock_path(destination)
-    locks = [(False, source_path)]
+    locks = [
+        (source_path, {}),
+        (source_path.with_name(source_path.name + ".provisioning"), {"provisioning": True}),
+    ]
     if not allow_update:
-        update_path = source_path.with_name(source_path.name + ".update")
-        locks.append((True, update_path))
-    for update, path in locks:
+        locks.append((source_path.with_name(source_path.name + ".update"), {"update": True}))
+    for path, scope in locks:
         if path.exists() or path.is_symlink():
-            with _transaction_lock(destination, update=update):
+            with _transaction_lock(destination, **scope):
                 pass
 
 
