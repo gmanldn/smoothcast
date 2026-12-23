@@ -6,7 +6,7 @@ the source checkout, its worktrees and user data are not an install target.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import os
@@ -342,6 +342,16 @@ def _refuse_pinned_runtime(destination: Path) -> None:
         raise InstallBusy("Playback runtime protection is unreadable") from exc
     if pinned:
         raise InstallBusy("Playback generation is pinned; runtime replacement deferred")
+
+
+@contextmanager
+def unpinned_playback_runtimes(*roots: Path):
+    """Fence destructive maintenance across all known installation roots."""
+    with ExitStack() as locks:
+        for root in sorted({path.resolve() for path in roots}):
+            locks.enter_context(playback_runtime_lock(root))
+            _refuse_pinned_runtime(root)
+        yield
 
 
 @contextmanager

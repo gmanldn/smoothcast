@@ -320,3 +320,76 @@ def test_exhausted_quota_and_failed_git_are_safe_and_actionable(world, monkeypat
     assert not world.events
     error = capsys.readouterr().err
     assert "Git is not installed" in error and "Retry after the quota resets" in error
+
+
+@pytest.mark.parametrize("clean,persistent", [(True, False), (True, True), (False, True)])
+@pytest.mark.parametrize("malformed", [False, True])
+def test_playback_pin_blocks_service_maintenance(world, monkeypatch, clean, persistent, malformed):
+    import clean_recovery
+    import managed_retire
+
+    pins = world.root / managed_retire.PIN_DIRECTORY
+    pins.mkdir()
+    (pins / TIP).write_text("invalid" if malformed else "", encoding="utf-8")
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: persistent)
+    monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: True)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("service maintenance must not run with a pinned or uncertain runtime")
+
+    monkeypatch.setattr(clean_recovery, "quiesce_units", forbidden)
+    monkeypatch.setattr(operator_install, "_service", forbidden)
+    assert operator_install.run("linux", world.source, yes=True, clean=clean) == 1
+    assert world.events == ["verify"]
+    assert (pins / TIP).is_file()
+
+
+@pytest.mark.parametrize("clean,persistent", [(True, False), (False, True)])
+def test_service_maintenance_holds_runtime_admission(world, monkeypatch, clean, persistent):
+    import clean_recovery
+
+    registered = [persistent]
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: registered[0])
+    monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: True)
+
+    def check_locked():
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.playback_runtime_lock(world.root):
+                pytest.fail("worker admission was not fenced")
+        world.events.append("maintenance-fenced")
+
+    def quiesce(*args):
+        check_locked()
+
+    def service(root, action):
+        if action == "--disable":
+            check_locked()
+        registered[0] = action == "--enable"
+
+    monkeypatch.setattr(clean_recovery, "quiesce_units", quiesce)
+    monkeypatch.setattr(operator_install, "_service", service)
+    assert operator_install.run("linux", world.source, yes=True, clean=clean) == 0
+    assert world.events.count("maintenance-fenced") == 1
+    with install_location.playback_runtime_lock(world.root):
+        pass
+
+
+def test_declined_clean_persistent_maintenance_does_not_quiesce(world, monkeypatch):
+    import clean_recovery
+
+    monkeypatch.setattr(install_location, "boot_service_registered", lambda _: True)
+    monkeypatch.setattr(operator_install, "_consent_bounce", lambda _: False)
+    monkeypatch.setattr(clean_recovery, "quiesce_units",
+                        lambda *args: pytest.fail("quiesce ran before consent"))
+    assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
+    assert world.events == ["verify"]
+
+
+def test_multi_root_admission_releases_earlier_lock_on_contention(tmp_path):
+    first, second = (tmp_path / name for name in ("a", "b"))
+    with install_location.playback_runtime_lock(second):
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.unpinned_playback_runtimes(first, second):
+                pytest.fail("maintenance admitted despite conflicting runtime lock")
+        with install_location.playback_runtime_lock(first):
+            pass

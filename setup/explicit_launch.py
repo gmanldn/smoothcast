@@ -6,7 +6,7 @@ re-enters this path. Do not install from the invoking checkout, even on failure.
 """
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 import os
 import shutil
 import tempfile
@@ -88,11 +88,7 @@ def _stop(installed: Path, stage: Path, *previous_roots: Path, maintenance: bool
     import install_location
 
     try:
-        roots = sorted({root.resolve() for root in (installed, *previous_roots)})
-        with ExitStack() as locks:
-            for root in roots:
-                locks.enter_context(install_location.playback_runtime_lock(root))
-                install_location._refuse_pinned_runtime(root)
+        with install_location.unpinned_playback_runtimes(installed, *previous_roots):
             return _stop_unpinned(installed, stage, *previous_roots, maintenance=maintenance)
     except (OSError, ValueError) as exc:
         _say(f"Process cleanup deferred ({exc})")
