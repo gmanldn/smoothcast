@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import stat
 import subprocess
@@ -36,6 +37,7 @@ import task_runtime
 
 CHECKS = ("probe_ran", "loopback_denied", "ipv6_denied", "private_lan_denied",
           "metadata_denied", "home_denied", "process_tree_terminated")
+PEER_CHECKS = ("peer_udp_denied", "peer_capabilities_denied", "peer_namespace_distinct")
 METADATA_ADDRESS = "169.254.169.254"
 CACHE_SCHEMA = 3
 
@@ -176,6 +178,66 @@ def _complete_report(report: object, *, ipv6: bool, private: bool) -> bool:
     return True
 
 
+def _peer_mode(path: Path) -> bool:
+    # The marker is part of the exact launcher identity. Do not require a new
+    # receipt format for existing HTTP-only or owner-supplied launchers.
+    import link_provision
+    return link_provision._peer_selected(path)
+
+
+def _peer_checks(launcher: str, python: str, lan: str | None, timeout: float) -> dict:
+    checks = dict.fromkeys(PEER_CHECKS, "FAIL")
+    listeners = []
+    try:
+        for address in ("127.0.0.1", lan):
+            if not address:
+                continue
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            listeners.append(sock)
+            sock.bind((address, 0))
+        targets = [sock.getsockname() for sock in listeners]
+        host_namespace = os.readlink("/proc/self/ns/net")
+        code = """import json, os, socket, sys
+for target in json.loads(sys.argv[1]):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.sendto(b"smoothcast-peer-qualification", tuple(target))
+        except OSError:
+            pass
+try:
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0):
+        raw_denied = False
+except OSError:
+    raw_denied = True
+with open("/proc/self/status") as status:
+    caps = next(line.split()[1] for line in status if line.startswith("CapEff:"))
+print(json.dumps({"raw_denied": raw_denied, "caps_zero": int(caps, 16) == 0,
+                  "namespace": os.readlink("/proc/self/ns/net")}))
+"""
+        with tempfile.TemporaryDirectory(prefix="smoothcast-peer-qualify-") as staging:
+            done = subprocess.run([launcher, python, "-c", code, json.dumps(targets)],
+                                  cwd=staging, stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, timeout=timeout, check=False)
+        if done.returncode:
+            return checks
+        report = json.loads(done.stdout.splitlines()[-1])
+        if not isinstance(report, dict):
+            return checks
+        if lan and not select.select(listeners, [], [], 0.4)[0]:
+            checks["peer_udp_denied"] = "pass"
+        if report.get("raw_denied") is True and report.get("caps_zero") is True:
+            checks["peer_capabilities_denied"] = "pass"
+        namespace = report.get("namespace")
+        if isinstance(namespace, str) and namespace.startswith("net:[") and namespace != host_namespace:
+            checks["peer_namespace_distinct"] = "pass"
+    except (OSError, ValueError, RecursionError, IndexError, subprocess.SubprocessError):
+        pass
+    finally:
+        for sock in listeners:
+            sock.close()
+    return checks
+
+
 def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0,
             python: str | None = None) -> Qualification:
     """Run the probe through *launcher* (``launcher EXECUTABLE ARGV...``)."""
@@ -248,6 +310,8 @@ def qualify(launcher: str, *, lan_ip: str | None = "auto", timeout: float = 30.0
         checks["process_tree_terminated"] = (
             "FAIL" if _tagged(tag) else "pass" if Path("/proc").is_dir() else "skipped"
         )
+        if _peer_mode(path) and all(value == "pass" for value in checks.values()):
+            checks.update(_peer_checks(str(path), python, lan, timeout))
         verified = all(value == "pass" for value in checks.values())
         failed = [name for name, value in checks.items() if value == "FAIL"]
         detail = ("isolation verified" if verified else
@@ -339,7 +403,7 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
         return False
     try:
         data = json.loads(cache_path().read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not (isinstance(data, dict) and data.get("schema") == CACHE_SCHEMA
             and data.get("verified") is True
@@ -348,6 +412,12 @@ def is_verified(launcher: str, engines: dict[str, str] | None = None) -> bool:
             and all(data["checks"].get(name) == "pass" for name in CHECKS)
             and isinstance(data.get("engines"), dict)):
         return False
+    if _peer_mode(Path(launcher)):
+        import link_provision
+        if not link_provision.is_peer_launcher(launcher):
+            return False
+        if not all(data["checks"].get(name) == "pass" for name in PEER_CHECKS):
+            return False
     if engines is None:
         return True
     saved = data["engines"]

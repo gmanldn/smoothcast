@@ -7,7 +7,13 @@ on:
     branches: [develop]
     paths:
       - 'src/portal.py'
+      - 'src/portal_page_js.py'
       - 'src/link_acquisition.py'
+      - 'src/link_provision.py'
+      - 'src/link_setup.py'
+      - 'src/link_sandbox_probe.py'
+      - 'scripts/link_sandbox_bwrap.py'
+      - 'scripts/link_sandbox_peer.py'
       - 'setup/bootstrap.py'
       - 'setup/launch.py'
       - 'smoothcast'
@@ -21,12 +27,24 @@ on:
       - 'src/mesh_acquisition_activity.py'
       - 'tests/test_mesh_acquisition_activity.py'
       - 'src/cast_mesh.py'
-      - 'src/preferences_ui.py'
       - 'tests/test_mesh_service.py'
       - 'src/portal_mesh_panel.py'
       - 'src/api_spec.py'
       - 'tests/test_link_acquisition.py'
       - 'tests/test_link_acquisition_hostile.py'
+      - 'tests/test_ring1_mock_torrent.py'
+      - 'tests/test_portal_link_clarity.py'
+      - 'tests/test_owner_ci_policy.py'
+      - 'scripts/ci/portal_receipt.py'
+      - 'scripts/ci/closure_evidence.py'
+      - 'tests/test_portal_receipt_contract.py'
+      - 'scripts/ci/weak_test_delta.py'
+      - 'scripts/ci/weak_test_guard.py'
+      - 'docs/weak-test-baseline.json'
+      - 'tests/test_weak_test_delta.py'
+      - 'scripts/ci/ruff_delta.py'
+      - 'docs/ruff-baseline.json'
+      - 'tests/test_ruff_baselines.py'
       - 'tests/test_openapi_contract.py'
       - 'src/portal_room.py'
       - 'src/portal_commands.py'
@@ -57,6 +75,9 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'LICENSE'
+  # Merge queue (#3889): rerun the same required check on the queued commit.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
 
 permissions:
@@ -79,19 +100,63 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Reject unallocated ticket submissions before expensive checks
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'sc/issue-')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The payload base.sha lags when develop moves (#3953); the merge
+          # commit's first parent is the base this head is actually judged on.
+          BASE="$(git rev-parse HEAD^1)"
+          test "$(git rev-parse HEAD^2)" = "$HEAD"
+          # Source-only submissions are not merge candidates. A failure here
+          # deliberately cannot satisfy the required security check.
+          if git diff --quiet "$BASE" HEAD -- src/version.py; then
+            echo "Awaiting coordinator PATCH allocation; security suite runs on the allocated head" >&2
+            exit 1
+          else
+            rc=$?
+            test "$rc" = 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: pyproject.toml
+      - name: Check changed tests against the previous weak-test baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/weak_test_delta.py --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)"
+      - name: Check held Ruff rules for growth against the base baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Pinned tool only; reads immutable base/head blobs, bounded files and deadline.
+          # Tool failure or unrepresentable input exits 2 and fails the required check.
+          python -m pip install --quiet 'ruff==0.16.9'
+          python3 scripts/ci/ruff_delta.py --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)"
       - name: Install the application and test dependencies
         run: python -m pip install -e '.[dev]'
+      - name: Require Node for the acquisition UI contract
+        run: node --version
+      - name: Clear prior portal receipts
+        run: rm -f -- portal-results.xml portal-identity.txt portal-results.sha256
       - name: Test loopback room authentication, revocation and uploads
+        id: portal_tests
         run: >-
-          python -m pytest -q
+          python -m pytest -vv --junitxml=portal-results.xml --durations=10
           tests/test_portal.py
           tests/test_link_acquisition.py
           tests/test_link_acquisition_hostile.py
+          tests/test_ring1_mock_torrent.py
+          tests/test_weak_test_delta.py
+          tests/test_portal_receipt_contract.py
+          tests/test_portal_link_clarity.py
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_use_native_packages_and_recheck
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_macos_and_windows_use_native_repository
           tests/test_setup_bootstrap.py::SetupContractTests::test_optional_link_tools_readonly_never_installs_or_hides_probe_failure
@@ -120,7 +185,7 @@ jobs:
           tests/test_command_trace_integration.py
           tests/test_command_trace_receiver.py
           tests/test_pychromecast_backend.py
-          tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_gtk_thread
+          tests/test_portal_activity.py::test_portal_mutation_and_snapshot_publication_stay_on_the_owner_thread
           tests/test_portal_screens.py
           tests/test_screen_page_theme.py
           tests/test_room_accent.py
@@ -137,28 +202,20 @@ jobs:
           tests/test_portal_uploads.py
           tests/test_portal_queue.py
           tests/test_room_conformance.py
-
-  gtk-portal-smoke:
-    name: Isolated GTK host-control smoke (Xvfb)
-    if: github.event_name != 'push'
-    needs: [portal-security]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Preserve named pass/fail/skip evidence for closure without re-running the suite.
+      # Source-only ticket submissions and failed setup steps never produce a receipt.
+      - name: Bind portal evidence to the actual tested checkout
+        id: portal_evidence
+        if: always() && (steps.portal_tests.outcome == 'success' || steps.portal_tests.outcome == 'failure')
+        run: python3 scripts/ci/portal_receipt.py
+      - name: Preserve named portal test evidence
+        if: always() && (steps.portal_tests.outcome == 'success' || steps.portal_tests.outcome == 'failure') && steps.portal_evidence.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          persist-credentials: false
-      - name: Install GTK and private virtual-display dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth python3-gi python3-venv gir1.2-gtk-4.0 gir1.2-adw-1
-      - name: Install SmoothCast in a native-PyGI environment
-        run: |
-          /usr/bin/python3 -m venv --system-site-packages .portal-gtk-venv
-          .portal-gtk-venv/bin/python -m pip install -e .
-      - name: Smoke GTK widget construction on a private Xvfb display
-        env:
-          SMOOTHCAST_TEST_CONTEXT: '0'
-        run: |
-          .portal-gtk-venv/bin/python scripts/test_gui_isolated.py
-          .portal-gtk-venv/bin/python scripts/gui_checks.py thumbnail-strip room-recovery aspect-override
+          name: portal-security-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            portal-results.xml
+            portal-identity.txt
+            portal-results.sha256
+          if-no-files-found: error
+          retention-days: 30

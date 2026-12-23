@@ -44,7 +44,7 @@ def _number(value: object) -> float | None:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return max(0.0, parsed) if math.isfinite(parsed) else None
 
@@ -70,7 +70,7 @@ def snapshot(
     cast_devices: list[castctl.Device],
     dlna_renderers: list[dlna.Renderer],
     *,
-    cast_status: Callable[..., ReceiverInfo | dict | None] = castctl.info,
+    cast_status: Callable[..., ReceiverInfo | dict | None] = castctl.observe_discovered,
     dlna_status: Callable[[dlna.Renderer], ReceiverInfo | dict | None] | None = None,
 ) -> list[dict]:
     """Poll at most 32 discovered receivers with four concurrent read-only calls.

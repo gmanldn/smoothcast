@@ -40,6 +40,8 @@ import portal_update_runner
 import portal_dispatch  # noqa: F401 - host dispatch used by every portal command
 import portal_host_receivers  # noqa: F401
 import portal_service  # noqa: F401
+import portal_status
+import portal_status_view
 import sc_core_daemon  # noqa: F401 - what `sc.py --core` runs
 import web_launch  # noqa: F401 - default-launch decision
 
@@ -112,6 +114,57 @@ else:
 
 target = portal_dispatch.dispatch(owner, "upload_target", {}, scheduler=ImmediateScheduler())
 assert target["receiver"] == "Den TV" and len(target["target_id"]) == 64 and not target["active"]
+
+# Status snapshot through portal_dispatch with fake ports (#2007 step 2).
+class _Tracker:
+    known = True
+    rate = 1.0
+
+
+class _StatusHost:
+    cfg = {"music_autogain": True}
+    queue = ["/m/a.mkv", "/m/b.mkv"]
+    now_playing = "/m/a.mkv"
+    session = None
+    external = False
+    busy = False
+    device_info = {}
+    device_state = "IDLE"
+    tracker = _Tracker()
+    media = None
+    _network_activity_entries = []
+
+    def _device(self):
+        return "Den TV"
+
+    def _device_host(self, name):
+        return "192.0.2.9"
+
+    def _portal_timing(self):
+        return 12.5, 100.0
+
+    def _portal_queue_status(self):
+        return [{"id": "x", "title": "a"}]
+
+    def _portal_observe_queue(self):
+        return 4
+
+    def _portal_copy_status(self):
+        return []
+
+
+class StatusOwner(HeadlessOwner):
+    def __init__(self):
+        super().__init__()
+        self.host = _StatusHost()
+        self._portal_status = portal_status.PublishedStatus()
+        self._portal_status.publish(portal_status_view.build(self.host, title=""))
+
+
+snap = portal_dispatch.dispatch(StatusOwner(), "status", {}, scheduler=ImmediateScheduler())
+assert snap["title"] == "a" and snap["receiver"] == "Den TV", snap
+assert snap["position"] == 12.5 and snap["queue_total"] == 2 and snap["queue_revision"] == 4
+assert snap["active"] is False and snap["music_autogain"] is True and snap["can_seek"] is False
 
 import pathlib
 import tempfile

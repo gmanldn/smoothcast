@@ -165,7 +165,7 @@ def test_rfc1918_predicate_is_strict_and_native_peer_uses_it():
 UNMIGRATED_REASONS = {
     "house_cli.py": "operator-typed target of their own SmoothCast server (name or localhost); no remote content is fetched on a third party's behalf",
     "mesh_http.py": "peers are numeric LAN literals gated by mesh_model.is_lan_address (shared egress predicate); no names, no redirects followed",
-    "mesh_acquisition_transfer.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
+    "mesh_acquisition_fetch.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
     "mesh_transport.py": "pinned-certificate native peers; endpoint restricted by egress.is_rfc1918, no redirects",
     "cast_discovery.py": "mDNS/zeroconf browse only; discovers devices and opens no URL or HTTP connection (audited #2890)",
     "dlna.py": "renderer URLs must be strict RFC 1918 IPv4 literals (egress.is_rfc1918), http only, no credentials, host pinned to the SSDP sender, http.client follows no redirects",
@@ -176,6 +176,7 @@ UNMIGRATED_REASONS = {
     "network_routes.py": "diagnostics: UDP route probe and TCP connect only to a validated RFC 1918 Cast receiver; HLS health urlopen is fixed 127.0.0.1 with a numeric port, no user URL",
     "server.py": "local HLS file server; inbound only, urlsplit used for path parsing and nothing is fetched (audited #2890)",
     "streamer.py": "only HTTPConnection is a health probe of the fixed 127.0.0.1 HLS port (int); no user URL",
+    "lan_entry_check.py": "installer probe of the one selected room: the URL must be a private RFC 1918 IPv4 literal (PRIVATE_NETWORKS, no names, no credentials, path or query), the entry name must resolve exclusively to that address, http.client follows no redirects (#3747)",
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
     "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
 }

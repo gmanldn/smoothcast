@@ -1,0 +1,106 @@
+name: Ubuntu LTS test .deb
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact integrated develop commit (40 lowercase hex)
+        required: true
+        type: string
+      target:
+        description: Native Ubuntu LTS target
+        required: true
+        type: choice
+        options:
+          - ubuntu-26.04
+          - ubuntu-24.04
+        default: ubuntu-26.04
+      dependencies:
+        description: Reviewed runtime Depends field for the selected Ubuntu target
+        required: true
+        type: string
+      maintainer:
+        description: Owner-approved maintainer name and email
+        required: true
+        type: string
+        default: "SmoothCast <gridout+sc@gmail.com>"
+permissions:
+  contents: read
+concurrency:
+  group: ubuntu-test-deb
+  cancel-in-progress: false
+env:
+  SMOOTHCAST_TEST_CONTEXT: '1'
+  TARGET: ${{ inputs.target }}
+jobs:
+  ubuntu:
+    runs-on: ${{ inputs.target == 'ubuntu-24.04' && 'ubuntu-24.04' || 'ubuntu-26.04' }}
+    timeout-minutes: 30
+    steps:
+      - name: Admit exact integrated source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/develop
+          case "$TARGET" in ubuntu-24.04|ubuntu-26.04) ;; *) exit 1 ;; esac
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Native build prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y python3-venv ffmpeg
+          /usr/bin/python3 -m venv .packaging-venv
+          .packaging-venv/bin/python -m pip install -e '.[packaging]' 'pytest>=8,<10'
+      - name: Build and verify exact native package
+        env:
+          DEPENDS: ${{ inputs.dependencies }}
+          MAINTAINER: ${{ inputs.maintainer }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          .packaging-venv/bin/python -m pytest -q tests/test_build_debian_deb.py tests/test_build_release.py tests/test_frozen_runtime.py
+          .packaging-venv/bin/python scripts/build_release.py --debian --debian-target "$TARGET" --debian-dependencies "$DEPENDS" --debian-maintainer "$MAINTAINER" --debian-output dist/ubuntu-test
+          shopt -s nullglob
+          packages=(dist/ubuntu-test/*.deb)
+          test "${#packages[@]}" = 1
+          package="$(realpath "${packages[0]}")"
+          (cd dist/ubuntu-test && sha256sum -c -- *.deb.sha256)
+          test "$(dpkg-deb -f "$package" Source-Sha)" = "$GITHUB_SHA"
+          test "$(dpkg-deb -f "$package" Build-Target)" = "$TARGET"
+          test "$(dpkg-deb -f "$package" Architecture)" = amd64
+          test "$(dpkg-deb -f "$package" Package)" = smoothcast
+      - name: Disposable Ubuntu APT lifecycle smoke
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/ubuntu-test/*.deb)
+          test "${#packages[@]}" = 1
+          package="$(realpath "${packages[0]}")"
+          version="$(dpkg-deb -f "$package" Version)"
+          test "$(id -u)" != 0
+          ! dpkg-query -W smoothcast >/dev/null 2>&1
+          smoke="$(mktemp -d)"
+          trap 'sudo apt-get remove -y smoothcast; rm -rf -- "$smoke"' EXIT
+          sudo apt-get install -y "$package"
+          test "$(dpkg-query -W -f='${Version}' smoothcast)" = "$version"
+          export HOME="$smoke" XDG_CONFIG_HOME="$smoke/config" XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data" XDG_STATE_HOME="$smoke/state"
+          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version"
+          timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-package-check
+          timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-media-probe
+          sudo apt-get install --reinstall -y "$package"
+          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version"
+          sudo apt-get purge -y smoothcast
+          test ! -e /usr/bin/smoothcast
+          printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$GITHUB_SHA" "$version" "$TARGET" > dist/ubuntu-test/smoke.txt
+          trap - EXIT
+          rm -rf -- "$smoke"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoothcast-${{ inputs.target }}-amd64-test-${{ github.sha }}
+          path: dist/ubuntu-test/
+          if-no-files-found: error
+          retention-days: 30

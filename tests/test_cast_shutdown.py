@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import os
-import signal
-import sys
 import textwrap
 import threading
 import time
@@ -12,9 +10,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import cast_portal
-from cast_app_lifecycle import AppLifecycleMixin
+import lifecycle_core
 from entry_name import EntryName
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 from portal import Portal
 import reliability_metrics
 import shutdown_plan
@@ -23,34 +21,10 @@ import task_runtime
 METHODS = main_window_methods()
 
 
-@unittest.skipUnless(os.name == "posix", "GLib Unix signal source")
-class TerminalInterruptTests(unittest.TestCase):
-    def test_sigint_requests_normal_close_once_and_returns_130(self):
-        glib = mock.Mock(PRIORITY_DEFAULT=0, SOURCE_CONTINUE=True)
-        glib.unix_signal_add.return_value = 42
-        win = mock.Mock(_closing=False)
-
-        class FakeApplication:
-            def run(self, argv):
-                priority, signum, interrupt = glib.unix_signal_add.call_args.args
-                assert (priority, signum) == (0, signal.SIGINT)
-                assert interrupt()
-                assert interrupt()
-                return 0
-
-        class App(AppLifecycleMixin, FakeApplication):
-            window = win
-
-        with mock.patch.dict(sys.modules, {"gi.repository": mock.Mock(GLib=glib)}):
-            self.assertEqual(App().run(["sc.py"]), 130)
-        win.close.assert_called_once_with()
-        glib.source_remove.assert_called_once_with(42)
-
-
 def lifecycle_type():
     """Execute only extracted lifecycle methods against a test double."""
     names = ("_on_close", "_finish_delayed_close", "_stop_portal", "_stop_sc_core",
-             "_stop_monitor")
+             "_keep_uploads", "_close_kept_uploads")
     code = "class Lifecycle:\n" + "\n\n".join(
         textwrap.indent(textwrap.dedent(METHODS[name]), "    ") for name in names
     )
@@ -58,10 +32,9 @@ def lifecycle_type():
         "threading": threading, "time": time, "save_config": lambda _: None,
         "flush_config": lambda: True,
         "reliability_metrics": reliability_metrics, "Async": mock.Mock(),
-        "peer_discovery_ui": mock.Mock(),
         "restart_intent": mock.Mock(grant=lambda *_a: False), "paths": mock.Mock(), "os": os,
         "_status_log": cast_portal._status_log,
-        "task_runtime": task_runtime,
+        "task_runtime": task_runtime, "lifecycle_core": lifecycle_core,
         "FutureTimeoutError": cast_portal.FutureTimeoutError,
         # Close now flushes the local activity store; a no-op double keeps it offline (#822).
         "_record_activity_shutdown": lambda: None,
@@ -104,6 +77,7 @@ def window(*, keep=False, mode="transcode"):
             self._closing = False
             self._cancel_queue_prewarm = mock.Mock()
             self._portal = None
+            self.ui = mock.Mock()
             self._closing_hold = False
             self._cast_starting = True
             self._dlna_cancel = None
@@ -144,38 +118,7 @@ def window(*, keep=False, mode="transcode"):
 
 
 class GuardTests(unittest.TestCase):
-    def test_monitor_stop_uses_scoped_media_task(self):
-        monitor = mock.Mock()
-        meter = mock.Mock()
-        obj = lifecycle_type()()
-        obj.monitor = monitor
-        obj.meter = meter
-        obj._sync_ui_timers = mock.Mock()
-
-        class Runtime:
-            errors = []
-
-            def scope(self, *, deadline):
-                self.deadline = deadline
-                return object()
-
-            def submit(self, domain, scope, fn):
-                self.domain, self.scope, self.fn = domain, scope, fn
-                return object()
-
-        runtime = Runtime()
-        with mock.patch.object(task_runtime, "shared", return_value=runtime):
-            obj._stop_monitor()
-
-        self.assertIsNone(obj.monitor)
-        self.assertEqual(runtime.deadline, 4.0)
-        self.assertEqual(runtime.domain, "media")
-        monitor.stop.assert_not_called()
-        meter.reset.assert_called_once_with()
-        obj._sync_ui_timers.assert_called_once_with()
-        runtime.fn(runtime.scope)
-        monitor.stop.assert_called_once_with()
-
+    @requires_gui_modules("cast_portal.py")
     def test_close_while_starting_holds_app_and_hides_window(self):
         obj = window()
         self.assertTrue(obj._on_close(None))
@@ -187,6 +130,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(obj._on_close(None))
         self.assertEqual(obj.app.holds, 1)  # no double hold
 
+    @requires_gui_modules("cast_portal.py")
     def test_finished_startup_closes_once_and_stops_cast_when_keep_off(self):
         obj = window(keep=False)
         obj._on_close(None)
@@ -203,6 +147,7 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(obj.saved, 1)
         self.assertEqual(obj.cfg["window_width"], 1000)
 
+    @requires_gui_modules("cast_portal.py")
     def test_session_cleanup_starts_even_when_media_pool_is_saturated(self):
         runtime = task_runtime.Runtime(limits={"network": 1, "disk": 1, "cpu": 1, "media": 1})
         occupied, release, stopped = threading.Event(), threading.Event(), threading.Event()
@@ -223,6 +168,7 @@ class GuardTests(unittest.TestCase):
             self.assertTrue(runtime.shutdown(budget=1.0))
         session.stop.assert_called_once_with("Test TV")
 
+    @requires_gui_modules("cast_portal.py")
     def test_keep_streaming_preserves_cast_but_never_dlna_server(self):
         for mode, stopped in (("transcode", False), ("dlna", True)):
             with self.subTest(mode=mode):
@@ -242,6 +188,7 @@ class GuardTests(unittest.TestCase):
                 else:
                     session.stop.assert_not_called()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_overlaps_goodbyes_and_joins_worker(self):
         obj = window()
         obj._closing = True
@@ -262,13 +209,20 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(obj._entry_name)
         self.assertIsNone(obj._portal)
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_runs_the_two_goodbyes_concurrently(self):
         entry_zeroconf, portal_zeroconf = mock.Mock(), mock.Mock()
-        starts: list[float] = []
+        # Both goodbyes must be inside unregister at the same moment. A barrier proves
+        # that without sleeping: serialised goodbyes can never meet and the wait breaks.
+        meeting = threading.Barrier(2, timeout=5)
+        met: list[bool] = []
 
         def unregister(_info):
-            starts.append(time.monotonic())
-            time.sleep(0.25)
+            try:
+                meeting.wait()
+                met.append(True)
+            except threading.BrokenBarrierError:
+                met.append(False)
 
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.side_effect = unregister
@@ -289,12 +243,7 @@ class GuardTests(unittest.TestCase):
         with mock.patch("cast_mesh.stop"):
             obj._stop_portal()
 
-        # Both 250 ms goodbyes must begin together, not one after the other
-        # (which would start the second ~250 ms later). Compare start times, not
-        # total wall time, so machine load cannot make the check flaky.
-        self.assertEqual(len(starts), 2)
-        self.assertLess(abs(starts[1] - starts[0]), 0.1,
-                        f"goodbyes were serialised: {abs(starts[1] - starts[0]) * 1000:.1f} ms apart")
+        self.assertEqual(met, [True, True], "the two goodbyes were serialised, not concurrent")
         self.assertIsNone(entry.name)
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.assert_called_once()
@@ -302,6 +251,7 @@ class GuardTests(unittest.TestCase):
         portal.server.shutdown.assert_called_once()
         portal.server.server_close.assert_called_once()
 
+    @requires_gui_modules("cast_portal.py")
     def test_entry_name_goodbye_is_admitted_without_a_wall_clock_deadline(self):
         """A busy runtime must not silently drop the goodbye (#2090).
 
@@ -351,6 +301,7 @@ class GuardTests(unittest.TestCase):
         for zeroconf in (entry_zeroconf, portal_zeroconf):
             zeroconf.unregister_service.assert_called_once()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_rebind_closes_entry_before_stopping_server(self):
         obj = window()
         order = []
@@ -362,6 +313,7 @@ class GuardTests(unittest.TestCase):
             obj._stop_portal()
         self.assertEqual(order, ["entry", "portal"])
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_shutdown_does_not_wait_for_hung_server(self):
         obj = window()
         obj._portal = mock.Mock()
@@ -376,6 +328,7 @@ class GuardTests(unittest.TestCase):
         finally:
             release.set()
 
+    @requires_gui_modules("cast_portal.py")
     def test_portal_quit_does_not_wait_indefinitely_for_entry(self):
         obj = window()
         obj._closing = True
@@ -400,6 +353,38 @@ class GuardTests(unittest.TestCase):
         finally:
             release.set()
             self.assertTrue(finished.wait(1))
+
+    @requires_gui_modules("cast_portal.py")
+    def test_portal_rebind_retains_the_live_upload_manager_until_final_close(self):
+        obj = window()
+        manager = mock.Mock()
+        portal = mock.Mock(server=SimpleNamespace(uploads=manager))
+        portal.stop.side_effect = lambda: (
+            portal.server.uploads.close() if portal.server.uploads is not None else None)
+        obj._portal = portal
+        with mock.patch("cast_mesh.stop"):
+            obj._stop_portal()
+            self.assertIsNone(portal.server.uploads)
+            self.assertIs(obj._portal_kept_uploads, manager)
+            manager.close.assert_not_called()
+            obj._closing = True
+            obj._stop_portal()
+            self.assertIsNone(obj._portal_kept_uploads)
+            manager.close.assert_called_once_with()
+
+    @requires_gui_modules("cast_portal.py")
+    def test_final_shutdown_closes_retained_and_current_upload_managers(self):
+        obj = window()
+        kept, active = mock.Mock(), mock.Mock()
+        obj._portal_kept_uploads = kept
+        obj._portal = mock.Mock(server=SimpleNamespace(uploads=active))
+        obj._portal.stop.side_effect = active.close
+        obj._closing = True
+        with mock.patch("cast_mesh.stop"):
+            obj._stop_portal()
+        self.assertIsNone(obj._portal_kept_uploads)
+        kept.close.assert_called_once_with()
+        active.close.assert_called_once_with()
 
     def test_cast_startup_clears_guard_in_both_callbacks(self):
         cast = METHODS["_cast_path"]

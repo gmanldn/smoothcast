@@ -10,7 +10,7 @@ import json
 import re
 import settings_catalog
 
-API_VERSION = "1.9"  # bumped only when the HTTP contract changes
+API_VERSION = "1.10"  # bumped only when the HTTP contract changes
 
 JSON = "application/json"
 ERR = {"description": "Error", "content": {JSON: {"schema": {"$ref": "#/components/schemas/Error"}}}}
@@ -43,11 +43,16 @@ PATHS: dict[str, dict] = {
     "/api/config": {"get": _op("Pre-login room settings (pin_required, name)", auth=False)},
     "/api/login": {"post": _op("Join the room; returns a session cookie and CSRF token",
                                auth=False, method_body="Login")},
+    "/api/launch-tab/release": {"post": _op("A closing launcher tab frees its browser-tab lease (host computer only)",
+                                            auth=False, method_body="LaunchRelease")},
     "/api/session": {"get": _op("Resume an existing session after a reload")},
     "/api/profile": {"post": _op("Rename yourself in the room", csrf=True, method_body="Profile")},
+    "/api/mix-projects": {"post": _op("Named mix projects: list and get for any member; create, save, rename, switch "
+                                      "and apply host choices from the host computer only",
+                                      csrf=True, method_body="MixProjects")},
     "/api/room/rename": {"post": _op("Rename the shared room from its host computer",
                                       csrf=True, method_body="RoomName")},
-    "/api/receivers": {"post": _op("Scan for receivers, add a Google Cast receiver by private IPv4, check the route to the selected receiver or clear the activity feed, from the host computer",
+    "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
@@ -55,9 +60,18 @@ PATHS: dict[str, dict] = {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
         "post": _op("Update one allowlisted host appearance setting", csrf=True,
                      method_body="HostSetting", tag="settings")},
+    "/api/settings/shared": {
+        "get": _op("Read the shared media and appearance settings; host-only admin keys are never included",
+                    tag="settings")},
     "/api/settings/magnets": {
         "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
         "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+    "/api/settings/tmdb": {
+        "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
+        "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
+                    method_body="TmdbKey", tag="settings")},
+    "/api/find/watch": {"post": _op("Streaming providers for a classified film or show; empty without a key",
+                                    csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
                                  csrf=True, method_body="StateImport", tag="settings")},
     "/api/status": {"get": _op("Playback, queue, room presence, receiver state and link acquisitions")},
@@ -70,12 +84,36 @@ PATHS: dict[str, dict] = {
                     "headers": {"X-Preview-Position": {"schema": {"type": "number"}}}},
             "202": {"description": "Frame pending", "content": {JSON: {}}},
             "4XX": ERR}}},
-    "/api/link-jobs": {"post": _op("Acquire an authorised YouTube video or magnet into Up Next",
+    "/api/cover": {"post": {
+        **_op("Request the loaded local file's cover art by opaque cover identifier", csrf=True,
+              method_body="Cover", content="image/jpeg", ok="Cover art image"),
+        "security": [{"session": [], "csrf": []}],
+        "responses": {
+            "200": {"description": "Cover art image", "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}}},
+            "202": {"description": "Lookup pending", "content": {JSON: {}}},
+            "404": {"description": "No cover art for this media", "content": {JSON: {}}},
+            "4XX": ERR}}},
+    "/api/link-jobs": {"post": _op("Acquire a YouTube video or magnet into Up Next",
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
-    "/api/link-jobs/retry": {"post": _op("Retry a failed or cancelled acquisition you own",
+    "/api/link-jobs/retry": {"post": _op("Retry an authorised failed or cancelled acquisition",
                                          csrf=True, method_body="LinkRetry", tag="acquisition")},
+    "/api/link-jobs/playback": {"post": _op("Queue a YouTube video for native Cast playback without acquisition",
+                                            csrf=True, method_body="YouTubeQueue", tag="acquisition")},
+    "/api/link-jobs/remove": {"post": _op("Remove an authorised failed acquisition receipt",
+                                          csrf=True, method_body="LinkRemove", tag="acquisition")},
+    "/api/link-jobs/thumbnail": {"get": _op("Read prepared YouTube queue artwork",
+        params=[_p("id", required=True, desc="Opaque committed queue item"),
+                _p("v", required=True, desc="Artwork generation token")],
+        content="image/jpeg", tag="acquisition")},
+    "/api/link-jobs/watch": {"get": {
+        **_op("Open the official YouTube player for a failed acquisition",
+              params=[_p("id", desc="Opaque failed acquisition receipt"),
+                      _p("queue_id", desc="Opaque committed queue item")], tag="acquisition"),
+        "responses": {"303": {"description": "Official YouTube watch page",
+                               "headers": {"Location": {"schema": {"type": "string"}}}},
+                      "4XX": ERR}}},
     "/api/action": {"post": _op(
         "Transport and queue commands (play_pause, stop, seek, volume, next, previous, "
         "queue_play, queue_remove, queue_move, queue_next, queue_clear, queue_vote, "
@@ -115,10 +153,17 @@ PATHS: dict[str, dict] = {
         "get": _op("Media known to the room: shared libraries, earlier uploads and unfinished shares",
                    params=[_p("kind", desc="video, music, pictures or other"), _p("q"), _p("cursor")],
                    tag="search"),
-        "post": _op("Ask for a file again, note a wanted library item, or queue an earlier upload",
+        "post": _op("Ask for a file again, note a wanted library item, queue or remove an earlier upload",
                     csrf=True, method_body="PoolAction", tag="search")},
     "/api/network": {"get": _op("This computer's measured LAN link and discovered SmoothCast computers",
                                 tag="mesh")},
+    "/api/flows": {"get": _op("Recent media flows between this computer and others: bytes, stalls and one plain cause; host only",
+                              tag="mesh")},
+    "/api/survey": {
+        "get": _op("Site survey of other devices on the local network; addresses, models and non-SmoothCast devices are host only",
+                   tag="mesh"),
+        "post": _op("Turn the light local-network scan on or off (host only)", csrf=True,
+                    method_body="SurveyPrefs", tag="mesh")},
     "/api/export": {"get": _op("Download queue, history, rooms and preferences as plain files (host only, no secrets)", tag="settings")},
     "/api/update": {"get": _op("One-click update availability (host only)"),
                     "post": _op("Start the one-click update, or stash a dirty checkout and update (host only)", csrf=True)},
@@ -129,14 +174,32 @@ PATHS: dict[str, dict] = {
         csrf=True, tag="uploads")},
     "/api/uploads": {"post": _op("Start a resumable upload", csrf=True, method_body="UploadStart",
                                  tag="uploads")},
+    "/api/share": {"post": _op("Create a LAN link for a verified storage-only upload",
+                                  csrf=True, method_body="ShareCreate", tag="uploads")},
+    "/api/share/pull": {"post": _op("Pull a verified share directly from its source mesh node",
+                                       csrf=True, method_body="SharePull", tag="uploads")},
+    "/api/share/pull/{id}": {"get": _op("Read durable direct-share transfer progress",
+                                           params=[_p("id", "path")], tag="uploads")},
+    "/api/share/pull/{id}/pause": {"post": _op("Pause the direct share after its current durable chunk",
+                                                 params=[_p("id", "path")], csrf=True, tag="uploads")},
+    "/share/{token}": {"get": _op("Download the one file authorized by a Smart Share bearer link",
+                                   auth=False, params=[_p("token", "path")],
+                                   content="application/octet-stream", tag="uploads")},
+    "/share/{token}/qr.png": {"get": _op("QR image for the same Smart Share link", auth=False,
+                                          params=[_p("token", "path")], content="image/png",
+                                          tag="uploads")},
     "/api/uploads/target": {"post": _op("Pick the receiver an upload will cast to", csrf=True, tag="uploads")},
+    "/api/uploads/probe": {"post": _op(
+        "Ask whether a file is already in this computer's library, cache, the house or your earlier "
+        "uploads before sending its bytes (answers from indexes only; never a path)",
+        csrf=True, method_body="UploadProbe", tag="uploads")},
     "/api/uploads/announce": {"post": _op("Announce a browser file batch before its bytes upload",
                                           csrf=True, method_body="UploadAnnounce", tag="uploads")},
     "/api/uploads/{id}": {
         "put": _op("Send one chunk (Content-Range)", params=[_p("id", "path")], csrf=True, tag="uploads"),
         "delete": _op("Cancel an upload", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/uploads/{id}/complete": {"post": _op(
-        "Finish an upload and queue it", params=[_p("id", "path")], csrf=True, tag="uploads")},
+        "Finish an upload using its reserved delivery intent (storage_only: true for storage without playback)", params=[_p("id", "path")], csrf=True, tag="uploads")},
     "/api/screens": {"get": _op("List browser screens", tag="screens"),
                      "post": _op("Register this browser as a screen or speaker", csrf=True,
                                  tag="screens")},
@@ -153,6 +216,33 @@ PATHS: dict[str, dict] = {
                                    params=[_p("id", "path")], content="application/octet-stream",
                                    tag="screens")},
     "/screen": {"get": _op("The screen page (HTML)", auth=False, content="text/html", tag="screens")},
+    "/companion": {"get": _op("Install guide for the SmoothCast Companion browser extension (HTML)",
+                              auth=False, content="text/html", tag="companion")},
+    "/companion/smoothcast-companion.zip": {"get": _op(
+        "The SmoothCast Companion browser extension, unpacked", auth=False,
+        content="application/zip", tag="companion")},
+    "/api/external/artwork": {"get": {
+        **_op("Candidate artwork for the current search receipt", params=[_p("token", required=True)],
+              content="image/jpeg"),
+        "responses": {"200": {"description": "Success", "content": {
+            "image/jpeg": {}, "image/png": {}, "image/webp": {}}}, "4XX": ERR}}},
+    "/api/external/identify": {"post": _op(
+        "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
+        csrf=True, method_body="ExternalIdentify")},
+    "/api/external/confirm": {"post": _op(
+        "Attach one returned candidate (and optionally the current position) to that stream",
+        csrf=True, method_body="ExternalConfirm")},
+    "/api/external/forget": {"post": _op("Remove the confirmed title from the stream", csrf=True)},
+    "/api/sender/session": {"get": _op("The session's CSRF token, for the companion extension",
+                                       tag="companion")},
+    "/api/sender/bind": {"post": _op(
+        "Pair the companion's chosen tab with the observed tab-mirroring session (409 when none)",
+        csrf=True, method_body="SenderBind", tag="companion")},
+    "/api/sender/report": {"post": _op(
+        "Report the paired tab's title and clock (410 once the lease ended)",
+        csrf=True, method_body="SenderReport", tag="companion")},
+    "/api/sender/release": {"post": _op("Stop sharing the paired tab", csrf=True,
+                                        method_body="SenderRelease", tag="companion")},
     "/nodes": {"get": _op("Fallback list of SmoothCast computers (HTML)", auth=False,
                           content="text/html")},
     "/silence.wav": {"get": _op("One second of silence for lock-screen controls", auth=False,
@@ -170,7 +260,8 @@ PATHS: dict[str, dict] = {
                                         tag="mesh-library")},
     "/mesh/library/entry/{key}": {"get": _op(
         "Revalidate a shared library entry by opaque key", auth=False,
-        params=[_p("key", "path"), _p("revalidate", required=True)], tag="mesh-library")},
+        params=[_p("key", "path"), _p("revalidate", required=True), _p("artwork"), _p("rendition")],
+        tag="mesh-library")},
     "/mesh/file/{key}": {"get": _op("Ranged bytes by content key (served or proxied; HEAD supported)",
                                     auth=False, params=[_p("key", "path")],
                                     content="application/octet-stream", tag="mesh-library")},
@@ -187,10 +278,15 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/", "get"): None,
     ("/api/config", "get"): None,
     ("/api/login", "post"): None,
+    ("/api/launch-tab/release", "post"): None,
     ("/api/openapi.json", "get"): None,
+    ("/share/{token}", "get"): None,
+    ("/share/{token}/qr.png", "get"): None,
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
+    ("/companion", "get"): None,
+    ("/companion/smoothcast-companion.zip", "get"): None,
     # Mesh library reads are public and read-only.
     ("/mesh/library/generation", "get"): None,
     ("/mesh/library/changes", "get"): None,
@@ -202,6 +298,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/session", "get"): "room:read",
     ("/api/status", "get"): "room:read",
     ("/api/preview", "post"): "room:read",
+    ("/api/cover", "post"): "room:read",
     ("/api/search", "get"): "room:read",
     ("/api/search/stream", "get"): "room:read",
     ("/api/events", "get"): "room:read",
@@ -216,33 +313,55 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/update", "get"): "room:read",
     ("/api/pool", "get"): "room:read",
     ("/api/network", "get"): "mesh:read",
+    ("/api/survey", "get"): "mesh:read",
+    ("/api/flows", "get"): "room:host",
+    ("/api/survey", "post"): "room:host",
     ("/api/screens", "get"): "room:read",
     ("/api/screens/{id}", "get"): "room:read",
     ("/api/screens/{id}/poll", "get"): "room:read",
     ("/api/media/{id}", "get"): "media:read",
     # State-changing: cookie plus CSRF token.
     ("/api/profile", "post"): "room:write",
+    ("/api/mix-projects", "post"): "room:write",
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
-    ("/api/receivers", "post"): "room:host",
+    ("/api/receivers", "post"): "room:write",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/import", "post"): "room:host",
+    ("/api/settings/shared", "get"): "room:read",
     ("/api/settings/magnets", "get"): "room:host",
     ("/api/settings/magnets", "post"): "room:host",
+    ("/api/settings/tmdb", "get"): "room:host",
+    ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/find/watch", "post"): "link:search",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
+    ("/api/share", "post"): "room:write",
+    ("/api/share/pull", "post"): "room:write",
+    ("/api/share/pull/{id}", "get"): "room:read",
+    ("/api/share/pull/{id}/pause", "post"): "room:write",
     ("/api/screens", "post"): "room:write",
     ("/api/screens/{id}", "delete"): "room:write",
     ("/api/screens/{id}/report", "post"): "room:write",
     ("/api/screens/{id}/command", "post"): "room:write",
     ("/api/update", "post"): "room:write",
+    ("/api/external/artwork", "get"): "room:read",
+    ("/api/external/identify", "post"): "room:write",
+    ("/api/external/confirm", "post"): "room:write",
+    ("/api/external/forget", "post"): "room:write",
+    # Companion extension: session cookie, CSRF token, extension Origin (portal_sender_http).
+    ("/api/sender/session", "get"): "room:write",
+    ("/api/sender/bind", "post"): "room:write",
+    ("/api/sender/report", "post"): "room:write",
+    ("/api/sender/release", "post"): "room:write",
     # Uploads.
     ("/api/browser-source/{id}/poll", "get"): "uploads:manage",
     ("/api/browser-source/{id}/{request}", "put"): "uploads:manage",
     ("/api/uploads", "post"): "uploads:create",
     ("/api/uploads/target", "post"): "uploads:create",
     ("/api/uploads/announce", "post"): "uploads:create",
+    ("/api/uploads/probe", "post"): "uploads:create",
     ("/api/uploads/{id}", "put"): "uploads:manage",
     ("/api/uploads/{id}", "delete"): "uploads:manage",
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
@@ -250,6 +369,10 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/link-jobs", "post"): "link:acquire",
     ("/api/link-jobs/cancel", "post"): "link:acquire",
     ("/api/link-jobs/retry", "post"): "link:acquire",
+    ("/api/link-jobs/remove", "post"): "link:acquire",
+    ("/api/link-jobs/playback", "post"): "link:acquire",
+    ("/api/link-jobs/watch", "get"): "link:acquire",
+    ("/api/link-jobs/thumbnail", "get"): "room:read",
     ("/api/search/youtube", "post"): "link:search",
     ("/api/search/magnets", "post"): "link:search",
 }
@@ -286,6 +409,14 @@ SCHEMAS = {
     "Error": {"type": "object", "properties": {"ok": {"const": False}, "error": {"type": "string"}}},
     "Login": {"type": "object", "properties": {
         "name": {"type": "string", "maxLength": 40}, "pin": {"type": "string", "pattern": "^[0-9]{6}$"}}},
+    "LaunchRelease": {"type": "object", "required": ["token"], "properties": {
+        "token": {"type": "string", "pattern": "^[0-9a-f]{32}$"}}},
+    "MixProjects": {"type": "object", "required": ["op"], "properties": {
+        "op": {"enum": ["list", "get", "create", "save", "rename", "switch", "apply"]},
+        "id": {"type": "string"}, "name": {"type": "string", "maxLength": 80},
+        "base_revision": {"type": "integer", "minimum": 1},
+        "media": {"type": "array", "items": {"type": "string"}, "maxItems": 500},
+        "mix": {"type": "object"}, "subtitle": {"type": "object"}, "presentation": {"type": "object"}}},
     "UploadAnnounce": {"type": "object", "required": ["files"], "properties": {
         "files": {"type": "array", "items": {"type": "object", "properties": {
             "name": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
@@ -296,11 +427,36 @@ SCHEMAS = {
                     "preview_id": {"type": "string", "minLength": 32, "maxLength": 32},
                     "position": {"type": "number", "minimum": 0, "maximum": 86400},
                     "exact": {"type": "boolean"}}},
+    "ExternalIdentify": {"type": "object", "additionalProperties": False, "required": ["query"],
+                         "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 120}}},
+    "ExternalConfirm": {"type": "object", "additionalProperties": False, "required": ["choice"],
+                        "properties": {"choice": {"type": "integer", "minimum": 0, "maximum": 3},
+                                       "position": {"type": ["number", "null"], "minimum": 0}}},
+    "SenderBind": {"type": "object", "additionalProperties": False, "properties": {
+        "expect": {"type": "string", "maxLength": 32,
+                   "description": "Renew only for this previously paired session"}}},
+    "SenderReport": {"type": "object", "additionalProperties": False,
+                     "required": ["token", "sequence", "title", "duration", "position", "paused", "rate"],
+                     "properties": {
+                         "token": {"type": "string", "maxLength": 64},
+                         "sequence": {"type": "integer", "minimum": 0},
+                         "title": {"type": ["string", "null"], "maxLength": 200},
+                         "duration": {"type": ["number", "null"], "exclusiveMinimum": 0},
+                         "position": {"type": ["number", "null"], "minimum": 0},
+                         "paused": {"type": "boolean"},
+                         "rate": {"type": "number", "minimum": 0.05, "maximum": 4}}},
+    "SenderRelease": {"type": "object", "additionalProperties": False, "required": ["token"],
+                      "properties": {"token": {"type": "string", "maxLength": 64}}},
+    "Cover": {"type": "object", "required": ["cover_id"], "additionalProperties": False, "properties": {
+        "cover_id": {"type": "string", "minLength": 32, "maxLength": 32}}},
     "RoomName": {"type": "object", "required": ["name"], "properties": {
         "name": {"type": "string", "maxLength": 40}}},
     "HostReceiver": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film"]},
-        "address": {"type": "string", "maxLength": 64}}},
+        "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film", "list", "select"]},
+        "address": {"type": "string", "maxLength": 64},
+        "id": {"type": "string", "maxLength": 128}}},
+    "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
+                    "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
         "op": {"type": "string", "enum": ["remove", "sign_out_all", "lock", "unlock", "status"]},
         "participant_id": {"type": "string", "maxLength": 64},
@@ -323,23 +479,77 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
-            "trackers": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"}}},
+            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
+            "use_harvested_trackers": {"type": "boolean"},
+            "tracker_lists": {"type": "object", "maxProperties": 8,
+                              "additionalProperties": {"type": "boolean"}}}},
+    "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
+        "key": {"type": "string", "maxLength": 64}}},
+    "FindWatch": {"type": "object", "required": ["q"], "properties": {
+        "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
-    "LinkStart": {"type": "object", "required": ["url", "request_id", "authorised"], "properties": {
+    "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
-        "request_id": {"type": "string", "maxLength": 80},
-        "authorised": {"const": True}}},
+        "request_id": {"type": "string", "maxLength": 80}}},
+    "YouTubeQueue": {"type": "object", "required": ["request_id"], "properties": {
+        "url": {"type": "string", "maxLength": 1500},
+        "id": {"type": "string"},
+        "title": {"type": "string", "maxLength": 120},
+        "request_id": {"type": "string", "maxLength": 80}},
+        "oneOf": [{"required": ["url"]}, {"required": ["id"]}]},
     "LinkCancel": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
     "LinkRetry": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
-    "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
-        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant"]},
+    "LinkRemove": {"type": "object", "required": ["id"], "properties": {
         "id": {"type": "string"}}},
+    "PoolAction": {"type": "object", "required": ["action", "id"], "properties": {
+        "action": {"type": "string", "enum": ["ask", "dismiss", "play", "want", "unwant", "remove"]},
+        "id": {"type": "string"}}},
+    "UploadProbe": {"type": "object", "required": ["key", "size"], "properties": {
+        "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"}, "size": {"type": "integer", "minimum": 1}}},
     "UploadStart": {"type": "object", "required": ["name", "size"], "properties": {
-        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"}}},
+        "name": {"type": "string"}, "size": {"type": "integer"}, "queue": {"type": "boolean"},
+        "storage_only": {"type": "boolean", "description": "Store without queue or cast; omit queue, cast_target and fingerprint."},
+        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                            "description": "Full file digest required for storage_only."},
+        # Browser v3 sampled fingerprint: when the requester's own verified copy
+        # is already stored, the host casts/queues it and answers 200
+        # {existing: id} instead of 201 with a new upload (#4014).
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        # Seconds read by the browser from the media header: a provisional length
+        # for Now Playing until the host's ffprobe confirms it (#4000).
+        "duration": {"type": "number", "exclusiveMinimum": 0},
+        # Browser-walked MP4 top-level boxes [type, offset, size]; validated, never trusted (#7784).
+        "mp4_boxes": {"type": "array", "maxItems": 256, "items": {"type": "array", "minItems": 3, "maxItems": 3}}}},
+    "ShareCreate": {"oneOf": [
+        {"type": "object", "required": ["upload_id"], "additionalProperties": False, "properties": {
+            "upload_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"}}},
+        {"type": "object", "required": ["upload_id", "reselect_id"], "additionalProperties": False, "properties": {
+            "upload_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+            "reselect_id": {"type": "string", "pattern": "^[0-9a-f]{20}$"}}},
+        {"type": "object", "required": ["not_local", "name", "size", "expected_sha256"],
+         "additionalProperties": False,
+         "properties": {"not_local": {"const": True},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                        "size": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
+        {"type": "object", "required": ["not_local", "name", "size", "expected_sha256", "reselect_id"],
+         "additionalProperties": False,
+         "properties": {"not_local": {"const": True},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 255},
+                        "size": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+                        "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                        "reselect_id": {"type": "string", "pattern": "^[0-9a-f]{20}$"}}},
+    ]},
+    "SharePull": {"oneOf": [
+        {"type": "object", "required": ["share_url"], "additionalProperties": False,
+         "properties": {"share_url": {"type": "string", "minLength": 1, "maxLength": 2048}}},
+        {"type": "object", "required": ["source_node", "share_token"], "additionalProperties": False,
+         "properties": {"source_node": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+                        "share_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}},
+    ]},
 }
 
 

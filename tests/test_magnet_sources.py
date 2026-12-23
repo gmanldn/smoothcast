@@ -121,3 +121,142 @@ def test_magnet_settings_script_lives_in_its_module_and_is_spliced_into_the_page
     assert script.startswith("let magnetSettingsLoaded") and not script.endswith("\n")
     assert "__SC_MAGNET_SCRIPT__" not in portal._HTML and script in portal._HTML
     assert "function renderMagnetSettings" not in open(portal.__file__, encoding="utf-8").read()
+
+
+class _FailingBook:
+    def __init__(self):
+        self.calls = []
+
+    def set_enabled(self, value):
+        self.calls.append(value)
+        return False
+
+
+def test_settings_save_is_all_or_nothing_when_the_tracker_switch_cannot_be_saved(tmp_path):
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    before = policy.read()
+    wanted = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2,
+              "use_harvested_trackers": False}
+    with pytest.raises(OSError):
+        magnet_sources.save_settings(wanted, policy=policy, book=_FailingBook())
+    assert policy.read() == before, "a failed second write must not leave the first applied"
+
+
+def test_settings_save_validates_everything_before_writing(tmp_path):
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    book = _FailingBook()
+    for bad in ({**magnet_sources.DEFAULT_POLICY, "use_harvested_trackers": "yes"},
+                {**magnet_sources.DEFAULT_POLICY, "trackers": ["https://user:pw@tracker.example.org/announce"]},
+                "not a dict"):
+        with pytest.raises(ValueError):
+            magnet_sources.save_settings(bad, policy=policy, book=book)
+    assert book.calls == [] and not (tmp_path / "policy.json").exists()
+
+
+def test_settings_save_applies_both_parts_when_both_writes_succeed(tmp_path):
+    class Book:
+        enabled = None
+
+        def set_enabled(self, value):
+            Book.enabled = value
+            return True
+
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    clean = magnet_sources.save_settings({**magnet_sources.DEFAULT_POLICY, "dht": False,
+                                   "trackers": ["https://tracker.example.org/announce"],
+                                   "use_harvested_trackers": False}, policy=policy, book=Book())
+    assert policy.read() == clean and clean["dht"] is False and Book.enabled is False
+
+
+def test_bundled_tracker_defaults_are_distinct_canonical_https_and_preserve_owner_settings(tmp_path):
+    import tracker_book
+    seeds = magnet_sources.RECOMMENDED_TRACKERS
+    assert len(seeds) == 8 == len(set(seeds))
+    assert len(seeds) < magnet_sources.MAX_TRACKERS
+    assert all(url.startswith("https://") and tracker_book.canonical(url) == url for url in seeds)
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    assert settings.read()["trackers"] == list(seeds)
+    settings.save({**settings.read(), "trackers": []})
+    assert settings.read()["trackers"] == []
+
+
+def test_custom_tracker_capacity_preserves_managed_budget(tmp_path):
+    import tracker_book
+    custom = [f"https://custom{i}.example.org/announce" for i in range(32)]
+    managed = [f"https://managed{i}.example.org/announce" for i in range(100)]
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": custom}
+    store = magnet_sources.Policy(tmp_path / "policy.json")
+    assert store.save(policy)["trackers"] == custom
+    assert store.read() == policy
+    endpoints = magnet_sources.tracker_options(policy, managed)[1].split("=", 1)[1].split(",")
+    assert endpoints == custom + managed[:tracker_book.MAX_ACTIVE - len(custom)]
+    with pytest.raises(ValueError, match="32"):
+        store.save({**policy, "trackers": custom + managed[:1]})
+    assert store.read() == policy
+
+
+def test_tracker_draft_merge_is_bounded_and_deduplicates_before_save():
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = magnet_sources.settings_script()
+    pure = script[script.index("function trackerCandidate("):script.index("function setTrackerDraft(")]
+    checks = r"""
+const assert=require("node:assert/strict");
+const a="https://tracker.example.org/announce",b="udp://tracker.example.org:6969/announce";
+assert.deepEqual(mergeTrackerDraft([a],["https://TRACKER.example.org:443/announce",b],32),{entries:[a,b],error:null});
+assert.deepEqual(mergeTrackerDraft([a],[b],1).entries,[a]);
+assert.ok(mergeTrackerDraft([a],[b],1).error);
+for(const bad of ["https://a.local/announce","https://user:pw@tracker.example.org/announce","https://tracker.example.org/announce?token=x","udp://tracker.example.org/announce","https://tracker.example.org:99999/announce"]){
+  assert.ok(mergeTrackerDraft([a],[bad],32).error,bad);
+  assert.deepEqual(mergeTrackerDraft([a],[bad],32).entries,[a]);
+}
+assert.deepEqual(mergeTrackerDraft([],[],32),{entries:[],error:null});
+"""
+    subprocess.run(["node", "-"], input=pure+checks, text=True, check=True, timeout=10)
+
+
+def test_settings_page_offers_one_checkbox_per_published_tracker_list(tmp_path):
+    """#8121: the host picks published lists; the choice is saved and a lone list cannot be switched off."""
+    import re
+    import tracker_book
+    import magnet_settings_view as view
+    assert 'id="magnetListRows"' in view.panel_html()
+    script = view.settings_script()
+    assert "renderTrackerLists(data.tracker_book)" in script
+    assert "policy.tracker_lists=lists" in script and "Keep at least one published tracker list on." in script
+    snapshot = tracker_book.Book(tmp_path / "b.json").snapshot()
+    assert [row["name"] for row in snapshot["lists"]] == list(tracker_book.SOURCES)
+    assert all(re.fullmatch(r"[a-z-]+", row["name"]) for row in snapshot["lists"])  # safe as dataset keys
+
+
+def test_expanded_result_policy_preserves_existing_owner_choice(tmp_path):
+    settings = magnet_sources.Policy(tmp_path / "policy.json")
+    assert settings.read()["result_limit"] == 50
+    saved = {**settings.read(), "result_limit": 8}
+    settings.save(saved)
+    assert magnet_sources.Policy(settings.store.path).read() == saved
+    for invalid in (0, 51, True):
+        with pytest.raises(ValueError, match="Result limit"):
+            settings.save({**saved, "result_limit": invalid})
+    assert settings.read() == saved
+    settings.save({**saved, "result_limit": 50})
+    assert settings.read()["result_limit"] == 50
+
+
+@pytest.mark.parametrize("limit", [8, 30, 50])
+def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatch, limit):
+    live = {"id": "f" * 40, "title": "Open film", "source": "Internet Archive"}
+    retained = [{"id": f"{n:040x}", "title": "Open film",
+                 "source": "Cached archive", "seeders": None} for n in range(60)]
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    policy = {**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "result_limit": limit}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, settings: [dict(live), *retained])
+    assert len(results) == limit
+    assert results[0] == live
+    assert len({row["id"] for row in results}) == limit
+    assert results[1:] == retained[:limit - 1]
+    assert results.unavailable_sources == ()

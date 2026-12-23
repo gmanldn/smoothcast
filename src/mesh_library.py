@@ -15,6 +15,7 @@ import time
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
+import cache_policy
 import egress
 import federated_search
 import house_fetch
@@ -24,6 +25,7 @@ import mesh_files
 import paths
 import replica_manager
 import replica_store
+from sqlite_observe import metrics as db_metrics
 import search_engine
 import base64
 
@@ -98,7 +100,7 @@ class PeerFetcher:
                 raw = _decompress_gzip_bounded(raw)
             data = json.loads(raw.decode("utf-8")) if raw else {}
             return reply.status, data if isinstance(data, dict) else {}
-        except (ValueError, EOFError) as exc:
+        except (ValueError, EOFError, RecursionError) as exc:  # deep nesting overflows the parser
             raise OSError(str(exc)) from exc
         finally:
             conn.close()
@@ -123,7 +125,7 @@ class MeshLibrary:
         self.files = mesh_files.MeshFiles(indexer.resolve_path, self._peers_with, self.fetcher.url_of)
         self._poll_times: dict[str, float] = {}
         self._clock = clock
-        self._lock = threading.Lock()
+        self._lock = self.store.lock
 
     # -- sources for federated search ------------------------------------
     def _local_rows(self, text: str, limit: int) -> list[dict]:
@@ -132,7 +134,7 @@ class MeshLibrary:
         return rows
 
     def _replica_rows(self, text: str, limit: int) -> list[dict]:
-        with self._lock:
+        with db_metrics.operation("replica_search", self._lock):
             rows, _p = search_engine.run(self.store.conn, text, limit,
                                          source=search_engine.REPLICA)
         return rows
@@ -162,21 +164,25 @@ class MeshLibrary:
                limit: int = library_browse.PAGE) -> dict | None:
         """One level of a shared folder, or None if the origin/folder is unknown."""
         limit = max(1, min(int(limit), library_browse.PAGE))
-        offset = 0
+        position: tuple[str, int | str] | None = None
         if cursor:
             try:
                 text = base64.urlsafe_b64decode(cursor.encode()).decode()
             except (ValueError, UnicodeError):
                 text = ""
-            # The cursor is client-controlled: plain ASCII digits within SQLite's range only.
-            if text.isascii() and text.isdigit() and len(text) <= 9:
-                offset = int(text)
+            # The cursor is client-controlled: "d<digits>" (directory offset, SQLite range)
+            # or "f<name>" (the last file served); anything else restarts at the top.
+            if text[:1] == "d" and text[1:].isascii() and text[1:].isdigit() and len(text) <= 10:
+                position = ("d", int(text[1:]))
+            elif text[:1] == "f" and len(text) <= library_browse.MAX_PATH + 1 and "\x00" not in text:
+                position = ("f", text[1:])
         if origin == "local":
             match = next((f for f in self.indexer._folders if f.shared and f.label == folder), None)
             if match is None:
                 return None
             conn, lock = self.indexer._conn, self.indexer._lock
             table, scope, args = "entries", "folder_id = ?", [match.id]
+            pinned = "+folder_id = ?"
             source = search_engine.LOCAL
             copies = [{"origin": "local", "origin_name": "This computer", "online": True}]
         else:
@@ -185,13 +191,15 @@ class MeshLibrary:
                 return None
             conn, lock = self.store.conn, self._lock
             table, scope, args = "rentries", "origin_id = ? AND folder_label = ?", [origin, folder]
+            pinned = "origin_id = ? AND +folder_label = ?"
             source = search_engine.REPLICA
             copies = [federated_search._copy(origin, info)]
         with lock:
-            dirs, keys, more = library_browse.listing(conn, table, scope, args, path, offset, limit)
-            rows = library_browse.rows_for(conn, source, scope, args, keys)
+            dirs, keys, more = library_browse.page(conn, table, scope, args, path, position, limit)
+            # Unary plus: fetch the page's keys by primary key, never by walking the folder.
+            rows = library_browse.rows_for(conn, source, pinned, args, keys)
         items = [search_engine._item({**row, "copies": copies}) for row in rows]
-        nxt = base64.urlsafe_b64encode(str(offset + limit).encode()).decode() if more else None
+        nxt = base64.urlsafe_b64encode(f"{more[0]}{more[1]}".encode()).decode() if more else None
         return {"origin": origin, "folder": folder, "path": library_browse.clean_path(path).rstrip("/"),
                 "dirs": dirs, "items": items, "next": nxt}
 
@@ -268,9 +276,11 @@ class MeshLibrary:
 
     def known_copy(self, key: str) -> dict | None:
         """Title and holder of a replicated item, whether or not its computer is online."""
-        with self._lock:
+        with db_metrics.operation("replica_holders", self._lock):
             row = self.store.conn.execute(
-                "SELECT r.title, r.origin_id, o.name FROM rentries r JOIN origins o "
+                # Drive the existing composite PK from the bounded origin roster.
+                # CROSS JOIN prevents SQLite choosing a full replica-table scan.
+                "SELECT r.title, r.origin_id, o.name FROM origins o CROSS JOIN rentries r "
                 "ON o.origin_id = r.origin_id WHERE r.content_key = ? "
                 "ORDER BY o.last_seen_at DESC LIMIT 1", (key,)).fetchone()
         if row is None:
@@ -290,12 +300,13 @@ class MeshLibrary:
                 continue
             with self._lock:
                 row = self.store.conn.execute(
-                    "SELECT title, rel_path FROM rentries WHERE origin_id=? AND content_key=?",
+                    "SELECT title, rel_path, duration FROM rentries WHERE origin_id=? AND content_key=?",
                     (origin, key)).fetchone()
                 info = self.store.origin(origin) or {}
             if row:
                 found.append({"origin": origin, "name": info.get("name", "") or "another computer",
-                              "url": url, "title": row[0], "suffix": Path(row[1] or "").suffix})
+                              "url": url, "title": row[0], "suffix": Path(row[1] or "").suffix,
+                              "duration": row[2]})
         return found
 
     def remote_source(self, key: str) -> dict | None:
@@ -303,7 +314,9 @@ class MeshLibrary:
         return sources[0] if sources else None
 
     def fetch_remote(self, key: str, source: dict, cancelled: Callable[[], bool] = lambda: False,
-                     budget_gb: float = 20.0, keep: set[str] | None = None) -> Path:
+                     budget_gb: float | None = None, keep: set[str] | None = None,
+                     progress: Callable[[int | None, int | None, str], None] | None = None,
+                     *, destination_suffix: str | None = None) -> Path:
         """Copy the file into the house cache (verified), trying other computers on failure.
 
         When a shared :class:`lan_budget.SharedBudget` was supplied, each socket
@@ -315,24 +328,33 @@ class MeshLibrary:
         admit = self._budget.admit if self._budget is not None else None
         for candidate in candidates:
             try:
+                name = candidate.get("name") or "another computer"
+                if progress is not None:
+                    progress(None, None, name)
                 path = house_fetch.fetch(candidate["url"], key, self.cache_dir,
-                                         suffix=candidate["suffix"], cancelled=cancelled,
-                                         admit_read=admit)
+                                         suffix=destination_suffix if destination_suffix is not None else candidate["suffix"],
+                                         cancelled=cancelled,
+                                         admit_read=admit,
+                                         progress=(lambda have, total: progress(have, total, name))
+                                         if progress is not None else None)
             except house_fetch.FetchError as exc:
                 if cancelled():
                     raise
                 failure = exc
                 continue
-            house_fetch.evict(self.cache_dir, int(budget_gb * 1024 ** 3),
+            # The Mesh cache size setting bounds the folder unless a caller overrides it.
+            budget = (cache_policy.configured_mesh_cache_bytes() if budget_gb is None
+                      else int(budget_gb * 1024 ** 3))
+            house_fetch.evict(self.cache_dir, budget,
                               keep={str(path), *(keep or set())})
             return path
         raise failure or house_fetch.FetchError("No computer has that file right now.")
 
     def _peers_with(self, key: str) -> list[str]:
         """Online peers whose replica holds this content key, best first."""
-        with self._lock:
+        with db_metrics.operation("replica_holders", self._lock):
             rows = self.store.conn.execute(
-                "SELECT r.origin_id FROM rentries r JOIN origins o ON o.origin_id=r.origin_id "
+                "SELECT r.origin_id FROM origins o CROSS JOIN rentries r ON o.origin_id=r.origin_id "
                 "WHERE r.content_key=? AND o.state IN ('fresh','stale') "
                 "ORDER BY o.last_seen_at DESC", (key,)).fetchall()
         return [r[0] for r in rows]

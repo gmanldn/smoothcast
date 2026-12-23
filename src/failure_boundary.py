@@ -27,8 +27,10 @@ MAX_MESSAGE = 220
 MAX_DETAIL = 400
 MAX_KEYS = 64
 
-_POSIX_PATH = re.compile(r"(?<![\w.])/(?:[^\s:'\"<>|]+/)*([^\s:'\"<>|/]+)")
-_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:\\(?:[^\s:'\"<>|\\]+\\)*([^\s:'\"<>|\\]+)")
+# Segments must not match their own separator: ``[^...]+/`` repeated over a run
+# of "/" backtracked exponentially inside the last-resort failure boundary.
+_POSIX_PATH = re.compile(r"(?<![\w./])/(?:[^\s:'\"<>|/]*/)*([^\s:'\"<>|/]+)")
+_WINDOWS_PATH = re.compile(r"\b[A-Za-z]:\\(?:[^\s:'\"<>|\\]*\\)*([^\s:'\"<>|\\]+)")
 
 
 def redact(text: str) -> str:

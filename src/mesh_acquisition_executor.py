@@ -22,13 +22,25 @@ import guest_messages
 import link_acquisition as links
 import mesh_acquisition_assignment as core
 import mesh_acquisition_rpc as wire
+import mesh_acquisition_transfer as transfer
 import task_runtime
+import update_admission
 
 REPORT_INTERVAL = 1.0
 RESULT_TTL = 1800.0  # a verified copy nobody collected is dropped (ticket lasts 900 s)
 REAP_EVERY = 30.0
 FINAL_ATTEMPTS = 3
 FINAL_RETRY_SECONDS = 1.0
+REMOVE_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.2)  # a sender that was just revoked releases its file within a chunk
+
+
+def _remove_tree(path: Path) -> None:
+    """Delete *path*, retrying while a just-revoked sender still holds a file (Windows refuses to delete it)."""
+    for delay in (*REMOVE_DELAYS, None):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists() or delay is None:
+            return
+        time.sleep(delay)
 
 
 class RemoteExecutor:
@@ -49,6 +61,12 @@ class RemoteExecutor:
         self._last_reap = 0.0
         self.results: dict[str, tuple[int, Path, str, int]] = {}  # job -> (gen, file, sha256, size)
         self.sweep_orphans()  # nothing runs yet: a previous run's directories own nothing
+        update_admission.shared.register_probe(self.update_busy)
+
+    def update_busy(self) -> bool:
+        """Protect running workers and verified media awaiting remote collection."""
+        with self._lock:
+            return bool(self._threads or self._cancel or self.results)
 
     def sweep_orphans(self) -> int:
         """Delete working directories no live job or verified result owns (e.g. left by
@@ -134,8 +152,12 @@ class RemoteExecutor:
         if self.server is None or result is None or result[0] != gen:
             return None
         _, path, _digest, size = result
-        return {"port": self.server.port, "token": self.server.register(job, path, size),
-                "size": size, "ext": path.suffix.lower()}
+        reply = {"port": self.server.port, "token": self.server.register(job, path, size),
+                 "size": size, "ext": path.suffix.lower()}
+        name = transfer.display_name(path.stem)  # optional display title; old hosts ignore it
+        if name:
+            reply["name"] = name
+        return reply
 
     def discard(self, job: str) -> None:
         """Revoke the ticket and delete the verified file (cancel or host-finished)."""
@@ -146,7 +168,7 @@ class RemoteExecutor:
             result = self.results.pop(job, None)
             self.finished_at.pop(job, None)
         if result is not None:
-            shutil.rmtree(self.root / job, ignore_errors=True)
+            _remove_tree(self.root / job)
 
     def stop(self, job: str) -> None:
         if self.server is not None:

@@ -1,0 +1,159 @@
+"""Rootless peer policy and lifecycle regressions; no internet or privileged tools."""
+from __future__ import annotations
+
+import importlib
+import ipaddress
+import os
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+import link_sandbox_probe as probe
+
+
+@pytest.fixture
+def peer(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
+    return importlib.import_module("link_sandbox_peer")
+
+
+def test_peer_policy_blocks_reserved_and_host_connected_networks(peer):
+    networks = peer.host_networks([{"addr_info": [
+        {"family": "inet", "local": "11.22.33.44", "prefixlen": 24},
+        {"family": "inet6", "local": "::1", "prefixlen": 128},
+    ]}])
+    rules = peer.firewall(networks, peers=True)
+    entries = rules.split("elements = { ", 1)[1].split(" }", 1)[0]
+    denied = [ipaddress.ip_network(value) for value in entries.split(", ")]
+    for address in ("0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1",
+                    "169.254.169.254", "172.16.1.1", "192.168.1.1",
+                    "198.18.0.1", "224.0.0.1", "240.0.0.1", "11.22.33.99"):
+        assert any(ipaddress.ip_address(address) in net for net in denied), address
+    assert not any(ipaddress.ip_address("8.8.8.8") in net for net in denied)
+    assert rules.count("policy drop;") == 2
+    assert rules.count("meta nfproto ipv4") == 2
+    assert 'iifname "tap0" meta nfproto ipv4 ct state established,related accept' in rules
+    assert rules.index("ip daddr @denied4 drop") < rules.index("meta l4proto { tcp, udp }")
+    assert "10.0.2.3 udp dport 53 accept" in rules
+    assert "10.0.2.3 tcp dport 53 accept" in rules
+    web = peer.firewall(networks, peers=False)
+    assert "meta l4proto { tcp, udp }" not in web
+    assert "tcp dport { 80, 443 } accept" in web
+
+
+def test_missing_host_network_inventory_is_not_a_public_allow_all(peer):
+    for rows in (None, [], [{"addr_info": [{"family": "inet6", "local": "::1"}]}]):
+        with pytest.raises(ValueError):
+            peer.host_networks(rows)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux mount paths")
+def test_worker_is_capability_free_and_only_stage_is_host_writable(peer, tmp_path):
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    resolver = tmp_path / "resolv.conf"
+    cmd = peer.worker_command("/usr/bin/bwrap", ["/usr/bin/aria2c", "--version"], stage, resolver)
+    for flag in ("--unshare-user", "--disable-userns", "--unshare-pid", "--die-with-parent",
+                 "--clearenv", "--new-session"):
+        assert flag in cmd
+    assert cmd[cmd.index("--cap-drop") + 1] == "ALL"
+    assert cmd.count("--bind") == 1
+    assert cmd[cmd.index("--bind") + 1:cmd.index("--bind") + 3] == [str(stage)] * 2
+    assert cmd[-3:] == ["--", "/usr/bin/aria2c", "--version"]
+    assert "--share-net" not in cmd
+    assert ["--ro-bind", "/", "/"] != cmd[:3]
+    with pytest.raises(ValueError):
+        peer.worker_command("bwrap", ["relative"], stage, resolver)
+    with pytest.raises(ValueError):
+        peer.worker_command("bwrap", ["/usr/bin/aria2c"], Path("/"), resolver)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="POSIX process lifecycle")
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_namespace_startup_failure_cleans_all_launched_processes(peer, monkeypatch, tmp_path, fail_at):
+    launched, stopped, waits, releases = [], [], [], []
+    monkeypatch.setattr(peer, "worker_command", lambda *a: ["/usr/bin/bwrap", "--", "/usr/bin/aria2c"])
+
+    def popen(command, **kwargs):
+        proc = SimpleNamespace(pid=123 + len(launched), command=command)
+        launched.append(proc)
+        return proc
+
+    def ready(fd):
+        waits.append(fd)
+        if len(waits) == fail_at:
+            raise RuntimeError("fixture startup failure")
+
+    monkeypatch.setattr(peer.subprocess, "Popen", popen)
+    monkeypatch.setattr(peer, "_ready", ready)
+    monkeypatch.setattr(peer, "_stop", lambda process: stopped.append(process) if process else None)
+    monkeypatch.setattr(peer.os, "write", lambda *args: releases.append(args))
+    tools = {name: "/usr/bin/" + name for name in peer.REQUIRED}
+    with pytest.raises(RuntimeError, match="fixture startup failure"):
+        peer.run(["/usr/bin/aria2c"], tools, tmp_path, tmp_path / "resolver",
+                 [ipaddress.ip_network("192.168.1.0/24")])
+    assert stopped == launched
+    assert len(launched) == fail_at
+    assert not releases, "worker must never start before network readiness"
+    if fail_at == 2:
+        assert "--disable-host-loopback" in launched[1].command
+        assert "--enable-seccomp" in launched[1].command
+        assert "--enable-sandbox" in launched[1].command
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux trusted bootstrap")
+def test_firewall_bootstrap_fails_closed(peer, monkeypatch):
+    import ctypes
+    import resource
+
+    monkeypatch.setattr(sys, "argv", ["-c", str(os.getpid()), "1", "2", "/nft", "rules", "/worker"])
+    monkeypatch.setattr(ctypes, "CDLL", lambda *a, **k: SimpleNamespace(prctl=lambda *a: 0))
+    monkeypatch.setattr(os, "getppid", os.getpid)
+    monkeypatch.setattr(os, "write", lambda *a: 1)
+    monkeypatch.setattr(os, "close", lambda *a: None)
+    monkeypatch.setattr(os, "read", lambda *a: b"1")
+    monkeypatch.setattr(resource, "setrlimit", lambda *a: None)
+    monkeypatch.setattr(os, "execv", lambda *a: pytest.fail("worker executed after firewall failed"))
+
+    def refuse(*args, **kwargs):
+        assert kwargs["check"] is True
+        raise subprocess.CalledProcessError(1, args[0])
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    with pytest.raises(subprocess.CalledProcessError):
+        exec(peer.BOOTSTRAP, {})
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux network namespace")
+@pytest.mark.parametrize("leak,raw,namespace,expected", [
+    (False, True, "net:[fixture]", True),
+    (True, True, "net:[fixture]", False),
+    (False, False, "net:[fixture]", False),
+    (False, True, "host", False),
+])
+def test_peer_qualification_requires_all_three_observations(monkeypatch, leak, raw, namespace, expected):
+    import json
+    host = os.readlink("/proc/self/ns/net")
+    report = {"raw_denied": raw, "caps_zero": True,
+              "namespace": host if namespace == "host" else namespace}
+    monkeypatch.setattr(probe.subprocess, "run", lambda *a, **k:
+                        SimpleNamespace(returncode=0, stdout=json.dumps(report)))
+    monkeypatch.setattr(probe.select, "select", lambda sockets, *a:
+                        (sockets[:1] if leak else [], [], []))
+    checks = probe._peer_checks("/fixture", sys.executable, "127.0.0.1", 1)
+    assert set(checks) == set(probe.PEER_CHECKS)
+    assert all(value == "pass" for value in checks.values()) is expected
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_PEER_NATIVE_TEST") != "1",
+                    reason="explicit owner opt-in for native isolation attack test")
+def test_native_peer_launcher_attacks_are_denied():
+    import link_provision
+    launcher = link_provision.default_launcher()
+    assert link_provision.is_peer_launcher(launcher), "run --link-check --setup-peer first"
+    result = probe.qualify(launcher)
+    assert result.verified, result.as_dict()
+    assert all(result.checks[name] == "pass" for name in probe.PEER_CHECKS)

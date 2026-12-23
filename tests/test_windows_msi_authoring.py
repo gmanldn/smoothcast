@@ -131,7 +131,9 @@ def test_the_generated_fragment_supplies_what_product_references(tmp_path):
     groups = {g.get("Id") for g in root.iter(f"{{{wx.WIX_NS}}}ComponentGroup")}
     refs = {r.get("Id") for r in _product().iter(f"{{{wx.WIX_NS}}}ComponentGroupRef")}
     assert refs <= groups
-    assert {d.get("Id") for d in _product().iter(f"{{{wx.WIX_NS}}}Directory")} >= {"INSTALLFOLDER"}
+    directories = {d.get("Id"): d.get("Name") for d in _product().iter(f"{{{wx.WIX_NS}}}Directory")}
+    assert directories["INSTALLFOLDER"] == "smoothcast"
+    assert directories["SmoothCastMenuFolder"] == "SmoothCast"
 
 
 def test_wrong_context_installs_are_refused_but_removal_stays_possible():

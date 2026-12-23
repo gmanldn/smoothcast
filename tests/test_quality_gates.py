@@ -39,8 +39,8 @@ class QualityGateTests(unittest.TestCase):
     def test_policy_files_exist_and_point_at_the_issue_workflow(self):
         self.assertIn("docs/ISSUES.md", read("CONTRIBUTING.md"))
         self.assertIn("security/advisories/new", read("SECURITY.md"))
-        template = read(".github/PULL_REQUEST_TEMPLATE.md")
-        for field in ("Verification class", "Real device", "Isolated GTK"):
+        template = read(".github/pull_request_template.md")
+        for field in ("Verification class", "Real device", "Isolated GTK", "sc-test-impact-v1"):
             self.assertIn(field, template)
 
 
@@ -159,7 +159,7 @@ class NativeOsPortableTests(unittest.TestCase):
         workflow = read(".github/workflows/verify.yml")
         job = workflow.split("  portable-tests-native:", 1)[1].split("\n  media-integration:", 1)[0]
         for needle in ("os: [macos-15, windows-2025]", "python -m pytest -q tests",
-                       "pytest-xdist>=3,<4", "-n auto", "psutil"):
+                       "pytest-xdist>=3,<4", "-n logical", "psutil"):
             self.assertIn(needle, job)
         self.assertNotIn("continue-on-error", job)             # it gates; gaps go in platform_gaps.py
         self.assertNotIn("test_gui_isolated", job)             # never a GUI

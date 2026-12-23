@@ -5,6 +5,17 @@ import math
 import random
 import re
 from dataclasses import dataclass
+from collections.abc import Callable
+from typing import Any, cast
+
+from external_identity import (
+    _external_title as _external_title,
+    _sender_media_title as _sender_media_title,
+    external_is_mirroring as external_is_mirroring,
+    external_title_identity as external_title_identity,
+    external_title_query as external_title_query,
+    external_video_identity as external_video_identity,
+)
 
 PLAYING_STATES = frozenset({"PLAYING", "BUFFERING", "PAUSED"})
 
@@ -37,6 +48,7 @@ def next_media(
     current: str | None, queue: list[str], *,
     repeat_current: bool, auto_next: bool,
     repeat_all: bool = False, order: list[str] | None = None,
+    successor: str | None = None,
 ) -> str | None:
     """Choose the successor after playback.
 
@@ -55,7 +67,9 @@ def next_media(
     try:
         index = sequence.index(current)
     except ValueError:
-        return None
+        # The finished item was removed from Up Next while playing (#5990):
+        # continue with the item that followed it, if it is still queued.
+        return successor if successor in sequence else None
     if index + 1 < len(sequence):
         return sequence[index + 1]
     return sequence[0] if repeat_all and sequence else None
@@ -72,7 +86,7 @@ def shuffle_order(queue: list[str], seed: int) -> list[str]:
     return items
 
 
-def frame_step_delta(fps: object) -> float:
+def frame_step_delta(fps: Any) -> float:
     """Seconds for one source frame, or 1.0 s when the frame rate is unknown.
 
     Uses the average frame duration (1/fps), which is the documented
@@ -81,9 +95,12 @@ def frame_step_delta(fps: object) -> float:
     """
     try:
         value = float(fps)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 1.0
-    return 1.0 / value if value > 0 else 1.0
+    if not math.isfinite(value) or value <= 0:
+        return 1.0
+    delta = 1.0 / value
+    return delta if math.isfinite(delta) and delta > 0 else 1.0
 
 
 def sleep_deadline(now: float, minutes: int) -> float:
@@ -91,11 +108,11 @@ def sleep_deadline(now: float, minutes: int) -> float:
     return now + minutes * 60 if minutes > 0 else 0.0
 
 
-def timer_expired(deadline: object, now: float) -> bool:
+def timer_expired(deadline: Any, now: float) -> bool:
     """Treat invalid config values and disabled timers as unarmed."""
     try:
         value = float(deadline)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return False
     return math.isfinite(value) and value > 0 and now >= value
 
@@ -160,6 +177,11 @@ def hls_session_matches(info: dict | None, saved_url: str, saved_title: str) -> 
     return True
 
 
+def hls_start_confirmed(info: dict | None, url: str, title: str) -> bool:
+    """Startup readiness is narrower than ownership: buffering is not playback."""
+    return (isinstance(info, dict) and hls_session_matches(info, url, title)
+            and str(info.get("player_state") or "").upper() in {"PLAYING", "PAUSED"})
+
 def url_cast_matches(info: dict | None, saved_url: str) -> bool:
     """Return True only while the receiver still plays the URL we sent.
 
@@ -175,7 +197,7 @@ def url_cast_matches(info: dict | None, saved_url: str) -> bool:
     return str(info.get("content_id") or "").strip() == str(saved_url).strip()
 
 
-def start_offset(requested: float | None, saved: object = None) -> float:
+def start_offset(requested: float | None, saved: Any = None) -> float:
     """Resolve source timeline start without confusing explicit 0 with resume.
 
     None requests a remembered resume position; any explicit number, including
@@ -189,10 +211,19 @@ def start_offset(requested: float | None, saved: object = None) -> float:
     return max(0.0, value) if math.isfinite(value) else 0.0
 
 
+# Exact title/year catalogue fallback for the reported external-cast regression.
+# https://www.imdb.com/title/tt0073340/ lists 86 min; editions can differ.
+_EXTERNAL_FILM_RUNTIME_SECONDS = {("film", "the man who skied down everest", 1975, 0): 86 * 60}
+
+# A playlist or adaptive manifest has no aggregate byte length, so its reported
+# size and bit rate cannot estimate a duration. An explicit LIVE stream type is
+# refused as well; ``media_knowledge`` applies the same finite-file rule.
+_ADAPTIVE_MEDIA_TYPES = frozenset({
+    "application/x-mpegurl", "application/vnd.apple.mpegurl",
+    "application/dash+xml", "application/vnd.ms-sstr+xml",
+})
+
 MAX_EXTERNAL_RUNTIME = 7 * 24 * 3600.0
-_VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
-
-
 @dataclass(frozen=True)
 class ExternalDuration:
     """Provider result bound to an exact media identity and observation epoch."""
@@ -200,36 +231,7 @@ class ExternalDuration:
     video_id: str
     generation: int
     seconds: float
-
-
-def external_video_identity(info: dict | None) -> str | None:
-    """Extract only a canonical public YouTube ID; never return a foreign URL."""
-    if not isinstance(info, dict):
-        return None
-    value = info.get("content_id")
-    if not isinstance(value, str) or len(value) > 2048:
-        return None
-    if _VIDEO_ID.fullmatch(value) and info.get("display_name") == "YouTube":
-        return value
-    # Imported here so this core module stays free of network-package imports at load time.
-    from urllib.parse import parse_qs, urlsplit
-    try:
-        url = urlsplit(value)
-        if url.scheme != "https" or url.username or url.password or url.port is not None:
-            return None
-        if url.hostname in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
-            if url.path != "/watch":
-                return None
-            params = parse_qs(url.query, max_num_fields=20)
-            ids = params.get("v", [])
-            candidate = ids[0] if len(ids) == 1 else ""
-        elif url.hostname == "youtu.be":
-            candidate = url.path.removeprefix("/")
-        else:
-            return None
-    except ValueError:
-        return None
-    return candidate if _VIDEO_ID.fullmatch(candidate) else None
+    rich_metadata: dict | None = None
 
 
 def _display_seconds(value: object) -> float | None:
@@ -242,73 +244,41 @@ def _display_seconds(value: object) -> float | None:
     return seconds if math.isfinite(seconds) and 0 <= seconds <= MAX_EXTERNAL_RUNTIME else None
 
 
-def external_title_query(info: dict | None) -> tuple | None:
-    """Recognise a single named episode or a year-qualified film from receiver metadata.
+def _hint_quantity(info: dict, meta: dict, field: str, maximum: float) -> float | None:
+    """A bounded positive receiver number, top-level first then ``media_metadata``.
 
-    Never extract titles from content URLs or paths. A bare title is not enough
-    to disambiguate remakes, programmes with the same name, or unrelated video.
+    The Cast backend emits the canonical fact both ways and a sparse sample may
+    carry only one; booleans and non-finite or out-of-range values are refused.
     """
-    if not isinstance(info, dict):
-        return None
-    meta = info.get("media_metadata")
-    meta = meta if isinstance(meta, dict) else {}
-    title = info.get("title") or meta.get("title")
-    if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 200
-            or any(c in title for c in "/\\:@")
-            or any(not c.isprintable() for c in title)):
-        return None
-    if str(info.get("display_name") or "").casefold() == "chrome mirroring":
-        return None
-    title = re.sub(r"\.(?:mkv|mp4|avi|webm|mov|m4v)$", "", title.strip(), flags=re.I)
-    # Multiple episodes and special/extended cuts need a different identity.
-    if re.search(r"\b(?:extended|director.s.cut|theatrical.cut|unrated|remastered)\b", title, re.I):
-        return None
-    episode = re.search(r"(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})\b|\b(\d{1,2})x(\d{2,3})\b", title)
-    if episode:
-        suffix = title[episode.end():]
-        if re.match(r"(?i)^[ ._-]*(?:E\d+|S\d+E\d+|\d{1,3}\b)", suffix):
-            return None
-        name = " ".join(re.sub(r"[._]+", " ", title[:episode.start()]).strip(" -").split())
-        season, number = episode.group(1, 2) if episode.group(1) else episode.group(3, 4)
-        if name and int(number) > 0:
-            return "episode", name.casefold(), int(season), int(number)
-    series = meta.get("seriesTitle") or meta.get("series_title")
-    season, number = meta.get("season"), meta.get("episode")
-    if (isinstance(series, str) and 1 <= len(series.strip()) <= 160
-            and all(c.isprintable() and c not in "/\\:@" for c in series)
-            and type(season) is int and 0 <= season <= 99
-            and type(number) is int and 1 <= number <= 999):
-        return "episode", " ".join(series.casefold().split()), season, number
-    year = re.search(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)", title)
-    if year:
-        name = " ".join(re.sub(r"[._]+", " ", title[:year.start()]).strip(" -([").split())
-        tail = title[year.end():]
-        if name and (not tail.strip(" )]") or re.match(
-                r"(?i)^[ ._)\]-]*(?:480p|576p|720p|1080p|2160p|4k|web|bluray|hdtv|dvdrip|remux)", tail)):
-            return "film", name.casefold(), int(year.group()), 0
+    for value in (info.get(field), meta.get(field)):
+        if type(value) in (int, float) and 0 < cast(float, value) <= maximum:
+            return float(cast(float, value))
     return None
-
-
-def external_title_identity(info: dict | None) -> str | None:
-    query = external_title_query(info)
-    return "title:" + repr(query) if query else None
 
 
 def _external_runtime_hint(info: dict) -> float:
     """Local estimate from explicit runtime or file byte length/bitrate evidence.
 
     No network and no generic film/episode-length guess. Units must be explicit.
+    A live or adaptive stream has no aggregate byte length, so its reported size
+    and bit rate never estimate a duration (mirrors ``media_knowledge``'s
+    finite-file rule); an explicit ``(runtime: N min)`` label still applies.
     """
-    # Size is not seconds, so use a separate bounded conversion for bytes.
-    raw_size, raw_rate = info.get("size_bytes"), info.get("bitrate_bps")
-    if type(raw_size) in (int, float) and type(raw_rate) in (int, float):
-        if 0 < raw_size <= 2**53 and 0 < raw_rate <= 10**10:
-            candidate = _display_seconds(raw_size * 8 / raw_rate)
+    meta = info.get("media_metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    ctype = info.get("content_type")
+    ctype = ctype.split(";")[0].strip().lower() if isinstance(ctype, str) else ""
+    live = str(info.get("stream_type") or "").upper() == "LIVE"
+    if not live and ctype not in _ADAPTIVE_MEDIA_TYPES:
+        # Size is not seconds, so use a separate bounded conversion for bytes.
+        size = _hint_quantity(info, meta, "size_bytes", 2**53)
+        rate = _hint_quantity(info, meta, "bitrate_bps", 10**10)
+        if size is not None and rate is not None:
+            candidate = _display_seconds(size * 8 / rate)
             if candidate:
                 return candidate
     title = info.get("title")
-    meta = info.get("media_metadata")
-    if not isinstance(title, str) and isinstance(meta, dict):
+    if not isinstance(title, str):
         title = meta.get("title")
     if isinstance(title, str) and len(title) <= 256:
         match = re.search(r"(?i)(?:\bruntime\s*[:=]\s*|\[|\()(\d{1,3})\s*(?:min(?:utes?)?|mins)\b", title)
@@ -328,8 +298,10 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
     """
     if not isinstance(info, dict):
         return 0.0, "unknown"
-    if str(info.get("stream_type") or "").upper() == "LIVE":
-        return 0.0, "live"
+    if external_is_mirroring(info):
+        # A mirror transport is not the video's source clock. The separately
+        # resolved catalogue length may be shown, but must not cap this clock.
+        return 0.0, "mirroring"
     reported = _display_seconds(info.get("duration"))
     if reported:
         return reported, "receiver"
@@ -346,7 +318,40 @@ def external_display_duration(info: dict | None, metadata: ExternalDuration | No
         total = _external_runtime_hint(info)
         if total and (position is None or position <= total):
             return total, "estimate"
+    query = external_title_query(info)
+    from external_identity import reference_film
+    reference = reference_film(query) if not external_video_identity(info) else None
+    # Some external senders declare finite films as LIVE. A documented
+    # catalogue estimate can still be displayed, just like a provider result;
+    # it never confers receiver seek authority.
+    total = reference[1] if reference else None
+    if total and (position is None or position <= total):
+        return total, "estimate"
+    if str(info.get("stream_type") or "").upper() != "LIVE":
+        total = _EXTERNAL_FILM_RUNTIME_SECONDS.get(query) if query is not None else None
+        if total and (position is None or position <= total):
+            return total, "estimate"
+    # LIVE is a weak transport hint: a finite identity may still resolve.
+    if (str(info.get("stream_type") or "").upper() == "LIVE"
+            and not (external_video_identity(info) or external_title_identity(info))):
+        return 0.0, "live"
     return 0.0, "unknown"
+
+
+def external_mirror_catalogue_duration(info, metadata, generation) -> float:
+    """A known mirrored title's catalogue length, never a source timeline."""
+    if (external_is_mirroring(info) and metadata is not None
+            and type(generation) is int and metadata.generation == generation
+            and metadata.video_id == external_title_identity(info)):
+        total = _display_seconds(metadata.seconds)
+        if total:
+            return total
+    if external_is_mirroring(info) and not external_video_identity(info):
+        from external_identity import reference_film
+        reference = reference_film(external_title_query(info))
+        if reference:
+            return float(reference[1])
+    return 0.0
 
 
 def external_runtime(info: dict | None) -> tuple[float, float] | None:
@@ -375,7 +380,7 @@ def external_length_label(info: dict | None) -> str:
     runtime = external_runtime(info)
     stream = str(info.get("stream_type") or "").upper() if isinstance(info, dict) else ""
     if runtime is None:
-        return "Live" if stream == "LIVE" else "Length unknown"
+        return "Live" if stream == "LIVE" and external_display_duration(info)[1] == "live" else "Length unknown"
     total = int(math.floor(runtime[1] + 0.5))
     hours, remainder = divmod(total, 3600)
     minutes, seconds = divmod(remainder, 60)
@@ -385,7 +390,8 @@ def external_length_label(info: dict | None) -> str:
 
 def external_display_clock(info: dict | None, state: str,
                            metadata: ExternalDuration | None = None, *,
-                           generation: int | None = None):
+                           generation: int | None = None,
+                           clock: Callable[[], float] | None = None):
     """Observational display clock; never grants ownership or seek capability.
 
     Position and duration are independent: live streams may report a position
@@ -393,25 +399,17 @@ def external_display_clock(info: dict | None, state: str,
     """
     from position_tracker import PositionTracker
 
-    tracker = PositionTracker()
+    tracker = PositionTracker(clock=clock)
     total, _source = external_display_duration(info, metadata, generation=generation)
     position = _display_seconds(info.get("current_time")) if isinstance(info, dict) else None
     if position is not None:
+        raw_rate = info.get("playback_rate") if isinstance(info, dict) else None
+        rate = float(cast(float, raw_rate)) if type(raw_rate) in (int, float) and 0.05 <= cast(float, raw_rate) <= 4 else 1.0
         tracker.start(min(position, total) if total else position, total,
-                      playing=state == "PLAYING")
+                      playing=state == "PLAYING", rate=rate)
     else:
         tracker.duration = total
     return tracker
-
-
-def _external_title(fields: dict) -> str:
-    meta = fields.get("media_metadata")
-    meta = meta if isinstance(meta, dict) else {}
-    for value in (fields.get("title"), meta.get("title"), meta.get("subtitle"),
-                  meta.get("artist")):
-        if isinstance(value, str) and value.strip():
-            return value.strip()[:256]
-    return ""
 
 
 _FORMAT_NAMES = {
@@ -422,8 +420,19 @@ _FORMAT_NAMES = {
 }
 
 
+def _external_detail_text(value: object) -> str | None:
+    """Accept short receiver labels only; never display a path or URL."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 256:
+        return None
+    clean = " ".join(value.split())
+    if (not clean or any(not char.isprintable() or char in "/\\@" for char in clean)
+            or re.match(r"(?i)^(?:https?|file|ftp|data|blob|magnet|chrome|javascript):", clean)):
+        return None
+    return clean[:36].rstrip()
+
+
 def external_details(info: dict | None, *, length_label: str | None = None) -> str:
-    """One-line "what is this" for media we did not start: format, kind, length, source.
+    """One-line receiver-reported media details for a stream we did not start.
 
     Metadata only; the content URL is reduced to a public host name (never a
     LAN address, path or query) and is never fetched.
@@ -431,15 +440,35 @@ def external_details(info: dict | None, *, length_label: str | None = None) -> s
     if not isinstance(info, dict):
         return ""
     parts: list[str] = []
+    meta = info.get("media_metadata")
+    meta = meta if isinstance(meta, dict) else {}
+    for key, label in (("seriesTitle", "Series"), ("subtitle", "Subtitle"),
+                       ("artist", "Artist"), ("albumName", "Album")):
+        value = _external_detail_text(meta.get(key))
+        if value:
+            parts.append(f"{label}: {value}")
+    season = meta.get("season", meta.get("seasonNumber"))
+    episode = meta.get("episode", meta.get("episodeNumber"))
+    if (type(season) is int and 0 <= season <= 99
+            and type(episode) is int and 1 <= episode <= 999):
+        parts.append(f"S{season:02d}E{episode:02d}")
+    release = meta.get("releaseDate")
+    if (type(meta.get("metadataType")) is int and meta["metadataType"] == 1
+            and isinstance(release, str)
+            and re.fullmatch(r"(?:19[2-9]|20[0-4])\d(?:-\d{2}-\d{2})?", release)):
+        parts.append(f"Released: {release[:4]}")
     ctype = info.get("content_type")
     if isinstance(ctype, str) and ctype.strip():
         key = ctype.split(";")[0].strip().lower()
         parts.append(_FORMAT_NAMES.get(key) or key.replace("x-", "").replace("/", " ").upper()[:40])
-    meta = info.get("media_metadata")
-    meta = meta if isinstance(meta, dict) else {}
     width, height = meta.get("width"), meta.get("height")
-    if type(width) is int and type(height) is int and width > 0 and height > 0:
+    if (type(width) is int and type(height) is int and 0 < width <= 100_000
+            and 0 < height <= 100_000):
         parts.append(f"{width}×{height}")
+    for key, label in (("video_codec", "Video"), ("audio_codec", "Audio")):
+        value = info.get(key)
+        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", value):
+            parts.append(f"{label}: {value[:24]}")
     parts.append(length_label or external_length_label(info))
     app = info.get("display_name")
     if isinstance(app, str) and app.strip():
@@ -450,7 +479,13 @@ def external_details(info: dict | None, *, length_label: str | None = None) -> s
         host = (urlsplit(source).hostname or "").lower()
         if host and not host.replace(".", "").isdigit() and ":" not in host:
             parts.append(host[:60])
-    return " · ".join(parts)
+    visible: list[str] = []
+    for part in parts:
+        candidate = " · ".join((*visible, part))
+        if len(candidate) > 160:
+            break
+        visible.append(part)
+    return " · ".join(visible)
 
 
 def external_media_labels(info: dict | None) -> tuple[str, str]:

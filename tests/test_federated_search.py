@@ -237,3 +237,85 @@ def test_sse_stream_route_orders_events(tmp_path):
         assert status in (401, 403)
     finally:
         harness.close()
+
+
+def test_content_lookup_work_is_bounded_by_roster_not_catalogue(tmp_path):
+    """Exercise the real lookup methods and SQLite VM, not query text or wall time."""
+    local = node(tmp_path, "local", [])
+    mesh = mesh_library.MeshLibrary(local, store=rs.ReplicaStore(tmp_path / "replicas.sqlite3"))
+    store = mesh.store
+    try:
+        for i, state in enumerate(("fresh", "stale", "offline", "fresh")):
+            origin = f"peer-{i}"
+            store.touch_origin(origin, f"Peer {i}", float(i))
+            store.set_state(origin, state)
+        db = store.conn
+        db.executemany("INSERT INTO rentries(origin_id,content_key,title,sort_title,kind) "
+                       "VALUES(?,?,?,?,?)",
+                       [(f"peer-{i}", "shared", f"Title {i}", f"title {i}", "video")
+                        for i in range(3)])
+        db.commit()
+
+        def lookups():
+            calls = []
+            db.set_progress_handler(lambda: calls.append(1) or 0, 100)
+            try:
+                assert mesh.known_copy("shared") == {
+                    "title": "Title 2", "origin": "peer-2", "origin_name": "Peer 2"}
+                assert mesh._peers_with("shared") == ["peer-1", "peer-0"]
+                assert mesh.known_copy("absent") is None
+                assert mesh._peers_with("absent") == []
+            finally:
+                db.set_progress_handler(None, 0)
+            return len(calls)
+
+        small = lookups()
+        # Add unrelated entries using the real table and FTS triggers.
+        db.executemany("INSERT INTO rentries(origin_id,content_key,title,sort_title,kind) "
+                       "VALUES(?,?,?,?,?)",
+                       ((f"peer-{i % 4}", f"other-{i}", "Unrelated", "unrelated", "video")
+                        for i in range(4000)))
+        db.commit()
+        large = lookups()
+        assert large <= small + 4
+        assert large <= 10
+    finally:
+        mesh.stop()
+        local.stop()
+        local._conn.close()
+
+
+def test_maximum_scale_oversized_peer_replies_stay_bounded(monkeypatch):
+    """#8061: 16 stale origins each return 5,000 rows; work and page stay bounded."""
+    origins = {f"o{i:02d}": {"name": f"P{i}", "state": "stale", "last_synced_at": 1}
+               for i in range(16)}
+    seen_limits, validated = [], []
+    real_validate = lr.validate_entry
+    monkeypatch.setattr(lr, "validate_entry", lambda e: validated.append(1) or real_validate(e))
+
+    def fetch(origin, path, params):
+        seen_limits.append(params["limit"])
+        n = int(origin[1:])
+        # Half the keys overlap across origins to exercise dedupe.
+        return 200, {"entries": [{"content_key": f"k{(n * 2500 + j) % 40000}", "kind": "video",
+                                  "title": f"Film {j:05d}", "sort_title": f"film {j:05d}"}
+                                 for j in range(5000)]}
+
+    svc = make(origins=origins, fetch=fetch, deadline=5)
+    first = svc.search("film", limit=10**9)
+    assert set(seen_limits) == {100}
+    assert len(validated) <= 16 * 100
+    items = [i for g in first["groups"] for i in g["items"]]
+    keys = [i["key"] if "key" in i else i["title"] for i in items]
+    assert 0 < len(items) <= 100 and len(keys) == len(set(keys))
+    again = make(origins=origins, fetch=fetch, deadline=5).search("film", limit=10**9)
+    assert [i["key"] if "key" in i else i["title"] for g in again["groups"] for i in g["items"]] == keys
+
+
+def test_peer_limit_boundaries_are_clamped():
+    seen = []
+    origins = {"p": {"name": "P", "state": "stale", "last_synced_at": 1}}
+    svc = make(origins=origins, fetch=lambda o, p, params: seen.append(params["limit"]) or (200, {"entries": []}))
+    for value in (0, -5, 1, 100, 101, "bad", None):
+        svc._ask("p", "x", value)
+    assert seen == [1, 1, 1, 100, 100, 50, 50]

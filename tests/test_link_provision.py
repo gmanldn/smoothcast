@@ -1,4 +1,6 @@
 """Bundled search launcher must follow the installed generation."""
+import os
+
 import link_provision
 import pytest
 
@@ -61,10 +63,21 @@ def test_invalid_wrapper_is_repaired(installation):
     assert link_provision.default_launcher() == str(wrapper)
 
 
-def test_install_is_atomic_owner_only_executable_and_leaves_no_temp(installation):
+def test_install_is_atomic_owner_only_executable_and_leaves_no_temp(installation, monkeypatch):
     wrapper = installation[0]
+    real_replace = link_provision.store.replace_bytes
+    requested = []
+
+    def observe(path, payload, **kwargs):
+        requested.append((path, kwargs.get("mode")))
+        return real_replace(path, payload, **kwargs)
+
+    monkeypatch.setattr(link_provision.store, "replace_bytes", observe)
     assert link_provision.install() == (True, str(wrapper))
-    assert wrapper.stat().st_mode & 0o777 == 0o700
+    assert requested == [(wrapper, 0o700)]
+    if os.name == "posix":
+        assert wrapper.stat().st_mode & 0o777 == 0o700
+    assert link_provision.default_launcher() == str(wrapper)
     assert [p.name for p in wrapper.parent.iterdir()] == [wrapper.name]
 
 
@@ -108,3 +121,48 @@ def test_non_utf8_wrapper_and_missing_interpreter_are_refused(installation, monk
     monkeypatch.setattr(link_provision.sys, "executable", "")
     assert link_provision.unsupported_reason()
     assert link_provision.install()[0] is False
+
+
+def test_peer_selection_persists_and_stale_dependencies_fail_closed(installation, monkeypatch):
+    wrapper, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    deps = {"bwrap": bwrap}
+    for name in link_provision._PEER_TOOLS:
+        dep = bwrap.with_name(name)
+        dep.write_bytes(name.encode())
+        deps[name] = dep
+    monkeypatch.setattr(link_provision.shutil, "which",
+                        lambda name: str(deps[name]) if name in deps and deps[name].exists() else None)
+    assert link_provision.install()[0]
+    assert not link_provision.is_peer_launcher(str(wrapper))
+    assert link_provision.install(peer=True)[0]
+    assert link_provision.is_peer_launcher(str(wrapper))
+    selected = wrapper.read_bytes()
+    assert link_provision.install()[0]
+    assert wrapper.read_bytes() == selected
+    deps["nft"].write_bytes(b"updated policy engine")
+    assert not link_provision.default_launcher()
+    assert not link_provision.is_peer_launcher(str(wrapper))
+    assert link_provision.install()[0]
+    assert link_provision.is_peer_launcher(str(wrapper))
+    deps["nft"].unlink()
+    assert not link_provision.default_launcher()
+    assert not link_provision.install()[0]
+    assert link_provision.install(peer=False)[0]
+    assert link_provision.default_launcher() == str(wrapper)
+    assert not link_provision.is_peer_launcher(str(wrapper))
+
+
+def test_failed_peer_install_preserves_working_http_selection(installation, monkeypatch):
+    wrapper, script, _, bwrap = installation
+    script.with_name("link_sandbox_peer.py").write_text("peer policy", encoding="utf-8")
+    monkeypatch.setattr(link_provision.os, "geteuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(link_provision.shutil, "which",
+                        lambda name: str(bwrap) if name == "bwrap" else None)
+    assert link_provision.install()[0]
+    before = wrapper.read_bytes()
+    ok, detail = link_provision.install(peer=True)
+    assert not ok and "slirp4netns" in detail
+    assert wrapper.read_bytes() == before
+    assert link_provision.default_launcher() == str(wrapper)

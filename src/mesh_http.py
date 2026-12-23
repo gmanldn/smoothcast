@@ -13,19 +13,27 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future
 import http.client
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
+import socket
 import sys
 import threading
 import time
 
+from http_listener import ThreadingHTTPServer
 import mesh_model
 from mesh_rpc import MAX_RPC_BYTES, RETRYABLE_BUSY
 from mesh_rpc_timing import HandlerTimes
-from mesh_udp import MeshLoop
+from mesh_udp import MAX_COMPLETION_PENDING, MeshLoop
 import task_runtime
 
 PATH = "/mesh/v1/rpc"
 SERVE_TIMEOUT_S = 3.0
+# Absolute budget to receive a request body. The socket timeout only bounds each
+# idle gap, so a peer dripping one byte per interval could hold a connection
+# slot (and its thread) for the whole body length (#1230).
+REQUEST_READ_DEADLINE_S = 5.0
+# Same absolute budget for the request line and headers, enforced by closing the socket.
+HEADER_READ_DEADLINE_S = 5.0
 MAX_CONCURRENT = 16
 MAX_INBOUND_PENDING = 8
 MAX_INBOUND_PROBE_PENDING = 4
@@ -37,7 +45,17 @@ CLIENT_WORKERS = 4
 MAX_CLIENT_PENDING = 2 * CLIENT_WORKERS
 PROBE_WORKERS = 2
 MAX_PROBE_PENDING = 2 * PROBE_WORKERS
+# The single transport may borrow only spare completion capacity for notices.
+MAX_NOTICE_OVERFLOW = max(0, MAX_COMPLETION_PENDING - MAX_CLIENT_PENDING - MAX_PROBE_PENDING)
 _PROBE_PREFIXES = (b"ping\n", b"pingreq\n")
+# Replication (sync/push) carries bulk record batches. It may hold at most half of the
+# routine client slots, so control commands such as acquisition assignment and cancel
+# always find admission instead of queueing behind bulk transfers (#1230).
+_BULK_PREFIXES = (b"sync\n", b"push\n")
+MAX_CLIENT_BULK_PENDING = MAX_CLIENT_PENDING // 2
+# Inbound: the same split, across all peers, so several peers replicating at once cannot
+# take every routine callback slot that control commands need.
+MAX_INBOUND_BULK_PENDING = MAX_INBOUND_PENDING // 2
 BUSY_RETRY_AFTER_S = 1
 _BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\n"
                   b"Content-Length: 0\r\nConnection: close\r\n"
@@ -56,16 +74,55 @@ class _Server(ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         # Admit connections before spawning a worker, including slow headers.
         self._connection_slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+        # One source address may hold at most half the slots: a single slow or
+        # hostile LAN peer must never starve every other peer's inbound RPC
+        # (#4008). Accounting is per source host, so its ephemeral ports share one
+        # fair share, and it is charged here, before any request data is read.
+        self._per_source_cap = MAX_CONCURRENT // 2
+        self._source_lock = threading.Lock()
+        self._source_open: dict[str, int] = {}
         super().__init__(*args, **kwargs)
 
+    @staticmethod
+    def _source_key(client_address) -> str | None:
+        """The peer's address, never its ephemeral port; None when unknown."""
+        if isinstance(client_address, tuple) and client_address and isinstance(client_address[0], str):
+            return client_address[0]
+        return None
+
+    def _acquire_source(self, source: str) -> bool:
+        with self._source_lock:
+            held = self._source_open.get(source, 0)
+            if held >= self._per_source_cap:
+                return False
+            self._source_open[source] = held + 1
+            return True
+
+    def _release_source(self, source: str) -> None:
+        with self._source_lock:
+            left = self._source_open.get(source, 0) - 1
+            if left > 0:
+                self._source_open[source] = left
+            else:
+                self._source_open.pop(source, None)
+
     def process_request(self, request, client_address):
+        source = self._source_key(client_address)
+        if source is not None and not self._acquire_source(source):
+            # This source already holds its fair share: refuse before any worker.
+            self._reject_busy(request)
+            return
         if not self._connection_slots.acquire(blocking=False):
+            if source is not None:
+                self._release_source(source)
             self._reject_busy(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:  # noqa: BLE001 - return admission on thread-start failure
             self._connection_slots.release()
+            if source is not None:
+                self._release_source(source)
             raise
 
     def handle_error(self, request, client_address):
@@ -90,6 +147,9 @@ class _Server(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             self._connection_slots.release()
+            source = self._source_key(client_address)
+            if source is not None:
+                self._release_source(source)
 
 
 class HttpRpc:
@@ -104,12 +164,16 @@ class HttpRpc:
         self._inbound_probe_slots = threading.BoundedSemaphore(MAX_INBOUND_PROBE_PENDING)
         self._peer_lock = threading.Lock()
         self._peer_pending: dict[tuple[bool, str], int] = {}
+        self._inbound_bulk = 0
         self._client_slots = threading.BoundedSemaphore(MAX_CLIENT_PENDING)
         self._probe_slots = threading.BoundedSemaphore(MAX_PROBE_PENDING)
+        self._notice_slots = threading.BoundedSemaphore(MAX_NOTICE_OVERFLOW)
         self._client_lock = threading.Lock()
+        self._bulk_pending = 0
         self._client_scopes: dict[Future, task_runtime.Scope] = {}
         self._pending_client_scopes: set[task_runtime.Scope] = set()
         self._closed = False
+        self.completion_refused = 0
         # How long an admitted request waits before it runs, per lane (#1230). Urgent is the
         # reserved probe lane; routine shares the loop with everything else.
         self.queue_delay = HandlerTimes()
@@ -138,7 +202,48 @@ class HttpRpc:
                     self.wfile.write(body)
                 self.close_connection = True
 
+            def handle_one_request(self) -> None:
+                # The per-recv socket timeout resets on every byte, so a header drip
+                # would hold this slot forever; cut the connection at an absolute deadline.
+                def expire() -> None:
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+                self._header_timer = timer = threading.Timer(HEADER_READ_DEADLINE_S, expire)
+                timer.daemon = True
+                timer.start()
+                try:
+                    super().handle_one_request()
+                finally:
+                    timer.cancel()
+
+            def _read_body(self, length: int) -> bytes:
+                """Read the body within one absolute deadline, not per idle gap."""
+                deadline = time.monotonic() + REQUEST_READ_DEADLINE_S
+                chunks: list[bytes] = []
+                left = length
+                try:
+                    while left > 0:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("request body deadline")
+                        self.connection.settimeout(min(remaining, float(self.timeout)))
+                        chunk = self.rfile.read1(left)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        left -= len(chunk)
+                finally:
+                    # The reply to an accepted request must not inherit a nearly spent budget.
+                    self.connection.settimeout(float(self.timeout))
+                return b"".join(chunks)
+
             def do_POST(self) -> None:  # noqa: N802
+                timer = getattr(self, "_header_timer", None)
+                if timer is not None:
+                    timer.cancel()  # headers are in; the body has its own deadline
                 source = self.client_address[0]
                 if self.path != PATH or not mesh_model.is_lan_address(source):
                     return self._reply(403)
@@ -146,12 +251,17 @@ class HttpRpc:
                 # Strict ASCII digits: int() would also take "+4", "1_0" or a signed value.
                 if not (raw_length.isascii() and raw_length.isdigit()):
                     return self._reply(400)
-                length = int(raw_length)
+                # Bound conversion before int(): very long decimal headers can
+                # otherwise raise (or consume excessive CPU on older Python).
+                digits = raw_length.lstrip("0") or "0"
+                if len(digits) > len(str(MAX_RPC_BYTES)):
+                    return self._reply(413)
+                length = int(digits)
                 if length > MAX_RPC_BYTES:
                     return self._reply(413)
                 try:
-                    payload = self.rfile.read(length)
-                except OSError:  # slow or reset sender: drop quietly, no traceback
+                    payload = self._read_body(length)
+                except OSError:  # slow, dripping or reset sender: drop quietly, no traceback
                     self.close_connection = True
                     return None
                 if len(payload) != length:
@@ -194,16 +304,23 @@ class HttpRpc:
         slots = self._inbound_probe_slots if probe else self._inbound_slots
         peer_key = (probe, source)
         cap = MAX_INBOUND_PROBE_PER_PEER if probe else MAX_INBOUND_PER_PEER
+        bulk = payload.startswith(_BULK_PREFIXES)
         with self._peer_lock:
             if self._peer_pending.get(peer_key, 0) >= cap:
                 raise _InboundBusy()
+            if bulk and self._inbound_bulk >= MAX_INBOUND_BULK_PENDING:
+                raise _InboundBusy()
             if not slots.acquire(blocking=False):
                 raise _InboundBusy()
+            if bulk:
+                self._inbound_bulk += 1
             self._peer_pending[peer_key] = self._peer_pending.get(peer_key, 0) + 1
         done = threading.Event()
 
         def release_slot() -> None:
             with self._peer_lock:
+                if bulk:
+                    self._inbound_bulk -= 1
                 left = self._peer_pending.get(peer_key, 0) - 1
                 if left > 0:
                     self._peer_pending[peer_key] = left
@@ -235,8 +352,10 @@ class HttpRpc:
             if probe:
                 if not self._loop.call_soon_urgent(run):
                     raise _InboundBusy()
-            else:
-                self._loop.call_soon_threadsafe(run)
+            elif self._loop.call_soon_threadsafe(run) is False:
+                # A saturated timer heap returns a cancelled handle, not an
+                # exception. No callback will retire this admission charge.
+                raise _InboundBusy()
         except Exception:  # noqa: BLE001 - release inbound capacity, then preserve the scheduling failure
             release_slot()
             raise
@@ -269,9 +388,28 @@ class HttpRpc:
         try:
             if urgent and self._loop.call_soon_urgent(deliver):
                 return
-            # Preserve the result if the urgent queue is full. Its admission
-            # remains charged until this ordinary callback retires.
-            self._loop.call_soon_threadsafe(deliver)
+            # Charged receipts already occupy one of this transport's 12
+            # client/probe slots. Prefer the independent 16-slot completion
+            # lane even when ordinary timers can still accept work: a receipt
+            # must not queue behind thousands of unrelated due timers.
+            if retire is not None and self._loop.call_soon_completion(deliver):
+                return
+            # Preserve ordinary admission for notices and refused charged receipts.
+            if self._loop.call_soon_threadsafe(deliver) is not False:
+                return
+            # Only undispatched failures may borrow the spare completion slots.
+            # Charge until delivery, preserving capacity for every accepted RPC.
+            if (retire is None and reply is None and error in {RETRYABLE_BUSY, "unreachable"}
+                    and self._notice_slots.acquire(blocking=False)):
+                retire = self._notice_slots.release
+                if self._loop.call_soon_completion(deliver):
+                    return
+            # Closed generation or exhausted bounded capacity. Never call
+            # mesh state from a network worker, or report retryable busy
+            # for an operation that may already have reached the peer.
+            release()
+            with self._client_lock:
+                self.completion_refused += 1
         except Exception:  # noqa: BLE001 - release the admission charge on any delivery failure, then re-raise
             release()
             raise
@@ -280,7 +418,9 @@ class HttpRpc:
                 callback: Callable[[bytes | None, str | None], None],
                 timeout: float = 3.0) -> None:
         host, _, port = address.partition(":")
-        if (not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
+        # Preserve zero padding, but never convert an unbounded peer-supplied integer.
+        port = port.lstrip("0") or "0"
+        if (len(port) > 5 or not (port.isascii() and port.isdigit()) or not 0 < int(port) < 65536
                 or not mesh_model.is_lan_address(host)):
             self._post_result(callback, None, "unreachable")
             return
@@ -292,11 +432,15 @@ class HttpRpc:
         probe = payload.startswith(_PROBE_PREFIXES)
         slots = self._probe_slots if probe else self._client_slots
         work_class = "network_probe" if probe else "network"
+        bulk = payload.startswith(_BULK_PREFIXES)
         with self._client_lock:
             if self._closed:
                 return
-            accepted = slots.acquire(blocking=False)
+            accepted = not (bulk and self._bulk_pending >= MAX_CLIENT_BULK_PENDING)
+            accepted = accepted and slots.acquire(blocking=False)
             if accepted:
+                if bulk:
+                    self._bulk_pending += 1
                 scope = self._runtime.scope(deadline=max(0.01, timeout))
                 self._pending_client_scopes.add(scope)
         if not accepted:
@@ -304,6 +448,12 @@ class HttpRpc:
             return
         queued_at = time.monotonic()
         deadline = queued_at + timeout
+
+        def retire() -> None:
+            if bulk:
+                with self._client_lock:
+                    self._bulk_pending -= 1
+            slots.release()
 
         def work() -> tuple[bytes | None, str | None]:
             self.queue_delay.note("client_probe" if probe else "client", time.monotonic() - queued_at)
@@ -347,15 +497,14 @@ class HttpRpc:
                     None, "closed" if self._closed else "timeout")
             except Exception:  # noqa: BLE001 - future failure becomes a failed reply
                 reply, error = None, "failed"
-            self._post_result(callback, reply, error, urgent=probe, retire=slots.release)
+            self._post_result(callback, reply, error, urgent=probe, retire=retire)
 
         future = self._runtime.submit(work_class, scope, guarded)
         if future is None:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)
             scope.cancel()
-            slots.release()
-            self._post_result(callback, None, "closed")
+            self._post_result(callback, None, "closed", urgent=probe, retire=retire)
         else:
             with self._client_lock:
                 self._pending_client_scopes.discard(scope)

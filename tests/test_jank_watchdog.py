@@ -161,8 +161,8 @@ def test_enabled_from_honours_the_preference_and_the_isolated_smoke():
 
 
 def test_config_switch_survives_loading_and_reaches_the_monitor():
-    import cast_widgets
     import config_control
-    cfg = config_control.sanitise_config({"jank_watchdog": True}, cast_widgets.DEFAULTS)
+    import config_defaults
+    cfg = config_control.sanitise_config({"jank_watchdog": True}, config_defaults.DEFAULTS)
     assert jank_watchdog.enabled_from(env={}, config=cfg) is True
-    assert jank_watchdog.enabled_from(env={}, config=cast_widgets.DEFAULTS) is False
+    assert jank_watchdog.enabled_from(env={}, config=config_defaults.DEFAULTS) is False

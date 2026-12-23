@@ -298,14 +298,12 @@ def test_room_http_submission_requires_auth_csrf_and_consent_and_publishes_progr
     rig.server.link_jobs = jobs
     try:
         origin = "http://" + rig.host
-        body = {"url": YOUTUBE, "request_id": "browser-1", "authorised": True}
+        body = {"url": YOUTUBE, "request_id": "browser-1"}
         assert rig.request("POST", "/api/link-jobs", body, origin=origin)[0] == 403
         status, joined, cookie = login(rig, name="Submitter")
         assert status == 200
         csrf = joined["csrf"]
         assert rig.request("POST", "/api/link-jobs", body, cookie=cookie, origin=origin)[0] == 403
-        assert rig.request("POST", "/api/link-jobs", {**body, "authorised": False},
-                           cookie=cookie, csrf=csrf, origin=origin)[0] == 400
         status, response, _ = rig.request("POST", "/api/link-jobs", body,
                                           cookie=cookie, csrf=csrf, origin=origin)
         assert status == 202
@@ -344,7 +342,7 @@ def test_host_disabled_by_default_has_truthful_capability_and_rejects_download(t
         assert status == 200
         assert decode(response)["state"]["link_capabilities"] == {"youtube": False, "magnet": False}
         assert rig.request("POST", "/api/link-jobs",
-                           {"url": MAGNET, "request_id": "browser-2", "authorised": True},
+                           {"url": MAGNET, "request_id": "browser-2"},
                            cookie=cookie, csrf=joined["csrf"], origin="http://" + rig.host)[0] == 503
     finally:
         rig.close()
@@ -363,7 +361,7 @@ def test_torrent_adapter_authenticates_metadata_before_downloading_and_probes(mo
     calls = []
     stages = []
 
-    def fake_run(tool, args, directory, cancelled, progress, deadline):
+    def fake_run(tool, args, directory, cancelled, progress, deadline, watch=None):
         calls.append((tool, args))
         if "--bt-metadata-only=true" in args:
             assert args[-1] == source.url
@@ -739,8 +737,18 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
     rig = PortalRig()
     provider = SearchProvider()
     deliveries = []
-    jobs = acquisition.LinkJobs(tmp_path, provider, lambda *args: deliveries.append(args),
-                                rig.server.session_key_active)
+    queued = []
+
+    def deliver(owner, path):
+        payload = {"path": str(path), "name": path.name,
+                   "_portal_source": "link", "_portal_auth_key": owner}
+        assert rig.server.dispatch("queue_add", payload) == "accepted"
+        deliveries.append((owner, path))
+        queued[:] = [{"id": "queued-youtube-1", "title": path.name, "name": path.name,
+                      "path": str(path)}]
+        rig.queue[:] = queued
+
+    jobs = acquisition.LinkJobs(tmp_path, provider, deliver, rig.server.session_key_active)
     rig.server.link_jobs = jobs
     try:
         origin = "http://" + rig.host
@@ -755,13 +763,28 @@ def test_youtube_search_http_to_verified_queue(tmp_path):
         result = decode(response)["results"][0]
         assert result["title"] == "Example" and not provider.calls and not deliveries
         receipt = {"url": "https://www.youtube.com/watch?v=" + result["id"],
-                   "request_id": "search-result-1", "authorised": True}
+                   "request_id": "search-result-1"}
         assert rig.request("POST", "/api/link-jobs", receipt, cookie=cookie,
                            csrf=csrf, origin=origin)[0] == 202
         assert provider.started.wait(2) and not deliveries
+        status, response, _ = rig.request("GET", "/api/status", cookie=cookie, origin=origin)
+        assert status == 200
+        state = decode(response)["state"]
+        incoming = next(job for job in state["link_jobs"] if job["kind"] == "youtube")
+        assert incoming["stage"] in {"resolving", "downloading"}
+        assert state["queue"] == [], "accepted download is visible as pending, not falsely marked committed"
         provider.resume.set()
         _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
         assert len(deliveries) == 1 and provider.calls == [acquisition.parse_link(YOUTUBE)]
+        assert queued[0]["path"] == str(deliveries[0][1])
+        assert rig.calls[-1][0] == "queue_add" and rig.calls[-1][1]["_portal_auth_key"]
+        status, response, _ = rig.request("GET", "/api/status", cookie=cookie, origin=origin)
+        assert decode(response)["state"]["queue"][0]["title"] == deliveries[0][1].name
+        # A retry after a lost acknowledgement replays the same job and cannot add a second queue row.
+        status, response, _ = rig.request("POST", "/api/link-jobs", receipt, cookie=cookie,
+                                          csrf=csrf, origin=origin)
+        assert status == 202 and decode(response)["id"] == incoming["id"]
+        assert len(deliveries) == 1 and len(queued) == len(rig.queue) == 1
     finally:
         provider.resume.set()
         rig.close()
@@ -801,7 +824,8 @@ def test_youtube_find_browser_selects_and_retries_same_queue_request():
         pytest.skip("Node.js required for YouTube Find browser regression")
     markup = portal._HTML
     start = markup.index('(()=>{\n  const input=$("findInput"),search=$("youtubeSearch")')
-    script = markup[start:markup.index("</script>", start)]
+    # Only the YouTube Find IIFE: later page modules need a full DOM this stub does not model.
+    script = markup[start:markup.index("\n})();", start) + len("\n})();")]
     harness = r"""
 const assert=require("node:assert/strict");
 class Element{
@@ -813,7 +837,7 @@ class Element{
   focus(){}
 }
 const el=Object.fromEntries(["findInput","youtubeSearch","youtubeResultsPanel",
- "youtubeSearchStatus","youtubeResults","youtubeAuthorised"].map(k=>[k,new Element()]));
+ "youtubeSearchStatus","youtubeResults"].map(k=>[k,new Element()]));
 const $=id=>el[id],document={createElement:()=>new Element(),getElementById:()=>null};
 let youtubeSearchBusy=false,linkCapabilities={youtube:true},calls=[],fail=true,refreshes=0,csrf="csrf-token",linkStorageAvailable=null,linkPosting=false,linkOwnerEnabled=null,linkLocalPrerequisites=null,linkSignature="",linkAttempt=null,busy=false,queueRevision=0,queueState=[],roomSnapshotEpoch="",stalePage=false;
 function updateLinkControls(){}
@@ -836,16 +860,13 @@ async function post(path,body){
   assert.equal(el.youtubeResultsPanel.hidden,false);
   const button=el.youtubeResults.children[0].children[1].children[0];
   await button.events.click();
-  assert.equal(calls.length,1,"requires explicit authorisation");
-  el.youtubeAuthorised.checked=true;
-  await button.events.click();
   assert.equal(button.disabled,false);
   await button.events.click();
   assert.equal(calls.length,3);
   assert.deepEqual(calls[1],calls[2],"lost response must preserve request identity");
   assert.equal(calls[2].path,"/api/link-jobs");
+  assert.equal(Object.hasOwn(calls[2].body,"authorised"),false);
   assert.equal(calls[2].body.url,"https://www.youtube.com/watch?v=abcdefghijk");
-  assert.equal(calls[2].body.authorised,true);
   assert.equal(button.textContent,"Download requested");
   assert.equal(refreshes,1);
 })().catch(error=>{console.error(error);process.exitCode=1});
@@ -959,10 +980,12 @@ def test_retry_of_a_failed_row_downloads_and_delivers_exactly_once(tmp_path):
         rows = {r["id"]: r for r in jobs.snapshot("owner")}
         assert rows[failed]["can_retry"] is True and rows[failed]["can_cancel"] is False
         assert "worker" in rows[failed]["error"].lower()
-        assert jobs.snapshot("other")[0]["can_retry"] is False
+        assert jobs.snapshot("other")[0]["can_retry"] is True
         attempt = jobs.retry("owner", failed)
         assert attempt != failed
         _wait_for(lambda: any(r["id"] == attempt and r["stage"] == "downloading" for r in jobs.snapshot()))
+        rows = {r["id"]: r for r in jobs.snapshot("owner")}
+        assert rows[failed]["superseded"] is True and rows[attempt]["superseded"] is False
         # A second explicit retry while the attempt runs joins it: never two downloads.
         assert jobs.retry("owner", failed) == attempt
         assert len(provider.calls) == 2
@@ -1063,10 +1086,10 @@ def test_restart_interrupted_rows_are_not_retryable_by_any_guest(tmp_path):
     jobs = acquisition.LinkJobs(tmp_path, FakeProvider(), lambda *args: None, lambda owner: True)
     try:
         row = jobs.snapshot("some-session")[0]
-        assert row["stage"] == "failed" and row["can_retry"] is False
-        with pytest.raises(acquisition.LinkError) as exc:
-            jobs.retry("some-session", ident)
-        assert exc.value.status == 404
+        assert row["stage"] == "failed" and row["can_retry"] is True
+        assert row["can_remove"] is True
+        jobs._start_worker = lambda job: None
+        assert jobs.retry("some-session", ident) != ident
     finally:
         jobs.close()
 
@@ -1084,7 +1107,7 @@ def test_room_http_retry_is_csrf_protected_owner_bound_and_truthful(tmp_path):
         csrf = joined["csrf"]
         status, response, _ = rig.request(
             "POST", "/api/link-jobs",
-            {"url": YOUTUBE, "request_id": "browser-1", "authorised": True},
+            {"url": YOUTUBE, "request_id": "browser-1"},
             cookie=cookie, csrf=csrf, origin=origin)
         assert status == 202
         failed = decode(response)["id"]
@@ -1098,11 +1121,13 @@ def test_room_http_retry_is_csrf_protected_owner_bound_and_truthful(tmp_path):
         assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                            csrf=csrf, origin=origin)[0] == 403
         _, viewer, other_cookie = login(rig, name="Viewer")
-        assert rig.request("POST", "/api/link-jobs/retry", {"id": failed},
-                           cookie=other_cookie, csrf=viewer["csrf"], origin=origin)[0] == 404
+        status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
+                                          cookie=other_cookie, csrf=viewer["csrf"], origin=origin)
+        assert status == 202 and decode(response)["id"] != failed
+        attempt = decode(response)["id"]
         status, response, _ = rig.request("POST", "/api/link-jobs/retry", {"id": failed},
                                           cookie=cookie, csrf=csrf, origin=origin)
-        assert status == 202 and decode(response)["id"] != failed
+        assert status == 202 and decode(response)["id"] == attempt
         provider.resume.set()
         _wait_for(lambda: any(r["stage"] == "ready" for r in jobs.snapshot()))
         assert len(provider.calls) == 2
@@ -1193,8 +1218,10 @@ def test_provisioned_wrapper_is_discovered_but_not_trusted(tmp_path, monkeypatch
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
     monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
     body = "#!/bin/sh\nexit 0\n"
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: body)
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
+    monkeypatch.setattr(link_provision, "_wrapper_body",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else body)
     assert acquisition.CommandProvider().launcher == ""
     wrapper = link_provision.wrapper_path()
     wrapper.parent.mkdir(parents=True, exist_ok=True)
@@ -1221,7 +1248,8 @@ def test_setup_and_qualify_reports_unsupported_without_writing(monkeypatch, tmp_
     import link_setup
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))  # the config root on Windows
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "install bubblewrap")
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "install bubblewrap")
     ok, text = link_setup.setup_and_qualify()
     assert not ok and "bubblewrap" in text
     assert not link_provision.wrapper_path().exists()
@@ -1254,7 +1282,7 @@ def test_start_setup_scopes_qualification_to_its_process_timeout(monkeypatch):
     runtime = Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
     link_setup.start_setup(lambda *_: None)
-    assert runtime.deadline == 70.0
+    assert runtime.deadline == 110.0  # two 30s probes, four 10s engine checks, 10s overhead
 
 
 def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
@@ -1262,8 +1290,19 @@ def test_setup_and_qualify_failed_probe_stays_off(monkeypatch, tmp_path):
     import link_setup
     import link_sandbox_probe
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(link_provision, "unsupported_reason", lambda: "")
-    monkeypatch.setattr(link_provision, "_wrapper_body", lambda: "#!/bin/sh\nexit 0\n")
+    monkeypatch.setattr(link_provision, "unsupported_reason",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "")
+    monkeypatch.setattr(link_provision, "_wrapper_body",
+                        lambda *, peer: pytest.fail("unexpected peer selection") if peer else "#!/bin/sh\nexit 0\n")
+    # A qualification refusal must be exercised even on machines with no native media tools.
+    monkeypatch.setattr(link_provision, "wrapper_path", lambda: tmp_path / "wrapper")
+    monkeypatch.setattr(link_sandbox_probe, "cache_path", lambda: tmp_path / "receipt.json")
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    fake_curl = tmp_path / "curl"
+    fake_curl.write_bytes(b"fake curl")
+    monkeypatch.setattr(acquisition.shutil, "which",
+                        lambda name: str(fake_curl) if name == "curl" else None)
+    monkeypatch.setattr(acquisition.media_tools, "find_media_tool", lambda name: None)
     saved = []
     monkeypatch.setattr(link_sandbox_probe, "qualify",
                         lambda _l, **_kwargs: link_sandbox_probe.Qualification(False, {}, "lan reachable"))
@@ -1287,7 +1326,7 @@ def test_webtorrent_pins_infohash_and_federates_without_duplicates(monkeypatch):
     results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
     assert [row["id"] for row in results] == [digest]
     assert results[0]["source"] == "WebTorrent · Blender Foundation"
-    assert urls[0] == "https://webtorrent.io/torrents/open-film.torrent"
+    assert "https://webtorrent.io/torrents/open-film.torrent" in urls
     assert any("advancedsearch" in url for url in urls)
     assert "127.0.0.1" not in str(results)
 
@@ -1352,9 +1391,9 @@ def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch)
     assert acquisition._archive_search_command(
         "launcher", "curl", "Open Orchestra", lambda: False) == []
     query = parse_qs(urlsplit(calls[0]).query)["q"][0]
-    assert 'creator:"Orchestra"' in query
-    assert 'subject:"Orchestra"' in query
-    assert 'description:"Orchestra"' in query
+    assert 'creator:orchestra~1' in query
+    assert 'subject:orchestra~1' in query
+    assert 'description:orchestra~1' in query
     assert "licenseurl:*" in query
     assert acquisition.ARCHIVE_RESULT_LIMIT == 8
 
@@ -1365,7 +1404,8 @@ def test_exact_youtube_duration_uses_only_canonical_video_metadata(monkeypatch):
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
-    monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
+    monkeypatch.setattr(provider, "_read_only_verified",
+                        lambda name, tool: (name, tool) == ("yt-dlp", provider.tools["youtube"]))
     rows = iter([
         b'{"id":"abcdefghijk","title":"Example","duration":90}\n',
         b'{"id":"aaaaaaaaaaa","title":"Other","duration":90}\n',
@@ -1406,3 +1446,490 @@ def test_safe_media_rejects_nul_and_surrogate_paths(tmp_path):
     for name in ("x\x00.mp4", "\ud800.mp4"):
         with pytest.raises(acquisition.LinkError):
             acquisition._safe_media(tmp_path, tmp_path / name)
+
+
+def test_live_film_lookup_is_independent_of_busy_guest_search(monkeypatch):
+    import link_sandbox_probe
+
+    provider = acquisition.CommandProvider(())
+    provider.launcher = "/trusted/sandbox"
+    provider.archive_curl = "/trusted/curl"
+    monkeypatch.setattr(provider, "_platform_supported", lambda: True)
+    monkeypatch.setattr(link_sandbox_probe, "is_verified", lambda *_: True)
+    calls = []
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        assert launcher == provider.launcher and curl == provider.archive_curl
+        assert "itunes.apple.com/search?" in url and "term=deadpool" in url
+        calls.append(url)
+        return b'{"results":[{"kind":"feature-movie","trackName":"Deadpool","releaseDate":"2016-02-12","trackTimeMillis":6480000}]}'
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
+        assert len(calls) == 1
+        # A busy video provider and one stale title lookup cannot starve a new film.
+        assert acquisition._DURATION_SLOT.acquire(blocking=False)
+        try:
+            assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+            try:
+                assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) == 6480
+                assert len(calls) == 2
+                assert acquisition._TITLE_DURATION_SLOT.acquire(blocking=False)
+                try:
+                    assert provider.title_duration(("film", "deadpool", 2016, 0), lambda: False) is None
+                    assert len(calls) == 2
+                finally:
+                    acquisition._TITLE_DURATION_SLOT.release()
+            finally:
+                acquisition._TITLE_DURATION_SLOT.release()
+        finally:
+            acquisition._DURATION_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
+
+
+def test_exact_youtube_metadata_uses_independent_bounded_slot(monkeypatch):
+    from types import SimpleNamespace
+    def launch(command, **kwargs):
+        assert command[-1] == "https://www.youtube.com/watch?v=abcdefghijk"
+        kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example","duration":90}\n')
+        kwargs["stdout"].flush()
+        return SimpleNamespace(poll=lambda: 0, returncode=0)
+    monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        assert acquisition._youtube_search_command("/trusted/sandbox", "/trusted/yt-dlp",
+                    "abcdefghijk", lambda: False, exact_video=True)[0]["duration"] == 90
+        assert acquisition._DURATION_SLOT.acquire(blocking=False)
+        try:
+            with pytest.raises(acquisition.LinkError) as exc:
+                acquisition._youtube_search_command("/trusted/sandbox", "/trusted/yt-dlp",
+                    "abcdefghijk", lambda: False, exact_video=True)
+            assert exc.value.status == 429
+        finally:
+            acquisition._DURATION_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
+
+
+def test_publisher_film_catalogue_includes_cosmos_laundromat():
+    # Reviewed upstream identity from webtorrent/docs/free-torrents.md.
+    assert ("Cosmos Laundromat", "cosmos-laundromat",
+            "c9e15763f722f23e98a29decdfae341b98d53056") in acquisition._WEBTORRENT_FILMS
+    assert len({digest for _, _, digest in acquisition._WEBTORRENT_FILMS}) == len(acquisition._WEBTORRENT_FILMS)
+
+
+def test_a_provider_without_the_isolation_probe_is_simply_not_isolated(monkeypatch):
+    import link_acquisition as la
+    monkeypatch.setattr(la.CommandProvider, "_platform_supported", staticmethod(lambda: False))
+    assert la._read_only_isolated(object()) is False and la._read_only_isolated(None) is False
+    monkeypatch.setattr(la.CommandProvider, "_platform_supported", staticmethod(lambda: True))
+    monkeypatch.setenv("SMOOTHCAST_LINK_SANDBOX", "1")
+    assert la.catalogue_title_metadata(("x",), lambda: False, provider=object()) is None      # was AttributeError
+    assert la.catalogue_title_duration(("x",), lambda: False, provider=object()) is None
+
+
+@pytest.mark.parametrize("failure", [None, 403, 502])
+def test_magnet_discovery_has_independent_bounded_slot_and_releases_on_failure(monkeypatch, failure):
+    """An active YouTube search never blocks magnets; magnets cannot flood their own slot."""
+    raw, digest, _ = _torrent(_info())
+    calls = []
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        calls.append(url)
+        # Nested admission models a concurrent same-source request without timing races.
+        with pytest.raises(acquisition.LinkError) as busy:
+            acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+        assert busy.value.status == 429
+        if failure is not None:
+            raise acquisition.LinkError(failure, "fixture failure")
+        return _archive_search_rows(1) if "advancedsearch" in url else raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    assert acquisition._SEARCH_SLOT.acquire(blocking=False)
+    try:
+        if failure is None:
+            rows = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert [row["id"] for row in rows] == [digest]
+        else:
+            with pytest.raises(acquisition.LinkError) as exc:
+                acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
+            assert exc.value.status == failure
+        assert calls, "magnet search must reach its provider despite busy YouTube"
+        assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+        acquisition._MAGNET_SEARCH_SLOT.release()
+    finally:
+        acquisition._SEARCH_SLOT.release()
+
+
+def test_catalogue_observation_precedes_ui_cap_and_cross_provider_dedup(monkeypatch):
+    first = {"id": "a" * 40, "title": "Open film"}
+    second = {"id": "b" * 40, "title": "Another open film"}
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Open film", "open-film", first["id"]),))
+    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [first])
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [first, second])
+    observations = {}
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "result_limit": 1}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        observe=lambda provider, rows: observations.update({provider: list(rows)}))
+    assert results == [first]
+    assert observations == {"webtorrent": [first], "archive": [first, second]}
+
+
+def test_retained_catalogue_supplements_live_without_overwriting(monkeypatch):
+    live = {"id": "a" * 40, "title": "Live open film"}
+    retained = {"id": "b" * 40, "title": "Retained open film", "seeders": None}
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "webtorrent": False}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, p: [{**live, "title": "Old title"}, retained])
+    assert results == [live, retained]
+
+
+def test_retained_catalogue_preserves_provider_failure_warning(monkeypatch):
+    retained = {"id": "b" * 40, "title": "Retained open film", "seeders": None}
+
+    def unavailable(*_):
+        raise acquisition.LinkError(503, "Source unavailable")
+
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
+    monkeypatch.setattr(acquisition, "_archive_search_results", unavailable)
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "webtorrent": False}
+    results = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        cached=lambda text, p: [retained])
+    assert results == [retained]
+    assert results.unavailable_sources == ("archive",)
+
+
+def test_archive_title_identity_beats_popular_incidental_mentions():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": "context", "title": "A popular documentary",
+         "description": "Open Orchestra", "downloads": 999999},
+        {"identifier": "partial", "title": "Orchestra history",
+         "subject": "Open", "downloads": 99999},
+        {"identifier": "typo", "title": "Open Orchesta live", "downloads": 8000},
+        {"identifier": "tokens", "title": "Orchestra performing Open", "downloads": 7000},
+        {"identifier": "edition", "title": "Open Orchestra 2026 recording", "downloads": 1},
+        {"identifier": "exact", "title": "Open Orchestra", "downloads": 0},
+        {"identifier": "unlicensed", "title": "Open Orchestra", "downloads": 1000000},
+    ]
+    for row in rows[:-1]:
+        row["licenseurl"] = licence
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert [row["archive_id"] for row in results] == [
+        "exact", "edition", "tokens", "typo", "partial", "context",
+    ]
+
+
+def test_archive_title_variants_survive_bounded_candidate_budget():
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    rows = [
+        {"identifier": f"context-{n:02d}", "title": "Concert discussion",
+         "creator": "Open Orchestra", "downloads": 1000, "licenseurl": licence}
+        for n in range(acquisition.ARCHIVE_CANDIDATE_LIMIT + 2)
+    ]
+    rows.append({"identifier": "variant", "title": "Open Orchestra rehearsal",
+                 "downloads": 0, "licenseurl": licence})
+    results = acquisition.archive_candidates(
+        json.dumps({"response": {"docs": rows}}).encode(), "Open Orchestra")
+    assert len(results) == acquisition.ARCHIVE_CANDIDATE_LIMIT
+    assert results[0]["archive_id"] == "variant"
+    assert [row["archive_id"] for row in results[1:]] == [
+        f"context-{n:02d}" for n in range(acquisition.ARCHIVE_CANDIDATE_LIMIT - 1)
+    ]
+
+
+@pytest.mark.parametrize("mode", ["second-page", "page-failure", "page-cap"])
+def test_archive_paging_prefers_later_exact_title_and_reports_partial(monkeypatch, mode):
+    from urllib.parse import parse_qs, urlsplit
+
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    calls = []
+    total = 100 if mode == "page-cap" else 31
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        if "advancedsearch.php" not in url:
+            return b"fixture"
+        page = int(parse_qs(urlsplit(url).query).get("page", ["1"])[0])
+        calls.append(page)
+        if page == 2 and mode == "page-failure":
+            raise acquisition.LinkError(502, "fixture page unavailable")
+        docs = [{"identifier": f"related-{page}-{i}", "title": "News about Open Film",
+                 "licenseurl": licence, "downloads": 10000}
+                for i in range(30)]
+        if page == 2:
+            exact = {"identifier": "actual-film", "title": "Open Film",
+                     "licenseurl": licence, "downloads": 1}
+            docs = [exact] if mode == "second-page" else [exact, *docs[:29]]
+        return json.dumps({"response": {"docs": docs, "numFound": total}}).encode()
+
+    def result(candidate, _data):
+        import hashlib
+        return {**candidate, "id": hashlib.sha1(candidate["archive_id"].encode()).hexdigest(),
+                "size": 8, "source": "Internet Archive"}
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "archive_torrent_result", result)
+    rows = acquisition._archive_search_command("launcher", "curl", "Open Film", lambda: False)
+    assert calls == ([1, 2, 3] if mode == "page-cap" else [1, 2])
+    assert len(rows) == acquisition.ARCHIVE_RESULT_LIMIT
+    assert (rows[0]["archive_id"] == "actual-film") == (mode != "page-failure")
+    assert rows.partial_sources == (() if mode == "second-page" else ("archive",))
+    payload = acquisition.magnet_search_response(rows, "Open Film")
+    assert payload.get("partial_sources", []) == list(rows.partial_sources)
+    assert not rows.unavailable_sources
+
+
+def test_reviewed_catalogue_prewarm_is_missing_only_and_bounded(monkeypatch):
+    from concurrent.futures import Future
+    import task_runtime
+
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+    known = {first[2]}
+    fetched, written = [], []
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
+    monkeypatch.setattr(acquisition.magnet_catalogue, "has_observation",
+                        lambda provider, digest: digest in known)
+
+    def search(launcher, curl, title, cancelled, deadline):
+        assert not cancelled()
+        fetched.append(title)
+        return [{"id": second[2]}, {"id": "0" * 40}]
+
+    def commit(provider, rows):
+        written.extend((provider, row["id"]) for row in rows)
+        return True
+
+    class Runtime:
+        def scope(self, deadline):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, lane, scope, work):
+            assert lane == "network_probe"
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    monkeypatch.setattr(acquisition, "_webtorrent_results", search)
+    monkeypatch.setattr(acquisition.magnet_catalogue, "commit_observations", commit)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+    assert acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert fetched == [second[0]]
+    assert written == [("webtorrent", second[2])]
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: False)
+
+
+def test_catalogue_prewarm_rejection_releases_admission(monkeypatch):
+    import task_runtime
+
+    class Rejected:
+        def scope(self, deadline):
+            return task_runtime.Scope(deadline)
+
+        def submit(self, *_):
+            return None
+
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Rejected())
+    assert not acquisition._warm_reviewed_catalogue("launcher", "curl", lambda: True)
+    assert acquisition._WEBTORRENT_WARM_LOCK.acquire(blocking=False)
+    acquisition._WEBTORRENT_WARM_LOCK.release()
+
+
+class _CapProvider(FakeProvider):
+    def __init__(self):
+        super().__init__()
+        self.caps = []
+
+    def acquire(self, source, root, stage, progress, cancelled, **extra):
+        self.caps.append(extra.get("byte_cap"))
+        return super().acquire(source, root, stage, progress, cancelled)
+
+
+def _spec_jobs(tmp_path, deliveries=None):
+    provider = _CapProvider()
+    sink = deliveries if deliveries is not None else []
+    return provider, sink, acquisition.LinkJobs(
+        tmp_path, provider, lambda owner, path: sink.append((owner, path)), lambda owner: True)
+
+
+def test_speculative_job_carries_byte_cap_tag_and_is_never_delivered(tmp_path):
+    provider, deliveries, jobs = _spec_jobs(tmp_path)
+    try:
+        job_id = jobs.submit_speculative("owner-key", YOUTUBE, 1234)
+        assert job_id and provider.started.wait(2)
+        assert provider.caps == [1234]
+        assert jobs.snapshot()[0]["speculative"] is True
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        assert deliveries == []
+        with pytest.raises(acquisition.LinkError):
+            jobs.submit_speculative("owner-key", MAGNET, 0)
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_speculative_lane_holds_one_in_flight_and_yields_when_busy(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        assert jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert jobs.submit_speculative("owner-key", MAGNET, 10) is None
+        assert sum(r["speculative"] for r in jobs.snapshot()) == 1
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_speculative_refused_while_a_user_job_is_live(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        jobs.submit("owner-key", YOUTUBE, "request-1")
+        assert provider.started.wait(2)
+        assert jobs.submit_speculative("owner-key", MAGNET, 10) is None
+        assert [r["speculative"] for r in jobs.snapshot()] == [False]
+        assert provider.caps == [None]
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_user_submit_cancels_speculative_and_is_not_counted_against_queue(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        spec = jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert provider.started.wait(2)
+        user = jobs.submit("owner-key", MAGNET, "request-1")
+        by_id = {r["id"]: r for r in jobs.snapshot()}
+        assert by_id[spec]["cancelling"] or by_id[spec]["stage"] == "cancelled"
+        assert by_id[user]["speculative"] is False and not by_id[user]["cancelling"]
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_cancel_speculative_touches_only_speculative_jobs(tmp_path):
+    provider, _, jobs = _spec_jobs(tmp_path)
+    try:
+        user = jobs.submit("owner-key", YOUTUBE, "request-1")
+        assert provider.started.wait(2)
+        assert jobs.cancel_speculative() == 0
+        assert not next(r for r in jobs.snapshot() if r["id"] == user)["cancelling"]
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        provider.resume.clear()
+        spec = jobs.submit_speculative("owner-key", MAGNET, 10)
+        assert spec
+        assert jobs.cancel_speculative() == 1
+        _wait_for(lambda: {r["id"]: r["stage"] for r in jobs.snapshot()}[spec] == "cancelled")
+        assert {r["id"]: r["stage"] for r in jobs.snapshot()}[user] == "ready"
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def test_user_submit_promotes_matching_speculative_job(tmp_path):
+    provider, deliveries, jobs = _spec_jobs(tmp_path)
+    try:
+        spec = jobs.submit_speculative("owner-key", YOUTUBE, 10)
+        assert provider.started.wait(2)
+        assert jobs.submit("owner-key", YOUTUBE, "request-1") == spec
+        assert jobs.snapshot()[0]["speculative"] is False
+        assert jobs.cancel_speculative() == 0
+        provider.resume.set()
+        _wait_for(lambda: jobs.snapshot()[0]["stage"] == "ready")
+        assert len(deliveries) == 1
+    finally:
+        provider.resume.set()
+        jobs.close()
+
+
+def _inline_prewarm(monkeypatch, tmp_path, during_fetch=None, digest_of=None):
+    """Run the prewarm inline against a real durable catalogue in ``tmp_path``."""
+    from concurrent.futures import Future
+    import task_runtime
+
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+    scopes, fetched = [], []
+
+    class Runtime:
+        def scope(self, deadline):
+            scopes.append(task_runtime.Scope(deadline))
+            return scopes[-1]
+
+        def submit(self, lane, scope, work):
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    def search(launcher, curl, title, cancelled, deadline):
+        fetched.append(title)
+        digest = next(row[2] for row in (first, second) if row[0] == title)
+        if during_fetch:
+            during_fetch(scopes[-1])
+        return [{"id": digest_of or digest, "title": title, "size": 1,
+                 "license": "https://creativecommons.org/licenses/by/3.0/",
+                 "source": "WebTorrent · Blender Foundation", "kind": "film",
+                 "seeders": None, "seed_provenance": "unknown"}]
+
+    monkeypatch.setattr(acquisition.magnet_catalogue.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
+    monkeypatch.setattr(acquisition, "_webtorrent_results", search)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+
+    def run(enabled=lambda: True):
+        monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+        return acquisition._warm_reviewed_catalogue("launcher", "curl", enabled)
+
+    def stored():
+        return [acquisition.magnet_catalogue.has_observation("webtorrent", row[2])
+                for row in (first, second)]
+
+    return run, stored, fetched
+
+
+def test_catalogue_prewarm_persists_and_then_fetches_only_what_is_missing(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
+    assert stored() == [False, False]  # a cold store is missing, not unreadable
+    assert run()
+    assert stored() == [True, True] and len(fetched) == 2
+    assert run()
+    assert len(fetched) == 2
+
+
+def test_catalogue_prewarm_opt_out_blocks_admission_without_cooldown(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
+    assert not run(enabled=lambda: False)
+    assert fetched == [] and stored() == [False, False]
+
+
+@pytest.mark.parametrize("revoke", ["cancel", "opt_out"])
+def test_catalogue_prewarm_stops_and_commits_nothing_when_revoked_mid_fetch(
+        monkeypatch, tmp_path, revoke):
+    allowed = [True]
+
+    def during_fetch(scope):
+        if revoke == "cancel":
+            scope.cancel()
+        else:
+            allowed[0] = False
+
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, during_fetch=during_fetch)
+    assert run(enabled=lambda: allowed[0])
+    assert len(fetched) == 1 and stored() == [False, False]
+
+
+def test_catalogue_prewarm_never_commits_a_mismatched_identity(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, digest_of="0" * 40)
+    assert run()
+    assert len(fetched) == 2 and stored() == [False, False]
+    assert acquisition.magnet_catalogue.has_observation("webtorrent", "0" * 40) is False

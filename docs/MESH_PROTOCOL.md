@@ -184,6 +184,16 @@ local copy is delivered. Wrong token, unknown job, expiry, swapped file,
 oversize stream and non-LAN endpoints all fail closed; a failed transfer leaves
 nothing queued and can be retried. A worker never sends a path, URL or address.
 
+The ticket reply may also carry an optional `name`: the verified file's stem,
+sanitised by the worker and again by the host (`display_name`: control, bidi
+and zero-width characters and path separators removed, at most 100 characters
+and 200 bytes, never a dot or Windows device name). It is display-only: the
+host fetches to its own `<job><ext>` path and only then renames its private
+copy to `<name><ext>` inside the job directory, so the queue row keeps the real
+title instead of `remote.<ext>`. No capability or version bump is needed: an
+old worker omits it (host keeps `remote<ext>`) and an old host ignores the
+extra key. Artist and duration are not carried by acquisition today.
+
 ### Using mesh workers from the room (#589, opt-in)
 
 Two settings in `config.json`, both **off by default**: `mesh_remote_acquisition`

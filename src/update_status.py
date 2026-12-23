@@ -46,6 +46,8 @@ class UpdateFacts:
     journal_target: str | None = None     # exact target of the last activation transaction
     restart_scope: str | None = None      # advisory: 'none'|'core'|None (unknown, treat as core)
     candidate_label: str | None = None    # staged "Next" identity (patch/datetime/name) or None
+    applied_commit: str | None = None     # equivalent generation confirmed for this loaded process
+    applied_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -102,17 +104,23 @@ def describe(f: UpdateFacts) -> UpdateStatus:
         retry = ("check_now",) if f.fault == "bad_signature" else ("retry", "check_now")
         return make("fault", "Update not installed", FAULTS[f.fault], *retry)
     if (f.phase not in PHASES or f.journal_state not in
-            (None, "planned", "probed", "switched", "awaiting_launch", "acked", "rolled_back", "aborted")):
+            (None, "planned", "probed", "switched", "awaiting_launch", "acked", "settled", "rolled_back", "aborted")):
         return make("unconfirmed", "Update status not confirmed",
                     "The saved update state was not recognised. Check again before restarting.", "check_now")
     journal_target = _exact(f.journal_target)
+    if (f.journal_state in ("rolled_back", "aborted") and active_id is not None
+            and _exact(f.applied_commit) == active_id and journal_target != active_id):
+        running_id = active_id  # the last confirmed equivalent generation survived
+        running += f"; equivalent applied build {short(active_id)}"
     same_failed_stage = (f.phase == "staged" and journal_target is not None
                          and journal_target == candidate_id == staged_id)
     if f.journal_state == "rolled_back" and (f.phase == "idle" or same_failed_stage):
         # active.json's previous is the pre-existing rollback reference,
         # not necessarily the generation that was just restored.
         detail = (
-            f"The previous build {short(running_id)} is running again."
+            (f"The previous applied build {short(running_id)} remains selected."
+             if _exact(f.applied_commit) == running_id and running_id != running_sha
+             else f"The previous build {short(running_id)} is running again.")
             if active_id is not None and active_id == running_id
             else "The previous generation was selected, but its running build is not confirmed."
         )
@@ -131,6 +139,22 @@ def describe(f: UpdateFacts) -> UpdateStatus:
     if f.journal_state == "switched":
         return make("confirming", "Waiting for the new version to confirm…",
                     "If it does not confirm, SmoothCast returns to the previous version.")
+    if f.journal_state == "settled":
+        applied_id = _exact(f.applied_commit)
+        if active_id is None or journal_target != active_id or running_id is None:
+            return make("unconfirmed", "Update status not confirmed",
+                        "The settled generation could not be identified.", "check_now")
+        if active_id != running_id:
+            if applied_id != active_id:
+                return make("unconfirmed", "Applied update not confirmed",
+                            "Waiting for the running process's applied-build receipt.", "check_now")
+            running += f"; equivalent applied build {short(applied_id)}"
+            if isinstance(f.applied_version, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", f.applied_version):
+                running += f" (v{f.applied_version})"
+            running_id = applied_id  # effective identity for comparisons only
+        if f.phase == "idle" and candidate_id in (None, active_id):
+            return make("current", "Update applied",
+                        "The selected build is confirmed; no restart is needed.", "check_now", new=True)
     if f.journal_state == "acked":
         if active_id is None or running_id is None:
             return make("unconfirmed", "Update status not confirmed",
@@ -184,14 +208,20 @@ def describe(f: UpdateFacts) -> UpdateStatus:
                 "The new build is downloaded; its exact-build checks have not finished. "
                 "SmoothCast keeps the current version until they do."
             )
-            return make("waiting_checks", "Update staged, waiting for its safety check",
+            return make("waiting_checks", "Verifying update",
                         detail, "check_now")
+        # A stage-time none verdict is display evidence, not activation authority.
+        # Do not ask the user to restart while the updater revalidates that proof.
+        if f.restart_scope == "none":
+            return make("settlement_pending", "Update staged · awaiting activation",
+                        "The staged build was classified as restart-free. "
+                        "The updater must confirm activation before it is reported as applied.",
+                        "check_now")
         if f.playing:
-            return make("awaiting_idle", "Update staged, waiting for playback to end",
-                        "It is downloaded and verified but not running. SmoothCast will not restart during "
-                        "playback.", "restart_when_idle")
-        return make("ready", "Update staged, not yet running",
-                    "Restart SmoothCast when you are ready. Nothing changes until you do.", "restart_now",
+            return make("awaiting_idle", "Update ready · after playback",
+                        "Verified and ready. Playback stays uninterrupted.", "restart_when_idle")
+        return make("ready", "Update ready",
+                    "Restart to activate the new version.", "restart_now",
                     "restart_when_idle")
     if f.phase == "downloaded":
         return make("downloaded", "Update downloaded, not yet verified",

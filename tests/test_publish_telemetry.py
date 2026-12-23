@@ -81,6 +81,16 @@ def test_snapshot_drops_stale_or_future_control_timing(tmp_path, monkeypatch, st
     assert telemetry.snapshot(db=db)["control_timing"] is None
 
 
+@pytest.mark.parametrize("revision,expected", [(None, ""), ("a" * 40, "a" * 40), ("not-a-sha", "")])
+def test_snapshot_survives_an_unknown_running_revision(tmp_path, monkeypatch, revision, expected):
+    """An install without a readable checkout or provenance record has no revision (None)."""
+    monkeypatch.setattr(telemetry.version, "RUNNING_REVISION", revision)
+    monkeypatch.setattr(telemetry.install_store, "activity_summary",
+                        lambda **_kw: {"by_type": {}})
+    monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
+    assert telemetry.snapshot(db=tmp_path / "install-state.sqlite3")["build_sha"] == expected
+
+
 def test_ring_accepts_legacy_snapshots_and_validates_control_timing():
     old = entry(1)
     assert telemetry.valid_snapshot(old)
@@ -188,16 +198,49 @@ def test_invalid_remote_blob_never_written(size, content):
     assert len(calls) == 2
 
 
+def _helper(monkeypatch, code):
+    import sys
+    monkeypatch.setattr(telemetry, "API_COMMAND", [sys.executable, "-c", code])
+
+
 def test_api_sends_large_request_via_stdin(monkeypatch):
-    from types import SimpleNamespace
+    _helper(monkeypatch, "import sys;d=sys.stdin.buffer.read();sys.stdout.buffer.write(b'ok%d'%len(d))")
+    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok200000"
 
-    def run(args, **kwargs):
-        assert args == ["gh", "api", "--input", "-"]
-        assert kwargs["input"] == b"x" * 200_000
-        return SimpleNamespace(returncode=0, stdout=b"ok")
 
-    monkeypatch.setattr(telemetry.subprocess, "run", run)
-    assert telemetry.api("--input", "-", input_data=b"x" * 200_000) == b"ok"
+def test_api_bounds_noisy_stdout_while_collecting(monkeypatch):
+    import time
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stdout.buffer.write(b'x'*65536);sys.stdout.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    start = time.monotonic()
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api()
+    assert time.monotonic() - start < 10
+
+
+def test_api_bounds_noisy_stderr_without_exposing_it(monkeypatch):
+    _helper(monkeypatch, "import sys\nwhile 1:\n sys.stderr.buffer.write(b'SECRET'*10000);sys.stderr.flush()")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "SECRET" not in str(caught.value)
+
+
+def test_api_times_out_stuck_helper_and_reports_failure_generically(monkeypatch):
+    _helper(monkeypatch, "import time;time.sleep(60)")
+    with pytest.raises(RuntimeError, match="private telemetry transport failed"):
+        telemetry.api(timeout=0.3)
+
+
+def test_api_rejects_oversized_result_after_exit_and_nonzero_exit(monkeypatch):
+    _helper(monkeypatch, "import sys;sys.stdout.write('x'*5000)")
+    monkeypatch.setattr(telemetry, "MAX_API_OUTPUT", 1000)
+    with pytest.raises(RuntimeError):
+        telemetry.api()
+    _helper(monkeypatch, "import sys;sys.stderr.write('boom');sys.exit(3)")
+    with pytest.raises(RuntimeError) as caught:
+        telemetry.api()
+    assert "boom" not in str(caught.value)
 
 
 def test_attempt_cooldown_persists_and_recovers_from_clock_reset(tmp_path):
@@ -342,3 +385,213 @@ def test_long_running_control_counters_survive_export_and_ring(tmp_path):
     sample["histograms"]["normal_run"]["counts"][0] = 262145
     sample["pending"]["normal"] = 262145
     assert not telemetry.valid_snapshot(new)
+
+
+def test_retired_error_code_does_not_poison_historical_ring():
+    retired = "app.web_ui_unavailable"
+    legacy = dict(entry(1), errors={retired: 8})
+    fresh = entry(2)
+    assert telemetry.valid_snapshot(legacy, historical=True)
+    assert not telemetry.valid_snapshot(legacy)
+    assert telemetry.advance({"schema": 1, "snapshots": [legacy]}, fresh)["snapshots"] == [legacy, fresh]
+    for invalid in ({"unknown.private_value": 1}, {retired: True}, {retired: -1}):
+        bad = dict(legacy, errors=invalid)
+        with pytest.raises(ValueError):
+            telemetry.advance({"schema": 1, "snapshots": [bad]}, fresh)
+    with pytest.raises(ValueError):
+        telemetry.advance({"schema": 1, "snapshots": []}, legacy)
+
+
+def test_enrollment_survives_clean_reinstall_and_managed_generations(tmp_path, monkeypatch):
+    import shutil
+    import sqlite3
+
+    state = tmp_path / "user-state"
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state)
+    root = tmp_path / "smoothcast"
+
+    def install_generation(sha):
+        release = root / "releases" / sha
+        release.mkdir(parents=True)
+        (root / "sc.py").touch()
+        (release / "sc.py").touch()
+        return release
+
+    first = install_generation("a" * 40)
+    db = telemetry.selected_database(install_root=root)
+    with sqlite3.connect(db) as connection:
+        connection.execute("CREATE TABLE fixture (value INTEGER)")
+        connection.execute("INSERT INTO fixture VALUES (42)")
+    connection.close()
+    telemetry.enroll(db)
+    marker = db.with_name("developer-telemetry.enabled")
+    assert telemetry.selected_database(install_root=first) == db
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # A full replacement of the application tree is stronger than a normal
+    # clean runtime rebuild. No consent/state may live inside that tree.
+    shutil.rmtree(root)
+    second = install_generation("b" * 40)
+    assert telemetry.selected_database(install_root=root) == db
+    assert telemetry.selected_database(install_root=second) == db
+    assert marker.is_file()
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT value FROM fixture").fetchone() == (42,)
+    connection.close()
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+    # Removing the marker is an explicit revocation: even another clean
+    # reinstall must never reconstruct it from historical state.
+    marker.unlink()
+    shutil.rmtree(root)
+    third = install_generation("c" * 40)
+    assert telemetry.selected_database(install_root=third) == db
+    assert not telemetry.developer_command_telemetry.enrolled(db)
+    assert not marker.exists()
+
+
+def test_enrollment_is_not_inherited_by_a_different_root_or_account(tmp_path, monkeypatch):
+    state = [tmp_path / "user-one"]
+    monkeypatch.setattr(telemetry.install_store.paths, "install_state_dir", lambda: state[0])
+    first, second = tmp_path / "smoothcast", tmp_path / "custom"
+    for root in (first, second):
+        root.mkdir()
+        (root / "sc.py").touch()
+    db = telemetry.selected_database(install_root=first)
+    db.touch()
+    telemetry.enroll(db)
+    other = telemetry.selected_database(install_root=second)
+    assert other != db
+    assert not telemetry.developer_command_telemetry.enrolled(other)
+    state[0] = tmp_path / "user-two"
+    other_account = telemetry.selected_database(install_root=first)
+    assert other_account != db
+    assert not telemetry.developer_command_telemetry.enrolled(other_account)
+    assert telemetry.developer_command_telemetry.enrolled(db)
+
+
+@pytest.mark.parametrize("admission", [
+    {"refused": 0, "compacted": 0},
+    {"refused": 262145, "compacted": 2**53 - 1},
+])
+def test_timer_admission_survives_enrolled_persistence_and_publication(tmp_path, monkeypatch, admission):
+    import mesh_cache
+    import version
+
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    monkeypatch.setattr(telemetry.time, "time", lambda: 1000)
+    monkeypatch.setattr(version, "RUNNING_REVISION", "b" * 40)
+    sample = control_timing(1000)
+    sample["timer_admission"] = admission
+    assert mesh_cache.persist_control_timing(lambda: sample, "c" * 16, db_path=db)
+    projected = telemetry._control_timing(db, observed_at=1000)
+    from sqlite_observe import valid
+    assert valid(projected["sqlite_timing"])
+    assert {k: v for k, v in projected.items() if k != "sqlite_timing"} == sample
+    current = dict(entry(1000), control_timing=projected)
+    legacy = dict(entry(999), control_timing=control_timing(999))
+    assert telemetry.valid_snapshot(current)
+    ring = telemetry.advance({"schema": 1, "snapshots": [legacy]}, current)
+    assert json.loads(telemetry.encode(ring))["snapshots"] == [legacy, current]
+    assert "timer_admission" not in legacy["control_timing"]
+
+
+@pytest.mark.parametrize("admission", [
+    None, [], {"refused": 1}, {"refused": True, "compacted": 0},
+    {"refused": -1, "compacted": 0}, {"refused": 0, "compacted": 2**53},
+    {"refused": 1, "compacted": 1, "private": "SECRET"},
+    {"refused": "1", "compacted": 0},
+])
+def test_invalid_timer_admission_never_exported(tmp_path, admission):
+    db = tmp_path / "install-state.sqlite3"
+    db.touch()
+    telemetry.enroll(db)
+    sample = control_timing(1000)
+    sample["timer_admission"] = admission
+    telemetry.store.Store(tmp_path / "control-timing.json").write(sample)
+    assert telemetry._control_timing(db, observed_at=1000) is None
+    assert not telemetry.valid_snapshot(dict(entry(1000), control_timing=sample))
+
+
+def _tree(home, name):
+    root = home / ".local" / "opt" / name
+    root.mkdir(parents=True)
+    (root / "sc.py").write_text("")
+    return root
+
+
+def test_standard_root_prefers_lowercase_and_falls_back_to_legacy(tmp_path):
+    legacy = _tree(tmp_path, "SmoothCast")
+    # Case-insensitive filesystems may report either spelling of the same directory.
+    assert telemetry.resolve_install_root(home=tmp_path).samefile(legacy)
+    lower = tmp_path / ".local" / "opt" / "smoothcast"
+    if not lower.exists():  # case-insensitive filesystems alias both names
+        lower = _tree(tmp_path, "smoothcast")
+        assert telemetry.resolve_install_root(home=tmp_path).name == "smoothcast"
+
+
+def test_standard_root_missing_is_an_error(tmp_path):
+    with pytest.raises(ValueError):
+        telemetry.resolve_install_root(home=tmp_path)
+
+
+def test_vanished_legacy_unit_root_migrates_but_custom_root_does_not(tmp_path):
+    lower = _tree(tmp_path, "smoothcast")
+    legacy = tmp_path / ".local" / "opt" / "SmoothCast"
+    if not legacy.exists():
+        assert telemetry.resolve_install_root(legacy, home=tmp_path) == lower
+    with pytest.raises(ValueError):
+        telemetry.resolve_install_root(tmp_path / "custom", home=tmp_path)
+
+
+def test_unit_uses_standard_root_without_private_paths_or_secrets():
+    unit = telemetry.render_unit("/usr/bin/python3", "/opt/x/scripts/publish_telemetry.py")
+    assert "--standard-root" in unit and "opt/SmoothCast" not in unit
+    assert "Restart=on-failure" in unit and "RestartSec=" in unit
+    assert "TOKEN" not in unit.upper() and "/home/" not in unit
+
+
+@pytest.mark.parametrize("slack", [-1, 0, 1])
+def test_ring_byte_trim_retains_exact_maximal_suffix_with_linear_encoding(monkeypatch, slack):
+    def rich_entry(n):
+        traces = [
+            {"id": f"{i:024x}", "started_at": n,
+             "stages": [{"stage": "received", "elapsed_ms": k} for k in range(24)]}
+            for i in range(16)
+        ]
+        return dict(entry(n), command_timing={
+            "observed_at": n, "build_sha": "b" * 40, "traces": traces})
+
+    rows = [rich_entry(n) for n in range(1, 13)]
+    original_encode = telemetry.encode
+    budget = len(original_encode({"schema": 1, "snapshots": rows[-4:]})) + slack
+    monkeypatch.setattr(telemetry, "MAX_BYTES", budget)
+    expected = next(rows[i:] for i in range(len(rows))
+                    if len(original_encode({"schema": 1, "snapshots": rows[i:]})) <= budget)
+    full_encodes, row_encodes = [], []
+
+    def counted(value):
+        if "snapshots" in value:
+            full_encodes.append(len(value["snapshots"]))
+        else:
+            row_encodes.append(value["observed_at"])
+        return original_encode(value)
+
+    monkeypatch.setattr(telemetry, "encode", counted)
+    original_ring = {"schema": 1, "snapshots": rows[:-1]}
+    actual = telemetry.advance(original_ring, rows[-1])
+    assert actual["snapshots"] == expected
+    assert len(original_encode(actual)) <= budget
+    assert original_ring["snapshots"] == rows[:-1]
+    assert full_encodes == [len(rows)]
+    assert row_encodes == [row["observed_at"] for row in rows[:-len(expected)]]
+
+
+def test_single_oversized_snapshot_still_fails_closed(monkeypatch):
+    row = entry(1)
+    monkeypatch.setattr(telemetry, "MAX_BYTES",
+                        len(telemetry.encode({"schema": 1, "snapshots": [row]})) - 1)
+    with pytest.raises(ValueError, match="oversized telemetry snapshot"):
+        telemetry.advance({"schema": 1, "snapshots": []}, row)

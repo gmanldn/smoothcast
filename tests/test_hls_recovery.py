@@ -6,10 +6,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-from gui_source import main_window_methods
+from gui_source import main_window_methods, requires_gui_modules
 
 import playback_state
 import streamer
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 class HlsRecoveryTests(unittest.TestCase):

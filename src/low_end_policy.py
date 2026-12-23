@@ -135,6 +135,16 @@ def effective_quality(settings: dict, source: Any, *, path: Path | None = None,
     return choose_tier(cached_speed(path, identity=identity), source)
 
 
+def starting_quality(settings: dict, source: Any, *, path: Path | None = None,
+                     identity: str | None = None) -> str:
+    """Tier a headless cast starts at (#5603). Without a measurement the configured tier
+    stays: the policy's answer for "unknown" is the lightest tier, which would pin every
+    daemon install to the data saver on hardware encodes."""
+    if settings.get("quality_auto", True) is True and cached_speed(path, identity=identity) is None:
+        return str(settings.get("quality", "balanced"))
+    return effective_quality(settings, source, path=path, identity=identity)
+
+
 def _priority_runner(args: list[str], *, capture_output: bool, text: bool,
                      timeout: float) -> subprocess.CompletedProcess:
     """Never use preexec_fn in the multithreaded GTK process."""

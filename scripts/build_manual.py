@@ -210,7 +210,7 @@ def _tokens() -> dict[str, str]:
     sys.path.insert(0, str(ROOT / "src"))
     import design_tokens
     return {**design_tokens.LIGHT, **{k: v for k, v in design_tokens.DARK.items()
-                                      if k.startswith("boot_")}}
+                                      if k.startswith(("boot_", "scene_"))}}
 
 
 CSS = """
@@ -222,7 +222,7 @@ CSS = """
 @page reference-page{background:#FFFFFF;@bottom-left{content:"SmoothCast  ·  Part II  /  Technical reference";color:#475569}}
 :root{--font:"Noto Sans","Inter","Inter Variable",system-ui,sans-serif;--ink:__TEXT__;--muted:__MUTED__;
  --accent:__ACCENT__;--navy:__BOOT_BG__;--glow-a:__BOOT_GLOW_FROM__;--glow-b:__BOOT_GLOW_TO__;--sky:__BOOT_TEXT__;
- --cyan:#24e3ed;--blue:#2764f5;--brand:linear-gradient(120deg,var(--cyan),var(--blue));--line:#D9E2EC;--tint:#F1F6FB}
+ --cyan:__SCENE_ACCENT__;--blue:#367A8A;--brand:linear-gradient(120deg,var(--cyan),var(--blue));--line:#D9E2EC;--tint:#F1F6FB}
 *{box-sizing:border-box}
 html{font:9.2pt/1.48 var(--font);color:var(--ink);-webkit-print-color-adjust:exact;print-color-adjust:exact;
  text-rendering:optimizeLegibility}
@@ -237,10 +237,12 @@ li{position:relative;padding-left:1.25em;margin-bottom:.42em;break-inside:avoid}
 li::before{content:"";position:absolute;left:0;top:.5em;width:.6em;height:.6em;border-radius:2px;background:var(--brand)}
 .full{page:full;width:210mm;height:297mm;position:relative;overflow:hidden;break-after:page;color:#fff;
  background:radial-gradient(ellipse at top left,var(--glow-a),transparent 45%),
- radial-gradient(ellipse at bottom right,var(--glow-b),transparent 40%),var(--navy)}
+ radial-gradient(ellipse at bottom right,var(--glow-b),transparent 40%),var(--navy);isolation:isolate}
+.full>.sc-cityscape{position:absolute;inset:0;width:100%;height:100%;z-index:-1;opacity:.72}
+.cover::before,.back::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#111B25C9,#111B2570 62%,#111B25D9)}
 .wordmark{font-weight:800;letter-spacing:-.045em;line-height:1}
 .cover{display:flex;flex-direction:column;align-items:center;text-align:center;padding:74mm 24mm 0}
-.cover svg{width:36mm;height:36mm}
+.cover svg:not(.sc-cityscape){width:36mm;height:36mm}
 .cover .wordmark{font-size:50pt;margin-top:7mm}
 .cover .tag{font-size:15.5pt;color:var(--sky);margin-top:3.5mm}
 .cover .rule{width:26mm;height:1.1mm;border-radius:1mm;background:var(--brand);margin:16mm 0 7mm}
@@ -272,14 +274,14 @@ li::before{content:"";position:absolute;left:0;top:.5em;width:.6em;height:.6em;b
 .divider p{font-size:12.5pt;color:var(--sky);max-width:120mm;line-height:1.45}
 .divider svg{position:absolute;right:-22mm;bottom:-22mm;width:120mm;height:120mm;opacity:.16}
 .chapter{break-before:page}
-.guide{page:guide-page;background:linear-gradient(145deg,#E6F2FC 0%,#F5F9FC 34%,#FFFFFF 78%);border-radius:3mm;
+.guide{page:guide-page;background:#F5F7F8;border-radius:3mm;
  padding:4mm;box-decoration-break:clone;-webkit-box-decoration-break:clone}
-.guide header{background:linear-gradient(110deg,#DDECF9,#F6FBFF 85%);border-left:1.1mm solid #1686B5;
+.guide header{background:#EDF1F3;border-left:1.1mm solid var(--accent);
  border-radius:2mm;padding:4mm 5mm 1.5mm;margin-bottom:4mm}
 .guide .topic{border:.2mm solid #D6E4EE}
-.guide .topic.unique-feature{background:linear-gradient(135deg,#E3F8FA,#FFFFFF 80%);border:.35mm solid #29A9BA;
- box-shadow:0 0 2.8mm .5mm rgba(36,182,204,.24)}
-.guide .topic.unique-feature::before{width:17mm;background:linear-gradient(90deg,#18B9CC,#2464D9)}
+.guide .topic.unique-feature{background:#F4FAFA;border:.35mm solid #4C929A;
+ box-shadow:none}
+.guide .topic.unique-feature::before{width:17mm;background:var(--accent)}
 .unique-badge{display:inline-block;vertical-align:middle;margin-left:1.7mm;padding:.4mm 1.25mm;
  border:.22mm solid #219BAA;border-radius:1.2mm;background:#E4FAFC;color:#075966;
  font:750 6.2pt/1.1 var(--font);letter-spacing:.055em;white-space:nowrap}
@@ -288,7 +290,7 @@ li::before{content:"";position:absolute;left:0;top:.5em;width:.6em;height:.6em;b
 .unique-legend .unique-badge{margin:0 1.5mm 0 0}
 .reference{page:reference-page;counter-reset:ref-topic;color:#17202E}
 .reference header{border-bottom:.35mm solid #334155;padding-bottom:2.4mm;margin-bottom:3mm}
-.reference h2,.reference h3{font-family:"Noto Serif",Georgia,"Liberation Serif",serif;letter-spacing:0}
+.reference h2,.reference h3{font-family:var(--font);letter-spacing:0}
 .reference .kicker{color:#475569;letter-spacing:.09em}
 .reference .kicker span{background:none;color:#334155;border: .25mm solid #94A3B8;border-radius:0}
 .reference .topic{counter-increment:ref-topic}
@@ -299,7 +301,7 @@ li::before{content:"";position:absolute;left:0;top:.5em;width:.6em;height:.6em;b
 .reference .sources{color:#475569}
 .divider.reference-divider{background:#F7F8FA;color:#182235;border-top:2mm solid #334155}
 .divider.reference-divider .label{color:#475569}
-.divider.reference-divider .wordmark{font-family:"Noto Serif",Georgia,"Liberation Serif",serif;font-size:35pt;letter-spacing:-.025em}
+.divider.reference-divider .wordmark{font-family:var(--font);font-size:35pt;letter-spacing:-.025em}
 .divider.reference-divider p{color:#475569}
 .divider.reference-divider svg{opacity:.085}
 .chapter header{break-inside:avoid;break-after:avoid}
@@ -369,7 +371,7 @@ figcaption{font-size:7.2pt;color:#64748B;margin-top:1.6mm}
 .portrait{float:right;width:47mm;margin:0 0 4mm 7mm}
 .portrait img{border-radius:5mm;border:1.3mm solid var(--navy)}
 .back{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;break-after:auto}
-.back svg{width:26mm;height:26mm}
+.back svg:not(.sc-cityscape){width:26mm;height:26mm}
 .back .wordmark{font-size:32pt;margin-top:5mm}
 .back .tag{font-size:12.5pt;color:var(--sky);margin:2.5mm 0 14mm}
 .back p{font-size:8.6pt;color:var(--sky);max-width:118mm;line-height:1.6;margin:0 0 2.5mm}
@@ -387,12 +389,13 @@ STRAPS = {
 def document(manual: dict, pages: dict[int, int] | None = None) -> str:
     tokens = _tokens()
     import smoothcast_assets
+    from portal_brand_scene import city_svg
     tagline = html.escape(smoothcast_assets.TAGLINE)
     css = CSS.replace("__VERSION__", manual["version"])
-    for key in ("text", "muted", "accent", "boot_bg", "boot_glow_from", "boot_glow_to", "boot_text"):
+    for key in ("text", "muted", "accent", "boot_bg", "boot_glow_from", "boot_glow_to", "boot_text", "scene_accent"):
         css = css.replace(f"__{key.upper()}__", tokens[key])
     version, date = html.escape(manual["version"]), html.escape(manual["date"])
-    body = [f'<section class="full cover">{_mark("mCover")}<div class="wordmark">SmoothCast</div>'
+    body = [f'<section class="full cover">{city_svg("manual-cover")}{_mark("mCover")}<div class="wordmark">SmoothCast</div>'
             f'<div class="tag">{tagline}</div><div class="rule"></div>'
             '<div class="title">Product guide and technical reference</div>'
             '<div class="sub">Your media on every screen, and the whole room in control</div>'
@@ -431,7 +434,7 @@ def document(manual: dict, pages: dict[int, int] | None = None) -> str:
             number += 1
             body.append(_chapter(number, f'{part["label"]}  ·  {part["title"]}', chapter["title"],
                                  chapter["lines"], cards=index == 0))
-    body.append(f'<section class="full back">{_mark("mBack")}<div class="wordmark">SmoothCast</div>'
+    body.append(f'<section class="full back">{city_svg("manual-back")}{_mark("mBack")}<div class="wordmark">SmoothCast</div>'
                 f'<div class="tag">{tagline}</div>'
                 "<p><b>github.com/gmanldn/smoothcast</b></p>"
                 "<p>Free software under the GNU General Public License, version 3 or later, "

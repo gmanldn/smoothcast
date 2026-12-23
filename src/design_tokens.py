@@ -10,58 +10,62 @@ from __future__ import annotations
 import accent
 
 DARK = {
-    "bg": "#0B1220",
-    "card": "#151F30",
+    "bg": "#141A21",
+    "card": "#202830",
     "text": "#F4F7FB",
-    "muted": "#B7C4D6",
-    "dim": "#9AACC3",
-    "accent": "#76C7FF",
-    "on_accent": "#0B1220",
-    "input": "#101A2A",
-    "border": "#74859E",
-    "line": "#FFFFFF14",
-    "chip_line": "#FFFFFF18",
-    "header_line": "#40516A",
-    "secondary": "#293B52",
+    "muted": "#BEC9D3",
+    "dim": "#A5B3C1",
+    "accent": "#32CFDB",
+    "on_accent": "#102128",
+    "input": "#171F27",
+    "border": "#7E8C99",
+    "line": "#FFFFFF20",
+    "chip_line": "#FFFFFF24",
+    "header_line": "#536170",
+    "secondary": "#303B45",
     "on_secondary": "#F4F7FB",
     "danger": "#FFB4A9",
     "warn": "#F5C451",
     "ok": "#7EE0A2",
     "info": "#8FC7FF",
     "focus": "#FFD166",
-    "vote": "#203951",
-    "vote_line": "#76C7FF66",
-    "on_vote": "#D9EDFF",
-    "vote_on": "#245F93",
-    "nav": "#202F44",
-    "nav_hover": "#30445F",
+    "vote": "#243B45",
+    "vote_line": "#32CFDB66",
+    "on_vote": "#E0F3F5",
+    "vote_on": "#245A6C",
+    "nav": "#202830",
+    "nav_outline": "#87BCE8",
+    "entry_outline": "#42A6FF",
+    "nav_active": "#B4DAFA",
+    "nav_selected": "#24394A",
+    "nav_hover": "#303B45",
     "on_nav": "#F4F7FB",
     "qr_paper": "#FFFFFF",
-    "media_surface": "#0B1220",
+    "media_surface": "#141A21",
     "media_text": "#F4F7FB",
     "scrim": "#000B",
     "shadow": "#0002",
     "avatar_text": "#08101A",
-    "boot_bg": "#050D2B",
-    "boot_glow_from": "#074BAF",
-    "boot_glow_to": "#0754B9",
+    "boot_bg": "#111B25",
+    "boot_glow_from": "#1E3948",
+    "boot_glow_to": "#36404D",
     "boot_title": "#FFFFFF",
-    "boot_text": "#B7D6FF",
+    "boot_text": "#D6E3EB",
 }
 LIGHT = {
-    "bg": "#F4F7FB",
+    "bg": "#F5F7F8",
     "card": "#FFFFFF",
     "text": "#0B1220",
     "muted": "#475569",
     "dim": "#52637B",
-    "accent": "#126397",
+    "accent": "#006B78",
     "on_accent": "#FFFFFF",
-    "input": "#EAF0F6",
+    "input": "#EDF1F3",
     "border": "#64748B",
     "line": "#0F172A1A",
     "chip_line": "#0F172A1F",
     "header_line": "#CBD5E1",
-    "secondary": "#E1E9F2",
+    "secondary": "#E1E7EB",
     "on_secondary": "#18263A",
     "danger": "#B42318",
     "warn": "#8A5A00",
@@ -72,8 +76,12 @@ LIGHT = {
     "vote_line": "#12639766",
     "on_vote": "#153D62",
     "vote_on": "#126397",
-    "nav": "#E1E9F2",
-    "nav_hover": "#CBD9E8",
+    "nav": "#E1E7EB",
+    "nav_outline": "#376B99",
+    "entry_outline": "#1469BC",
+    "nav_active": "#174B7A",
+    "nav_selected": "#DCEBF8",
+    "nav_hover": "#D4E0E4",
     "on_nav": "#18263A",
     "qr_paper": "#FFFFFF",
     "media_surface": "#0B1220",
@@ -81,15 +89,60 @@ LIGHT = {
     "scrim": "#000B",
     "shadow": "#0F172A1A",
     "avatar_text": "#08101A",
-    "boot_bg": "#050D2B",
-    "boot_glow_from": "#074BAF",
-    "boot_glow_to": "#0754B9",
+    "boot_bg": "#111B25",
+    "boot_glow_from": "#1E3948",
+    "boot_glow_to": "#36404D",
     "boot_title": "#FFFFFF",
-    "boot_text": "#B7D6FF",
+    "boot_text": "#D6E3EB",
 }
+# Cinematic media surfaces intentionally retain their dark palette in both schemes.
+# Decorative imagery is suppressed when the user requests higher contrast.
+_CINEMATIC = {
+    "scene_bg": "#111B25",
+    "scene_card": "#17232D",
+    "scene_text": "#F2F7FF",
+    "scene_muted": "#D8E7F8",
+    "scene_ink": "#0B141D",
+    "scene_glow": "#2B758A",
+    "scene_track": "#B8D8FA",
+    "scene_accent": "#58D2DB",
+    "scene_accent_end": "#97D4D9",
+    "scene_status": "#EEF5FF",
+    "scene_hint": "#B8CDE3",
+    "scene_button": "#12273C",
+    "scene_button_text": "#E5F0FF",
+    "scene_border": "#8297A6",
+    "scene_panel_border": "#91B5D5",
+    "scene_panel": "#18252E",
+    "scene_panel_text": "#D4E3F4",
+    "scene_link": "#A7D9FB",
+}
+# The room masthead keeps the owner-approved emblem blues in both schemes (#5138);
+# the literals live here so the served stylesheet only references tokens.
+_MASTHEAD = {"brand_mark_from": "#153B65", "brand_mark_to": "#102237",
+             "brand_mark_edge": "#387CBA", "brand_mark_glow": "#2764F526"}
+# Inviting entry actions use a fixed brand pair, independent of user accent.
+_ROOM_GLOW = {"dark": "#6FE08F", "light": "#1F9A4F"}
+# The splash remains cinematic in both schemes. Rebrand these semantic roles
+# independently of user accent and ordinary pane-title glow.
+_CINEMATIC.update(scene_wordmark=_ROOM_GLOW["dark"], scene_wordmark_halo=DARK["entry_outline"])
+# Signature Sweep / Electric Glass (owner approval #8595). The brighter
+# blue endpoint preserves the existing 7:1 contrast requirement.
+_ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
+                 "entry_text": "#071B2D", "button_glass_from": "#102D49",
+                 "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
+                 "button_glow": "#2685F3", "button_disabled": "#40566B",
+                 "button_disabled_text": "#F4F7FB"}
+for _palette in (DARK, LIGHT):
+    _palette.update(_ENTRY_ACTION)
+    _palette["button_focus"] = "#67DFFF" if _palette is DARK else "#1469BC"
+    _palette["room_glow"] = _ROOM_GLOW["dark" if _palette is DARK else "light"]
+    _palette.update(_CINEMATIC)
+    _palette.update(_MASTHEAD)
 SCHEMES = {"dark": DARK, "light": LIGHT}
 # Overrides applied on top of the active scheme for prefers-contrast: more.
-HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text"}
+HIGH_CONTRAST = {"muted": "text", "dim": "text", "border": "text", "header_line": "text",
+                 "nav_outline": "text", "nav_active": "text"}
 # forced-colors: active (Windows contrast themes) hands colour choice to the user's
 # palette, so every surface/text pair maps to a CSS system colour pair that the OS
 # guarantees readable. QR paper, scrim, shadow and avatar text stay literal.
@@ -103,8 +156,70 @@ FORCED = {
     "focus": "Highlight", "vote": "Canvas", "vote_line": "ButtonBorder",
     "on_vote": "CanvasText", "vote_on": "Highlight", "nav": "ButtonFace",
     "nav_hover": "ButtonFace", "on_nav": "ButtonText",
+    "nav_outline": "ButtonText", "nav_active": "Highlight", "nav_selected": "ButtonFace",
     "media_surface": "Canvas", "media_text": "CanvasText",
+    "scene_bg": "Canvas",
+    "scene_card": "Canvas",
+    "scene_text": "CanvasText",
+    "scene_muted": "CanvasText",
+    "scene_ink": "Canvas",
+    "scene_glow": "Highlight",
+    "scene_wordmark": "CanvasText",
+    "scene_wordmark_halo": "Canvas",
+    "scene_track": "ButtonBorder",
+    "scene_accent": "Highlight",
+    "scene_accent_end": "Highlight",
+    "scene_status": "CanvasText",
+    "scene_hint": "CanvasText",
+    "scene_button": "ButtonFace",
+    "scene_button_text": "ButtonText",
+    "scene_border": "ButtonBorder",
+    "scene_panel_border": "ButtonBorder",
+    "scene_panel": "Canvas",
+    "scene_panel_text": "CanvasText",
+    "scene_link": "LinkText",
+    "brand_mark_from": "Canvas", "brand_mark_to": "Canvas",
+    "brand_mark_edge": "ButtonBorder", "brand_mark_glow": "Canvas",
+    "entry_fill": "ButtonFace", "entry_fill_end": "ButtonFace",
+    "entry_text": "ButtonText", "entry_outline": "ButtonBorder",
+    "button_glass_from": "ButtonFace", "button_glass_to": "ButtonFace",
+    "button_glass_text": "ButtonText", "button_glow": "Canvas",
+    "button_disabled": "ButtonFace", "button_disabled_text": "GrayText",
+    "button_focus": "Highlight",
 }
+
+
+# Machine-readable inventory of every palette token (#7785 phase 1). Group is
+# explicit so a new token fails the registry test until it is classified.
+_TOKEN_GROUPS = {
+    "surface": ("bg", "card", "input", "secondary", "vote", "nav", "nav_selected", "nav_hover",
+                "media_surface", "qr_paper", "boot_bg"),
+    "text": ("text", "muted", "dim", "on_accent", "on_secondary", "on_vote", "on_nav",
+             "media_text", "avatar_text", "boot_title", "boot_text"),
+    "line": ("border", "line", "chip_line", "header_line", "vote_line", "nav_outline",
+             "entry_outline", "nav_active", "focus"),
+    "status": ("danger", "warn", "ok", "info", "accent", "vote_on"),
+    "effect": ("scrim", "shadow", "room_glow", "boot_glow_from", "boot_glow_to",
+               "brand_mark_from", "brand_mark_to", "brand_mark_edge", "brand_mark_glow"),
+    "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
+    "scene": tuple(_CINEMATIC),
+}
+
+
+def token_registry() -> dict[str, dict[str, object]]:
+    """Token name -> group, display name, scheme values, overrides and scope."""
+    registry: dict[str, dict[str, object]] = {}
+    for group, names in _TOKEN_GROUPS.items():
+        for name in names:
+            registry[name] = {
+                "group": group,
+                "label": name.replace("_", " ").capitalize(),
+                "values": {scheme: values[name] for scheme, values in SCHEMES.items()},
+                "high_contrast": HIGH_CONTRAST.get(name),
+                "forced_colors": FORCED.get(name),
+                "scope": "user-accent" if name in {"accent", "on_accent"} else "fixed",
+            }
+    return registry
 
 
 def _vars(values: dict[str, str], scheme: str | None) -> str:

@@ -11,11 +11,12 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import media_probe_runner
 import streamer
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 
 class AudioTrackTests(unittest.TestCase):
@@ -49,7 +50,7 @@ class AudioTrackTests(unittest.TestCase):
                 ],
             }
             completed = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
-            with mock.patch.object(streamer.subprocess, "run", return_value=completed):
+            with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=completed):
                 media = streamer.ffprobe(path)
         self.assertEqual(media.audio_tracks, 2)
         self.assertEqual([t.index for t in media.audio_streams], [0, 1])
@@ -148,6 +149,7 @@ class AudioTrackTests(unittest.TestCase):
                 self.assertIn("0:a:1", encoder.args[0])
             self.assertEqual(session.state.audio_track_index, 1)
 
+    @requires_gui_modules("doomed")
     def test_ui_carries_selection_through_cast_restart_and_previews(self):
         source = combined_source()
         from config_defaults import DEFAULTS  # defaults moved out of cast_widgets

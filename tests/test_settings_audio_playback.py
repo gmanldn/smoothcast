@@ -10,7 +10,9 @@ def test_defaults_match_the_documented_defaults():
 def test_corrupt_values_fall_back_instead_of_crashing():
     s = st.Settings.from_config({"audio_gain": "loud", "audio_loudness": "extreme", "music_autogain": "yes",
                                  "playback_speed": float("nan"), "sleep_fade_seconds": None, "loop": 1})
-    assert s.audio == st.AudioSettings() and s.playback == st.PlaybackSettings()
+    import dialogue_compressor
+    neutral = tuple(dialogue_compressor.custom_from_config({}).items())  # #6225: Custom values fall back to neutral
+    assert s.audio == st.AudioSettings(compressor_custom=neutral) and s.playback == st.PlaybackSettings()
 
 
 def test_sleep_deadline_is_armed_only_for_a_finite_positive_value():
@@ -143,3 +145,44 @@ def test_positions_keep_only_finite_numeric_entries():
         assert st.HistorySettings.from_config({"positions": bad}).positions == {}
     raw = {"/a": 12, "/b": 1.5, "/c": True, "/d": "9", "/e": float("nan"), "/f": float("inf"), 7: 3}
     assert st.HistorySettings.from_config({"positions": raw}).positions == {"/a": 12.0, "/b": 1.5}
+
+
+def test_ducking_level_defaults_clamps_and_is_honestly_saved_only():
+    import settings_catalog
+    assert st.AudioSettings.from_config({}).ducking_db == -12.0
+    for raw, want in ((-6, -6.0), (-99, -24.0), (5, 0.0), ("loud", -12.0), (float("nan"), -12.0)):
+        assert st.AudioSettings.from_config({"ducking_db": raw}).ducking_db == want
+    item = settings_catalog.HOST_CONTROLS["ducking_db"]
+    assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
+    import portal_audio_panel
+    assert "audioSetting-ducking_db" in portal_audio_panel.panel_html()
+
+
+def test_subtitle_boost_defaults_clamps_and_is_honestly_saved_only():
+    import settings_catalog
+    import portal_audio_panel
+    import config_control
+    from config_defaults import DEFAULTS
+    assert st.AudioSettings.from_config({}).subtitle_boost_db == 0.0
+    for raw, want in ((3, 3.0), (-5, 0.0), (99, 12.0), ("loud", 0.0), (float("nan"), 0.0)):
+        assert st.AudioSettings.from_config({"subtitle_boost_db": raw}).subtitle_boost_db == want
+    item = settings_catalog.HOST_CONTROLS["subtitle_boost_db"]
+    assert item["group"] == "Audio" and "not yet applied" in item["apply_timing"]
+    assert "audioSetting-subtitle_boost_db" in portal_audio_panel.panel_html()
+    assert config_control.sanitise_config({"subtitle_boost_db": 99}, DEFAULTS)["subtitle_boost_db"] == 0.0
+
+
+def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
+    """Historical test ID; delay is now applied by the Cast path."""
+    import settings_catalog
+    import portal_audio_panel
+    import config_control
+    from config_defaults import DEFAULTS
+    assert st.AudioSettings.from_config({}).audio_sync_ms == 0.0
+    for raw, want in ((120, 120.0), (-9999, -5000.0), (9999, 5000.0), ("late", 0.0), (float("nan"), 0.0)):
+        assert st.AudioSettings.from_config({"audio_sync_ms": raw}).audio_sync_ms == want
+    item = settings_catalog.HOST_CONTROLS["audio_sync_ms"]
+    assert item["group"] == "Audio" and "next cast" in item["apply_timing"]
+    assert "per-film delay takes precedence" in item["description"]
+    assert "audioSetting-audio_sync_ms" in portal_audio_panel.panel_html()
+    assert config_control.sanitise_config({"audio_sync_ms": 99999}, DEFAULTS)["audio_sync_ms"] == 0.0

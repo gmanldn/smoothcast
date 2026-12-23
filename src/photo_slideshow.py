@@ -109,6 +109,8 @@ def plan(names: list[str], seconds: float = DEFAULT_S, shuffle: bool = False, se
 def concat_list(paths: list[str], seconds: float) -> str:
     """ffmpeg concat-demuxer listing (last file repeated so its duration is honoured)."""
     def esc(p):
+        if any(c in p for c in "\r\n\0"):
+            raise ValueError("a path with a line break cannot be listed for ffmpeg")
         return p.replace("'", "'\\''")
     lines = [f"file '{esc(p)}'\nduration {seconds:g}" for p in paths]
     if paths:

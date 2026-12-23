@@ -13,6 +13,8 @@ from typing import Callable, Protocol
 
 from portal_errors import PortalRequestError
 import settings_catalog
+import dialogue_compressor
+import parametric_eq
 
 HOST_ONLY_SETTINGS = "Only the host computer can change these settings"
 
@@ -53,15 +55,72 @@ def settings_read(cfg: dict) -> dict[str, object]:
     return settings_catalog.host_setting_values(cfg)
 
 
+def settings_shared_read(cfg: dict) -> dict[str, object]:
+    """Shared media and appearance values only; admin keys never leave the host route (#7615)."""
+    values = settings_catalog.host_setting_values(cfg)
+    return {key: values[key] for key in values if key in settings_catalog.SHARED_MEDIA_KEYS}
+
+
+def _restore_compressor(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
+                        effects: HostSettingsEffects) -> dict[str, object]:
+    """One validated snapshot, one save; reject a stale restore without mutation."""
+    current = settings_catalog.host_setting_values(cfg)
+    expected = snapshot["expected"]
+    keys = {name: dialogue_compressor.config_key(name) for name in dialogue_compressor.RANGES}
+    if (current["compressor_preset"] != expected["preset"]
+            or any(current[key] != expected["parameters"][name] for name, key in keys.items())):
+        raise PortalRequestError(409, "Compressor settings changed; refresh them before restoring a snapshot")
+    if current["audio"] != "dialogue":
+        raise PortalRequestError(409, "Select the Dialogue profile before restoring a compressor snapshot")
+    updates = {key: snapshot["parameters"][name] for name, key in keys.items()}
+    updates["compressor_preset"] = dialogue_compressor.CUSTOM
+    candidate = {**cfg, **updates}
+    save(candidate)
+    cfg.update(updates)
+    for key, value in updates.items():
+        effects.widget(key, value)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
+def _restore_eq(cfg: dict, snapshot: dict, *, save: Callable[[dict], object],
+                effects: HostSettingsEffects) -> dict[str, object]:
+    """Restore the complete EQ state in one save, or reject a stale snapshot."""
+    current = settings_catalog.host_setting_values(cfg)
+    expected = snapshot["expected"]
+    if (current["eq_preset"] != expected["preset"]
+            or current["eq_bands"] != parametric_eq.format_bands(expected["bands"])
+            or current["eq_bypass"] != expected["bypass"]):
+        raise PortalRequestError(409, "EQ settings changed; refresh them before restoring a snapshot")
+    state = snapshot["state"]
+    updates = {"eq_preset": state["preset"], "eq_bands": state["bands"], "eq_bypass": state["bypass"]}
+    candidate = {**cfg, **updates}
+    save(candidate)
+    cfg.update(updates)
+    for key, value in updates.items():
+        effects.widget(key, value)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
 def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
                     effects: HostSettingsEffects = NO_EFFECTS) -> dict[str, object]:
-    """Validate, apply, persist and echo one allowlisted host setting."""
+    """Validate and persist an allowlisted setting or a complete audio snapshot."""
+    if "settings" in payload:
+        return settings_update_project_choices(
+            cfg, payload.get("settings"), save=save, effects=effects)
     try:
         key, value = settings_catalog.validate_host_setting(
             payload.get("key"), payload.get("value"))
     except settings_catalog.HostSettingError as exc:
         raise PortalRequestError(400, exc.message) from exc
+    if key == "compressor_preset" and isinstance(value, dict):
+        return _restore_compressor(cfg, value, save=save, effects=effects)
+    if key == "eq_preset" and isinstance(value, dict):
+        return _restore_eq(cfg, value, save=save, effects=effects)
     cfg[key] = value
+    if key == "portal_port":
+        cfg["portal_port_custom"] = value != 0
     if key == "color_scheme":
         # A fixed scheme ends time-of-day switching, as in desktop Preferences.
         cfg["auto_theme"] = False
@@ -72,10 +131,47 @@ def settings_update(cfg: dict, payload: dict, *, save: Callable[[dict], object],
         effects.accent(value)
     elif key == "density":
         effects.density(value)
+    if key == "eq_bands" and value:
+        cfg["eq_preset"] = "custom"  # edited bands are the custom curve
     if key == "quality":
         cfg["quality_auto"] = False  # a chosen quality ends automatic selection
     effects.widget(key, value)
     save(cfg)
+    effects.saved()
+    return settings_catalog.host_setting_values(cfg)
+
+
+def settings_update_project_choices(cfg: dict, value: object, *,
+                                    save: Callable[[dict], object],
+                                    effects: HostSettingsEffects = NO_EFFECTS
+                                    ) -> dict[str, object]:
+    """Validate and persist a project Audio/Captions snapshot in one write."""
+    if not isinstance(value, dict) or set(value) != {"mix", "subtitle"}:
+        raise PortalRequestError(400, "Project choices must include mix and subtitle objects")
+    updates: dict[str, object] = {}
+    groups = {"mix": "Audio", "subtitle": "Captions"}
+    for section, group in groups.items():
+        entries = value[section]
+        if not isinstance(entries, dict):
+            raise PortalRequestError(400, "Project choices must be objects")
+        for key, raw in entries.items():
+            descriptor = settings_catalog.HOST_CONTROLS.get(key) if isinstance(key, str) else None
+            if descriptor is None or descriptor["group"] != group:
+                raise PortalRequestError(400, "Project contains an unsupported setting")
+            try:
+                checked_key, checked = settings_catalog.validate_host_setting(key, raw)
+            except settings_catalog.HostSettingError as exc:
+                raise PortalRequestError(400, exc.message) from exc
+            updates[checked_key] = checked
+
+    candidate = {**cfg, **updates}
+    try:
+        save(candidate)
+    except OSError as exc:
+        raise PortalRequestError(503, "Project choices could not be saved") from exc
+    cfg.update(updates)
+    for key, setting in updates.items():
+        effects.widget(key, setting)
     effects.saved()
     return settings_catalog.host_setting_values(cfg)
 
@@ -117,7 +213,7 @@ def music_autogain(cfg: dict, payload: dict, *, save: Callable[[dict], object]) 
     return set_music_autogain(cfg, value, save=save)
 
 
-NO_RECEIVER = "No reachable room receiver. Ask the host to select a TV or speaker."
+NO_RECEIVER = "No reachable TV or speaker. Ask the host to select one."
 
 
 def upload_target(cfg: dict, *, receiver: str, host: object, state: object,

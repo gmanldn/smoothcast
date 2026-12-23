@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import types
 
 import pytest
 
@@ -45,6 +46,28 @@ def test_add_modify_delete_produce_ordered_changelog(tmp_path):
     ops = [(c["op"]) for c in idx.changes_since(epoch, seq)]
     assert sorted(ops) == ["delete", "delete", "upsert"]
     assert idx.count() == 1
+
+
+def test_scan_captures_same_file_identity_as_post_hash_stat(tmp_path):
+    idx, _folder, lib = make(tmp_path)
+    media = lib / "identity.mkv"
+    media.write_bytes(b"stable media bytes")
+    try:
+        found, complete = idx._walk(lib)
+        assert complete and len(found) == 1
+        rel, observed = found[0]
+        current = media.stat()
+        assert rel == "identity.mkv"
+        assert (observed.st_dev, observed.st_ino, observed.st_size,
+                observed.st_mtime_ns, observed.st_ctime_ns) == (
+                    current.st_dev, current.st_ino, current.st_size,
+                    current.st_mtime_ns, current.st_ctime_ns)
+        assert idx.scan_all()["added"] == 1
+        key = fingerprint.quick_hash(media)
+        assert idx.resolve_path(key) == media.resolve()
+        assert idx.scan_all()["skipped"] == 1
+    finally:
+        idx._conn.close()
 
 
 def test_unchanged_files_are_not_rehashed(tmp_path, monkeypatch):
@@ -197,14 +220,200 @@ def test_hostile_stored_rel_path_is_not_resolved(tmp_path, rel):
     assert idx.revalidate(key) is None
 
 
-def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path):
+@pytest.mark.parametrize("synthetic", [False, True])
+def test_non_utf8_filename_is_skipped_without_aborting_the_scan(tmp_path, monkeypatch, synthetic):
     idx, _f, lib = make(tmp_path)
-    (lib / "a.mkv").write_bytes(b"x" * 10)
-    try:
-        with open(os.path.join(os.fsencode(lib), b"bad\xff.mkv"), "wb") as handle:
-            handle.write(b"y" * 10)
-    except OSError:
-        pytest.skip("filesystem rejects non-UTF-8 names")
-    (lib / "z.mkv").write_bytes(b"z" * 10)
+    first, last = lib / "a.mkv", lib / "z.mkv"
+    first.write_bytes(b"x" * 10)
+    last.write_bytes(b"z" * 10)
+    malformed = "bad\udcff.mkv"
+    # Windows byte paths are UTF-8/surrogatepass, not POSIX surrogateescape.
+    # Keep native enumeration for valid files and inject the malformed name
+    # at the discovery boundary when the filesystem cannot represent it.
+    native = False
+    if not synthetic and os.name != "nt":
+        try:
+            (lib / malformed).write_bytes(b"y" * 10)
+            native = True
+        except (OSError, UnicodeError):
+            pass
+    if not native:
+        placeholder = lib / "bad-é.mkv"
+        placeholder.write_bytes(b"y" * 10)
+        walk = idx._walk
+
+        def discovered(root):
+            found, complete = walk(root)
+            assert complete and sum(rel == placeholder.name for rel, _ in found) == 1
+            return [(malformed if rel == placeholder.name else rel, info)
+                    for rel, info in found], complete
+
+        monkeypatch.setattr(idx, "_walk", discovered)
+
     result = idx.scan_all()
     assert result["added"] == 2 and result["skipped"] == 1 and idx.count() == 2
+    first.unlink()
+    again = idx.scan_all()
+    assert again["removed"] == 1 and idx.count() == 1
+    assert again["added"] == 0 and again["skipped"] == 2
+
+
+def test_technical_facts_persist_without_duration_and_backfill_once(tmp_path, monkeypatch):
+    calls = []
+
+    def probe(path):
+        calls.append(path)
+        return {"format": {"size": "50", "filename": "/private/path"},
+                "streams": [{"codec_type": "video", "codec_name": "hevc", "width": 1920}]}
+
+    idx, folder, lib = make(tmp_path, probe=probe)
+    (lib / "sample.mkv").write_bytes(b"x" * 50)
+    idx.scan_all()
+    key = fingerprint.quick_hash(lib / "sample.mkv")
+    expected = {"size": 50, "streams": [{"codec_type": "video", "codec_name": "hevc", "width": 1920}]}
+    assert idx.technical_facts(key) == expected
+    assert "technical_facts" not in idx.entry(key)
+    idx.scan_all()
+    assert len(calls) == 1
+    idx._conn.execute("UPDATE entries SET technical_facts=NULL")
+    idx._conn.commit()
+    before = idx.generation()
+    idx._conn.close()
+    idx, folder, lib = make(tmp_path, probe=probe)
+
+    def no_hash(_):
+        pytest.fail("unchanged file must not be rehashed")
+
+    monkeypatch.setattr(fingerprint, "quick_hash", no_hash)
+    idx.scan_all()
+    assert idx.technical_facts(key) == expected
+    assert idx.generation() == before
+    idx.scan_all()
+    assert len(calls) == 2
+    (lib / "sample.mkv").unlink()
+    idx.scan_all()
+    assert idx.technical_facts(key) == {}
+
+
+def test_changed_during_probe_does_not_publish_evidence(tmp_path):
+    def probe(path):
+        path.write_bytes(b"modified")
+        return {"format": {"size": "50"}}
+
+    idx, _folder, lib = make(tmp_path, probe=probe)
+    (lib / "sample.mkv").write_bytes(b"x" * 50)
+    idx.scan_all()
+    assert idx.count() == 0
+
+
+def test_walk_never_revisits_a_directory_that_re_enters_an_ancestor(tmp_path, monkeypatch):
+    """A bind mount (or reparse point) can show an ancestor again as a real dir.
+
+    Creating one needs root, so the re-entrant entry is faked: ``b/back``
+    resolves to ``b`` itself (same ``st_dev``/``st_ino``, exactly what a bind
+    mount reports). Without the guard the walk pushes ``back`` forever; the
+    call budget turns that regression into a fast failure, not a hang.
+    """
+    idx, _folder, lib = make(tmp_path)
+    b_dir = lib / "b"
+    b_dir.mkdir()
+    (b_dir / "clip.mkv").write_bytes(b"x" * 32)
+    back = b_dir / "back"
+    calls: list[str] = []
+
+    class Entry:
+        def __init__(self, path, directory):
+            self.path, self.name, self._dir = str(path), Path(path).name, directory
+
+        def is_symlink(self):
+            return False
+
+        def is_dir(self, follow_symlinks=False):
+            return self._dir
+
+        def is_file(self, follow_symlinks=False):
+            return not self._dir
+
+    real_scandir, real_stat = os.scandir, os.stat
+
+    class Listing:
+        def __init__(self, directory):
+            self.entries = list(real_scandir(directory))
+            if Path(directory) == b_dir:
+                self.entries.append(Entry(back, True))
+
+        def __enter__(self):
+            return iter(self.entries)
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_scandir(directory):
+        calls.append(str(directory))
+        if len(calls) > 12:
+            raise AssertionError(f"walk revisited directories: {calls}")
+        return Listing(b_dir if Path(directory) == back else directory)
+
+    def fake_stat(path, *args, **kwargs):
+        return real_stat(b_dir if Path(str(path)) == back else path, *args, **kwargs)
+
+    monkeypatch.setattr(li, "os", types.SimpleNamespace(
+        scandir=fake_scandir, stat=fake_stat, path=os.path, sep=os.sep))
+    try:
+        found, complete = idx._walk(lib)
+    finally:
+        idx._conn.close()
+    assert complete is True
+    assert [rel for rel, _ in found] == ["b/clip.mkv"]
+    assert str(back) not in calls, calls      # deduped, never scanned
+    assert sorted(calls) == sorted([str(lib), str(b_dir)]), calls
+
+
+def test_first_scan_commits_in_batches_not_once_per_file(tmp_path):
+    """#5966: each commit is a disk sync; a first scan must not pay one per file."""
+    idx, folder, lib = make(tmp_path)
+    for i in range(30):
+        (lib / f"Track {i}.mp3").write_bytes(b"x" * (10 + i))
+    commits: list[str] = []
+    idx._conn.set_trace_callback(lambda sql: commits.append(sql) if sql == "COMMIT" else None)
+    assert idx.scan_all()["added"] == 30
+    assert len(commits) <= 3
+    assert idx.count() == 30
+    _origin, epoch, seq = idx.generation()
+    assert seq == 30 and len(idx.changes_since(epoch, 0)) == 30
+
+
+def test_a_stopped_scan_still_commits_what_it_indexed(tmp_path):
+    idx, folder, lib = make(tmp_path)
+    for i in range(5):
+        (lib / f"Track {i}.mp3").write_bytes(b"x" * (10 + i))
+    seen = []
+
+    def probe(path):
+        seen.append(path)
+        if len(seen) == 3:
+            idx._stop.set()
+        return {}
+    idx.probe = probe
+    idx.scan_all()
+    assert idx._conn.in_transaction is False
+    assert idx.count() >= 3
+
+
+def test_database_open_uses_the_shared_bounded_connection_helper(tmp_path, monkeypatch):
+    import sqlite_busy
+
+    seen = []
+    real = sqlite_busy.connect_bounded
+
+    def spy(database, budget="background", **kwargs):
+        seen.append((budget, kwargs.get("check_same_thread")))
+        return real(database, budget, **kwargs)
+
+    monkeypatch.setattr(sqlite_busy, "connect_bounded", spy)
+    connection = li._open(tmp_path / "idx" / "library.db")
+    try:
+        assert seen == [("background", False)]
+        assert connection.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
+    finally:
+        connection.close()

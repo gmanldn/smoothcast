@@ -1,4 +1,5 @@
 """Tracker book (#2270): untrusted harvest, ranking, eviction, ordering. No network."""
+import pytest
 import magnet_sources
 import tracker_book as tb
 
@@ -131,12 +132,198 @@ def test_background_refresh_uses_the_task_runtime_and_releases_its_guard(tmp_pat
 
         def submit(self, work_class, scope, fn, on_done=None):
             submitted.append(work_class)
-            fn(scope)  # run inline so the test is deterministic
-            return object()
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn(scope))  # run inline so the test is deterministic
+            return future
 
     monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
-    monkeypatch.setattr(tb, "refresh", lambda fetch, book: submitted.append("refreshed"))
+    monkeypatch.setattr(tb, "refresh", lambda fetch, book, **kwargs: submitted.append("refreshed"))
     assert tb.refresh_in_background(lambda url, limit: b"", b)
     assert submitted == ["network", "refreshed"]
     assert tb._REFRESH_LOCK.acquire(blocking=False)  # the guard was released
     tb._REFRESH_LOCK.release()
+
+
+def test_fresh_book_has_release_trackers_before_network_refresh(tmp_path):
+    now = [tb.BOOTSTRAP_OBSERVED_AT + 60]
+    b = book(tmp_path, now)
+    owner = ["https://owner.example.org/announce"]
+    assert len(tb.BOOTSTRAP_TRACKERS) == len(set(tb.BOOTSTRAP_TRACKERS)) == 12
+    assert all(tb.canonical(url) == url for url in tb.BOOTSTRAP_TRACKERS)
+    ordered = b.ordered(owner)
+    assert ordered[0] == owner[0]
+    assert set(ordered[1:]) == set(tb.BOOTSTRAP_TRACKERS)
+    assert len(b.ordered(owner, limit=3)) == 3
+    assert all(url.startswith("https://") for url in b.ordered(schemes=("https",)))
+    assert b.due()
+    snap = b.snapshot()
+    assert snap["count"] == 12 and snap["last_refresh"] == 0
+    assert all(row["last_success"] == 0 and not row["sources"]
+               for row in b.store.read()["trackers"].values())
+    assert book(tmp_path, now).ordered(owner) == ordered
+
+
+def test_bootstrap_respects_owner_opt_out_and_existing_empty_book(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    b.set_enabled(False)
+    assert b.ordered() == [] and b.snapshot()["count"] == 0
+    b.set_enabled(True)
+    b.store.update(lambda data: data.__setitem__("trackers", {}))
+    assert b.ordered() == [] and b.snapshot()["count"] == 0
+
+
+def test_bootstrap_survives_failed_refresh_and_yields_to_fresh_evidence(tmp_path):
+    now = [tb.BOOTSTRAP_OBSERVED_AT + 60]
+    b = book(tmp_path, now)
+    before = b.ordered()
+    assert tb.refresh(lambda *_: b"", b) == -1
+    assert b.ordered() == before
+    fresh = "https://fresh.example.org/announce"
+    b.ingest({"newtrackon-stable": [fresh]})
+    assert b.ordered()[0] == fresh
+    now[0] += tb.STALE_SECONDS + 1
+    b.ingest({"newtrackon-stable": [fresh]})
+    assert b.ordered() == [fresh]
+
+
+def test_ngosang_primary_success_does_not_contact_mirrors(tmp_path):
+    b = book(tmp_path, [1000.0])
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        assert limit == tb.MAX_LIST_BYTES
+        return b"https://tracker.example.org/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-best",)) == 1
+    assert calls == [tb.SOURCES["ngosang-best"][0]]
+
+
+def test_ngosang_mirrors_fail_over_without_extra_source_votes(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        if len(calls) == 1:
+            return b"\xff"
+        if len(calls) == 2:
+            return b"x" * (limit + 1)
+        return b"https://tracker.example.org/announce\nhttps://tracker.example.org/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-all",)) == 1
+    assert calls == [
+        tb.SOURCES["ngosang-all"][0],
+        "https://ngosang.github.io/trackerslist/trackers_all.txt",
+        "https://cdn.jsdelivr.net/gh/ngosang/trackerslist@master/trackers_all.txt",
+    ]
+    restored = book(tmp_path, now)
+    rows = restored.store.read()["trackers"]
+    assert rows["https://tracker.example.org/announce"]["sources"] == {"ngosang-all": now[0]}
+    assert "ngosang-all" not in restored.due_sources()
+
+
+def test_ngosang_total_outage_keeps_last_good_book(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    assert tb.refresh(lambda *_: b"https://tracker.example.org/announce", b,
+                      sources=("ngosang-best",)) == 1
+    before = b.store.read()["trackers"]
+    now[0] += tb.REFRESH_SECONDS
+    calls = []
+
+    def fetch(url, limit):
+        calls.append(url)
+        return b"http://127.0.0.1/announce"
+
+    assert tb.refresh(fetch, b, sources=("ngosang-best",)) == -1
+    assert len(calls) == 3
+    restored = book(tmp_path, now)
+    assert restored.store.read()["trackers"] == before
+    assert "ngosang-best" not in restored.due_sources()
+    now[0] += tb.RETRY_SECONDS
+    assert "ngosang-best" in restored.due_sources()
+
+def test_probe_results_decide_each_trackers_health(tmp_path):
+    book, now = _probe_book(tmp_path)
+    urls = [e["url"] for e in book.snapshot()["entries"]][:3]
+    assert {e["health"] for e in book.snapshot()["entries"]} == {"unchecked"}
+    book.record_probe(urls[0], ok=True, peers=12, millis=80)
+    book.record_probe(urls[1], ok=True, peers=0, millis=90)
+    book.record_probe(urls[2], ok=False)
+    health = {e["url"]: e for e in book.snapshot()["entries"]}
+    assert [health[u]["health"] for u in urls] == ["returning", "responding", "silent"]
+    assert health[urls[0]]["peers"] == 12 and health[urls[0]]["probe_ms"] == 80
+    assert book.snapshot()["returning"] == 1
+    now[0] += tb.STALE_SECONDS + 1  # an old check proves nothing
+    assert book.snapshot()["entries"][0]["health"] == "unchecked"
+
+
+def test_due_for_probe_is_oldest_first_and_skips_backed_off_trackers(tmp_path):
+    book, now = _probe_book(tmp_path)
+    urls = [e["url"] for e in book.snapshot()["entries"]]
+    book.record_probe(urls[0], ok=True, peers=1)
+    now[0] += 60
+    assert urls[0] not in book.due_for_probe(limit=50)
+    for _ in range(3):
+        book.record_failure(urls[1])
+    assert urls[1] not in book.due_for_probe(limit=50)
+    now[0] += 6 * 3600
+    assert urls[0] in book.due_for_probe(limit=50) and urls[1] in book.due_for_probe(limit=50)  # back-off has ended
+
+
+def _probe_book(tmp_path):
+    now = [1_800_000_000.0]
+    book = tb.Book(tmp_path / "probe.json", clock=lambda: now[0])
+    book.snapshot()
+    return book, now
+
+
+def test_host_can_switch_published_lists_off_and_the_choice_is_kept(tmp_path):
+    book, now = _probe_book(tmp_path)
+    names = list(tb.SOURCES)
+    assert book.chosen_sources() == tuple(names) and set(book.due_sources()) == set(names)
+    assert book.set_sources({names[0]: False})
+    assert names[0] not in book.chosen_sources() and names[0] not in book.due_sources()
+    lists = {row["name"]: row["on"] for row in book.snapshot()["lists"]}
+    assert lists[names[0]] is False and all(lists[n] for n in names[1:])
+    fetched = []
+    tb.refresh(lambda url, limit: fetched.append(url) or b"udp://tracker.example.org:80/announce\n", book)
+    assert tb.SOURCES[names[0]][0] not in fetched and len(fetched) == len(names) - 1
+    assert tb.Book(tmp_path / "probe.json").chosen_sources() == tuple(names[1:])
+
+
+def test_at_least_one_list_stays_on_and_unknown_names_are_refused(tmp_path):
+    book, _ = _probe_book(tmp_path)
+    for bad in ({}, {"nope": True}, {"ngosang-best": "yes"}, {n: False for n in tb.SOURCES}):
+        with pytest.raises(ValueError):
+            book.set_sources(bad)
+    assert book.chosen_sources() == tuple(tb.SOURCES)
+
+
+def test_owner_transports_cannot_crowd_out_compatible_harvested_trackers(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    compatible = "https://fresh.example.org/announce"
+    b.ingest({"newtrackon-stable": [compatible]})
+    owner = [f"udp://tracker{i}.example.org:6969/announce" for i in range(20)]
+    owner += ["http://owner.example.org/announce", "https://mine.example.org/announce"]
+    assert b.ordered(owner, limit=2, schemes=("https",)) == [
+        "https://mine.example.org/announce", compatible]
+    assert b.ordered(owner, limit=1) == owner[:1]
+    assert b.ordered(owner, limit=0) == []
+    b.set_enabled(False)
+    assert b.ordered(owner, limit=2, schemes=("https",)) == [
+        "https://mine.example.org/announce"]
+
+
+def test_tracker_selection_canonicalises_owner_and_enforces_hard_budget(tmp_path):
+    b = book(tmp_path, [tb.BOOTSTRAP_OBSERVED_AT + 60])
+    b.set_enabled(False)
+    owner = ["https://127.0.0.1/announce", "https://MINE.example.org:443/announce",
+             "https://mine.example.org/announce"]
+    assert b.ordered(owner, limit=2) == ["https://mine.example.org/announce"]
+    many = [f"https://tracker{i}.example.org/announce" for i in range(100)]
+    assert b.ordered(many, limit=1000) == many[:tb.MAX_ACTIVE]

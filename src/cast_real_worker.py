@@ -1,0 +1,245 @@
+"""Experimental single-target real Cast worker behind the private agent IPC.
+
+The existing engine performs LOAD and confirmation. One serial dispatch lane,
+separate from the agent's event/hello lock, owns all receiver effects. Only
+local files, first/replacement-after-confirmed-stop LOAD, pause/resume and
+explicit STOP are admitted. No fake buffer readiness, orphan takeover,
+automatic queue advancement or production routing.
+"""
+from __future__ import annotations
+
+from collections import OrderedDict
+from copy import deepcopy
+import hashlib
+import ipaddress
+import math
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+
+import cast_agent_protocol as proto
+import paths
+from media_worker_reservation import canonical_cast_uuid, reserve_cast_target
+
+REAL_FLAG = "SMOOTHCAST_REAL_CAST_WORKER"
+RECEIPTS = 256
+CONFIRM_SECONDS = 2.0
+
+
+def _identity(info, url):
+    if not isinstance(info, dict) or info.get("content_id") != url:
+        return None
+    app, media = info.get("receiver_session_id"), info.get("media_session_id")
+    if not isinstance(app, str) or not app or type(media) is not int or media <= 0:
+        return None
+    return url, app, media
+
+
+def _refusal(code, message):
+    return {"ok": False, "error": {"code": code, "message": message}}
+
+
+class RealWorker:
+    """Single explicitly reserved port. No receiver I/O under the agent lock."""
+
+    def __init__(self, port, target):
+        self.port = port
+        self.row = {"session": "s1", "receiver": "cast:" + canonical_cast_uuid(target),
+                    "state": "open", "generation": 0}
+        self.identity = None
+        self.uncertain = False
+        self.fenced = False
+        self._dispatch = threading.Lock()
+        self._receipts = OrderedDict()
+
+    def handle(self, agent, command, args):
+        if command == "events_since":
+            return {"ok": True, "result": agent.events_since(args["seq"])}
+        if not self._dispatch.acquire(blocking=False):
+            return _refusal("busy", "Real receiver command is unsettled.")
+        try:
+            return self._handle(agent, command, args)
+        finally:
+            self._dispatch.release()
+
+    def _handle(self, agent, command, args):
+        op = args.get("op_id")
+        digest = hashlib.sha256(proto.encode({"cmd": command, "args": args})).digest()
+        if op in self._receipts:
+            previous, reply = self._receipts[op]
+            if previous != digest:
+                return _refusal("bad_arguments", "Operation ID already belongs to another intent.")
+            self._receipts.move_to_end(op)
+            return deepcopy(reply)
+        try:
+            result = self._execute(agent, command, args)
+            reply = {"ok": True, "result": result}
+        except proto.ProtocolError as exc:
+            reply = _refusal(exc.code, str(exc))
+        except (OSError, RuntimeError, ValueError, AttributeError, TypeError):
+            # A failed physical effect must not become a synthetic success or
+            # an automatic retry. The unresolved reservation remains durable.
+            reply = _refusal("busy", "Real receiver outcome is unverified.")
+        if op is not None:
+            self._receipts[op] = (digest, deepcopy(reply))
+            if len(self._receipts) > RECEIPTS:
+                self._receipts.popitem(last=False)
+        return deepcopy(reply)
+
+    def _fence(self):
+        """Latch off for good once the reservation or target identity is lost."""
+        if self.fenced:
+            raise proto.ProtocolError("busy", "Real worker was fenced; a replacement must own the target.")
+        try:
+            self.port._require_reserved_target()
+        except PermissionError:
+            self.fenced = True
+            raise proto.ProtocolError("busy", "Real worker was fenced; a replacement must own the target.") from None
+
+    def _execute(self, agent, command, args):
+        if command in {"load", "pause", "resume", "stop"} or self.fenced:
+            self._fence()
+        if self.uncertain:
+            raise proto.ProtocolError("busy", "Real worker requires explicit reconciliation.")
+        if command == "sessions":
+            self._observe()
+            return {"sessions": [dict(self.row)], "seq": agent.seq}
+        if command == "open":
+            if args["receiver"] != self.row["receiver"] or args.get("cfg"):
+                raise proto.ProtocolError("bad_arguments", "Worker is reserved for one exact target.")
+            self._observe()
+            return dict(self.row)
+        if command not in {"status", "load", "pause", "resume", "stop"}:
+            raise proto.ProtocolError("busy", "Command not qualified on real worker.")
+        if args.get("session") != self.row["session"]:
+            raise proto.ProtocolError("unknown_session", "No such reserved session.")
+        if command == "status":
+            self._observe()
+            return dict(self.row)
+        generation = args.get("expected_generation")
+        if type(generation) is not int or generation != self.row["generation"]:
+            raise proto.ProtocolError("bad_arguments", "Exact playback generation required.")
+        if command == "load":
+            return self._load(agent, args)
+        return self._transport(agent, command, args)
+
+    def _observe(self, expected=None):
+        if self.row["state"] not in {"playing", "paused"}:
+            return
+        self._fence()
+        self._readback(expected)
+
+    def _readback(self, expected=None):
+        info = self.port.external_info()
+        if _identity(info, self.row["stream_url"]) != self.identity or self.identity is None:
+            raise OSError("Exact receiver media identity unconfirmed")
+        state = str(info.get("player_state", "")).upper()
+        if state not in {"PLAYING", "PAUSED"} or (expected is not None and state != expected):
+            raise OSError("Receiver state unconfirmed")
+        self.port.observe(info, True)
+        samples = (("position", self.port.position()), ("duration", self.port.duration()))
+        # The receiver or reservation may have changed during the readback.
+        # Do not publish a new observation under a lost reservation.
+        self._fence()
+        self.row["state"] = state.lower()
+        for key, value in samples:
+            try:
+                valid = type(value) in (float, int) and math.isfinite(value) and value >= 0
+            except OverflowError:
+                valid = False
+            if valid:
+                self.row[key] = value
+            else:
+                self.row.pop(key, None)
+
+    def _load(self, agent, args):
+        if self.row["state"] not in {"open", "ended"}:
+            raise proto.ProtocolError("busy", "Explicit confirmed STOP required before replacement.")
+        media = Path(args["media"])
+        start = args.get("start", 0.0)
+        if (type(start) not in (int, float) or not math.isfinite(start) or start < 0
+                or not media.is_absolute() or not media.is_file() or args.get("options")):
+            raise proto.ProtocolError("bad_arguments", "Only local files and explicit start are qualified.")
+        self.uncertain = True
+        if self.port.load(str(media), start) is not True:
+            raise OSError("LOAD unconfirmed")
+        # Read the actual engine's confirmed LOAD, never its optimistic clock.
+        session = self.port._session
+        state = getattr(session, "state", None)
+        url = getattr(state, "stream_url", None)
+        info = getattr(session, "receiver_ready_info", None)
+        if (getattr(state, "mode", None) != "transcode" or not isinstance(url, str)
+                or not url.startswith("http://") or _identity(info, url) is None
+                or info.get("player_state") not in {"PLAYING", "PAUSED"}):
+            raise OSError("Real HLS LOAD identity unconfirmed")
+        self.identity = _identity(info, url)
+        self.row = {"session": self.row["session"], "receiver": self.row["receiver"],
+                    "generation": self.row["generation"] + 1,
+                    "stream_url": url, "state": info["player_state"].lower()}
+        self._observe()
+        self.uncertain = False
+        agent.emit("loaded", {"session": "s1", "generation": self.row["generation"],
+                              "stream_url": url})
+        return {"generation": self.row["generation"], "stream_url": url}
+
+    def _await(self, verify):
+        deadline = time.monotonic() + CONFIRM_SECONDS
+        pause = threading.Event()
+        while True:
+            try:
+                verify()
+                return
+            except OSError:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                pause.wait(min(0.05, remaining))
+
+    def _transport(self, agent, command, args):
+        if command == "stop" and args.get("send_stop") is not True:
+            raise proto.ProtocolError("bad_arguments", "Only explicit STOP is qualified.")
+        if self.row["state"] not in {"playing", "paused"}:
+            raise proto.ProtocolError("bad_arguments", "No confirmed live receiver media.")
+        self._observe()
+        self.uncertain = True
+        if getattr(self.port, command)() is not True:
+            raise OSError("Receiver command unconfirmed")
+        if command == "stop":
+            def stopped():
+                info = self.port.external_info()
+                if not isinstance(info, dict) or info.get("player_state") != "IDLE":
+                    raise OSError("STOP unconfirmed")
+            self._await(stopped)
+            self._fence()
+            self.row["state"] = "ended"
+            self.row.pop("position", None)
+            self.row.pop("duration", None)
+            self.identity = None
+            agent.emit("ended", {"session": "s1", "reason": "stopped"})
+        else:
+            expected = "PAUSED" if command == "pause" else "PLAYING"
+            self._await(lambda: self._readback(expected))
+            agent.emit("paused" if command == "pause" else "resumed", {"session": "s1"})
+        self.uncertain = False
+        return dict(self.row)
+
+
+def create_worker(target: str, address: str) -> RealWorker:
+    """Reserve before importing the actual engine; no test-context LAN access."""
+    if os.environ.get(REAL_FLAG) != "1":
+        raise PermissionError("Real Cast worker requires explicit experimental opt-in")
+    target = canonical_cast_uuid(target)
+    host, _, port = address.rpartition(":")
+    ip = ipaddress.IPv4Address(host)
+    if port != "8009" or ip.is_unspecified or ip.is_multicast:
+        raise ValueError("Explicit IPv4 Cast endpoint required")
+    if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1" and not ip.is_loopback:
+        raise PermissionError("Test context forbids real receiver access")
+    if paths.media_worker_id() is not None or "streamer" in sys.modules or "server" in sys.modules:
+        raise PermissionError("Real worker requires a fresh unscoped interpreter")
+    claim = reserve_cast_target(target)
+    os.environ[paths.MEDIA_WORKER_ENV] = claim.receipt.worker
+    from cast_receiver_port import CastReceiverPort
+    return RealWorker(CastReceiverPort(address, reservation=claim), target)

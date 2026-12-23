@@ -20,6 +20,8 @@ def run(w, server, op: str) -> dict:
         feed = getattr(server, "activity_feed", None)
         if feed is not None:
             feed.clear()
+        import console_log
+        console_log.shared().clear()
         clear = getattr(w, "_clear_console", None)
         if callable(clear):
             clear()
@@ -74,9 +76,9 @@ def finish(result: dict) -> dict:
     return result
 
 
-BUTTONS = ('<button type="button" class="secondary" id="hostReceiverCheck">Check connection</button>\n'
-           '<button type="button" class="secondary" id="hostActivityClear">Clear activity</button>\n'
-           '<button type="button" class="secondary" id="hostFilmCheck">Check this film</button>')
+BUTTONS = ('<button type="button" class="secondary" id="hostReceiverCheck" hidden>Check connection</button>\n'
+           '<button type="button" class="secondary" id="hostActivityClear" hidden>Clear activity</button>\n'
+           '<button type="button" class="secondary" id="hostFilmCheck" hidden>Check this film</button>')
 DETAIL = '<pre id="hostReceiverDetail" class="field-hint" hidden></pre>'
 SCRIPT = r"""
 (()=>{

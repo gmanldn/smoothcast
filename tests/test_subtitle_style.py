@@ -191,3 +191,16 @@ class RealRenderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_appearance_style_placement_size_background():
+    from src import subtitle_style as s
+    out = s.appearance_style("top", "large", "shaded", codec="subrip")
+    assert out == ":force_style='Alignment=8,FontSize=22,BorderStyle=3,Outline=1,Shadow=0,BackColour=&H99000000'"
+
+
+def test_appearance_style_original_unknown_and_authored_untouched():
+    from src import subtitle_style as s
+    assert s.appearance_style(codec="subrip") is None
+    assert s.appearance_style("top", codec="ass") is None
+    assert s.appearance_style("bad", "bad", "bad", codec="srt") is None

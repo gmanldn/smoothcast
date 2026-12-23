@@ -3,7 +3,7 @@
 ``is_public_address`` is the single policy: only routable, unicast, public
 addresses pass. It rejects loopback, private, link-local (incl. the cloud
 metadata address 169.254.169.254), CGNAT, ULA, multicast, reserved,
-unspecified, IPv4-mapped/compatible IPv6 wrappers of any of those, NAT64,
+unspecified, deprecated site-local fec0::/10, IPv4-mapped/compatible IPv6 wrappers of any of those, NAT64,
 6to4 and Teredo (which can smuggle a private IPv4), for IPv4 and IPv6.
 
 ``EgressProxy`` enforces it on the wire: an HTTP ``CONNECT``-only proxy that
@@ -52,7 +52,7 @@ def is_public_address(value: object) -> bool:
             return False
     return bool(ip.is_global and not ip.is_multicast and not ip.is_private
                 and not ip.is_loopback and not ip.is_link_local and not ip.is_reserved
-                and not ip.is_unspecified)
+                and not ip.is_unspecified and not getattr(ip, "is_site_local", False))
 
 
 class EgressDenied(PermissionError):
@@ -155,7 +155,7 @@ class EgressProxy:
             if len(parts) != 3 or parts[0] != "CONNECT":
                 return self._reply(client, "405 Method Not Allowed")
             host, _, port_text = parts[1].rpartition(":")
-            if not port_text.isdigit():
+            if not (port_text.isascii() and port_text.isdigit() and len(port_text) <= 5):
                 return self._reply(client, "400 Bad Request")
             try:
                 targets = resolve_public(host, int(port_text), self._resolver)

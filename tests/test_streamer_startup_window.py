@@ -5,6 +5,17 @@ import pytest
 import streamer
 
 
+def test_reset_progress_file_truncates_in_place_while_sampler_has_reader(tmp_path):
+    path = tmp_path / "progress.log"
+    path.write_text("out_time=00:00:04.000000\n", encoding="utf-8")
+
+    with path.open("rb") as reader:
+        streamer._reset_progress_file(path)
+        assert reader.read() == b""
+
+    assert path.read_bytes() == b""
+
+
 @pytest.mark.parametrize(("embedded_subtitle_index", "expected_timeout"), [
     (None, 30),
     (2, 90),
@@ -76,6 +87,48 @@ def test_failed_hls_release_sends_at_most_one_owned_stop(monkeypatch, content_id
         stop.assert_called_once_with("TV", "stop", timeout=2.0)
     else:
         stop.assert_not_called()
+
+
+@pytest.mark.parametrize("statuses, expected", [
+    ([None, {"player_state": "BUFFERING", "content_id": "http://host/owned.m3u8"}], True),
+    ([None, {"player_state": "PLAYING", "content_id": "http://host/foreign.m3u8"}], False),
+    ([None], False),
+])
+def test_cancelled_load_waits_for_exact_owned_status_only(monkeypatch, statuses, expected):
+    session = streamer.Session()
+    now = [0.0]
+    replies = iter(statuses)
+    info = mock.Mock(side_effect=lambda *args, **kwargs: next(replies, None))
+    stop = mock.Mock(return_value=(True, ""))
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", stop)
+    monkeypatch.setattr(streamer.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+
+    assert session.stop_owned_hls("TV", "http://host/owned.m3u8", settle=True) is expected
+    assert now[0] <= streamer.CANCELLED_LOAD_SETTLE
+    if expected:
+        stop.assert_called_once_with("TV", "stop", timeout=2.0)
+    else:
+        stop.assert_not_called()
+    assert info.call_count >= 2
+
+
+def test_cancelled_load_still_stops_when_the_receiver_status_is_slow(monkeypatch):
+    """A loaded host delays the receiver's media status past two seconds (#6200)."""
+    session = streamer.Session()
+    now = [0.0]
+    owned = {"player_state": "BUFFERING", "content_id": "http://host/owned.m3u8"}
+    info = mock.Mock(side_effect=lambda *a, **k: owned if now[0] >= 2.5 else None)
+    stop = mock.Mock(return_value=(True, ""))
+    monkeypatch.setattr(streamer.castctl, "info", info)
+    monkeypatch.setattr(streamer.castctl, "command", stop)
+    monkeypatch.setattr(streamer.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay))
+
+    assert session.stop_owned_hls("TV", "http://host/owned.m3u8", settle=True) is True
+    stop.assert_called_once_with("TV", "stop", timeout=2.0)
+    assert streamer.CANCELLED_LOAD_SETTLE < 5.0  # inside the daemon's exit budget
 
 
 def test_stale_status_does_not_repeat_route_reset(monkeypatch):
@@ -211,7 +264,7 @@ def test_wait_for_segments_accepts_at_the_first_eligible_check(monkeypatch):
 
     assert session._wait_for_segments(30) is True
     assert ready.call_count == 3  # checked on entry and at each wake
-    assert sleeps == [0.25, 0.25]  # never sleeps after the eligible check
+    assert sleeps == [0.05, 0.05]  # independent 50 ms startup target (#5953)
 
 
 def test_wait_for_segments_never_accepts_below_the_minimum(monkeypatch):
@@ -220,5 +273,6 @@ def test_wait_for_segments_never_accepts_below_the_minimum(monkeypatch):
     session.ffmpeg = mock.Mock(poll=lambda: None)  # still encoding, no segments yet
 
     assert session._wait_for_segments(1.0) is False
-    assert ready.call_count == 4  # t=0, 0.25, 0.5, 0.75
-    assert sleeps == [0.25, 0.25, 0.25, 0.25]
+    assert ready.call_count == 20  # t=0 through 0.95, at 50 ms intervals
+    assert sleeps == [0.05] * 20
+    assert sum(sleeps) == pytest.approx(1.0)

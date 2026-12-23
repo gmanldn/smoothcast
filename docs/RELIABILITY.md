@@ -264,7 +264,9 @@ For an out-of-process supervisor (#1232/#692) the current beat is mirrored to
 (rename), owner-only (0600) and never fsynced, because a lost or torn mirror
 must read as not-alive rather than delay the beat. `core_liveness.read_beat()`
 returns `alive=False` for a missing, corrupt, oversized, foreign or stale
-record (older than three intervals).
+record. The in-memory beat stays at 1 s, but the disk mirror is refreshed at
+most every 10 s while idle and records `interval_s: 10`, so this staleness
+window is 30 s (#3626).
 
 `tests/test_core_liveness.py` covers a deliberately blocked main loop, a GUI that
 never posts, a failing mirror write, a bad clock tick, the file bounds and

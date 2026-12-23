@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from gui_source import handler_globals, main_window_methods
+from gui_source import handler_globals, main_window_methods, requires_gui_modules
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -18,12 +18,16 @@ import castctl
 import direct_probe
 import idle_slate
 import playback_state
+import picture_probe
 import queue_metadata
 import reliability_metrics
 import streamer
 import subtitle_delay
 import subtitle_style
 import watch_history
+
+# Reads only surviving engine modules: verified under SMOOTHCAST_GUI_ABSENT=doomed.
+pytestmark = requires_gui_modules()
 
 
 def test_direct_status_classifier_is_conservative():
@@ -120,6 +124,11 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         CAST_SUBTITLE_EXTS=streamer.CAST_SUBTITLE_EXTS,
         require_compatible_ffmpeg=mock.Mock(return_value=(7, 0)),
         normalize_rotation=streamer.normalize_rotation,
+        eq_filters=streamer.eq_filters,
+        master_strip_filters=streamer.master_strip_filters,
+        # The real streamer function: cast_path reads it (#7033) when routing a direct cast.
+        master_audio_active=streamer.master_audio_active,
+        media_tools=SimpleNamespace(resolve_media_tool=lambda _name: "ffmpeg"),
         schedule_music_analysis=lambda *_args: False,
         music_hint_not_applied=lambda hint, *_args: hint,
         ffprobe=mock.Mock(
@@ -155,6 +164,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
         ),
     }
     namespace.update(handler_globals())
+    namespace["picture_probe"] = picture_probe
     exec(compile(code, "<direct-handoff>", "exec"), namespace)
 
     class Window(namespace["Handlers"]):
@@ -183,6 +193,7 @@ def cast_worker(status="rejected", *, path="/film.mp4", cfg_extra=None, offset=0
             self.local_playback = SimpleNamespace(stop=lambda: None)
             self._unload_local_video = lambda: None
             self._refresh_controls = lambda: None
+            self._sync_encoder_supervision = lambda *_args: None   # encoder supervision has its own tests
             self.devices = [SimpleNamespace(name="TV A", model=model)]
             self._device = lambda: "TV A"
             self._dlna_renderer = lambda device: None
@@ -226,6 +237,35 @@ def test_direct_command_failure_falls_back_only_after_explicit_idle_rejection(co
     first.stop.assert_called_once_with("TV A", send_stop=False)
     second.start_transcode.assert_called_once()
     probe.assert_called_once_with("TV A", "film", content_id=None)
+
+
+@pytest.mark.parametrize("code", ["cast.command_failed", "cast.playback_unconfirmed"])
+def test_direct_command_failure_does_not_train_codec_workaround(code):
+    import receiver_memory
+    learned = mock.Mock()
+    learned.advice.return_value = None
+    with mock.patch.object(receiver_memory, "ReceiverMemory", return_value=learned):
+        work, first, second, _, _ = cast_worker(status="rejected")
+        first.start_direct.side_effect = streamer.StreamPreparationError(
+            "direct load did not start", code=code,
+        )
+        selected, _media = work()
+    assert selected is second
+    assert [call.args[2:] for call in learned.record.call_args_list] == [("hls", True)]
+
+
+def test_confirmed_idle_after_load_can_train_codec_workaround():
+    import receiver_memory
+    learned = mock.Mock()
+    learned.advice.return_value = None
+    with mock.patch.object(receiver_memory, "ReceiverMemory", return_value=learned):
+        work, first, second, _, _ = cast_worker(status="rejected")
+        first.state = SimpleNamespace(direct_content_id="http://host/ours.mp4")
+        selected, _media = work()
+    assert selected is second
+    assert [call.args[2:] for call in learned.record.call_args_list] == [
+        ("direct", False), ("hls", True),
+    ]
 
 
 def test_direct_command_failure_with_ambiguous_status_does_not_fallback():
@@ -390,3 +430,43 @@ def test_worker_passes_captured_identity_to_handoff_probe():
     selected, _media = work()
     assert selected is first
     probe.assert_called_once_with("TV A", "film", content_id="http://host/ours.mp4")
+
+
+def test_manual_master_eq_requires_encoder_instead_of_silent_direct_bypass():
+    work, first, second, probe, _fake = cast_worker(cfg_extra={"strip_mode": "manual", "strip_bass": 4})
+    selected, _media = work()
+    assert selected is first
+    first.start_direct.assert_not_called()
+    probe.assert_not_called()
+    first.start_transcode.assert_called_once()
+    assert first.start_transcode.call_args.kwargs["master_strip"].strip_bass == 4
+    second.start_transcode.assert_not_called()
+
+
+def test_selected_picture_enhancement_probes_then_reaches_software_cast_encoder():
+    filters = ("hqdn3d=1.5:1.0:2.0:1.5",)
+    plan = picture_probe.EnhancementPlan(filters=filters)
+    work, first, second, probe, _fake = cast_worker(
+        cfg_extra={"picture_enhancement": "denoise"})
+    with mock.patch.object(picture_probe, "enhancement_plan", return_value=plan) as check:
+        selected, _media = work()
+    assert selected is first
+    check.assert_called_once_with("denoise", "ffmpeg")
+    first.start_direct.assert_not_called()
+    first.start_transcode.assert_called_once()
+    assert first.start_transcode.call_args.kwargs["picture_enhancement_filters"] == filters
+    probe.assert_not_called()
+
+
+def test_unsupported_picture_enhancement_leaves_receiver_playback_untouched():
+    work, first, second, probe, _fake = cast_worker(
+        cfg_extra={"picture_enhancement": "sharpen"})
+    plan = picture_probe.EnhancementPlan(reason="Enhancement graph unsupported; bypassed")
+    with mock.patch.object(picture_probe, "enhancement_plan", return_value=plan):
+        with pytest.raises(streamer.StreamPreparationError, match="choose Off"):
+            work()
+    first.start_direct.assert_not_called()
+    first.start_transcode.assert_not_called()
+    first.stop.assert_not_called()
+    second.start_transcode.assert_not_called()
+    probe.assert_not_called()
