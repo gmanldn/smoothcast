@@ -181,3 +181,13 @@ def test_receipt_downgrade_regression_and_deadline_extension_refused():
                                                (10.0, 10.0, 0.0), (10.0, 10.0, float("inf"))])
 def test_collector_rejects_invalid_or_expired_receipt_deadline(received, now, age):
     assert _receipt_evidence(received, now, max_age_s=age) is None
+
+
+def test_same_clock_ready_retry_records_newer_receipt():
+    ev = _receipt_evidence(9.0, 10.0)
+    h = uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 20.0), ev, 11.0)
+    fresh = _receipt_evidence(10.0, 11.0)
+    refreshed = uh.ready(h, fresh, 11.0)
+    assert refreshed.bound.receipt_at == 10.0
+    assert uh.ready(refreshed, fresh, 11.0) is refreshed
+    assert uh.commit(refreshed, ev, 11.0).reason == "receipt_regressed"
