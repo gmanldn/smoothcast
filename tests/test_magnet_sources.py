@@ -260,3 +260,53 @@ def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatc
     assert len({row["id"] for row in results}) == limit
     assert results[1:] == retained[:limit - 1]
     assert results.unavailable_sources == ()
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "revoked"])
+def test_provider_progress_precedes_slow_source_and_respects_revocation(monkeypatch, outcome):
+    from threading import Event
+
+    first = {"id": "a" * 40, "title": "Sintel"}
+    duplicate = {**first, "source": "Archive"}
+    second = {"id": "b" * 40, "title": "Sintel"}
+    published = Event()
+    revoked = Event()
+    reports = []
+
+    def archive(*_):
+        assert published.wait(timeout=3), "fast source was held behind the slow source"
+        if outcome == "failure":
+            raise acquisition.LinkError(503, "fixture unavailable")
+        return [duplicate, second]
+
+    def report(provider, rows):
+        reports.append((provider, rows))
+        if provider == "webtorrent":
+            rows[0]["title"] = "Changed by consumer"
+            if outcome == "revoked":
+                revoked.set()
+            published.set()
+
+    monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [first])
+    monkeypatch.setattr(acquisition, "_archive_search_results", archive)
+
+    def discover():
+        return acquisition._archive_search_command(
+            "launcher", "curl", "Sintel", revoked.is_set, on_source=report,
+        )
+
+    if outcome == "revoked":
+        with pytest.raises(acquisition.LinkError) as error:
+            discover()
+        assert error.value.status == 403
+        assert [provider for provider, _ in reports] == ["webtorrent"]
+    elif outcome == "failure":
+        rows = discover()
+        assert rows == [first]
+        assert rows.unavailable_sources == ("archive",)
+        assert [provider for provider, _ in reports] == ["webtorrent"]
+    else:
+        assert discover() == [first, second]
+        assert reports[1] == ("archive", [duplicate, second])
+        assert [provider for provider, _ in reports] == ["webtorrent", "archive"]
+    assert first["title"] == "Sintel"
