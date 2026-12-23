@@ -15,7 +15,8 @@ timeouts and no masking, without new hardware.
    `MemAvailable` (reserve `WORKER_MIB` per weight unit plus headroom) and load1 is under the gate.
    Otherwise it stays queued; it is never run anyway and never failed. Light micro-lane runs keep going
    in parallel. Slot counts come from measured numbers, not a fixed 2.
-3. **Agent cap of 3.** `agent.py start` refuses a fourth concurrent live claim, names the three holders and
+3. **Agent cap of 3** (amended 2026-12-23: 2 under #8746, now **6** under #8755, two sessions of 3 agents;
+   the value is `MAX_LIVE_CLAIMS` in `scripts/agent.py`, and ship-phase claims do not count). `agent.py start` refuses a claim beyond the cap, names the holders and
    their age, and exits non-zero. Stale claims (expired lease) do not count.
 4. **Heavy lanes run on hosted CI before merge.** Browser, daemon and end-to-end lanes run on each PR in
    Actions, so the laptop runs quick checks only. This also closes the gap where browser tests ran only at
