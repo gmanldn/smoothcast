@@ -116,10 +116,13 @@ class DaemonLinks:
             if jobs is not None:
                 if not kinds:
                     return "owner_off"
-                if any(jobs.capabilities().values()):
+                live = jobs.capabilities()
+                fresh = {} if all(live.get(k) for k in kinds) else factory(kinds).capabilities()
+                # Never replace a live journal; name the kinds only a restart can bring in.
+                self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
+                if any(live.values()):
                     return "ready"
-                # Never replace a live journal; say a restart is needed instead.
-                return "restart_needed" if any(factory(kinds).capabilities().values()) else "search_only"
+                return "restart_needed" if any(fresh.values()) else "search_only"
             # Re-read executable paths and the newly qualified wrapper. Retain
             # the permissions of this room, not the setup utility's permissions.
             provider = factory(kinds)
