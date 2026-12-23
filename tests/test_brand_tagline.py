@@ -475,3 +475,29 @@ def test_live_palette_guard_rejects_common_mode_and_disabled_drift(role, wrong):
     palette = dict(dt.SCHEMES["dark"], **{role: wrong})
     with pytest.raises(AssertionError, match=role):
         _assert_live_button_palette(palette)
+
+
+@pytest.mark.parametrize(("role", "original", "changed"), [
+    ("entry-fill", "#24E3ED", "#25E3ED"),
+    ("entry-fill-end", "#50ADFF", "#51ADFF"),
+    ("button-disabled", "#285D8C", "#315D90"),
+    ("button-disabled-text", "#F4F7FB", "#F5F7FB"),
+])
+def test_button_palette_changes_executable_build_but_not_pane_content(monkeypatch, role, original, changed):
+    """A branding-only update must reload assets, without a structural pane splash."""
+    import portal_pane_builds
+
+    template = portal._page_template()
+    old_build = portal.page_build.__wrapped__()
+    old_panes = portal_pane_builds.pane_builds.__wrapped__()
+    declaration = f"--{role}:{original};"
+    assert declaration in template, role
+    replacement = template.replace(declaration, f"--{role}:{changed};")
+    # Simulate a new immutable assembled document, bypassing the per-process
+    # caches as a newly started generation would. No production files change.
+    monkeypatch.setattr(portal, "_HTML_BUILT", replacement)
+    new_build = portal.page_build.__wrapped__()
+    assert new_build.rsplit("-", 1)[0] == old_build.rsplit("-", 1)[0]
+    assert new_build.rsplit("-", 1)[1] != old_build.rsplit("-", 1)[1], role
+    assert not portal._same_page_build(old_build, new_build), role
+    assert portal_pane_builds.pane_builds.__wrapped__() == old_panes, role
