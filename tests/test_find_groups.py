@@ -114,3 +114,47 @@ def test_find_rows_have_multiselect_with_group_select_all_and_sticky_bar():
     assert 'pickBar.text.textContent=n+" selected:"' in html
     assert '.queue-actions button");if(b&&!b.disabled)b.click()' in html  # existing add action, no new endpoint
     assert "#findPanel .find-bar{position:sticky;bottom:0" in html
+
+
+def test_shown_seed_counts_expire_while_the_page_stays_open():
+    """#8747: an idle Find list must not keep presenting an old measurement as current."""
+    import shutil
+    import subprocess
+
+    import pytest
+    import find_schema
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    html = portal._HTML
+    start = html.index("\n", html.index('input.addEventListener("sc-find-kind"'))
+    helpers = html[start:html.index("  // A row stays live", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+let clock=1000;const timers=[];
+Date.now=()=>clock;
+globalThis.setTimeout=(fn,delay)=>{timers.push({at:clock+delay,fn});return timers.length};
+const rows=new Map(),progressRows=new Map();
+const advance=ms=>{clock+=ms;for(const t of timers.splice(0)){if(t.at<=clock)t.fn();else timers.push(t)}};
+"""
+    checks = r"""
+const FRESH=%d*1000,counted=" seeds (tracker-reported)";
+const row=(id,seeders,at)=>({id,seeders,seeders_observed_at:at,creator:"9"+counted});
+const a=row("a",3,50),b=row("b",0,60);
+const first={meta:{textContent:metaText(a)}};first.freshMeta=first.meta.textContent;rows.set("a",first);
+assert.ok(first.meta.textContent.includes("3"+counted));
+advance(FRESH/2);
+const later={_meta:{textContent:metaText(b)}};progressRows.set("b",later);
+assert.ok(metaText(a).includes("3"+counted),"a repeat of one measurement is still fresh");
+advance(FRESH/2);
+for(const text of [first.meta.textContent,first.freshMeta,metaText(a)]){
+  assert.ok(!text.includes("3"+counted)&&text.includes("Seeds not measured"),text);
+  assert.ok(text.includes("9"+counted),"only the seed segment changes");
+}
+assert.ok(later._meta.textContent.includes("0"+counted),"a later measurement keeps its own deadline");
+advance(FRESH/2);
+assert.ok(later._meta.textContent.includes("Seeds not measured"));
+assert.equal(timers.length,0,"no polling once everything has expired");
+assert.ok(metaText(row("a",4,70)).includes("4"+counted),"a new measurement is shown");
+""" % find_schema.FRESH_SECONDS
+    subprocess.run(["node", "-"], input=harness + helpers + checks, text=True, check=True, timeout=10)
