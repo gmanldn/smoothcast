@@ -208,10 +208,13 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
               (", ".join(map(str, primaries)) if primaries else "none detected"), flush=True)
         print(f"SmoothCast: installed revision {previous[:12] if previous else 'not verified'}; "
               f"official develop {tip[:12]}.", flush=True)
+        if persistent and (target != "linux" or not _consent_bounce(clean)):
+            raise RuntimeError("Persistent node left unchanged; explicit restart consent is required.")
         if clean:
             import clean_recovery
-            print("SmoothCast: force-stopping registered services and update workers.", flush=True)
-            clean_recovery.quiesce_units(target, (root, *extra_roots))
+            with install_location.unpinned_playback_runtimes(root, *extra_roots):
+                print("SmoothCast: force-stopping registered services and update workers.", flush=True)
+                clean_recovery.quiesce_units(target, (root, *extra_roots))
         # A registered service holds both locks for its whole lifetime.
         # Clean maintenance stops competing writers before acquiring either lock.
         existing = root.exists() and any(root.iterdir())
@@ -220,11 +223,10 @@ def run(target: str, launcher_root: Path, *, destination=None, yes=False,
             if not explicit_launch._stop(root, stage, *extra_roots, maintenance=True):
                 raise RuntimeError("Could not stop verified SmoothCast maintenance processes; no reinstall attempted.")
         if persistent:
-            if target != "linux" or not _consent_bounce(clean):
-                raise RuntimeError("Persistent node left unchanged; explicit restart consent is required.")
-            print("SmoothCast: stopping registered persistent service for maintenance.", flush=True)
-            _service(root, "--disable")
-            suspended = True
+            with install_location.unpinned_playback_runtimes(root, *extra_roots):
+                print("SmoothCast: stopping registered persistent service for maintenance.", flush=True)
+                _service(root, "--disable")
+                suspended = True
             if install_location.boot_service_registered(root):
                 raise RuntimeError("Service maintenance fence remains; installation not changed.")
         # Stop before replacing any app files whenever a cleanup interpreter
