@@ -125,10 +125,14 @@ assert.equal(external.getAttribute("aria-current"),"true");
 assert.equal(external.children[0].children[0].textContent,"Current episode");
 assert.match(external.children[0].children[1].textContent,/External · Spotify/);
 assert.equal(external.children[1].firstChild.textContent,"Paused");
-assert(external.children[1].children.slice(1).every(control=>control.hidden));
+// #8655: a paused external card offers exactly one control, the view-only Remove.
+const shown=()=>external.children[1].children.slice(1).filter(control=>!control.hidden);
+assert.deepEqual(shown().map(control=>control.textContent),["Remove"]);
+assert.match(shown()[0].getAttribute("aria-label"),/^Remove paused external playback from Queue: Current episode$/);
 renderRoomTransfers({active:true,external_view:true,external_app:"Spotify",title:"Next episode",state:"PLAYING",receiver:"TV",room_transfers:[]});flush();
 assert.equal(queue.children[0],external);
 assert.equal(external.children[0].children[0].textContent,"Next episode");
+assert.deepEqual(shown(),[]);
 renderRoomTransfers({active:false,state:"IDLE",title:"Next episode",room_transfers:[]});flush();
 assert.equal(queue.children.filter(row=>row.dataset.incomingId==="now").length,0);
 queue.append(current,repeat);queue.insertBefore(current,empty);
