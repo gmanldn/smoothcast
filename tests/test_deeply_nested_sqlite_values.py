@@ -8,9 +8,16 @@ DEEP = "[" * 200_000
 
 def test_external_metadata_cache_hot_row_nested_json_is_a_miss(tmp_path):
     import external_metadata_cache as emc
-    cache = emc.MetadataCache(tmp_path / "m.db", clock=lambda: 100.0)
-    cache._hot["k"] = (100.0 + emc.TTL / 2, 100.0, DEEP)
-    assert cache._hot_get("k") is None
+    path, query = tmp_path / "m.db", ("film", "Heat", 1995, 0)
+    cache = emc.MetadataCache(path, clock=lambda: 100.0)
+    assert cache.put(query, {"kind": "film", "title": "Heat", "year": 1995, "provider": "Apple",
+                             "provider_id": 5, "confidence": 0.99,
+                             "match_basis": "exact_title_year_unique"})
+    assert cache.get(query) is not None
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE external_metadata_v2 SET metadata=?", (DEEP,))
+    # There is no instance-local projection (#8578): the same reader sees the damaged row.
+    assert cache.get(query) is None
 
 
 def test_external_metadata_cache_legacy_row_nested_json_is_not_upgraded():
