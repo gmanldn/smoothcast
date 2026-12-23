@@ -208,9 +208,12 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
             # Liveness only ever protects more. With nothing retirable even assuming no
             # live process, the per-cycle /proc scan cannot change the outcome (#6964).
             if not retirement_candidates(root, live=set(), keep=keep, now=(clock or time.time)()):
-                live = set()
-            else:
-                live = live_generations(root)
+                # A skipped scan is not an empty live set. Activation or the
+                # grace cutoff can change before the locked candidate check.
+                # Only scan a no-candidate cycle if crash residue needs cleanup.
+                if not any(releases.glob(".retired-*")):
+                    return []
+            live = live_generations(root)
     except OSError:
         return []
     except ma.ActivationError:
