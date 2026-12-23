@@ -81,6 +81,14 @@ def test_guest_transfer_room_status_uses_plain_speaker_copy():
     assert "Room speaker" in literals
 
 
+def test_room_access_copy_covers_music_as_well_as_films():
+    import portal_room_access
+
+    for html in (portal_room_access.panel_html(), portal_room_access.people_html()):
+        assert "What's playing and Up Next keep going on the TV or speaker." in html
+        assert "current film" not in html
+
+
 def test_allowlist_entries_still_exist():
     """A stale allowlist hides future jargon: every entry must still match real script copy."""
     literals = [t for m in (portal_page_js, portal_page_upload_js) for t in script_literals(m.JS)]

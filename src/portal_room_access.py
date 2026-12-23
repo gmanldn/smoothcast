@@ -64,7 +64,7 @@ def people_html() -> str:
 _TEMPLATE = r"""
 <section id="__ID__Panel" class="preference-map" hidden aria-labelledby="__ID__Heading">
 <h4 id="__ID__Heading">Room access</h4>
-<p>Remove one guest, or sign everyone out and change the House PIN. The current film and Up Next keep playing on the TV or speaker.</p>
+<p>Remove one guest, or sign everyone out and change the House PIN. What's playing and Up Next keep going on the TV or speaker.</p>
 <ul id="__ID__List" class="host-folder-list"></ul>
 <div class="queue-actions"><button type="button" class="secondary" id="__ID__SignOutAll">Sign everyone out</button></div>
 <p id="__ID__Status" role="status" aria-live="polite"></p>
