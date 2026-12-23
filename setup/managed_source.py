@@ -96,7 +96,7 @@ def signed_provenance(repo: Path, commit: str, timeout: int = GIT_TIMEOUT) -> bo
         return False
     if _git(repo, ["verify-commit", commit], timeout) is not None:
         return True
-    _git(repo, ["fetch", "--quiet", "--tags", "origin"], timeout)
+    _git(repo, ["fetch", "--quiet", "--prune", "--tags", "origin"], timeout)
     tags = (_git(repo, ["tag", "--points-at", commit], timeout) or "").splitlines()
     return any(_git(repo, ["verify-tag", "--", tag], timeout) is not None for tag in tags[:MAX_TAGS])
 
