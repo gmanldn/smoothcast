@@ -123,3 +123,30 @@ jobs:
           test "$(git ls-remote --exit-code --refs origin refs/heads/develop)" = "$remote_base"
           # A strict required up-to-date check must also fence base changes
           # after this job finishes; a green job alone is not an atomic fence.
+
+  # Debt ratchets hold the PR before merge (#2108). The serial coordinator reads
+  # this whole workflow's conclusion for the exact head, so a new hit holds the
+  # PR without a ruleset change. Red already on develop does not hold it.
+  ratchets:
+    name: Debt ratchets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SMOOTHCAST_TEST_CONTEXT: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Reject newly added weak tests
+        run: python3 scripts/ci/weak_test_delta.py --base "$(git rev-parse HEAD^1)" --head "$(git rev-parse HEAD)"
+      - name: Install the pinned test tools
+        run: python -m pip install 'pytest>=8,<10' 'ruff==0.16.9' 'setuptools>=77' 'PyYAML>=6,<7'
+      - name: Hold the PR on a new ratchet hit
+        run: python3 scripts/ci/pr_ratchets.py --base "$(git rev-parse HEAD^1)"

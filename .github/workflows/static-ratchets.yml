@@ -3,7 +3,8 @@ name: Static ratchets
 # Cheap per-commit gate on develop (docs/PROMOTION_SHIELD.md). It runs the repository
 # ratchets listed in tests/static_ratchets.txt and nothing else, so its check run is the
 # signal scripts/ci/settled_candidate.py uses to pick a snapshot worth qualifying.
-# It never blocks a merge: agents still push develop with no waiting.
+# This run is after the push. The pre-merge hold is the "Debt ratchets" job in
+# pr-identity.yml (#2108), which runs the same list.
 on:
   push:
     branches: [develop]
