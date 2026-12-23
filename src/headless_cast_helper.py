@@ -24,6 +24,8 @@ DEFAULT_APP = "CC1AD845"
 RECEIVER_NAMESPACE = "urn:x-cast:com.google.cast.receiver"
 MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
 RECOVERY_TIMEOUT = 5.0
+LOAD_REPLY_TIMEOUT = 10.0
+REFUSED_REPLIES = frozenset({"LOAD_FAILED", "INVALID_REQUEST", "ERROR"})
 
 
 def _guard_identity(guard):
@@ -57,16 +59,20 @@ def recovery_command(address, device, guard):
     return build
 
 
+def _reply_data(args):
+    """Reply payload from a request callback: 13 passes (data), 14 (success, data)."""
+    if len(args) == 1:
+        return args[0]
+    return args[1] if len(args) == 2 and args[0] is True else None
+
+
 def _request(socket, destination, namespace, payload, deadline):
     """One correlated response, compatible with PyChromecast 13 and 14."""
     ready = threading.Event()
     response = []
 
     def received(*args):
-        # 13 calls callback(data); 14 calls callback(success, data).
-        data = args[0] if len(args) == 1 else (
-            args[1] if len(args) == 2 and args[0] is True else None)
-        response.append(data)
+        response.append(_reply_data(args))
         ready.set()
 
     if deadline <= time.monotonic():
@@ -231,14 +237,28 @@ def main(argv: list[str]) -> int:
         retry_while_connecting(start_app, not_connected=NotConnected)
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
+        answered = threading.Event()
+        replies = []
+
+        def loaded(*args):
+            data = _reply_data(args)
+            if isinstance(data, dict):  # an unsent attempt reports no payload
+                replies.append(data)
+                answered.set()
 
         def load():
             if target is not None:
                 verify_target_uuid(host, target)
-            return controller.play_media(url, content_type, title=title, stream_type=stream_type)
+            return controller.play_media(url, content_type, title=title, stream_type=stream_type,
+                                         callback_function=loaded)
 
         retry_while_connecting(load, not_connected=NotConnected)
-        controller.block_until_active(timeout=10)
+        deadline = time.monotonic() + LOAD_REPLY_TIMEOUT
+        # The receiver's answer to this LOAD: an explicit refusal fails the helper now, so the
+        # streamer need not wait out its confirmation window (#4858). Silence stays a success.
+        if answered.wait(LOAD_REPLY_TIMEOUT) and replies[0].get("type") in REFUSED_REPLIES:
+            raise RuntimeError(f"receiver refused the LOAD ({replies[0]['type']})")
+        controller.block_until_active(timeout=max(0.0, deadline - time.monotonic()))
         return 0
     except Exception as exc:  # noqa: BLE001 - the helper's contract is an exit status plus one line
         print(f"headless cast helper failed: {exc}", file=sys.stderr)
