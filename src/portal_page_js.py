@@ -2077,7 +2077,7 @@ function updateRolloverExpected(){
   return !!snap&&Date.now()-snap.at<240000&&updateRolloverState(snap.d);
 }
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
-function renderRecoveryStrip(live,why){
+function renderRecoveryStrip(live,why,message=""){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){cancelRecoveryNotice();if(!strip.hidden)strip.hidden=true;return}
   if(updateRolloverExpected()){if(!strip.hidden)strip.hidden=true;return}
@@ -2090,11 +2090,11 @@ function renderRecoveryStrip(live,why){
       dashboard.parentNode.insertBefore(strip,dashboard);
   }else if(boot&&strip.parentNode!==boot)boot.appendChild(strip);
   const updating=scRecovery.update==="restarting",target=scRecovery.target_version;
-  const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Can't reach SmoothCast";
-  setText($("recoveryLine"),head+(lastRoomStatusAt?" · last update "+downFor(Date.now()-lastRoomStatusAt)+" ago":"")+". Showing the room as it was.");
+  const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Reconnecting to SmoothCast";
+  setText($("recoveryLine"),head+(lastRoomStatusAt?" · Last seen "+downFor(Date.now()-lastRoomStatusAt)+" ago":""));
   setText($("recoveryDetail"),updating?"The SmoothCast computer is installing an update and will be back shortly; this page reconnects by itself.":
     why==="busy"?"The SmoothCast computer is busy; this page retries by itself.":
-    "Check this device is on the same Wi-Fi as the SmoothCast computer and that the computer is awake. This page keeps retrying."+(scRecovery.version?" Last seen running "+scRecovery.version+".":""));
+    "Check the SmoothCast computer is awake and connected to the same network. Showing the room as it was; reconnecting automatically."+(scRecovery.version?" Last seen running "+scRecovery.version+".":"")+(message&&message!==OFFLINE_COPY?" "+message:""));
   const link=$("recoveryDirect"),direct=scRecovery.direct_url,show=!!direct&&direct!==location.origin+"/";
   if(link){link.hidden=!show;if(show&&link.getAttribute("href")!==direct)link.setAttribute("href",direct)}
   strip.hidden=false;
@@ -2111,9 +2111,9 @@ function reportRoomInterruption(why,message){
   const strip=$("recoveryStrip"),dashboard=$("dashboard");
   const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
   const publish=()=>{
-    renderRecoveryStrip(false,recoveryNoticeReason);
-    // An expected update restart is explained by the header; never alarm over it.
-    showError("errorDash",updateRolloverExpected()?"":recoveryNoticeError);
+    renderRecoveryStrip(false,recoveryNoticeReason,recoveryNoticeError);
+    // The recovery strip is the sole connection notice; action errors remain independent.
+    if(!strip&&!updateRolloverExpected())showError("errorDash",recoveryNoticeError);
   };
   if(!joined||!strip||!strip.hidden){cancelRecoveryNotice();recoveryNoticeReason=why;recoveryNoticeError=message;publish();return}
   if(recoveryNoticeTimer!==null)return;
