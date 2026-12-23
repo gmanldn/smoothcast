@@ -573,8 +573,11 @@ def test_update_control_geometry_is_state_invariant(server, scheme, forced):
                     assert result["fits"] and result["sideways"] <= 1, case
                     assert result["height"] == 48 and result["animation"] == "none", case
                     assert result["radius"] == result["homeRadius"], case
+                    # Forced colours legitimately distinguish disabled controls
+                    # through system colours; geometry still cannot change.
+                    geometry = result["geometry"] if forced == "none" else result["geometry"][:7]
                     if before is None:
-                        before = result["geometry"]
-                    assert result["geometry"] == before, case
+                        before = geometry
+                    assert geometry == before, case
         finally:
             browser.close()
