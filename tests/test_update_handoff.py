@@ -227,3 +227,51 @@ def test_commit_never_extends_original_authority_deadline():
     fresh = _receipt_evidence(12.0, 12.0, expires_at=100.0)
     committed = uh.commit(h, fresh, 12.0)
     assert committed.state == uh.COMMITTED and committed.bound.expires_at == 20.0
+
+
+@pytest.mark.parametrize("phase", ["prepare", "ready", "commit"])
+@pytest.mark.parametrize("missing", [None, {}, False])
+def test_missing_receiver_proof_is_controlled_abort(phase, missing):
+    if phase == "prepare":
+        h = uh.prepare(uh.Handoff(), missing, 2.0, 20.0)
+        assert h.reason == "invalid_prepare" and not h.rollback_required
+    else:
+        prior = prepared() if phase == "ready" else uh.ready(prepared(), EV, 2.0)
+        h = getattr(uh, phase)(prior, missing, 3.0)
+        assert h.reason == "evidence_missing" and h.rollback_required
+        assert getattr(uh, phase)(h, EV, 4.0) is h
+        assert not uh.rollback(h).rollback_required
+    assert h.state == uh.ABORTED
+
+
+@pytest.mark.parametrize("phase", ["ready", "commit"])
+@pytest.mark.parametrize("bound", [None, {}, replace(EV, sources_required=0)])
+def test_corrupt_bound_proof_aborts_without_exception(phase, bound):
+    prior = prepared() if phase == "ready" else uh.ready(prepared(), EV, 2.0)
+    h = getattr(uh, phase)(replace(prior, bound=bound), EV, 3.0)
+    assert h.state == uh.ABORTED and h.rollback_required
+    assert h.reason == ("bound_evidence_uncertain" if isinstance(bound, uh.Evidence)
+                        else "bound_evidence_missing")
+
+
+@pytest.mark.parametrize("phase", ["ready", "commit"])
+@pytest.mark.parametrize("observation", [float("nan"), float("inf"), None, -1.0])
+def test_corrupt_observation_clock_aborts(phase, observation):
+    prior = prepared() if phase == "ready" else uh.ready(prepared(), EV, 2.0)
+    h = getattr(uh, phase)(replace(prior, observed_at=observation), EV, 3.0)
+    assert h.state == uh.ABORTED and h.reason == "bound_evidence_uncertain"
+    assert h.rollback_required
+
+
+def test_actual_collector_loss_and_fresh_replacement_at_commit():
+    first = _receipt_evidence(9.0, 10.0, expires_at=30.0)
+    h = uh.ready(uh.prepare(uh.Handoff(), first, 10.0, 20.0), first, 11.0)
+    assert h.state == uh.READY
+    missing = _receipt_evidence(9.0, 15.0)
+    assert missing is None
+    failed = uh.commit(h, missing, 15.0)
+    assert failed.reason == "evidence_missing" and failed.rollback_required
+    fresh = _receipt_evidence(14.0, 15.0, expires_at=100.0)
+    committed = uh.commit(h, fresh, 15.0)
+    assert committed.state == uh.COMMITTED and committed.bound.expires_at == 30.0
+    assert uh.commit(committed, None, 16.0) is committed
