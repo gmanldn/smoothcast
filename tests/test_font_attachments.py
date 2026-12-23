@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -102,6 +104,38 @@ class PrepareFontsTests(unittest.TestCase):
             self.assertEqual([p.name for p in directory.iterdir()], ["font-1.ttf"])
             font_attachments.cleanup_fonts(directory)
             self.assertFalse(directory.exists())
+
+    def test_extraction_does_not_demux_the_whole_film(self):
+        """The null output ends at once and maps no never-ending streams (#3040)."""
+        with TemporaryDirectory() as folder:
+            attachment = font_attachments.FontAttachment(1, 0, "in.ttf", "", ".ttf")
+            with mock.patch.object(font_attachments.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 1, "", "")
+                font_attachments._extract_one(
+                    Path(folder) / "film.mkv", attachment, Path(folder) / "f.ttf")
+            command = run.call_args.args[0]
+            output = command[command.index("-i") + 2:]
+            self.assertEqual(output[output.index("-t") + 1], "0")
+            self.assertEqual(
+                [output[i + 1] for i, arg in enumerate(output) if arg == "-map"],
+                ["0:v?", "0:a?"])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires ffmpeg")
+    def test_real_ffmpeg_still_dumps_the_font(self):
+        payload = b"\x00\x01\x00\x00" + b"font" * 4
+        with TemporaryDirectory() as folder:
+            base = Path(folder)
+            (base / "in.ttf").write_bytes(payload)
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                 "testsrc=size=64x64:rate=5:duration=1", "-c:v", "mpeg4", "-threads", "1",
+                 "-attach", str(base / "in.ttf"), "-metadata:s:t:0",
+                 "mimetype=application/x-truetype-font", str(base / "film.mkv")],
+                check=True, capture_output=True, timeout=30)
+            destination = base / "out.ttf"
+            self.assertTrue(font_attachments._extract_one(
+                base / "film.mkv", font_attachments.FontAttachment(1, 0, "in.ttf", "", ".ttf"), destination))
+            self.assertEqual(destination.read_bytes(), payload)
 
     def test_invalid_or_oversize_fonts_are_rejected(self):
         for payload_bytes in (b"not a font", b"\x00\x01\x00\x00" + b"x" * font_attachments.MAX_FONT_BYTES):
