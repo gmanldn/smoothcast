@@ -10,7 +10,9 @@ fields: the friendly name, the bound private address and port, ``path`` and
 ``cast_portal`` give the desktop room, in the same order: advertise, a
 ``peer_discovery.PeerDirectory`` sharing that zeroconf, then the house entry
 name (``entry_name.EntryName``, claimed as primary) behind ``server.join_url``.
-``close`` withdraws them in the desktop's order (entry name, peers, service).
+``close`` withdraws them in the desktop's order (entry name, peers, service);
+the entry name's blocking close runs alongside the other two, so their goodbye
+waits overlap inside the shutdown budget (#8843).
 
 The desktop never hosts on loopback (``portal.Portal`` refuses it); the
 daemon does when no LAN is available, and then nothing is advertised or
@@ -24,6 +26,7 @@ from typing import Any, Callable
 
 import error_log
 import mdns_names
+import task_runtime
 
 _LAN_NETS = (ipaddress.ip_network("10.0.0.0/8"),
              ipaddress.ip_network("172.16.0.0/12"),
@@ -151,9 +154,14 @@ class RoomPresence:
 
     def close(self) -> None:
         entry, self.entry = self.entry, None
+        entry_closed = None
         if entry is not None:
             try:
-                entry.close()
+                begin = getattr(entry, "begin_close", None)
+                if begin is None:
+                    entry.close()
+                else:
+                    entry_closed = task_runtime.alongside("entry-close", begin())
             except Exception:  # noqa: BLE001 - shutdown must finish
                 error_log.log("House entry name did not close cleanly", exc_info=True,
                               code="discovery.cleanup_failed")
@@ -167,3 +175,5 @@ class RoomPresence:
                               code="discovery.cleanup_failed")
         zeroconf, info, self._zeroconf, self._info = self._zeroconf, self._info, None, None
         self._unadvertise(zeroconf, info)
+        if entry_closed is not None and not entry_closed():
+            error_log.log("House entry name is still closing", code="discovery.cleanup_failed")
