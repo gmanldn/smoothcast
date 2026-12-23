@@ -231,6 +231,7 @@ py-modules = [
     "find_availability",
     "find_availability_tmdb",
     "find_classify",
+    "find_film_wikidata",
     "find_lookup",
     "find_query",
     "find_results",

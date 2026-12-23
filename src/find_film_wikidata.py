@@ -1,0 +1,85 @@
+"""Film titles from Wikidata full-text search when Apple lists none (#8802).
+
+Apple's movie search can answer with an empty list for every query. One bounded
+request returns titles and descriptions, and matches words such as a director's
+name that are not part of the title. Titles only: no availability claim.
+"""
+from __future__ import annotations
+
+import re
+from urllib.parse import urlencode
+
+_FILM = "haswbstatement:P31=Q11424"
+_DESCRIBED = re.compile(r"((?:18|19|20|21)\d{2})\b.*\bfilm\b")
+_ADULT = re.compile(r"\b(?:porn\w*|erotic)\b", re.IGNORECASE)
+
+
+_FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
+
+
+def url(text: str, language: str = "en") -> str:
+    return "https://www.wikidata.org/w/api.php?" + urlencode({
+        "action": "query", "format": "json", "generator": "search",
+        "gsrsearch": f"{text} {_FILM}", "gsrlimit": "20", "prop": "entityterms",
+        "wbetterms": "label|description", "wbetlanguage": language})
+
+
+def _words(value: str) -> list[str]:
+    return re.findall(r"[^\W_]+", value.casefold())
+
+
+def _pages(data) -> dict:
+    query = data.get("query") if isinstance(data, dict) else None
+    pages = query.get("pages") if isinstance(query, dict) else None
+    return pages if isinstance(pages, dict) else {}
+
+
+def _search(text: str, fetch) -> dict:
+    """One search, plus one for titles Wikidata stores only as "all languages"."""
+    pages = _pages(fetch(url(text)))
+    untitled = [key for key, page in pages.items()
+                if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label")]
+    if untitled:
+        shared = _pages(fetch(url(text, "mul")))
+        for key in untitled:
+            label = ((shared.get(key) or {}).get("entityterms") or {}).get("label")
+            if label:
+                pages[key].setdefault("entityterms", {})["label"] = label
+    return pages
+
+
+def _rows(pages: dict, wanted: list[str]) -> list[dict]:
+    ranked, named = [], set(wanted) - _FILLER or set(wanted)
+    for page in pages.values():
+        terms = page.get("entityterms") if isinstance(page, dict) else None
+        if not isinstance(terms, dict):
+            continue
+        title = next(iter(terms.get("label") or []), None)
+        description = next(iter(terms.get("description") or []), None)
+        if not isinstance(title, str) or not isinstance(description, str):
+            continue
+        year = _DESCRIBED.match(description)
+        title = " ".join(title.split())[:160]
+        # The title itself must carry the search; other words may name people.
+        if (not year or not title.isprintable() or _ADULT.search(description)
+                or len(named & set(_words(title))) < min(2, len(named))):
+            continue
+        index = page.get("index")
+        ranked.append((index if type(index) is int else len(pages), {
+            "kind": "film", "title": title, "year": int(year[1]),
+            "provider": "Wikidata", "query_match": True}))
+    return [row for _, row in sorted(ranked, key=lambda pair: pair[0])]
+
+
+def find_films(name: str, fetch, cancelled) -> list[dict]:
+    wanted = _words(name)
+    if not wanted:
+        return []
+    # A trailing actor's name may not be indexed: try once without the last word.
+    for words in (wanted, wanted[:-1] if len(wanted) > 2 else []):
+        if not words or cancelled():
+            break
+        rows = _rows(_search(" ".join(words), fetch), wanted)
+        if rows:
+            return rows
+    return []

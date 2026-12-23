@@ -399,6 +399,18 @@ async function rejoinAfterRestart(saved){
   }catch(_){csrf=held;return null}
   finally{rejoining=false}
 }
+// #8802: an update restart drops the session mid-search. True once rejoined.
+async function rejoinForSearch(session){
+  for(let attempt=0;attempt<100;attempt++){
+    if(csrf&&csrf!==session)return true;
+    if(!rejoining){
+      const recovered=await rejoinAfterRestart(rejoinName());
+      if(recovered!==null)return recovered;
+    }
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  return false;
+}
 function expireSession(){
   closeQueueAddDialog();
   if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
@@ -4030,7 +4042,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
-  let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null;
+  let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="";
   const progressRows=new Map();
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
@@ -4482,6 +4494,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
         activeMagnetController.signal,showProgress);
+      rejoinedFor="";
       if(!current())return;
       if(progressBox)progressBox.hidden=true;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
@@ -4546,6 +4559,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
+      if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
+        rejoinedFor=job.q;
+        status.textContent="SmoothCast restarted. Rejoining and searching again…";
+        if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
+      }
       if(!current())return;
       searchNote="";
       if(progressBox&&progressRows.size){progressBox.hidden=false;status.textContent="Some results arrived before search stopped. "+(err.message||"Magnet search unavailable.")}
