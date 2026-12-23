@@ -1,4 +1,4 @@
-"""Header update control in a real headless browser (#3987): orange glow when an update is ready,
+"""Header update control in a real headless browser: stable blue geometry when an update is ready,
 a disabled in-progress label while it installs, and calm (no alarm strip) during its restart.
 Production room page over a fake update runner; nothing is installed and no receiver is touched.
 """
@@ -14,7 +14,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
 STYLE = """() => { const b = document.getElementById('updateBtn'), s = getComputedStyle(b);
   return {text: b.textContent.trim(), disabled: b.disabled, ready: b.dataset.updateReady || '',
           anim: s.animationName, shadow: s.boxShadow, hidden: b.hidden,
-          warn: getComputedStyle(document.documentElement).getPropertyValue('--warn').trim()}; }"""
+          geometry: [b.offsetWidth,b.offsetHeight,s.borderRadius,s.borderWidth,s.borderColor,s.backgroundImage]}; }"""
 
 
 class Runner:
@@ -48,7 +48,7 @@ def _room(monkeypatch, snap):
     return room, runner
 
 
-def test_ready_update_glows_orange_then_goes_quiet_and_never_installs_by_itself(monkeypatch):
+def test_ready_update_keeps_geometry_and_never_installs_by_itself(monkeypatch):
     room, runner = _room(monkeypatch, dict(READY))
     try:
         with chromium() as browser:
@@ -57,22 +57,20 @@ def test_ready_update_glows_orange_then_goes_quiet_and_never_installs_by_itself(
             btn.filter(has_text="Update and restart page").wait_for(timeout=15000)
             ready = ann.page.evaluate(STYLE)
             assert ready["ready"] == "ready" and not ready["disabled"], ready
-            assert ready["anim"] == "scUpdateGlow", f"the ready glow must animate: {ready}"
-            assert ready["shadow"] != "none", ready
-            assert ann.page.evaluate("() => getComputedStyle(document.getElementById('updateBtn')).borderColor"
-                                     ) == "rgb(138, 90, 0)"  # the --warn token, not a new colour
+            assert ready["anim"] == "none" and ready["shadow"] == "none", ready
             assert ann.page.evaluate("() => document.getElementById('updateBtn').offsetHeight") >= 44
             runner.snap = {"state": "current", "can_update": False, "message": "SmoothCast is up to date"}
             btn.filter(has_text="Up to date").wait_for(timeout=15000)
             quiet = ann.page.evaluate(STYLE)
             assert quiet["anim"] == "none" and quiet["shadow"] == "none" and not quiet["ready"], quiet
+            assert quiet["geometry"] == ready["geometry"], (ready, quiet)
             assert not runner.calls, runner.calls
             ann.assert_clean()
     finally:
         room.close()
 
 
-def test_reduced_motion_keeps_the_ready_offer_but_stops_the_glow(monkeypatch):
+def test_reduced_motion_keeps_the_ready_offer_without_animation(monkeypatch):
     room, runner = _room(monkeypatch, dict(READY))
     try:
         with chromium() as browser:
