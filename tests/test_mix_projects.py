@@ -23,7 +23,7 @@ def test_create_switch_and_reopen_round_trips_two_projects_across_restart(tmp_pa
     assert got["media"] == ["m1", "m2"] and got["mix"] == {"trim": -3} and got["subtitle"] == {"track": 2}
     assert reopened.get(b["project"]["id"])["presentation"] == {"fit": "fill"}
     assert reopened.current_id() == b["project"]["id"]
-    assert reopened.switch(a["project"]["id"])["status"] == "saved"
+    assert reopened.switch(a["project"]["id"], a["project"]["revision"])["status"] == "saved"
     assert mp.MixProjects(path).current_id() == a["project"]["id"]
 
 
@@ -66,9 +66,20 @@ def test_conflicting_and_late_saves_change_nothing(projects):
     assert projects.rename(pid, 1, "Other")["status"] == "conflict"
 
 
+def test_stale_project_switch_does_not_change_selection(projects):
+    first = projects.create("First")["project"]
+    second = projects.create("Second")["project"]
+    projects.save(first["id"], 1, ["new-media"])
+
+    assert projects.switch(first["id"], 1) == {"status": "conflict", "revision": 2}
+    assert projects.current_id() == second["id"]
+    assert projects.switch(first["id"], 2) == {"status": "saved"}
+    assert projects.current_id() == first["id"]
+
+
 def test_unknown_project_is_missing(projects):
     assert projects.save("nope", 1, [])["status"] == "missing"
-    assert projects.switch("nope")["status"] == "missing"
+    assert projects.switch("nope", 1)["status"] == "missing"
     assert projects.rename("nope", 1, "x")["status"] == "missing"
     assert projects.get("nope") is None
 

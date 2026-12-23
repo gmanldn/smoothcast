@@ -90,7 +90,7 @@ def handle(store: MixProjects, payload: object, *, host: bool,
         if op == "rename":
             return _report(store.rename(_text(payload, "id"), _revision(payload), payload.get("name")))
         if op == "switch":
-            return _report(store.switch(_text(payload, "id")))
+            return _report(store.switch(_text(payload, "id"), _revision(payload)))
         if op == "apply":
             project = store.get(_text(payload, "id"))
             if project is None:
