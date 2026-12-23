@@ -119,6 +119,8 @@ def selectors(text: str) -> list[tuple[tuple[str, ...], str, tuple[str, ...]]]:
         raise EvidenceError("expected 1-32 named test selectors (at most 4096 characters)")
     result = []
     for token in tokens:
+        if "," in re.sub(r"\[[^\]]*\]", "", token):
+            raise EvidenceError("separate test selectors with spaces or repeated --tests, not commas")
         prefix, sep, rest = token.partition(":")
         if sep and prefix in PLATFORMS:
             platforms, token = (prefix,), rest
