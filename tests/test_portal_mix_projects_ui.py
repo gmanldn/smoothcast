@@ -40,6 +40,11 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     assert 'id="projectHeaderControl"' in portal._page_template()
     assert 'id="projectHeaderSelect"' in portal._page_template()
     assert 'id="projectHeaderEdit"' in portal._page_template()
+    assert 'title="Open a saved project" disabled hidden' in page
+    assert '#projectHeaderSelect[hidden]{display:none}' in portal_mix_project_ui.CSS
+    assert 'headerList.hidden=!projects.length' in portal_mix_project_ui.JS
+    assert 'new Option("Choose project","")' in portal_mix_project_ui.JS
+    assert 'clip-path:inset(50%)' in portal_mix_project_ui.CSS
     assert 'headerList?.addEventListener("change"' in portal_mix_project_ui.JS
     assert 'new MutationObserver' in portal_mix_project_ui.JS
     assert ".project-header-edit-compact{display:inline}" in portal_mix_project_ui.CSS
@@ -75,10 +80,16 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 page.locator("#dashboard").wait_for(state="visible")
                 page.locator('nav a[href="#projectsPanel"]').click()
                 page.locator("#projectStatus").get_by_text("No projects saved yet.").wait_for()
+                assert page.locator("#projectHeaderSelect").is_hidden()
+                assert page.locator("#projectHeaderEdit").inner_text() == "New project"
+                page.locator("#projectHeaderEdit").click()
+                page.locator("#projectsPanel").wait_for(state="visible")
                 page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
                 page.locator("#projectCreateName").fill("Night Mix")
                 page.locator("#projectCreateButton").click()
                 page.locator("#projectStatus").get_by_text("Saved “Night Mix” · revision 1.").wait_for()
+                assert page.locator("#projectHeaderSelect").is_visible()
+                assert page.locator("#projectHeaderEdit").inner_text() == "Projects"
                 page.locator("#projectRenameName").fill("Late Night")
                 page.locator("#projectSaveButton").click()
                 page.locator("#projectStatus").get_by_text("Saved “Late Night” · revision 2.").wait_for()
