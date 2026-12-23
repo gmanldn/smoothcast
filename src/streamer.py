@@ -682,6 +682,11 @@ class _HelperOutput:
         except (AttributeError, OSError, ValueError):
             self._fd = None
 
+    @property
+    def readable(self) -> bool:
+        """False when the pipe was left to the ordinary blocking read."""
+        return self._fd is not None
+
     def poll(self) -> None:
         if self._fd is None:
             return
@@ -3242,7 +3247,8 @@ class Session:
             if (self.caster is not None and self.caster.stdout is not None
                     and self.caster.poll() is not None):
                 helper = getattr(self, "_helper_output", None)
-                output = (helper.text() if helper is not None and helper.caster is self.caster
+                output = (helper.text()
+                          if helper is not None and helper.readable and helper.caster is self.caster
                           else self.caster.stdout.read())
         except Exception:  # noqa: BLE001 - best-effort diagnostics; a catt read must never break a cast
             pass
