@@ -230,14 +230,20 @@ def _poll(handler, screen_id: str) -> None:
     handler._send(200, {"ok": True, **result, **_queue_hint(handler)})
 
 
-def _cached_queue(handler) -> list | None:
-    """Read the last queue snapshot without calling the GTK thread."""
+def _cached_queue_state(handler) -> dict | None:
+    """Read the last room snapshot without calling the GTK thread."""
     snapshot = handler.server.status_snapshot
     try:
         state = snapshot() if snapshot is not None else None
     except Exception:  # noqa: BLE001 - status snapshot is optional
         return None
-    queue = state.get("queue") if isinstance(state, dict) else None
+    return state if isinstance(state, dict) else None
+
+
+def _cached_queue(handler) -> list | None:
+    """Read the last queue snapshot without calling the GTK thread."""
+    state = _cached_queue_state(handler)
+    queue = state.get("queue") if state is not None else None
     return queue if isinstance(queue, list) else None
 
 

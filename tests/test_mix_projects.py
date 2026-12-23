@@ -56,6 +56,16 @@ def test_saved_requires_current_revision_and_bumps_it(projects):
     assert projects.get(created["id"])["media"] == ["a", "b"]
 
 
+def test_save_media_replaces_only_media_at_the_current_revision(projects):
+    project = projects.create("Mix", ["old"], mix={"trim": -2}, subtitle={"track": 1})["project"]
+    assert projects.save_media(project["id"], 1, ["m1", "m2"]) == {"status": "saved", "revision": 2}
+    saved = projects.get(project["id"])
+    assert saved["media"] == ["m1", "m2"]
+    assert saved["mix"] == {"trim": -2} and saved["subtitle"] == {"track": 1}
+    assert projects.save_media(project["id"], 1, ["late"]) == {"status": "conflict", "revision": 2}
+    assert projects.get(project["id"])["media"] == ["m1", "m2"]
+
+
 def test_conflicting_and_late_saves_change_nothing(projects):
     pid = projects.create("Mix", ["a"])["project"]["id"]
     projects.save(pid, 1, ["a", "b"])  # client A

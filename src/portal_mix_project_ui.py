@@ -43,6 +43,9 @@ HTML = '''<section id="projectsPanel" aria-labelledby="projectsHeading">
 <h3 id="projectDetailsHeading">Saved project contents</h3>
 <p id="projectContents" class="field-hint"></p>
 <p id="projectMissing" class="field-hint" role="status" hidden></p>
+<ul id="projectMediaList" class="project-media-list" aria-label="Saved project media references"></ul>
+<button id="projectSaveMediaButton" type="button" class="secondary" disabled>Save selected Up Next items as project media</button>
+<p class="field-hint">Select items in Up Next first. Opening a project shows whether its saved media is still available; it does not add items to Up Next or start playback.</p>
 <button id="projectApplyChoicesButton" type="button" class="secondary" disabled>Apply saved audio and caption choices</button>
 <p class="field-hint">Applies validated choices to this computer in one save. Audio and caption processing uses its normal apply timing; it does not restart or change current playback.</p>
 </section>
@@ -53,6 +56,7 @@ CSS = '''
 #projectsPanel .project-grid{margin-block:var(--sc-space-md)}
 #projectsPanel #projectDetails{margin-block:var(--sc-space-md);padding:var(--sc-space-md);border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--card)}
 #projectsPanel #projectMissing{color:var(--danger)}
+#projectsPanel .project-media-list{display:grid;gap:var(--sc-space-xs);margin:var(--sc-space-sm) 0;padding-inline-start:1.4rem}
 #projectsPanel .actions{align-items:end}
 #projectsPanel input,#projectsPanel select{min-width:min(16rem,100%)}
 @media(max-width:640px){#projectsPanel .actions{align-items:stretch}#projectsPanel .actions>*{min-width:0}}
@@ -61,16 +65,16 @@ CSS = '''
 JS = r'''(()=>{
   const MIX_KEYS=__SC_MIX_KEYS__,SUBTITLE_KEYS=__SC_SUBTITLE_KEYS__;
   const $=id=>document.getElementById(id);
-  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton"),applyChoices=$("projectApplyChoicesButton");
-  const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),retry=$("projectRetryButton");
-  if(!list||!status||!open||!name||!save||!saveChoices||!applyChoices)return;
+  const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton"),saveMedia=$("projectSaveMediaButton"),applyChoices=$("projectApplyChoicesButton");
+  const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),mediaList=$("projectMediaList"),retry=$("projectRetryButton");
+  if(!list||!status||!open||!name||!save||!saveChoices||!saveMedia||!applyChoices||!mediaList)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
   const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g;
-  function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;}
+  function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;saveMedia.disabled=!current||!HOST_CLIENT;}
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
     list.replaceChildren(new Option("No saved projects",""));list.disabled=true;open.disabled=true;
-    name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;applyChoices.disabled=true;details.hidden=true;missing.hidden=true;
+    name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;saveMedia.disabled=true;applyChoices.disabled=true;details.hidden=true;missing.hidden=true;mediaList.replaceChildren();
     retry.hidden=true;status.textContent=message;
   }
   function rows(projects,currentId){
@@ -89,6 +93,9 @@ JS = r'''(()=>{
     applyChoices.disabled=!HOST_CLIENT||mixCount+subtitleCount===0;
     contents.textContent=media.length+" saved media reference"+(media.length===1?"":"s")+"; "+mixCount+" saved audio choices; "+subtitleCount+" saved caption choices; "+presentationCount+" saved presentation choices. Revision "+project.revision+".";
     const absent=availability?.missing;
+    const missingIds=new Set(Array.isArray(absent)?absent:[]),presentIds=new Set(Array.isArray(availability?.present)?availability.present:[]);
+    const queueTitles=new Map(queueState.map(item=>[String(item.id),typeof item.title==="string"&&item.title?item.title:String(item.id)]));
+    mediaList.replaceChildren(...media.map(id=>{const row=document.createElement("li");row.textContent=(queueTitles.get(id)||id)+(missingIds.has(id)?" · unavailable in this room":presentIds.has(id)?" · available in Up Next":" · availability not checked");return row}));
     if(Array.isArray(absent)&&absent.length){missing.hidden=false;missing.textContent=absent.length+" saved media reference"+(absent.length===1?" is":"s are")+" unavailable in this room. No replacement was selected."}
     else{missing.hidden=true;missing.textContent=""}
   }
@@ -169,6 +176,21 @@ JS = r'''(()=>{
       status.textContent="Applied saved Audio and Captions choices · revision "+revision+". Current playback was not changed.";
     }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can apply project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Apply not confirmed. Check the connection and retry; current playback was not changed."}
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty();applyChoices.disabled=!HOST_CLIENT||!current||!(Object.keys(current.mix||{}).length+Object.keys(current.subtitle||{}).length)}}
+  });
+  saveMedia.addEventListener("click",async()=>{
+    if(!current||loading||!HOST_CLIENT)return;
+    const media=queueState.filter(item=>selectedQueueIds.has(String(item.id))).map(item=>String(item.id));
+    if(!media.length){status.textContent="Select one or more items in Up Next, then save their references here.";return}
+    const s=session,g=++generation,previous=current,revision=current.revision,observedQueue=queueRevision;
+    loading=true;list.disabled=true;saveMedia.disabled=true;status.textContent="Saving selected media references…";
+    try{
+      const d=await post("/api/mix-projects",{op:"save_media",id:current.id,base_revision:revision,queue_revision:observedQueue,media});if(!alive(s,g))return;
+      if(!d.ok||!Number.isInteger(d.revision))throw Object.assign(Error("save_unconfirmed"),{status:d.status});
+      const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
+      if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
+      paint(check.project,check.media);status.textContent="Saved "+media.length+" selected media reference"+(media.length===1?"":"s")+" · revision "+d.revision+".";
+    }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save project media.":error.status===409?"The project or Up Next changed before the save. Reload the project and reselect the current items before retrying.":error.status===503?"Up Next is not available right now. Check the connection and retry.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
+    finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
   });
   $("projectCreateForm").addEventListener("submit",async event=>{
     event.preventDefault();const field=$("projectCreateName"),projectName=field.value.trim();if(!session||!projectName||loading)return;
