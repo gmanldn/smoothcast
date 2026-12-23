@@ -318,6 +318,59 @@ def test_real_worker_new_generation_never_inherits_old_position_or_duration(tmp_
     assert port.calls == ["load", "stop", "load"]
 
 
+def _loaded_agent(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    assert call(agent, "load", "first", 0, media=str(file))["ok"]
+    return agent, port, str(file)
+
+
+def _ended_reasons(agent):
+    return [e["data"]["reason"] for e in agent.events_since(0)["events"] if e["event"] == "ended"]
+
+
+@pytest.mark.parametrize("poll_first", [True, False])
+def test_real_worker_confirmed_natural_finish_admits_the_next_load(tmp_path, poll_first):
+    agent, port, media = _loaded_agent(tmp_path)
+    port.info.update(player_state="IDLE", idle_reason="FINISHED")
+    if poll_first:
+        row = agent.handle("sessions", {})["result"]["sessions"][0]
+        assert row["state"] == "ended" and row["generation"] == 1
+        assert "position" not in row and "duration" not in row
+    assert call(agent, "load", "next", 1, media=media)["result"]["generation"] == 2
+    assert port.calls == ["load", "load"]
+    assert _ended_reasons(agent) == ["finished"]
+
+
+@pytest.mark.parametrize("command", ["pause", "resume", "stop"])
+def test_real_worker_never_commands_a_finished_receiver(tmp_path, command):
+    agent, port, _ = _loaded_agent(tmp_path)
+    port.info.update(player_state="IDLE", idle_reason="FINISHED")
+    reply = call(agent, command, "late", 1, send_stop=True)
+    assert reply["error"]["code"] == "bad_arguments"
+    assert port.calls == ["load"]
+    assert call(agent, "status", "read", 1)["result"]["state"] == "ended"
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"idle_reason": "CANCELLED"}, {"idle_reason": "INTERRUPTED"}, {"idle_reason": "ERROR"},
+    {"idle_reason": "FINISHED", "content_id": URL + "x"},
+    {"idle_reason": "FINISHED", "receiver_session_id": "other"},
+    {"idle_reason": "FINISHED", "media_session_id": 8},
+    {"idle_reason": "FINISHED", "is_stand_by": True},
+    {"idle_reason": "FINISHED", "is_active_input": False},
+])
+def test_real_worker_ambiguous_or_taken_over_idle_refuses_the_next_load(tmp_path, change):
+    agent, port, media = _loaded_agent(tmp_path)
+    port.info.update(player_state="IDLE", **change)
+    assert call(agent, "load", "next", 1, media=media)["error"]["code"] == "busy"
+    assert not agent.handle("sessions", {})["ok"]
+    assert port.calls == ["load"]
+    assert _ended_reasons(agent) == []
+
+
 @pytest.mark.parametrize("command", ["prepare", "drain", "exit_when_idle", "set_up_next"])
 def test_experimental_worker_never_grants_update_or_unimplemented_queue_authority(command):
     agent = cast_agent.Agent(real_worker=RealWorker(Port(), TARGET))
