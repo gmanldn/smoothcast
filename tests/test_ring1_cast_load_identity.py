@@ -1209,3 +1209,33 @@ def test_mixed_restart_plan_keeps_busy_cast_pinned_without_stalling_portal(monke
                                 {"portal": 8, "cast-agent": 3}, casting_idle=True)
     assert after.steps == (planner.RestartStep("cast-agent", 3, 4),)
     assert after.deferred == ()
+
+
+
+def test_prepared_restart_is_bound_to_exact_service_and_cast_role(monkeypatch):
+    from dataclasses import replace
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "setup"))
+    import service_restart_scope as scope
+    import upgrade_service_plan as upgrade
+
+    assert upgrade.RESTART_SERVICES == set(scope.SERVICES)
+    sha = "a" * 40
+    handoff = upgrade.MediaHandoff(sha, "1", "mesh", "epoch", "worker")
+    ready = upgrade.MediaReady(handoff, True, 10, 30, 20)
+    step = upgrade.ServiceStep(sha, "control", True, True, True, False, True,
+                               True, service="mesh")
+
+    def admit(candidate, request=handoff, receipt=ready):
+        return upgrade.admit_prepared_service(candidate, expected=request,
+                                               ack=receipt, now=11, handoff_budget_s=5)
+
+    assert admit(step).allowed
+    assert not admit(replace(step, service="portal")).allowed
+    assert not admit(replace(step, service=None)).allowed
+    cast = replace(handoff, service="cast-agent")
+    cast_ready = replace(ready, handoff=cast)
+    assert not admit(replace(step, service="cast-agent"), cast, cast_ready).allowed
+    assert not admit(replace(step, service="cast-agent", role="casting"),
+                     cast, cast_ready).allowed

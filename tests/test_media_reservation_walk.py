@@ -12,7 +12,8 @@ WORKER = "w1"
 
 def _step(sha):
     return ServiceStep(candidate_sha=sha, role="casting", changed=True, isolated=True,
-                       compatible=True, casting_idle=True, continuity=True, requires_buffer=False)
+                       compatible=True, casting_idle=True, continuity=True, requires_buffer=False,
+                       service="cast-agent")
 
 
 def _clock(rng):
@@ -30,7 +31,7 @@ def _walk(seed, steps=400, visited=None):
             now = state.deadline
         epoch = "e1" if rng.random() < 0.97 else "e2"
         req = state.handoff if state.handoff and rng.random() < 0.7 else MediaHandoff(
-            rng.choice(SHAS), str(state.serial + rng.choice([0, 1, 1, 1, 1, 1, 1, 2])), "casting",
+            rng.choice(SHAS), str(state.serial + rng.choice([0, 1, 1, 1, 1, 1, 1, 2])), "cast-agent",
             "e1" if rng.random() < 0.95 else "e2", WORKER)
         every = ["prepare", "observe", "ack", "consume", "cancel", "reconcile"]
         likely = {"idle": ["prepare"], "preparing": ["ack", "ack", "observe"],
@@ -112,7 +113,7 @@ def test_the_walk_actually_reaches_every_phase_and_a_release():
 @pytest.mark.parametrize("bad", [10**400, -(10**400), float("nan"), float("inf"), True, "5", None])
 def test_hostile_clock_values_never_raise_or_advance(bad):
     state = MediaReservation(WORKER)
-    req = MediaHandoff(SHAS[0], "1", "casting", "e1", WORKER)
+    req = MediaHandoff(SHAS[0], "1", "cast-agent", "e1", WORKER)
     held = state.prepare(req, previous_sha=SHAS[1], live_epoch="e1", now=10.0, ttl_s=60.0, budget_s=15.0)
     assert held.phase == "preparing"
     assert state.prepare(req, previous_sha=SHAS[1], live_epoch="e1", now=bad, ttl_s=60.0, budget_s=15.0) is state
@@ -121,7 +122,7 @@ def test_hostile_clock_values_never_raise_or_advance(bad):
 
 
 def test_activating_reservation_at_its_exact_deadline_goes_to_recovery_not_idle():
-    req = MediaHandoff(SHAS[0], "1", "casting", "e1", WORKER)
+    req = MediaHandoff(SHAS[0], "1", "cast-agent", "e1", WORKER)
     state = MediaReservation(WORKER).prepare(
         req, previous_sha=SHAS[1], live_epoch="e1", now=10.0, ttl_s=60.0, budget_s=15.0)
     ack = MediaReady(req, True, 11.0, 70.0, 90.0)

@@ -7,7 +7,7 @@ import pytest
 from upgrade_plan import MediaHandoff, MediaReady, MediaReservation, ServiceStep
 
 SHA, OLD = "a" * 40, "b" * 40
-STEP = ServiceStep(SHA, "control", True, True, True, False, True, True)
+STEP = ServiceStep(SHA, "control", True, True, True, False, True, True, service="mesh")
 REQUEST = MediaHandoff(SHA, "1", "mesh", "epoch-1", "worker-1")
 
 
@@ -29,7 +29,7 @@ def consume(state, step=STEP, *, now=102, request=REQUEST):
 
 @pytest.mark.parametrize("change", [
     {"operation": "0"}, {"operation": "2"}, {"worker_instance": "other"},
-    {"media_epoch": "other"}, {"candidate_sha": "bad"}, {"service": ""},
+    {"media_epoch": "other"}, {"candidate_sha": "bad"}, {"service": ""}, {"service": "unknown"},
 ])
 def test_prepare_is_worker_sequence_epoch_bound(change):
     assert prepare(request=replace(REQUEST, **change)).phase == "idle"
@@ -130,3 +130,12 @@ def test_ready_expires_before_the_reserved_budget_is_exhausted():
     state = ack(prepare(), buffered_s=9.5)
     assert state.phase == "ready"
     assert state.observe(now=102.5, live_epoch="epoch-1").phase == "preparing"
+
+
+
+def test_consume_does_not_spend_mesh_reservation_on_portal():
+    state = ack(prepare())
+    assert state.phase == "ready"
+    assert consume(state, replace(STEP, service="portal")) == state
+    assert consume(state, replace(STEP, service=None)) == state
+    assert consume(state).phase == "activating"
