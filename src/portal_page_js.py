@@ -4501,7 +4501,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(progressBox)progressBox.hidden=true;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
-      if(named.length===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
+      // Editions share a title ("The Godfather", "Godfather"): search it once.
+      if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
       }
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;

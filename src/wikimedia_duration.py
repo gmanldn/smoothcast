@@ -10,6 +10,8 @@ import math
 import re
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
+import find_film_wikidata
+
 _API = "https://www.wikidata.org/w/api.php?"
 _FILM_TYPES = {"Q11424", "Q24869", "Q24862"}
 _UNIT_SECONDS = {"Q7727": 60, "Q11574": 1, "Q25235": 3600}
@@ -45,6 +47,28 @@ def _year(value):
         return None
     match = re.match(r"^\+(\d{4})-", timestamp)
     return int(match[1]) if match else None
+
+
+def _durations(claims):
+    """Runtimes Wikidata marks preferred, otherwise every current one."""
+    rows = claims.get("P2047", [])
+    preferred = [row for row in rows if isinstance(row, dict) and row.get("rank") == "preferred"
+                 ] if isinstance(rows, list) else []
+    return {_runtime(v) for v in _values({"P2047": preferred} if preferred else claims, "P2047")}
+
+
+def _listed_films(name, year, fetch):
+    """#8838: search films only, for a title too common for the general search."""
+    wanted, ids = _norm(name), set()
+    for qid, page in find_film_wikidata._search(name, fetch).items():
+        terms = page.get("entityterms") if isinstance(page, dict) else None
+        if not isinstance(terms, dict) or not re.fullmatch(r"Q[1-9]\d{0,11}", str(page.get("title"))):
+            continue
+        label = next(iter(terms.get("label") or []), None)
+        described = next(iter(terms.get("description") or []), "")
+        if _norm(label) == wanted and str(described).startswith(f"{year} "):
+            ids.add(page["title"])
+    return ids
 
 
 def _runtime(value):
@@ -89,9 +113,12 @@ def _film_claims(name, year, fetch, cancelled):
         if isinstance(qid, str) and re.fullmatch(r"Q[1-9]\d{0,11}", qid):
             ids.add(qid)
     if not ids or len(ids) > _MAX_CANDIDATES or result.get("search-continue") is not None:
-        return None
+        # Without a year, a shortened list could hide another film of this name.
+        ids = _listed_films(name, year, fetch) if year is not None else set()
+        if not ids or len(ids) > _MAX_CANDIDATES or cancelled():
+            return None
     data = fetch(_url(action="wbgetentities", ids="|".join(sorted(ids)),
-                      props="claims|labels|aliases", languages="en"))
+                      props="claims|labels|aliases", languages="en|mul"))
     entities = data.get("entities") if isinstance(data, dict) else None
     if not isinstance(entities, dict) or cancelled():
         return None
@@ -101,7 +128,7 @@ def _film_claims(name, year, fetch, cancelled):
         if not isinstance(entity, dict):
             return None
         labels, aliases = entity.get("labels"), entity.get("aliases")
-        label = labels.get("en") if isinstance(labels, dict) else None
+        label = (labels.get("en") or labels.get("mul")) if isinstance(labels, dict) else None
         aliases = aliases.get("en", []) if isinstance(aliases, dict) else []
         names = [label, *(aliases if isinstance(aliases, list) else [])]
         if not any(isinstance(row, dict) and _norm(row.get("value")) == normalized for row in names):
@@ -128,7 +155,7 @@ def film_duration(name, year, fetch, cancelled):
     claims = _film_claims(name, year, fetch, cancelled)
     if claims is None or cancelled():
         return None
-    durations = {_runtime(v) for v in _values(claims, "P2047")}
+    durations = _durations(claims)
     return next(iter(durations)) if len(durations) == 1 else None
 
 
@@ -174,7 +201,7 @@ def film_metadata(name, year, fetch, cancelled):
         resolved_year = next(iter(years)) if len(years) == 1 else None
     if resolved_year is None:
         return None
-    durations = {_runtime(value) for value in _values(claims, "P2047")}
+    durations = _durations(claims)
     duration = next(iter(durations)) if len(durations) == 1 else None
     ids = set()
     for row in claims.get("P345", []) if isinstance(claims.get("P345", []), list) else ():

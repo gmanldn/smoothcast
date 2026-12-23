@@ -131,9 +131,19 @@ def key_for(test: str, idx: imp.Index) -> str | None:
     context = idx._result_cache_context
     if context is None:
         return None
+    # The shared fixture closure is transitively closed. For a test already
+    # inside it, the old union is exactly shared, including the test itself.
+    # Reuse only that identical fingerprint, not another test's pass verdict.
+    if test in idx.shared:
+        if not hasattr(idx, "_result_cache_shared_key"):
+            idx._result_cache_shared_key = _hash_paths(context, idx, idx.shared)
+        return idx._result_cache_shared_key
+    return _hash_paths(context, idx, {test} | idx.dependencies(test) | idx.shared)
+
+
+def _hash_paths(context: str, idx: imp.Index, paths: set[str]) -> str:
     h = hashlib.sha256(context.encode())
-    # Include fixture helpers as well as conftest itself; deduplicate paths.
-    for rel in sorted({test} | idx.dependencies(test) | idx.shared):
+    for rel in sorted(paths):
         h.update(f"|{rel}={idx.blob_of(rel)}".encode())
     return h.hexdigest()
 

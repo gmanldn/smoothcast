@@ -264,3 +264,64 @@ def test_no_new_candidates_still_cleans_crash_residue_with_evidence(tmp_path, mo
     assert scans == [root]
     assert not stale.exists()
     assert (root / "releases" / C[0] / "f").is_file()
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError, ProcessLookupError, PermissionError, OSError])
+def test_live_pid_with_unreadable_cmdline_blocks_retirement(tmp_path, monkeypatch, failure):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    entry = proc / "42"
+    entry.mkdir(parents=True)
+    read = Path.read_bytes
+
+    def unreadable(path):
+        if path == entry / "cmdline":
+            raise failure("unavailable command line")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+    assert mr.live_generations(root, proc) is None
+    scan = mr.live_generations
+    monkeypatch.setattr(mr, "live_generations", lambda root: scan(root, proc))
+    assert mr.retire_generations(root, keep=0) == []
+    assert (root / "releases" / C[0] / "f").is_file()
+
+
+@pytest.mark.parametrize("failure", [FileNotFoundError, ProcessLookupError])
+def test_pid_disappearing_during_scan_does_not_block_retirement(tmp_path, monkeypatch, failure):
+    root = make(tmp_path, current=C[8], previous=C[7])
+    proc = tmp_path / "proc"
+    entry = proc / "42"
+    entry.mkdir(parents=True)
+    read = Path.read_bytes
+
+    def vanished(path):
+        if path == entry / "cmdline":
+            entry.rmdir()
+            raise failure("process exited")
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", vanished)
+    assert mr.live_generations(root, proc) == set()
+    assert not entry.exists()
+
+
+def test_unreadable_proc_listing_is_unknown(tmp_path, monkeypatch):
+    root = tmp_path / "install"
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    iterate = Path.iterdir
+
+    def denied(path):
+        if path == proc:
+            raise PermissionError("process listing unavailable")
+        return iterate(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert mr.live_generations(root, proc) is None
+
+
+def test_non_ascii_numeric_proc_entry_is_not_a_pid(tmp_path):
+    proc = tmp_path / "proc"
+    (proc / "²").mkdir(parents=True)
+    assert mr.live_generations(tmp_path / "install", proc) == set()

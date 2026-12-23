@@ -466,7 +466,8 @@ def test_title_named_with_extra_words_is_searched_for_downloads():
     _run_find(r"""
 const sent=[];
 postMagnetStream=async body=>{sent.push(body.q);return sent.length===1
-  ?{results:[],works:[{kind:"film",title:"Open film",year:1991,match_rank:0}]}
+  ?{results:[],works:[{kind:"film",title:"Open film",year:2009,match_rank:0},
+                      {kind:"film",title:"The Open Film",year:1991,match_rank:0}]}
   :{results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}],
     works:[{kind:"film",title:"Open film",year:1991,match_rank:2}]}};
 //SOURCE

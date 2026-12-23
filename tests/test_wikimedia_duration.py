@@ -1,6 +1,8 @@
 """Offline fixtures for exact Wikimedia film duration and provider fallback."""
 import pytest
 
+import catalogue_https as transport
+
 from wikimedia_duration import film_duration
 
 
@@ -224,3 +226,25 @@ def test_exact_film_slow_storefronts_leave_two_independent_fallback_requests(mon
     assert acquisition.catalogue_title_duration(("film", "darling", 1965, 0),
                                                 lambda: False) == 7680
     assert len(calls) == 4 and now[0] < 112
+
+
+def test_common_title_is_found_among_films_only_and_uses_preferred_runtime():
+    """#8838: too many general matches no longer means no runtime."""
+    film = entity(1975, minutes=(130,))
+    film["claims"]["P2047"].append(
+        claim({"amount": "124", "unit": "http://www.wikidata.org/entity/Q7727"}))
+    film["claims"]["P2047"][-1]["rank"] = "preferred"
+    film["labels"] = {"mul": {"value": "Deadpool"}}
+    film["aliases"] = {}
+
+    def fetch(url):
+        transport.endpoint(url)
+        if "wbsearchentities" in url:
+            return {"search": [], "search-continue": 20}
+        if "action=query" in url:
+            return {"query": {"pages": {"1": {"title": "Q1", "index": 1, "entityterms": {
+                "label": ["Deadpool"], "description": ["1975 film"]}}}}}
+        return {"entities": {"Q1": film}}
+
+    assert film_duration("deadpool", 1975, fetch, lambda: False) == 124 * 60
+    assert film_duration("deadpool", None, fetch, lambda: False) is None

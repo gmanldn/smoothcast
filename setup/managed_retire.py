@@ -59,20 +59,30 @@ def live_generations(root: Path, proc: Path = Path("/proc")) -> set[str] | None:
     ``releases/<commit>``. Platforms without ``/proc`` return ``None`` so the
     caller retires nothing instead of guessing.
     """
-    if not proc.is_dir():
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
         return None
     prefix = str(Path(root) / "releases") + os.sep
     live: set[str] = set()
-    for entry in proc.iterdir():
-        if not entry.name.isdigit():
+    for entry in entries:
+        if not entry.name.isascii() or not entry.name.isdecimal():
             continue
         texts = []
         try:
             if hasattr(os, "getuid") and entry.stat().st_uid != os.getuid():
                 continue
             texts.append((entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace"))
-        except FileNotFoundError:
-            continue  # exited during enumeration
+        except (FileNotFoundError, ProcessLookupError):
+            # Missing command-line evidence does not establish process exit.
+            # PID reuse or a still-visible PID means ownership is uncertain.
+            try:
+                entry.stat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return None
+            return None
         except OSError:
             return None  # a same-user command line is unknowable: do not retire
         try:
