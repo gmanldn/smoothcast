@@ -57,13 +57,15 @@ def test_no_evidence_exits_not_audited(monkeypatch, capsys):
     assert "not_audited" in capsys.readouterr().out
 
 
-def test_picks_are_named_tests_not_the_full_suite_fallback(tmp_path):
+def test_a_fail_closed_selection_cannot_miss_and_says_it_was_full(tmp_path):
     for rel, text in {"src/widget.py": "X = 1\n", "src/other.py": "Y = 2\n",
                       "tests/conftest.py": "import other\n",
                       "tests/test_uses.py": "import widget\n",
                       "tests/test_far.py": "Z = 3\n"}.items():
         (tmp_path / rel).parent.mkdir(exist_ok=True)
         (tmp_path / rel).write_text(text)
-    picked, graph = audit.picked_for(["src/widget.py", "src/other.py"], tmp_path)
-    assert "tests/test_uses.py" in picked and "tests/test_far.py" not in picked
-    assert graph.startswith("fail-closed")
+    picked, named, verdict = audit.picked_for(["src/widget.py", "src/other.py"], tmp_path)
+    assert "tests/test_far.py" in picked and "tests/test_far.py" not in named
+    assert "tests/test_uses.py" in named and verdict["selection_full"] is True
+    picked, named, verdict = audit.picked_for(["src/widget.py"], tmp_path)
+    assert verdict["selection_full"] is False and picked == {"tests/test_uses.py"}

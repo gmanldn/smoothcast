@@ -29,7 +29,7 @@ import impact_select as imp
 
 REPO = "gmanldn/smoothcast"
 FULL_SHARE = 0.8        # a run covering fewer of the tree's test files is focused, not full
-RUNS = 3                # per workflow
+RUNS = 8                # per workflow
 ALLOCATOR = "[sc-auto-patch]"
 
 
@@ -79,27 +79,31 @@ def changed_between(old: str, new: str) -> list[str]:
     return sorted(changed)
 
 
-def picked_for(changed: list[str], tree: Path) -> tuple[set[str], str]:
-    """(the test files selection names for *changed* in *tree*, the import graph's verdict).
+def picked_for(changed: list[str], tree: Path) -> tuple[set[str], set[str], dict]:
+    """(the selector's picks, the narrower named picks, what the selector did).
 
-    "Picked" means named: guards, ``agent.tests_for`` and direct importers, which
-    is what ship runs or ranks first. The graph's full-suite fallback is reported
-    but not counted as a pick: it selects everything, so it could never miss.
+    A miss is judged against ``impact_select.select``, fail-closed full runs
+    included: a full selection cannot miss, and the report says it was full.
+    The named picks (guards, direct importers, ``agent.tests_for``) are what ship
+    runs or ranks first; reds outside them are advisory, not selector misses.
     """
     import agent
     texts = {f"tests/{p.name}": p.read_text(errors="replace")
              for p in (tree / "tests").glob("test_*.py")}
     idx = imp.build_index(tree)
-    picked = set(fast_gate.EARLY_WARNING_TESTS)
+    selection = imp.select(changed, tree, idx=idx)
+    named = set(fast_gate.EARLY_WARNING_TESTS)
     for path in changed:
-        picked.update(t for t in idx._rdeps.get(path, ()) if t in texts)
+        named.update(t for t in idx._rdeps.get(path, ()) if t in texts)
         # tests_for runs a slow regex per (file, test): offer it only the tests
         # that could match, which leaves its picks unchanged.
         stem = Path(path).stem
         near = {name: text for name, text in texts.items()
                 if stem in text or name == path or Path(name).stem.startswith(f"test_{stem}")}
-        picked.update(agent.tests_for([path], near))
-    return picked, imp.select(changed, tree, idx=idx).reason
+        named.update(agent.tests_for([path], near))
+    verdict = {"selection_full": selection.full, "selection_reason": selection.reason,
+               "shared_fixture_files": len(idx.shared), "indexed_files": len(idx.records)}
+    return {*selection.tests, *selection.deferred}, named, verdict
 
 
 def quarantined() -> set[str]:
@@ -127,13 +131,18 @@ def audit(runs) -> dict:
         tree = Path(tmp) / "tree"
         _git("worktree", "add", "--detach", "-q", str(tree), newest.sha)
         try:
-            picked, graph = picked_for(changed, tree)
+            picked, named, verdict = picked_for(changed, tree)
         finally:
             _git("worktree", "remove", "--force", str(tree))
-    fresh, missed = misses(tests_at(newest.sha), previous, newest, picked, quarantined())
-    return {"from": previous.sha, "to": newest.sha, "run": newest.url, "changed": len(changed),
-            "picked": len(picked), "import_graph": graph, "newly_red": fresh, "missed": missed,
-            "miss_rate": round(len(missed) / len(fresh), 3) if fresh else 0.0}
+    tests = tests_at(newest.sha)
+    excused = quarantined()
+    fresh, missed = misses(tests, previous, newest, picked, excused)
+    dates = [_git("show", "-s", "--format=%cI", run.sha).strip() for run in (previous, newest)]
+    return {"from": previous.sha, "from_date": dates[0], "to": newest.sha, "to_date": dates[1],
+            "run": newest.url, "changed": len(changed), "picked": len(picked), **verdict,
+            "newly_red": fresh, "missed": missed,
+            "miss_rate": round(len(missed) / len(fresh), 3) if fresh else 0.0,
+            "outside_named_picks": misses(tests, previous, newest, named, excused)[1]}
 
 
 def main(argv: list[str] | None = None) -> int:
