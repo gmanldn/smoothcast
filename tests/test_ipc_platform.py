@@ -275,17 +275,22 @@ def test_posix_pid_check_is_unchanged(monkeypatch):
 
 
 def test_daemon_main_registers_only_signals_this_platform_has(monkeypatch):
-    seen = []
-    monkeypatch.setattr(sc_core_daemon.signal, "signal", lambda n, h: seen.append(n))
+    seen, ignored = [], []
+    ignore = sc_core_daemon.signal.SIG_IGN
+    monkeypatch.setattr(sc_core_daemon.signal, "signal",
+                        lambda n, h: (ignored if h is ignore else seen).append(n))
     monkeypatch.setattr(sc_core_daemon, "run", lambda stop=None: 0)
     assert sc_core_daemon.main() == 0
     assert sc_core_daemon.signal.SIGTERM in seen and sc_core_daemon.signal.SIGINT in seen
     if not hasattr(sc_core_daemon.signal, "SIGBREAK"):
         assert len(seen) == 2
+    assert ignored == seen  # every handled stop signal is ignored once run() returns (#3292)
     monkeypatch.setattr(sc_core_daemon.signal, "SIGBREAK", 21, raising=False)
     seen.clear()
+    ignored.clear()
     sc_core_daemon.main()
     assert 21 in seen
+    assert ignored == seen
 
 
 _DAEMON_SCRIPT = r'''
