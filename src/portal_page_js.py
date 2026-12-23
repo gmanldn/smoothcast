@@ -413,7 +413,7 @@ function expireSession(){
   window.scReleaseMediaSession?.();
   pendingControls.clear();
   statusFailures=0;
-  window.scParkOpenLocal?.();
+  const parked=window.scParkOpenLocal?.();
   $("dashboard").hidden=true;
   $("uploadCard").hidden=true;
   $("login").hidden=false;
@@ -424,7 +424,8 @@ function expireSession(){
   showError("error",PIN_REQUIRED
     ?"Room access expired. Enter the current PIN to reconnect."
     :"Room access expired. Enter your name to rejoin.");
-  $(PIN_REQUIRED?"pin":"name").focus();
+  // Someone using their parked local file keeps focus, and with it the player's keys.
+  if(!(parked&&$("openLocal")?.contains?.(document.activeElement)))$(PIN_REQUIRED?"pin":"name").focus();
   if(window.scBootReady)window.scBootReady();
 }
 @@CLOCK_JS@@
@@ -1100,7 +1101,7 @@ function showJoinedRoom(){
   if(entering)$("login").hidden=true;
   if($("uploadCard").hidden)$("uploadCard").hidden=false;
   const restored=entering&&window.scRestoreOpenLocal?.();
-  if(entering&&!restored&&!location.hash)$("homeHeading").focus({preventScroll:true});
+  if(entering&&!(restored&&$("openLocal")?.contains?.(document.activeElement))&&!location.hash)$("homeHeading").focus({preventScroll:true});
   window.scRestoreDrafts?.();
   if(window.scBootReady)window.scBootReady();
 }

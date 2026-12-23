@@ -610,6 +610,7 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             page.evaluate("() => {window.localFixture=document.getElementById('openLocalVideo');}")
             journey.scrub(12)
             journey.wait("s.time >= 12.2 && !s.paused", "local file never reached seek")
+            page.locator("#openLocalToggle").focus()
             page.evaluate("expireSession()")
             page.locator("#dashboard").wait_for(state="hidden")
             page.locator("#login").wait_for(state="visible")
@@ -617,6 +618,12 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             journey.wait("s.time>12.5 && !s.paused", "room expiry interrupted private playback")
             assert journey.state()["src"] == source
             assert page.evaluate("() => localFixture===document.getElementById('openLocalVideo')")
+            # A keyboard user on the player keeps focus, and with it the player's keys.
+            assert journey.state()["focus"] == "openLocalToggle"
+            page.keyboard.press("k")
+            journey.wait("s.paused", "local keys lost after the player was parked")
+            page.keyboard.press("k")
+            journey.wait("!s.paused", "local keys could not resume while disconnected")
             page.locator("#openLocalToggle").click()
             journey.wait("s.paused", "local pause unavailable while disconnected")
             journey.scrub(25)
@@ -629,6 +636,8 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for(state="visible")
             page.locator("#localFileRecovery").wait_for(state="hidden")
+            # Focus left the hidden login form for the room, as on any other join.
+            assert journey.state()["focus"] == "homeHeading"
             journey.guest.open("homePanel")
             assert page.locator("#playback #openLocal").is_visible()
             assert page.evaluate("() => localFixture===document.getElementById('openLocalVideo')")
@@ -638,8 +647,31 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             page.locator("#openLocalToggle").click()
             journey.wait("!s.paused && s.time>25.2", "local resume after reconnect failed")
             # Closing during another expiry must also remove the recovery surface.
+            page.locator("#homeHeading").focus()
             page.evaluate("expireSession()")
             page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
+            # Focus outside the player still goes to the form that reconnects.
+            assert journey.state()["focus"] == "name"
+            # Focus held in the player survives both moves of a background rejoin and expiry.
+            page.locator("#openLocalToggle").focus()
+            # Submitting from script leaves focus on the player, unlike a click on Join.
+            # Joining posts the login, then the page's own project read; both are expected.
+            with page.expect_response(lambda r: r.url.endswith("/api/mix-projects")):
+                page.evaluate("""() => {document.getElementById('name').value='Ann';
+                  document.getElementById('loginForm').requestSubmit();}""")
+            page.locator("#dashboard").wait_for(state="visible")
+            journey.sent.clear()
+            page.locator("#localFileRecovery").wait_for(state="hidden")
+            assert journey.state()["focus"] == "openLocalToggle"
+            page.evaluate("expireSession()")
+            page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
+            assert journey.state()["focus"] == "openLocalToggle"
+            with page.expect_file_chooser() as chooser:
+                page.locator("#openLocalAnother").click()
+            chooser.value.set_files(str(media["song"]))
+            journey.wait("s.open && s.title === 'Song.wav' && s.duration > 0", "open another failed while parked")
+            assert page.locator("#localFileRecovery #openLocal").is_visible()
+            assert page.evaluate("() => localFixture===document.getElementById('openLocalVideo')")
             page.locator("#openLocalClose").click()
             page.locator("#localFileRecovery").wait_for(state="hidden")
             assert not page.evaluate("retainedLocalFile()")
