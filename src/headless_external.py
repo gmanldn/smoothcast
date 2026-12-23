@@ -24,6 +24,7 @@ is the bounded observation loop the hosted portal runs on the task runtime.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 import threading
@@ -36,6 +37,7 @@ import external_duration_observation as observation
 import media_knowledge
 import playback_state
 import sender_metadata
+import store
 from config_defaults import DEFAULTS
 
 EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
@@ -43,6 +45,7 @@ OWN_GRACE = 4.0          # seconds a content-less sample after our own playback 
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
 APP_PRESENCE_TTL = 15.0  # app-only evidence is never a playback clock
+PAUSED_TTL = 600.0       # owner 2026-12-23: another app's paused card leaves after 10 minutes
 # #4000: after a transport command, read sooner and follow the receiver while it settles
 # (a bounded burst: these are real reads); near a track's end, read just after it ends.
 COMMAND_SETTLE = 0.25
@@ -267,8 +270,12 @@ class ExternalPlayback:
                  indexer: Callable[[], object] = lambda: None,
                  submit: Callable[..., object] | None = None,
                  on_change: Callable[[], None] | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 wall: Callable[[], float] = time.time) -> None:
         self.cfg, self.provider, self.indexer = cfg, provider, indexer
+        # Receiver -> [what paused, wall time]; on disk so update restarts keep counting.
+        self._wall, self._pause_file = wall, None
+        self._paused: dict[str, list] = {}
         self._submit = submit or _submit_background
         self.on_change = on_change
         self._clock = clock
@@ -306,6 +313,38 @@ class ExternalPlayback:
         self._duration_current = False
         self._rich_metadata: dict | None = None
         self._rich_identity = None
+
+    # -- paused expiry ------------------------------------------------------------
+    def remember_pauses(self, path) -> None:
+        """Keep pause start times in *path* across daemon restarts."""
+        self._pause_file = path
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self._paused = {str(k): [str(v[0]), float(v[1])] for k, v in saved.items()}
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+            self._paused = {}
+
+    def _pause_expired(self, receiver: str, state: str, info: dict) -> bool:
+        """True once the same media has sat paused for ``PAUSED_TTL``."""
+        known = self._paused.get(receiver)
+        if state == "BUFFERING":
+            return False
+        if state != "PAUSED":
+            if known is None:
+                return False
+            del self._paused[receiver]
+        else:
+            what = repr((info.get("app_id"), info.get("content_id"), info.get("media_session_id"),
+                         playback_state.external_title_identity(info)))
+            if known is not None and known[0] == what:
+                return self._wall() - known[1] >= PAUSED_TTL
+            self._paused[receiver] = [what, self._wall()]
+        if self._pause_file is not None:
+            try:
+                store.replace_bytes(self._pause_file, json.dumps(self._paused).encode("utf-8"))
+            except OSError:
+                pass  # the timer still runs in memory
+        return False
 
     # -- observation ------------------------------------------------------------
     def active(self, receiver: str | None = None) -> bool:
@@ -591,6 +630,8 @@ class ExternalPlayback:
                     content is None and now < self._own_until):
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
+            if self._pause_expired(receiver, state, info):
+                return self.clear()
             before = self.snapshot()
             self._app_presence = None
             self._app_seen = -math.inf
