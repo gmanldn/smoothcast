@@ -395,7 +395,7 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
 /* Explicitly preserve hidden host-only entry controls despite inline-flex styling. */
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action])[hidden],#localFileRecovery [data-entry-action][hidden]{display:none}
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):focus-visible,#localFileRecovery [data-entry-action]:focus-visible{
-  outline:3px solid var(--button-focus);outline-offset:2px;
+  outline:3px solid var(--entry-ring,var(--button-focus));outline-offset:2px;
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]){
   background:var(--button-disabled);color:var(--button-disabled-text);
