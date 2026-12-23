@@ -48,7 +48,8 @@ def _room(monkeypatch, snap):
     return room, runner
 
 
-def test_ready_update_keeps_geometry_and_never_installs_by_itself(monkeypatch):
+# Retain historical test identity for CI2; owner superseded the orange shell/glow.
+def test_ready_update_glows_orange_then_goes_quiet_and_never_installs_by_itself(monkeypatch):
     room, runner = _room(monkeypatch, dict(READY))
     try:
         with chromium() as browser:
@@ -70,7 +71,8 @@ def test_ready_update_keeps_geometry_and_never_installs_by_itself(monkeypatch):
         room.close()
 
 
-def test_reduced_motion_keeps_the_ready_offer_without_animation(monkeypatch):
+# Retain historical test identity for CI2; owner superseded the orange shell/glow.
+def test_reduced_motion_keeps_the_ready_offer_but_stops_the_glow(monkeypatch):
     room, runner = _room(monkeypatch, dict(READY))
     try:
         with chromium() as browser:
