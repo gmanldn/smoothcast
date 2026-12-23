@@ -328,7 +328,6 @@ CSS += r"""
 # Stronger owner-approved masthead (#5138). Keep the shared emblem and
 # semantic controls; only the room header receives the brighter treatment.
 CSS += r"""
-:root:has(#appBar){--bar-h:72px}
 #appBar{background:linear-gradient(100deg,color-mix(in srgb,var(--info) 15%,var(--bg)),var(--bg) 55%);border-bottom:2px solid color-mix(in srgb,var(--info) 65%,var(--header-line))}
 #appBar .brand{--masthead-brand-gap:var(--sc-space-md);gap:var(--masthead-brand-gap)}
 #appBar .brand .site-mark{display:grid;width:58px;height:58px;border-radius:var(--sc-radius-sm);background:linear-gradient(145deg,var(--brand-mark-from),var(--brand-mark-to) 70%);border:1px solid var(--brand-mark-edge);box-shadow:inset 0 0 14px var(--brand-mark-glow)}
@@ -337,7 +336,6 @@ CSS += r"""
 #appBar .brand .sc-version{font-size:.78rem;font-weight:650;line-height:1.25;color:var(--muted)}
 #appBar .brand .site-mark:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(max-width:760px){
- :root:has(#appBar){--bar-h:64px}
  #appBar{gap:var(--sc-space-sm)}
  #appBar .brand{--masthead-brand-gap:var(--sc-space-sm)}
  #appBar .brand .site-mark{width:46px;height:46px}
@@ -350,7 +348,6 @@ CSS += r"""
  #appBar #barTransfers{max-width:calc(50% - 4px);min-width:0}
  /* A second row only while status controls need space; sticky navigation
     uses the same --bar-h and therefore never overlaps the taller header. */
- :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])){flex-wrap:wrap;align-content:center;row-gap:4px}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .bar-now{display:none}
@@ -479,13 +476,10 @@ CSS += r"""
 
 # Slim reference masthead (#6850): at desktop widths the room header is a single
 # ~55 px bar with a compact mark, so the active pane gets the remaining height.
-# Narrow widths keep the taller touch layout above. Shared header code only.
+# Height and mark geometry belong to portal_pane_layout_css; this block styles controls.
 CSS += r"""
 @media(min-width:761px){
- :root:has(#appBar){--bar-h:55px}
  #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
- #appBar .brand .site-mark{width:40px;height:40px}
- #appBar .brand .site-mark svg{width:32px;height:32px}
  #appBar .brand h1{font-size:clamp(1.55rem,2.8vw,2.35rem)}
  #appBar .brand .sc-version{font-size:.72rem}
  #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{min-height:40px}

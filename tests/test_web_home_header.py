@@ -207,7 +207,8 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
                 document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
-            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 1024, 1099, 1100, 1440, 1920):
+            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 959, 960, 961,
+                          1024, 1025, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 for state in range(8):
                     update, transfer, playing = (bool(state & bit) for bit in (1, 2, 4))
@@ -244,6 +245,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                 boxes:visible.map(rect),
                                 visible:visible.map(n=>n.id||n.tagName),
                                 sticky:parseFloat(getComputedStyle(document.querySelector("#dashboard nav")).top),
+                                token:parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--bar-h")),
                                 bodyWidth:document.documentElement.clientWidth};
                     }""")
                     case = (scheme, width, update, transfer, playing)
@@ -261,8 +263,12 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     if width <= 760 and playing and not (update or transfer):
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
-                    if width > 960 or (width > 760 and not (update or transfer)):
-                        assert abs(result["bar"]["height"] - 92) <= 1, case
+                    # Independent, owner-approved geometry, not derived from CSS.
+                    expected_height = (112 if (width <= 960 and (update or transfer))
+                                       or (width <= 760 and playing)
+                                       else 76 if width <= 560 else 92 if width <= 760 else 55)
+                    assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
+                    assert result["token"] == expected_height, case
                     assert result["taglineFont"] < result["font"]
                     assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
@@ -338,7 +344,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 92) <= 1
+                assert abs(original["height"] - 55) <= 1
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()

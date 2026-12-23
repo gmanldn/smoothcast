@@ -253,7 +253,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 /* Ticket 591 refresh: sticky app bar with a permanent Home control, rounded system
    type, a clear surface hierarchy and Now Playing as the room's focal "screen".
    Colours come only from the tested tokens above. */
-:root{--font:var(--sc-font-family);--bar-h:64px;--r-lg:var(--sc-radius-lg);--r-md:var(--sc-radius-md);--r-sm:var(--sc-radius-sm);font-family:var(--font)}
+:root{--font:var(--sc-font-family);--r-lg:var(--sc-radius-lg);--r-md:var(--sc-radius-md);--r-sm:var(--sc-radius-sm);font-family:var(--font)}
 body{font-family:var(--font);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
   background:var(--bg);background-image:radial-gradient(120% 60% at 50% -10%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 60%);background-attachment:fixed}
 h1,h2,h3{color:var(--text);letter-spacing:-.018em;font-weight:720}
@@ -360,7 +360,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .invite-qr figcaption{max-width:12rem;font-size:.85rem;color:var(--muted);text-align:center}
 @media(max-width:560px){.invite{gap:var(--sc-space-md);padding:14px}.invite-qr{width:112px;height:112px}.invite-qr img{width:112px;height:112px;padding:6px}.invite #roomLinkHint{display:none}.invite .room-link{grid-template-columns:minmax(0,1fr)}.invite .room-link button{width:100%}}
 @media(max-width:360px){.invite{grid-template-columns:minmax(0,1fr)}.invite-qr{justify-items:start}}
-@media(max-width:560px){:root{--bar-h:60px}header.app-bar{gap:var(--sc-space-sm)}.home-btn{padding:0 15px 0 11px}.brand{gap:7px;flex:1 1 auto;min-width:0}.brand h1{display:none}.sc-version{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;text-align:left}.bar-now{max-width:none;padding:0 var(--sc-space-md)}.bar-now-label{display:none}}
+@media(max-width:560px){header.app-bar{gap:var(--sc-space-sm)}.home-btn{padding:0 15px 0 11px}.brand{gap:7px;flex:1 1 auto;min-width:0}.brand h1{display:none}.sc-version{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;text-align:left}.bar-now{max-width:none;padding:0 var(--sc-space-md)}.bar-now-label{display:none}}
 @media(max-width:340px){.brand .site-mark{display:none}}
 @media(forced-colors:active){header.app-bar{background:Canvas;backdrop-filter:none}.home-btn{border:2px solid ButtonText}#playback::before{display:none}}
 @media(prefers-reduced-transparency:reduce){header.app-bar,#dashboard nav{background:var(--bg);backdrop-filter:none;-webkit-backdrop-filter:none}}

@@ -101,3 +101,40 @@ def test_narrow_widths_keep_every_link_without_sideways_scroll(room_page, width,
     assert page.locator("#projectHeaderEdit").is_visible()
     assert page.locator("#projectHeaderEdit .project-header-edit-full").is_hidden()
     assert page.locator("#projectHeaderEdit .project-header-edit-compact").is_visible()
+
+@pytest.mark.parametrize("scheme,forced", [("light", "none"), ("dark", "none"), ("dark", "active")])
+def test_desktop_masthead_height_is_independent_of_status_and_project_state(room_page, scheme, forced):
+    page = room_page(1440, 900)
+    page.emulate_media(color_scheme=scheme, forced_colors=forced, reduced_motion="reduce")
+    page.locator("#projectHeaderControl").wait_for(state="visible")
+    for width in (961, 1024, 1025, 1100, 1280, 1440, 1920, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        for state in range(8):
+            # Actual served page, explicit synthetic status combinations;
+            # no external receiver or updater operation is sent.
+            measured = page.evaluate("""state => {
+                const bar=document.getElementById('appBar');
+                const update=document.getElementById('updateBtn');
+                const transfers=document.getElementById('barTransfers');
+                const now=document.getElementById('barNow');
+                const project=document.getElementById('projectHeaderControl');
+                const select=document.getElementById('projectHeaderSelect');
+                document.getElementById('dashboard').dataset.roomBlade='queuePanel';
+                update.hidden=!(state&1);transfers.hidden=!(state&2);now.hidden=!(state&4);
+                update.textContent='Update available';
+                document.getElementById('barTransferCount').textContent='2 transfers';
+                document.getElementById('barTransferProgress').textContent='12 MB/s';
+                document.getElementById('barNowTitle').textContent='Long media name to exercise the header';
+                project.hidden=false;
+                select.hidden=false;
+                select.replaceChildren(new Option('A long saved project name', 'project'));
+                const b=bar.getBoundingClientRect();
+                const nav=document.querySelector('#dashboard>nav');
+                return {height:b.height, token:parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bar-h')),
+                        navTop:parseFloat(getComputedStyle(nav).top), barBottom:b.bottom,
+                        fixed:getComputedStyle(nav).position==='fixed'};
+            }""", state)
+            assert measured["height"] == pytest.approx(55, abs=1), (scheme, forced, width, state, measured)
+            assert measured["token"] == 55
+            if measured["fixed"]:
+                assert measured["navTop"] == pytest.approx(55, abs=1)

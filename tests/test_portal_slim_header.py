@@ -4,27 +4,23 @@ from __future__ import annotations
 import re
 
 import portal_page_finish_css as css
-
-
-def _slim_block() -> str:
-    m = re.search(r"@media\(min-width:761px\)\{\n( :root:has\(#appBar\)\{--bar-h:55px\}.*?)\n\}\n", css.CSS, re.S)
-    assert m, "slim header block missing"
-    return m.group(1)
+from portal_pane_layout_css import CSS as layout, MASTHEAD_HEIGHT_CSS
 
 
 def test_desktop_header_is_55px():
-    assert ":root:has(#appBar){--bar-h:55px}" in _slim_block()
+    assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root:has(#appBar){--bar-h:55px}"
 
 
 def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
-    assert css.CSS.rindex("--bar-h:55px") > css.CSS.rindex("--bar-h:72px")
-    assert ":root:has(#appBar){--bar-h:64px}" in css.CSS
-    assert "--bar-h:112px" in css.CSS
+    assert css.CSS.count(MASTHEAD_HEIGHT_CSS) == 1
+    assert "--bar-h:" not in css.CSS.replace(MASTHEAD_HEIGHT_CSS, "")
+    assert "@media(max-width:760px){:root:has(#appBar){--bar-h:92px}}" in MASTHEAD_HEIGHT_CSS
+    assert "@media(max-width:560px){:root:has(#appBar){--bar-h:76px}}" in MASTHEAD_HEIGHT_CSS
+    assert MASTHEAD_HEIGHT_CSS.count("--bar-h:112px") == 2
 
 
 def test_slim_mark_fits_inside_bar():
-    block = _slim_block()
-    assert "width:40px;height:40px" in block
+    assert "@media(min-width:761px){\n #appBar .brand .site-mark{width:40px;height:40px}" in layout
 
 
 def test_left_rail_is_wide_only_and_additive():

@@ -240,8 +240,7 @@ def test_room_receiver_dialog_and_desktop_wordmark_layout_contract(assembled_pag
     assert chooser in finish and script in assembled_page
     assert '#receiverMenu{position:absolute' not in finish
     slim = finish.split('@media(min-width:761px){')
-    assert any('--bar-h:55px' in block and
-               'font-size:clamp(1.55rem,2.8vw,2.35rem)' in block.split('/*', 1)[0]
+    assert any('font-size:clamp(1.55rem,2.8vw,2.35rem)' in block.split('/*', 1)[0]
                for block in slim[1:])
 
 
@@ -593,3 +592,45 @@ def test_shared_blue_button_typography_pins_owner_approved_scale():
     sizes = [body for _, body in rules if "font-size:" in body]
     assert len(sizes) == 3
     assert sum("font-size:1rem;" in body for body in sizes) == 2
+
+
+def _assert_masthead_height_authority(css):
+    import re
+    from portal_pane_layout_css import MASTHEAD_HEIGHT_CSS
+
+    # Check the assembled sheet, including modules appended after the
+    # finish layer. A new declaration anywhere else is a category failure.
+    clean = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    assert clean.count(MASTHEAD_HEIGHT_CSS) == 1, "canonical height block"
+    assert not re.search(r"--bar-h\s*:", clean.replace(MASTHEAD_HEIGHT_CSS, "")), "competing height declaration"
+    assert re.findall(r"--bar-h\s*:\s*(\d+px)", MASTHEAD_HEIGHT_CSS) == [
+        "55px", "92px", "76px", "112px", "112px"], "owner height inventory"
+    assert "@media(max-width:960px)" in MASTHEAD_HEIGHT_CSS
+    assert "@media(max-width:760px)" in MASTHEAD_HEIGHT_CSS
+    assert "@media(max-width:560px)" in MASTHEAD_HEIGHT_CSS
+    # Prevent directly overriding the actual element instead of the token.
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", clean):
+        selectors = [part.strip() for part in selector.split(",")]
+        if any(part in {"#appBar", "header.app-bar", ".app-bar", "header", "header#appBar"}
+               for part in selectors):
+            heights = re.findall(r"(?:^|;)\s*((?:min-|max-)?height|(?:min-|max-)?block-size)\s*:\s*([^;]+)", body)
+            assert all(name == "height" and value.strip() == "var(--bar-h)"
+                       for name, value in heights), "direct masthead height override"
+
+
+def test_assembled_masthead_height_has_one_authority(assembled_page):
+    css = assembled_page.split("<style>", 1)[1].split("</style>", 1)[0]
+    _assert_masthead_height_authority(css)
+
+
+@pytest.mark.parametrize("override,reason", [
+    (":root:has(#appBar){--bar-h:92px}", "competing height declaration"),
+    ("@media(min-width:1100px){:root:has(#appBar){--bar-h:72px}}", "competing height declaration"),
+    ("#appBar{height:92px}", "direct masthead height override"),
+    ("header.app-bar{min-height:92px}", "direct masthead height override"),
+    ("#appBar{block-size:92px}", "direct masthead height override"),
+])
+def test_masthead_height_regression_mutations_are_rejected(assembled_page, override, reason):
+    css = assembled_page.split("<style>", 1)[1].split("</style>", 1)[0]
+    with pytest.raises(AssertionError, match=reason):
+        _assert_masthead_height_authority(css + "\n" + override)
