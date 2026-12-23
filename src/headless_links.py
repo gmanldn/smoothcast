@@ -150,7 +150,7 @@ class DaemonLinks:
             def deliver(owner, path, cast=None) -> None:
                 # The room's authenticated queue authority; casts only for "Cast now" (#8641).
                 server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                              "_portal_source": "link", "_portal_link_cast": cast,
+                                              "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
                                               "_portal_auth_key": owner})
 
             server.link_jobs = link_acquisition.LinkJobs(

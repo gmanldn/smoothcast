@@ -2872,7 +2872,7 @@ class Portal:
             def deliver(owner, path, cast=None):
                 # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
                 self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link", "_portal_link_cast": cast,
+                                                   "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
                                                    "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
                 self.uploads.root / "link-acquisitions", provider, deliver,

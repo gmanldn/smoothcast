@@ -7,6 +7,7 @@ import pytest
 import headless_owner
 import headless_portal as hp
 import link_acquisition as acquisition
+from portal_errors import PortalRequestError
 
 MAGNET = "magnet:?xt=urn:btih:" + "a" * 40
 TARGET = "f" * 64
@@ -133,9 +134,47 @@ def test_busy_or_changed_tv_leaves_the_item_queued(room, change):
     else:
         tv.sessions = {"other"}
     if change == "signed_out":
-        with pytest.raises(Exception, match="."):
+        with pytest.raises(PortalRequestError) as err:
             deliver("/m/new.mp4")
+        assert err.value.status == 401
     else:
         deliver("/m/new.mp4")
         assert "/m/new.mp4" in host.queue
     assert tv.casts == []
+
+
+def test_a_plain_link_delivery_never_casts(room):
+    host, _owner, tv, _deliver = room
+    host._portal_handle("queue_add", {"path": "/m/new.mp4", "name": "new", "_portal_source": "link",
+                                      "_portal_auth_key": "guest"})
+    assert host.queue == ["/m/new.mp4"] and tv.casts == []
+
+
+def test_a_clicker_who_has_left_queues_without_casting(room):
+    host, _owner, tv, _deliver = room
+    host._portal_handle("queue_add", {
+        "path": "/m/new.mp4", "name": "new", "_portal_source": "link", "_portal_auth_key": "guest",
+        "_portal_link_cast": {"owner": "gone", **click()}})
+    assert host.queue == ["/m/new.mp4"] and tv.casts == []
+
+
+def test_room_http_carries_a_valid_cast_request_to_delivery_and_refuses_a_malformed_one(tmp_path):
+    from test_portal import PortalRig, decode, login
+
+    rig, provider, delivered = PortalRig(), Provider(), []
+    jobs = acquisition.LinkJobs(tmp_path, provider, lambda owner, path, **extra: delivered.append(extra),
+                                rig.server.session_key_active)
+    rig.server.link_jobs = jobs
+    try:
+        _status, joined, cookie = login(rig, name="Guest")
+        auth = {"cookie": cookie, "csrf": joined["csrf"], "origin": "http://" + rig.host}
+        body = {"url": MAGNET, "request_id": "r1", "cast_when_ready": {"target": "x", "batch": "b", "rank": 0}}
+        status, _reply, _ = rig.request("POST", "/api/link-jobs", body, **auth)
+        assert status == 400
+        status, reply, _ = rig.request("POST", "/api/link-jobs", {**body, "cast_when_ready": click()}, **auth)
+        assert status == 202 and decode(reply)["id"]
+        finish(jobs, provider)
+        assert delivered[0]["cast"]["target"] == TARGET and delivered[0]["cast"]["owner"]
+    finally:
+        provider.resume.set()
+        rig.close()

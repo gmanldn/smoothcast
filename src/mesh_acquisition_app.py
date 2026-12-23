@@ -367,7 +367,7 @@ def ensure_jobs(portal, cfg: dict):
 
         def deliver(owner, path, cast=None):
             server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                          "_portal_source": "link", "_portal_link_cast": cast,
+                                          "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
                                           "_portal_auth_key": owner})
 
         # Reuse the room-owned provider while its background qualification runs.
