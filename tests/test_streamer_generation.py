@@ -150,3 +150,54 @@ def test_freeze_worker_prunes_stale_generations(gens, tmp_path_factory):
     frozen = sg.freeze_worker(src / "server.py", root)
     assert frozen.parent.name in _left(root) and names[0] not in _left(root)
     assert len(_left(root)) == 2
+
+def test_same_process_overlapping_freezes_have_private_staging(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    cache = tmp_path / "cache"
+    script = src / "server.py"
+    write = Path.write_bytes
+    outer, nested = [], []
+
+    def interleave(path, data):
+        result = write(path, data)
+        if path.name == "server.py" and not outer:
+            outer.append(path.parent)
+            nested.append(sg.freeze_worker(script, cache))
+            # The inner publisher must not move or delete our private staging.
+            assert path.read_bytes() == data
+            assert path.parent != nested[0].parent
+        return result
+
+    monkeypatch.setattr(Path, "write_bytes", interleave)
+    frozen = sg.freeze_worker(script, cache)
+    assert len(nested) == 1 and frozen == nested[0] and frozen != script
+    assert sorted(p.name for p in frozen.parent.glob("*.py")) == sorted(
+        ["server.py", "error_log.py", "command_trace.py", "log_jsonl.py"])
+    assert all(p.read_bytes() == (src / p.name).read_bytes()
+               for p in frozen.parent.glob("*.py"))
+    assert list(cache.iterdir()) == [frozen.parent]
+
+
+def test_failed_snapshot_copy_cleans_only_its_own_staging(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    unrelated = cache / ".hls-generation-000000000000.other.tmp"
+    unrelated.mkdir()
+    sentinel = unrelated / "sentinel"
+    sentinel.write_bytes(b"unrelated")
+    write = Path.write_bytes
+
+    def fail(path, data):
+        if path.name == "error_log.py":
+            raise OSError("simulated interrupted write")
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail)
+    assert sg.freeze_worker(src / "server.py", cache) == src / "server.py"
+    assert list(cache.iterdir()) == [unrelated]
+    assert sentinel.read_bytes() == b"unrelated"

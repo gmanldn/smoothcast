@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from generation_prune import prune_generations
@@ -76,17 +77,20 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
     if snapshot.is_file():
         prune_generations(cache_root, target)
         return snapshot
+    staging = None
     try:
         cache_root.mkdir(parents=True, exist_ok=True)
-        staging = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
+        # Calls can overlap even within one process. Each owns its staging
+        # directory exclusively; publication remains on the same filesystem.
+        staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", suffix=".tmp",
+                                        dir=cache_root))
         for name, data in modules.items():
             (staging / name).write_bytes(data)
         try:
             os.replace(staging, target)
+            staging = None
         except OSError:
-            shutil.rmtree(staging, ignore_errors=True)
+            # A concurrent publisher may have won the same generation.
             if not snapshot.is_file():
                 return script
         if snapshot.is_file():
@@ -94,3 +98,6 @@ def freeze_worker(script: Path, cache_root: Path) -> Path:
         return snapshot if snapshot.is_file() else script
     except OSError:
         return script
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
