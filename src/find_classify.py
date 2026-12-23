@@ -169,6 +169,10 @@ def matching_works(name, candidates):
             work["artist"] = artist
         if author:
             work["author"] = author
+        if kind == "film" and row.get("provider") == "Wikidata" and row.get("query_match") is True:
+            person = _work_text(row.get("matched_person"), 160)
+            if person:
+                work["matched_person"] = person
         identity = _catalogue_identity(row)
         if identity:
             work["identity_id"] = identity

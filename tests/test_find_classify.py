@@ -256,6 +256,21 @@ assert.equal(workBox.children[0].open,true);
 assert.equal(workBox.children[1].open,false);
 assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · partial coverage");
 showWorks([]);
+showWorks([],{film:"unavailable",show:"searched",music:"searched",book:"searched"});
+assert.equal(workBox.children[0].open,false);
+const cast=[{kind:"film",title:"Elf",year:2003,match_rank:0,matched_person:"Will Ferrell"}];
+showWorks(cast,{film:"searched",show:"searched",music:"searched",book:"searched"});
+assert.equal(workBox.children[0].open,true,"newly populated filmography opens");
+const castDetails=workBox.children[0].children[1].children[0].children[0];
+assert.equal(castDetails.children[0].children[0].textContent,"Elf (2003) · Featuring Will Ferrell");
+assert.ok(castDetails.children[1].textContent.includes("Cast match"));
+assert.ok(castDetails.children[1].textContent.includes("file availability not established"));
+workBox.children[0].open=false;
+showWorks(cast);
+assert.equal(workBox.children[0].open,false,"do not reopen a deliberately collapsed result group");
+showWorks([{kind:"film",title:"Other film",match_rank:0}]);
+assert.ok(workBox.children[0].children[1].children[0].children[0].children[1].textContent.includes("Catalogue match"));
+showWorks([]);
 assert.ok(workBox.hidden&&workBox.children.length===0);
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
@@ -404,3 +419,27 @@ def test_reviewed_publisher_match_settles_kind_only_without_other_signal():
     assert ambiguous["classification"]["kind"] == "unknown"
     series = classified(title, lookup=lambda name: [{"kind": "series", "title": title}])
     assert series["classification"]["kind"] == "show"
+
+@pytest.mark.parametrize("patch,expected", [
+    ({}, "Will Ferrell"),
+    ({"matched_person": "  Will Ferrell  "}, "Will Ferrell"),
+    ({"matched_person": "x" * 161}, None),
+    ({"matched_person": "Will\nFerrell"}, None),
+    ({"matched_person": True}, None),
+    ({"matched_person": ""}, None),
+    ({"provider": "Apple"}, None),
+    ({"provider": "unknown"}, None),
+    ({"query_match": False, "title": "Will Ferel"}, None),
+    ({"kind": "series"}, None),
+])
+def test_cast_attribution_requires_reviewed_film_match(patch, expected):
+    from find_classify import matching_works
+
+    row = {"kind": "film", "title": "Elf", "year": 2003, "provider": "Wikidata",
+           "query_match": True, "matched_person": "Will Ferrell"}
+    works = matching_works("Will Ferel", [{**row, **patch}])
+    assert len(works) == 1
+    assert works[0].get("matched_person") == expected
+    assert "identity_id" not in works[0]
+    assert "catalogue_url" not in works[0]
+    assert "magnet" not in works[0]

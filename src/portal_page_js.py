@@ -4251,7 +4251,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
       workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,group.open]));
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const sections=[];
@@ -4259,7 +4259,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
       if(!entries.length&&!searched)continue;
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??Boolean(entries.length);
+      const prior=previous.get(kind);
+      group.className="find-work-group";group.dataset.kind=kind;
+      group.dataset.hasWorks=String(Boolean(entries.length));
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length);
       const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
@@ -4275,7 +4278,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         item.className="queue-item";meta.className="muted";
         const year=Number.isInteger(work.year)&&work.year>=1800&&work.year<=2199?" ("+work.year+")":"";
         title.textContent=work.title+year;
-        meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",work.match_rank===2?"Exact title":"Title match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
+        const person=kind==="film"&&typeof work.matched_person==="string"&&work.matched_person.length<=160?work.matched_person.trim():"";
+        meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",person?"Cast match":work.match_rank===2?"Exact title":work.match_rank===1?"Title match":"Catalogue match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         const details=document.createElement("details"),summary=document.createElement("summary");
         details.className="find-work-details";
         if(typeof work.identity_id==="string"&&work.identity_id.length<=80){
@@ -4283,6 +4287,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         }
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
+        if(person)title.textContent+=" · Featuring "+person;
         summary.append(title);details.append(summary,meta);
         const page=workCataloguePage(work);
         if(page){
