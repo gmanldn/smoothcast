@@ -4131,9 +4131,33 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
+  // #8747: a measured count also expires while the page stays open. It ages from first
+  // display (no guest/host clock comparison); repeating one measurement keeps its deadline.
+  const SEED_FRESH_MS=__SC_SEED_FRESH_SECONDS__*1000,seedSeen=new Map();
+  let seedTimer=0;
+  function seedText(result){
+    if(!(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seeders_observed_at))return "Seeds not measured";
+    let seen=seedSeen.get(result.id);
+    if(!seen||seen.at!==result.seeders_observed_at){
+      seen={at:result.seeders_observed_at,until:Date.now()+SEED_FRESH_MS};
+      seedSeen.delete(result.id);seedSeen.set(result.id,seen);
+      if(seedSeen.size>500)seedSeen.delete(seedSeen.keys().next().value);
+      if(!seedTimer)seedTimer=setTimeout(expireSeeds,SEED_FRESH_MS);
+    }
+    return Date.now()<seen.until?result.seeders+" seeds (tracker-reported)":"Seeds not measured";
+  }
+  function expireSeeds(){
+    const now=Date.now(),expired=id=>seedSeen.has(id)&&seedSeen.get(id).until<=now;
+    // Only the last match is the seed segment; a title or creator may look like one.
+    const strip=text=>text.replace(/\d+ seeds \(tracker-reported\)(?![^]*seeds \(tracker-reported\))/,"Seeds not measured");
+    for(const [id,entry] of rows)if(expired(id)){entry.meta.textContent=strip(entry.meta.textContent);entry.freshMeta=strip(entry.freshMeta)}
+    for(const [id,row] of progressRows)if(expired(id))row._meta.textContent=strip(row._meta.textContent);
+    const next=Math.min(...[...seedSeen.values()].map(seen=>seen.until).filter(until=>until>now));
+    seedTimer=Number.isFinite(next)?setTimeout(expireSeeds,next-now):0;
+  }
   function metaText(result){
     const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seeders_observed_at?result.seeders+" seeds (tracker-reported)":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
@@ -4718,6 +4742,10 @@ JS = JS.replace("@@CLOCK_JS@@\n", CLOCK_JS, 1)  # #8237
 from portal_media_kind_label_js import SCRIPT as MEDIA_KIND_LABEL_JS
 
 JS = JS.replace("@@MEDIA_KIND_LABEL_JS@@\n", MEDIA_KIND_LABEL_JS, 1)  # #8237
+
+import find_schema
+
+JS = JS.replace("__SC_SEED_FRESH_SECONDS__", str(find_schema.FRESH_SECONDS), 1)  # #8747
 
 import portal_receiver_chip
 
