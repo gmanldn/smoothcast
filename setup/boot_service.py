@@ -132,7 +132,8 @@ def enable(root: Path, *, config: Path | None = None, python: str | None = None,
     if _call(run, "loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value").stdout.strip() != "yes":
         raise OSError('Enable user-manager boot with: sudo loginctl enable-linger "$USER"')
     marker = root / install_location.BOOT_SERVICE_MARKER
-    with install_location.boot_service_lock(root):
+    # Publish the persistent fence only after excluding a direct bootstrap.
+    with install_location.boot_service_lock(root), install_location.bootstrap_runtime_lock(root):
         import launch
         if launch.gui_instances(all_installations=True):
             raise OSError("Stop the existing SmoothCast primary before enabling boot.")

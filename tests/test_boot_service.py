@@ -638,3 +638,42 @@ def test_real_agent_launcher_refuses_non_owner_and_partial_request(world, monkey
     with pytest.raises(ValueError, match="target and address together"):
         service.start_experimental_agent(root, commit, target=target, run=run)
     assert calls == []
+
+
+def test_registration_refuses_active_bootstrap_without_mutating_service(world):
+    root, config, calls, run = world
+    with install_location.bootstrap_runtime_lock(root):
+        with pytest.raises(install_location.InstallBusy):
+            boot_service.enable(root, config=config, run=run)
+        assert not install_location.boot_service_registered(root)
+        assert not boot_service.unit_path(config).exists()
+        assert all(command[0] == "loginctl" for command in calls)
+    # Failed nested acquisition releases both registration locks.
+    boot_service.enable(root, config=config, python="/usr/bin/python3", run=run)
+    assert install_location.boot_service_registered(root)
+
+
+def test_registration_holds_provisioning_until_marker_and_unit_are_published(world, monkeypatch):
+    root, config, _, run = world
+    original = boot_service._write_unit
+    seen = []
+
+    def write(path, content):
+        assert install_location.boot_service_registered(root)
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.bootstrap_runtime_lock(root):
+                pytest.fail("bootstrap entered registration transaction")
+        seen.append(path)
+        original(path, content)
+
+    monkeypatch.setattr(boot_service, "_write_unit", write)
+
+    def manager(command, **kwargs):
+        if command[0] == "systemctl":
+            with install_location.bootstrap_runtime_lock(root):
+                with pytest.raises(install_location.InstallBusy, match="boot service"):
+                    install_location._refuse_service_maintenance(root)
+        return run(command, **kwargs)
+
+    boot_service.enable(root, config=config, python="/usr/bin/python3", run=manager)
+    assert seen == [boot_service.unit_path(config)]
