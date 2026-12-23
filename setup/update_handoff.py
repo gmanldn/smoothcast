@@ -189,7 +189,9 @@ def ready(h: Handoff, ev: Evidence, now: float) -> Handoff:
     bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
     if bad:
         return _abort(h, bad)
-    if h.state == READY and now == h.observed_at and ev.expires_at >= h.bound.expires_at:
+    if (h.state == READY and now == h.observed_at
+            and ev.expires_at >= h.bound.expires_at
+            and replace(ev, expires_at=h.bound.expires_at) == h.bound):
         return h
     # Refresh evidence without extending the original authority deadline.
     bound = replace(ev, expires_at=min(h.bound.expires_at, ev.expires_at))
