@@ -15,7 +15,7 @@ from portal_mesh_panel import panel_html
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
 def test_fresh_identical_position_reanchors_mesh_stream_clock():
     script = panel_html().split("<script>", 1)[1].split("</script>", 1)[0]
-    helpers = script[script.index("  window.scRenderMeshRoom=function"):
+    helpers = script[script.index("function meshRoomPlaybackSummary(state){"):
                      script.index("  function model(){")]
     harness = r"""
 const assert=require("node:assert/strict");
