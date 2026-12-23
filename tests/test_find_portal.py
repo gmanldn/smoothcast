@@ -181,7 +181,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     assert html.count('input.addEventListener("sc-find-external",request)') == 2
     assert 'sc-youtube-miss' not in html and 'sc-local-miss' not in html
     assert 'input.dispatchEvent(new Event("sc-find-external"))' in html
-    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
+    assert 'postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q}' in html
     assert 'url:"magnet:?xt=urn:btih:"+result.id' in html
     assert 'job.generation===generation&&csrf===job.session' in html
 
@@ -225,16 +225,16 @@ class Element {
   constructor(){this.listeners={};this.children=[];this.dataset={};this.value="Open film";this.checked=false;this.textContent="Unavailable"}
   addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}
   dispatchEvent(e){for(const fn of this.listeners[e.type]||[])fn(e)}
-  replaceChildren(){this.children=[]} append(...children){this.children.push(...children)}
+  replaceChildren(){this.children=[]} append(...children){this.children.push(...children)} before(){}
   setAttribute(){} focus(){}
   contains(node){return this===node||this.children.some(child=>child.contains(node))}
   querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==="."+child.className?[child]:[]),...child.querySelectorAll(selector)])}
 }
 const elements={},$=id=>elements[id]??=new Element();
-const document={createElement:()=>new Element()};
+const created=[],document={createElement:()=>{const element=new Element();created.push(element);return element}};
 const localStorage={getItem:()=>null,setItem(){}};
 let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
-let linkStorageAvailable=true, calls=[],mode="empty",resolveOld;
+let linkStorageAvailable=true, calls=[],mode="empty",resolveOld,resolveMagnetStream,staleSource,streamSignal;
 let submissions=[],admission="reject",resolveSubmission,refreshes=0;
 const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
 async function post(url,body){
@@ -252,6 +252,16 @@ async function post(url,body){
   }
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}],
           ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
+}
+async function postMagnetStream(body,signal,onSource){
+  if(mode==="delayed-stream"){
+    streamSignal=signal;staleSource=onSource;
+    return new Promise(resolve=>{resolveMagnetStream=resolve});
+  }
+  calls.push(["/api/search/magnets",body.q]);
+  onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}]});
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}],
+          ...(mode==="error"?{unavailable_sources:["archive"]}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
 const event=type=>input.dispatchEvent(new Event(type));
@@ -299,7 +309,63 @@ const event=type=>input.dispatchEvent(new Event(type));
   input.value="Another film";event("input");event("sc-find-submit");event("sc-find-external");
   mode="empty";resolveOld({results:[]});await tick();await tick();
   assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/magnets","Open film"],["/api/search/magnets","Another film"],["/api/search/youtube","Another film"]]);
+  linkCapabilities.youtube_search=false;mode="delayed-stream";event("sc-find-external");await tick();
+  assert.equal(typeof staleSource,"function");
+  input.value="Replacement query";event("input");
+  assert.equal(streamSignal.aborted,true,"superseded stream is cancelled");
+  staleSource({results:[{id:"c".repeat(40),title:"Stale result"}]});
+  assert.equal(created.filter(element=>element.className==="find-progress-results").length,0,"old stream cannot paint into the replacement query");
+  resolveMagnetStream({results:[]});await tick();await tick();
 })().catch(err=>{console.error(err);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_stream_parser_handles_chunked_source_and_final_events():
+    html = page()
+    start = html.index("async function postMagnetStream(body,signal,onSource){")
+    end = html.index("\n}\n", start) + 2
+    source = html[start:end]
+    harness = r"""
+const assert=require("node:assert/strict");
+let stalePage=false,csrf="paired",clientHeaders={"X-SmoothCast-Client-Build":"build"};
+const STALE_PAGE_COPY="stale",FAILED_REQUEST_COPY="failed";
+let rateDelayUntil=0;
+const retryAfterSeconds=()=>1,waitCopy=()=>"wait";
+let observed,streamError=false;
+async function fetch(url,options){
+  observed={url,options};
+  const chunks=streamError?[
+    "event: source\ndata: {\"source\":\"archive\",\"results\":[{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}\n\n",
+    "event: error\ndata: {\"status\":503,\"error\":\"WebTorrent is unavailable.\"}\n\n"
+  ]:[
+    "event: source\ndata: {\"source\":\"archive\",\"results\":[",
+    "{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}\n\n",
+    "event: final\ndata: {\"results\":[{\"id\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}]}\n\nevent: done\ndata: {}\n\n"
+  ];
+  let index=0;
+  return {ok:true,body:{getReader:()=>({read:async()=>index<chunks.length
+    ?{done:false,value:new TextEncoder().encode(chunks[index++])}:{done:true}})}};
+}
+"""
+    checks = r"""
+(async()=>{
+  const events=[];
+  const result=await postMagnetStream({q:"Open film"},"abort-controller",payload=>events.push(payload));
+  assert.equal(observed.url,"/api/search/magnets/stream");
+  assert.equal(observed.options.method,"POST");
+  assert.equal(observed.options.credentials,"same-origin");
+  assert.equal(observed.options.signal,"abort-controller");
+  assert.equal(observed.options.headers["X-CSRF-Token"],"paired");
+  assert.equal(events.length,1);
+  assert.equal(events[0].source,"archive");
+  assert.equal(result.results[0].id,"b".repeat(40));
+  streamError=true;const partial=[];
+  await assert.rejects(postMagnetStream({q:"Open film"},"abort-controller",payload=>partial.push(payload)),/WebTorrent is unavailable/);
+  assert.equal(partial.length,1,"a later source failure keeps earlier source events available to the view");
+})().catch(error=>{console.error(error);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
@@ -339,7 +405,8 @@ const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"
 let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
 const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
 async function refresh(){refreshes++}
-async function post(url,body){calls.push({url,body});if(url==="/api/search/magnets")return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]};if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
+async function post(url,body){calls.push({url,body});if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
+async function postMagnetStream(){return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}}
 """
     checks = r"""
 (async()=>{
@@ -389,7 +456,7 @@ def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
     assert 'kindChip.setAttribute("aria-label","Identified as "' in html
     assert 'kindChip.setAttribute("aria-haspopup","true")' in html
     assert 'event.key==="Escape"' in html and 'event.key==="ArrowDown"' in html
-    assert 'post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q})' in html
+    assert 'postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q}' in html
     assert 'showKind(response.classification)' in html
     assert 'pending={q,session,generation:current,kind:kindOverride}' in html
     assert 'function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride=""' in html

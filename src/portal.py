@@ -1235,6 +1235,29 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         self._settle_unread_request()
 
+    def _send_sse_start(self) -> None:
+        self.send_response(200)
+        self._is_stream = True
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _send_sse_event(self, event: str, payload: dict) -> bool:
+        try:
+            data = json.dumps(payload, separators=(",", ":"))
+            self.wfile.write(f"event: {event}\ndata: {data}\n\n".encode("utf-8"))
+            self.wfile.flush()
+            return True
+        except (OSError, ValueError):
+            self.close_connection = True
+            return False
+
     def _settle_unread_request(self, limit: int = 65536) -> None:
         """Close after a reply without resetting the peer when its body went unread.
 
@@ -2140,7 +2163,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
-                             "search_youtube", "search_magnets"}
+                             "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
         # The route declaration is the policy source for local POST handlers.
@@ -2491,28 +2514,42 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(values, dict):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
-        if handler_name in {"search_magnets", "search_youtube"}:
+        if handler_name in {"search_magnets", "search_magnets_stream", "search_youtube"}:
             jobs = self.server.link_jobs
             provider = getattr(self.server, "link_readiness_provider", None)
             owner = self.server._session_key(self._cookie_token() or "")
             target = jobs if jobs is not None else provider
-            search = getattr(target, handler_name, None)
+            search_name = "search_magnets" if handler_name == "search_magnets_stream" else handler_name
+            search = getattr(target, search_name, None)
             unavailable = ("Magnet discovery is unavailable in this room."
-                           if handler_name == "search_magnets" else guest_messages.YOUTUBE_OFF)
+                           if handler_name in {"search_magnets", "search_magnets_stream"}
+                           else guest_messages.YOUTUBE_OFF)
             if not callable(search):
                 return self._error(503, unavailable)
+            stream_gone = [False]
             def cancelled():
-                return not self.server.session_key_active(owner)
+                return stream_gone[0] or not self.server.session_key_active(owner)
+            progressive = handler_name == "search_magnets_stream"
+            if progressive:
+                self._send_sse_start()
             try:
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                def on_source(source, rows):
+                    if not cancelled() and not self._send_sse_event(
+                            "source", {"source": source, "results": rows}):
+                        stream_gone[0] = True
+
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
                 def discover():
-                    return (search(owner, body.get("q")) if jobs is not None
-                            else search(body.get("q"), cancelled))
+                    if jobs is not None:
+                        return (search(owner, body.get("q"), on_source=on_source)
+                                if progressive else search(owner, body.get("q")))
+                    return (search(body.get("q"), cancelled, on_source=on_source)
+                            if progressive else search(body.get("q"), cancelled))
 
-                if handler_name == "search_magnets":
+                if handler_name in {"search_magnets", "search_magnets_stream"}:
                     lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
                     live_identity = None
@@ -2533,10 +2570,19 @@ class _Handler(BaseHTTPRequestHandler):
                     payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                if handler_name == "search_magnets" and portal_find_watch.available(self.server):
+                if handler_name in {"search_magnets", "search_magnets_stream"} and portal_find_watch.available(self.server):
                     payload["watch_available"] = True
+                if progressive:
+                    self._send_sse_event("final", payload)
+                    self._send_sse_event("done", {})
+                    self.close_connection = True
+                    return
                 return self._send(200, payload)
             except link_acquisition.LinkError as exc:
+                if progressive:
+                    self._send_sse_event("error", {"status": exc.status, "error": exc.message})
+                    self.close_connection = True
+                    return
                 return self._error(exc.status, exc.message)
         if handler_name == "link_jobs_playback":
             return self._queue_native_youtube(body)
