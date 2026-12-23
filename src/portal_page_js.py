@@ -3879,7 +3879,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function submitFind(){
     input.dispatchEvent(new Event("sc-find-submit"));
     const q=input.value.trim();
-    // Only explicit submit sends a plain title query to external providers.
+    // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
     // Launch both independently; local search and either provider may stall.
     if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
@@ -4788,6 +4788,10 @@ JS += portal_receiver_chip.SCRIPT  # masthead default-TV chip (#7884)
 from portal_page_update_details_js import JS as UPDATE_DETAILS_JS
 
 JS += UPDATE_DETAILS_JS
+
+from portal_find_suggest_js import JS as FIND_SUGGEST_JS
+
+JS += FIND_SUGGEST_JS  # #8909
 
 from portal_page_update_js import JS as UPDATE_JS
 
