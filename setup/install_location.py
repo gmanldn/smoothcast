@@ -353,6 +353,7 @@ def unpinned_playback_runtimes(*roots: Path):
             _refuse_pinned_runtime(root)
         yield
 
+
 @contextmanager
 def installed_sources(source: Path, destination: Path):
     """Serialize the complete source transaction, including child bootstrap."""
