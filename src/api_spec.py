@@ -129,6 +129,10 @@ PATHS: dict[str, dict] = {
         **_op("Explicit metadata-only archive (magnet) search through the room's link service",
               csrf=True, method_body="MagnetSearch", tag="search"),
         "security": [{"session": [], "csrf": []}]}},
+    "/api/search/magnets/stream": {"post": {
+        **_op("Progressive magnet results and final identity from reviewed providers",
+              csrf=True, method_body="MagnetSearch", content="text/event-stream", tag="search"),
+        "security": [{"session": [], "csrf": []}]}},
     "/api/search/stream": {"get": _op(
         "Same search as server-sent events: results, more, done", params=[_p("q", required=True)],
         content="text/event-stream", tag="search")},

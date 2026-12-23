@@ -3040,3 +3040,57 @@ def test_page_fingerprint_covers_static_injected_client_assets(monkeypatch):
     before = portal.page_build.__wrapped__()
     monkeypatch.setattr(portal.portal_pwa, "REGISTER_HEAD", portal.portal_pwa.REGISTER_HEAD + "<!--changed-->")
     assert portal.page_build.__wrapped__() != before
+
+
+
+def test_progressive_magnet_search_streams_sources_and_final_metadata(rig):
+    class Discovery:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, query, cancelled, on_source=None):
+            row = {"id": "a" * 40, "title": query}
+            on_source("retained", [row])
+            return [row]
+
+    rig.server.link_readiness_provider = Discovery()
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    cookie = f"sc_portal_session={token}"
+    origin = f"http://{rig.host}"
+    status, body, headers = rig.request(
+        "POST", "/api/search/magnets/stream", {"q": "Open film"},
+        cookie=cookie, csrf=csrf, origin=origin,
+    )
+
+    assert status == 200, body
+    assert headers.get("Content-Type", "").startswith("text/event-stream")
+    text = body.decode("utf-8")
+    assert "event: source\n" in text and '"source":"retained"' in text
+    assert "event: final\n" in text and "Open film" in text
+    assert "event: done\n" in text
+
+
+def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
+    class Discovery:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, query, cancelled, on_source=None):
+            on_source("archive", [{"id": "a" * 40, "title": query}])
+            raise portal.link_acquisition.LinkError(503, "WebTorrent is unavailable.")
+
+    rig.server.link_readiness_provider = Discovery()
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    status, body, headers = rig.request(
+        "POST", "/api/search/magnets/stream", {"q": "Open film"},
+        cookie=f"sc_portal_session={token}", csrf=csrf,
+        origin=f"http://{rig.host}",
+    )
+
+    text = body.decode("utf-8")
+    assert status == 200
+    assert headers.get("Content-Type", "").startswith("text/event-stream")
+    assert "event: source\n" in text and '"source":"archive"' in text
+    assert "event: final\n" in text and '"discovery_error"' in text
+    assert "Incomplete search. Try again." in text or "Magnet discovery could not complete" in text
+    assert "event: done\n" in text
