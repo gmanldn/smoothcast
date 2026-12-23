@@ -56,7 +56,11 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
         try:
             # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
             # also raises it from resolve() on a symlink loop. Skip such entries.
-            candidate = Path(entry).expanduser()
+            candidate = Path(entry)
+            # Test the raw entry: Path drops a leading "./", which anchors a
+            # literal "~name" file that must not be expanded as a home directory.
+            if entry.startswith("~"):
+                candidate = candidate.expanduser()
             if not candidate.is_absolute():
                 candidate = path.parent / candidate
             candidate = candidate.resolve()
