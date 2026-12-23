@@ -212,12 +212,15 @@ def matches(
 def signal_verified(
     pid: int, role: str, *, expected_start: float,
     expected_argv: tuple[str, ...] | None = None,
+    expected_environment: Mapping[str, str | None] | None = None,
     server_script: str, progress_file: str, force: bool = False,
 ) -> bool:
-    """Check birth time, owner and *unchanged* argv directly before psutil signal.
+    """Recheck birth, owner, argv and requested environment before signalling.
 
     The same psutil Process object whose create_time was read handles the
-    signal, so psutil's own PID-reuse guard also applies.
+    signal, so psutil's own PID-reuse guard also applies. A lifecycle caller
+    can fence mutable environment evidence (such as a media worker namespace)
+    at this final signal boundary too.
     """
     ps = _psutil()
     if ps is None or type(pid) is not int or pid <= 1:
@@ -229,11 +232,17 @@ def signal_verified(
                 pid, float(process.create_time()), tuple(process.cmdline()),
                 process.username(),
             )
+            environment = process.environ() if expected_environment is not None else None
         if current.username != ps.Process(os.getpid()).username():
             return False
         if not matches(current, role, expected_start=expected_start,
                        expected_argv=expected_argv,
                        server_script=server_script, progress_file=progress_file):
+            return False
+        if expected_environment is not None and (
+                not isinstance(environment, Mapping)
+                or any(environment.get(key) != value
+                       for key, value in expected_environment.items())):
             return False
         if force:
             process.kill()
