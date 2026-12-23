@@ -178,14 +178,24 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
     except LinkError as exc:
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if exc.status not in (502, 503, 504):
+        if exc.status not in (429, 502, 503, 504):
             raise
-        payload = magnet_search_response([], query, kind, lookup)
+        retained = []
+        if isinstance(query, str) and 3 <= len(query.strip()) <= 200:
+            policy = magnet_sources.Policy().read()
+            if any(policy[name] for name in magnet_sources.ORIGINS):
+                retained = magnet_catalogue.cached_results(_search_text(query), policy)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
+        if exc.status == 429 and not retained:
             raise
-        payload["discovery_error"] = "Magnet discovery could not complete. Try again."
+        payload = magnet_search_response(retained, query, kind, lookup)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if not retained and "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
+            raise
+        payload["discovery_error"] = ("Showing previously verified magnet links. Live sources could not be refreshed."
+                                      if retained else "Magnet discovery could not complete. Try again.")
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
