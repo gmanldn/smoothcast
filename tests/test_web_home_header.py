@@ -454,7 +454,10 @@ def test_room_home_uses_shared_electric_glass_without_repainting_status():
     assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
     assert "color:var(--button-glass-text)" in rule.group(1)
     assert "#appBar .home-btn:focus-visible{outline:3px solid var(--button-focus)" in CSS
-    assert "#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    assert "#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    update = re.search(r"#appBar #updateBtn\{([^}]+)\}", CSS)
+    assert update and "border-radius:var(--sc-radius-button)" in update.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in update.group(1)
     assert "#appBar .home-btn{background:var(--button-glass-from);box-shadow:none;filter:none}" in CSS
     assert "html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}" in CSS
 
