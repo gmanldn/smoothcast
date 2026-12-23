@@ -4151,6 +4151,10 @@ def cmd_finish(a: argparse.Namespace) -> int:
                     or a.next.strip().lower() not in {"none", "complete", "no remaining work"}):
         print("closure requires --verification, --checklist, and --next none")
         return 2
+    satisfied = (getattr(a, "satisfied_by", "") or "").strip()
+    if satisfied and not (_SHA40.fullmatch(satisfied) and (defer or a.close)):
+        print("--satisfied-by takes a full 40-character develop SHA with --defer-close or --close")
+        return 2
     if git("status", "--porcelain", "--untracked-files=no").strip():
         print("uncommitted tracked work; ship before finishing")
         return 2
@@ -4206,16 +4210,22 @@ def cmd_finish(a: argparse.Namespace) -> int:
         print("local HEAD is not on develop and no merged PR carries it; ship before finishing")
         return 2
     refs = ticket_commits(number)
-    if not refs:
-        print(f"no develop commit referencing #{number}; cannot finish")
+    if satisfied and refs:
+        print(f"develop commits already reference #{number}; finish without --satisfied-by")
         return 2
-    latest = refs[0]
+    if satisfied and not _ancestor(satisfied, "origin/develop"):
+        print("--satisfied-by commit is not on origin/develop")
+        return 2
+    if not refs and not satisfied:
+        print(f"no develop commit referencing #{number}; cannot finish "
+              "(if other work already satisfies it, use --satisfied-by SHA)")
+        return 2
+    latest = satisfied or refs[0]
     # It is valid for unrelated agents to advance develop, but not for this
     # ticket to change after the owner's worktree snapshot. A successor may
     # have added new work/acceptance evidence. Review those commits before
     # declaring completion or releasing ownership.
-    if subprocess.run(["git", "merge-base", "--is-ancestor", latest, head],
-                      cwd=ROOT, capture_output=True).returncode:
+    if not satisfied and not _ancestor(latest, head):
         # GitHub repeats the issue reference in its merge message. Accept that
         # integration wrapper only when it merged this exact head and is the
         # sole ticket-referencing commit outside the reviewed worktree.
@@ -4254,7 +4264,8 @@ def cmd_finish(a: argparse.Namespace) -> int:
                 f"Checklist: {a.checklist.strip() or 'not supplied'}\n"
                 f"{marker}\n{agent_dispatch.handover_marker(agent_id(), getattr(a, 'empty', False))}"
                 + (f"\n{close_marker}" if a.close else "") +
-                (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else ""))
+                (f"\nRequired tests: {a.tests.strip()}\n{deferred}" if defer else "") +
+                (f"\n<!-- sc-satisfied v1 issue={number} sha={latest} -->" if satisfied else ""))
         posted = gh("-X", "POST", f"repos/{ISSUE_REPO}/issues/{number}/comments",
                     "-f", f"body={body}")
         if not isinstance(posted, dict) or not isinstance(posted.get("id"), int):
@@ -4484,6 +4495,10 @@ def _closure_ready(number: int, tested: str, *, own_claim: bool = False,
         return None
     latest = (latest_refs.get(number) if latest_refs is not None and not own_claim
               else next(iter(ticket_commits(number)), None))
+    # A ticket no commit names rests on the evidence commit its owner receipt
+    # declares (#8712); any later commit naming the ticket supersedes that.
+    if latest is None and f"<!-- sc-satisfied v1 issue={number} sha={source} -->" in body:
+        latest = source
     if latest != source:
         return None
     if not _ancestor(source, tested) or not _ancestor(tested, "origin/develop"):
@@ -5275,6 +5290,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="all implementation done; queue review after automated tests")
     finish.add_argument("--empty", action="store_true",
                         help="this slice shipped nothing; two distinct agents doing so stops redispatch")
+    finish.add_argument("--satisfied-by", default="",
+                        help="full develop SHA that satisfied a ticket no commit names")
     finish.add_argument("--tests", default="", help="required regression paths/node IDs for deferred closure")
     finish.set_defaults(fn=cmd_finish)
     reconcile = sub.add_parser("reconcile", help="review deferred closure candidates against exact-SHA CI")
