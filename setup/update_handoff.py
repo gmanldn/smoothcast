@@ -30,6 +30,8 @@ class Evidence:
     sources_live: int = 1       # live media sources (peers/origin) still serving
     sources_required: int = 1   # quorum needed to keep redundancy
     uploads_in_progress: int = 0  # in-progress uploads/peer-sourced transfers
+    receipt_at: float | None = None
+    receipt_deadline: float | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,10 @@ def _invalid_evidence(ev: Evidence, now: float, need: float) -> str:
             or type(ev.sources_required) is not int or ev.sources_required < 1
             or type(ev.uploads_in_progress) is not int or ev.uploads_in_progress < 0):
         return "source_state_uncertain"
+    if ev.receipt_at is not None or ev.receipt_deadline is not None:
+        if (not _finite(ev.receipt_at) or not _finite(ev.receipt_deadline)
+                or not 0 <= ev.receipt_at <= now < ev.receipt_deadline):
+            return "receipt_stale_or_uncertain"
     return ""
 
 
@@ -76,6 +82,11 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
         return bad
     if now < observed_at:
         return "clock_regressed"
+    if bound.receipt_at is not None:
+        if ev.receipt_at is None:
+            return "receipt_missing"
+        if ev.receipt_at < bound.receipt_at:
+            return "receipt_regressed"
     if ev.uploads_in_progress:
         return "upload_in_progress"
     if ev.sources_live < max(ev.sources_required, bound.sources_required):
@@ -139,12 +150,18 @@ def collect_evidence(receipt: object, now: float, *, process_id: int, source_lea
     """
     if not isinstance(receipt, dict):
         return None
-    if not receipt_fresh(receipt.get("received_at"), now, max_age_s):
+    received_at = receipt.get("received_at")
+    if (not receipt_fresh(received_at, now, max_age_s)
+            or received_at < 0 or max_age_s <= 0):
+        return None
+    deadline = received_at + max_age_s
+    if not _finite(deadline) or now >= deadline:
         return None
     ahead = contiguous_buffer_s(receipt.get("ranges"), receipt.get("position"))
     return Evidence(process_id, source_lease, candidate, worker, epoch,
                     receipt.get("owner"), endpoint, ahead, expires_at,
-                    sources_live, sources_required, uploads_in_progress)
+                    sources_live, sources_required, uploads_in_progress,
+                    received_at, deadline)
 
 
 def _abort(h: Handoff, reason: str) -> Handoff:
