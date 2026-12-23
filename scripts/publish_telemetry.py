@@ -7,10 +7,12 @@ import base64
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -98,18 +100,46 @@ def _control_timing(db, *, observed_at=None):
     return result
 
 
+def _activity_start(db, now):
+    """Epoch second from which the retained activity counts were collected."""
+    floor = now - install_store.ACTIVITY_MAX_AGE_S
+    target = Path(db) if db is not None else install_store.database_path()
+    if not target.exists():
+        return floor
+    try:
+        rows = install_store.recent_activity(path=target, limit=install_store.ACTIVITY_LIMIT)
+    except sqlite3.Error:
+        return floor
+    return max(floor, int(rows[-1]["occurred_at"])) if rows else floor
+
+
+def _logged_before(record, start):
+    """Whether a log record is older than ``start``; an undated record is kept."""
+    stamp = error_tail._TIMESTAMP.search(record.partition("\n")[0])
+    try:
+        # Log stamps are naive local time.
+        return stamp is not None and datetime.fromisoformat(stamp.group(0)).timestamp() < start
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
 def snapshot(db=None, log=None):
     # Export counts only, never local activity detail strings or identifiers.
     counts = install_store.activity_summary(path=db)["by_type"]
     records = error_tail.read_records(log)
     codes = {}
+    now = int(time.time())
+    # The log tail can reach back far past the activity table: count errors only
+    # over the period the activity counts cover, so the two compare (#8844).
+    start = _activity_start(db, now)
     for record in records:
+        if _logged_before(record, start):
+            continue
         for code in set(error_tail._codes_in(record)):
             codes[code] = codes.get(code, 0) + 1
     # Attribute telemetry to the code this process loaded at startup. The
     # checkout may have been replaced while this scheduled process was alive.
     sha = version.RUNNING_REVISION
-    now = int(time.time())
     target = Path(db) if db is not None else install_store.database_path()
     result = {"observed_at": now,
             "build_sha": sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha) else "",
