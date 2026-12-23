@@ -2909,6 +2909,51 @@ def test_run_once_dispatches_only_qualified_non_disruptive_candidate(
     assert calls == (["settle"] if expected == "settle" else [])
 
 
+
+
+@pytest.mark.parametrize("field", ["running_commit", "applied_commit"])
+@pytest.mark.parametrize("phase", ["download", "validation", "cached"])
+@pytest.mark.parametrize("already_applied", [False, True])
+def test_cycle_fences_generation_changes_before_any_activation(
+        tmp_path, monkeypatch, field, phase, already_applied):
+    monkeypatch.setattr(A, "prune", lambda *a, **k: None)
+    monkeypatch.setattr(A, "retire_old_releases", lambda *a: None)
+    monkeypatch.setattr(A, "automatic_retry_blocked", lambda *_: False)
+    state = dict(running_commit="b" * 40, applied_commit="b" * 40,
+                 primaries=1, playback=False, handoff_ok=False, transfers=False)
+    samples = []
+    calls = []
+
+    def facts(_):
+        samples.append(None)
+        if phase == "cached" and len(samples) == 2:
+            state[field] = TIP if already_applied else "c" * 40
+        return state.copy()
+
+    def stage(root, tip):
+        if phase == "download":
+            state[field] = TIP if already_applied else "c" * 40
+        return root / tip[:12]
+
+    def validate(*_):
+        calls.append("validate")
+        if phase == "validation":
+            state[field] = TIP if already_applied else "c" * 40
+        return True
+
+    monkeypatch.setattr(A, "_precheck_fresh", lambda *_: phase == "cached")
+    def unexpected(*_):
+        pytest.fail("stale or already applied generation reached activation")
+
+    result = A.run_once(tmp_path, stage_root=tmp_path / "stage", facts=facts,
+                        tip_fn=lambda: TIP, stage_fn=stage, require_ci=False,
+                        probe_fn=lambda _: True, validate_fn=validate,
+                        settle_fn=unexpected, flip=unexpected, apply=unexpected,
+                        ownership_fn=lambda _: True, log=lambda _: None)
+    assert result == ("none" if already_applied else "wait")
+    assert calls == ([] if phase == "cached" else ["validate"])
+
+
 def test_already_silently_applied_tip_does_not_stage_again(tmp_path):
     assert A.run_once(tmp_path, stage_root=tmp_path / "stage",
         facts=lambda _: {"running_commit": "b" * 40, "applied_commit": TIP},
