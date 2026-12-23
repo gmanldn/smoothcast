@@ -201,3 +201,84 @@ def test_failed_snapshot_copy_cleans_only_its_own_staging(tmp_path, monkeypatch)
     assert sg.freeze_worker(src / "server.py", cache) == src / "server.py"
     assert list(cache.iterdir()) == [unrelated]
     assert sentinel.read_bytes() == b"unrelated"
+
+
+@pytest.mark.parametrize("damage", ["missing_module", "missing_entry", "changed_module",
+                                    "extra_module", "unexpected_package", "file_symlink",
+                                    "directory_symlink"])
+def test_corrupt_cached_snapshot_is_never_reused_or_repaired(tmp_path, monkeypatch, damage):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    script, cache = src / "server.py", tmp_path / "cache"
+    frozen = sg.freeze_worker(script, cache)
+    target = frozen.parent
+    assert frozen != script
+    module = target / "error_log.py"
+    if damage == "missing_module":
+        module.unlink()
+    elif damage == "missing_entry":
+        frozen.unlink()
+    elif damage == "changed_module":
+        module.write_bytes(b"import different_module\n")
+    elif damage == "extra_module":
+        (target / "stdlib_only.py").write_bytes(b"raise RuntimeError()\n")
+    elif damage == "unexpected_package":
+        (target / "stdlib_only").mkdir()
+        (target / "stdlib_only" / "__init__.py").write_bytes(b"raise RuntimeError()\n")
+    elif damage == "file_symlink":
+        module.unlink()
+        try:
+            module.symlink_to(src / module.name)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks unavailable on this host")
+    else:
+        moved = tmp_path / "moved"
+        target.rename(moved)
+        try:
+            target.symlink_to(moved, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks unavailable on this host")
+
+    def inventory():
+        return {str(p.relative_to(target)): ("symlink" if p.is_symlink()
+                                             else p.read_bytes() if p.is_file() else "directory")
+                for p in target.rglob("*")}
+
+    before = inventory()
+    prunes = []
+    monkeypatch.setattr(sg, "prune_generations", lambda *args: prunes.append(args))
+    assert sg.freeze_worker(script, cache) == script
+    assert inventory() == before
+    assert not prunes
+
+
+def test_valid_snapshot_with_runtime_bytecode_directory_is_reused(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    cache = tmp_path / "cache"
+    frozen = sg.freeze_worker(src / "server.py", cache)
+    (frozen.parent / "__pycache__").mkdir()
+    assert sg.freeze_worker(src / "server.py", cache) == frozen
+
+
+def test_concurrent_publisher_with_incomplete_closure_is_not_reused(tmp_path, monkeypatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    _write_source(src)
+    script, cache = src / "server.py", tmp_path / "cache"
+    prunes = []
+
+    def incomplete_winner(staging, target):
+        target.mkdir()
+        (target / "server.py").write_bytes(script.read_bytes())
+        raise FileExistsError("competing incomplete publication")
+
+    monkeypatch.setattr(sg.os, "replace", incomplete_winner)
+    monkeypatch.setattr(sg, "prune_generations", lambda *args: prunes.append(args))
+    assert sg.freeze_worker(script, cache) == script
+    remaining = list(cache.iterdir())
+    assert len(remaining) == 1 and remaining[0].name.startswith(sg.GENERATION_PREFIX)
+    assert list(remaining[0].iterdir()) == [remaining[0] / "server.py"]
+    assert not prunes
