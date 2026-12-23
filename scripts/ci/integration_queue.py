@@ -253,13 +253,15 @@ def merge_tree(base, source):
 
 def rebase_comment(number, branch, head, paths):
     files = "\n".join(f"- `{p}`" for p in paths)
+    issue = branch.split("-")[1] if branch.startswith("sc/issue-") else "N"
     return (f"Integration conflict for PR #{number} at head `{head[:12]}`: develop changed the "
             f"same lines in\n{files}\n\nThe coordinator will not retry this head. In the ticket "
-            "worktree:\n```\ngit fetch origin && git rebase origin/develop\n"
-            f"git push --force-with-lease={branch}:{head} origin HEAD:{branch}\n"
+            "worktree (no rebase, no force-push):\n```\ngit fetch origin\n"
+            f"python3 scripts/agent.py recover {issue}\n"
+            "git merge origin/develop   # resolve, keep develop's src/version.py, git add, git commit\n"
             "python3 scripts/agent.py ship\n```\nThe next sweep picks up the new head. "
             "(GitHub's own CONFLICTING badge on a queued PR is expected noise; only this comment "
-            "asks for a rebase.)")
+            "asks for a repair.)")
 
 
 _advisory_deadline: ContextVar[float | None] = ContextVar("advisory_deadline", default=None)
@@ -338,6 +340,23 @@ def commit_tree(tree, parents, message):
     return identity(git(*args, "-m", message, env=env))
 
 
+def published_allocation(commit):
+    """True only for an exact generated PATCH commit: an earlier candidate's, not a source edit (#8842).
+
+    A conflict repair keeps that candidate in the ticket branch so it can be published without a
+    force push. The net version file is still required to equal develop's.
+    """
+    parents = git("show", "-s", "--format=%P", commit).split()
+    if (len(parents) != 1 or git("show", "-s", "--format=%s", commit) != SUBJECT
+            or git("diff", "--name-only", parents[0], commit) != VERSION_PATH):
+        return False
+    try:
+        expected = shipment_source(git("show", f"{parents[0]}:{VERSION_PATH}"), parents[0])
+    except PatchAllocationError:
+        return False
+    return git("show", f"{commit}:{VERSION_PATH}") == expected.strip()
+
+
 def source_merge_base(base, source):
     """Resolve ancestry and reject generated metadata in one walk per check."""
     common = identity(git("merge-base", base, source))
@@ -347,8 +366,9 @@ def source_merge_base(base, source):
         raise Refused("source is already integrated; no duplicate PATCH")
     paths = (VERSION_PATH, "CHANGELOG.md")
     # Full history is essential: a subsequent revert must not hide an edit.
-    if git("log", "--full-history", "--no-merges", "--format=%H",
-           f"{base}..{source}", "--", *paths):
+    edits = git("log", "--full-history", "--no-merges", "--format=%H",
+                f"{base}..{source}", "--", *paths).split()
+    if not all(published_allocation(commit) for commit in edits):
         raise Refused("source history changes generated metadata: version or changelog")
     # Also catch metadata introduced solely through a merge commit.
     if git("diff", "--name-only", common, source, "--", *paths):
