@@ -1378,3 +1378,29 @@ def test_shared_universe_does_not_repeat_dependency_walks_at_scale(tmp_path, mon
     keys = {rc.key_for(test, idx) for test in idx.tests}
     assert len(keys) == 1 and None not in keys
     assert calls == sorted(idx.shared)
+
+
+def test_cache_invalidates_all_passes_on_quarantine_policy_add_edit_and_delete(tmp_path):
+    repo = _repo(tmp_path)
+    cache = rc.ResultCache(None)
+    policy = repo / "tests/quarantine.json"
+    test = "tests/test_b.py"
+    cache.record(test, imp.build_index(repo), True)
+    policy.write_text('{"entries": {}}', encoding="utf-8")
+    assert not cache.hit(test, imp.build_index(repo))
+    cache.record(test, imp.build_index(repo), True)
+    policy.write_text('{"entries": {}, "_doc": "changed"}', encoding="utf-8")
+    assert not cache.hit(test, imp.build_index(repo))
+    cache.record(test, imp.build_index(repo), True)
+    policy.unlink()
+    assert not cache.hit(test, imp.build_index(repo))
+
+
+def test_cache_invalidates_passes_on_declared_root_plugin_change(tmp_path):
+    repo = _repo(tmp_path, {**FILES, "conftest.py": 'pytest_plugins = ["permit"]\n',
+                            "scripts/ci/permit.py": "VALUE = 1\n"})
+    cache = rc.ResultCache(None)
+    test = "tests/test_b.py"
+    cache.record(test, imp.build_index(repo), True)
+    (repo / "scripts/ci/permit.py").write_text("VALUE = 2\n", encoding="utf-8")
+    assert not cache.hit(test, imp.build_index(repo))

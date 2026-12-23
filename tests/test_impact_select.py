@@ -447,3 +447,64 @@ def test_import_time_decorator_registration_stays_shared(tmp_path):
     effect = "import atexit\n@atexit.register\ndef bye(): pass\n"
     repo = _repo(tmp_path, {**LAZY, "src/leaf.py": effect, "tests/conftest.py": AUTOUSE})
     assert imp.select(["src/leaf.py"], repo).full
+
+
+@pytest.mark.parametrize("declaration", [
+    'pytest_plugins = ["permit"]',
+    'pytest_plugins = ("permit",)',
+    'pytest_plugins = "ci.permit"',
+    'pytest_plugins: list[str] = ["permit"]',
+])
+def test_root_declared_pytest_plugin_and_transitive_helpers_are_shared(tmp_path, declaration):
+    repo = _repo(tmp_path, {**BASE, "conftest.py": declaration + "\n",
+                            "scripts/ci/permit.py": "import permit_helper\n",
+                            "scripts/ci/permit_helper.py": "VALUE = 1\n"})
+    idx = imp.build_index(repo)
+    assert {"conftest.py", "scripts/ci/permit.py", "scripts/ci/permit_helper.py"} <= idx.shared
+    for path in ("scripts/ci/permit.py", "scripts/ci/permit_helper.py"):
+        result = imp.select([path], repo, idx=idx)
+        assert result.full and result.tests == idx.tests
+    assert not imp.select(["src/lonely.py"], repo, idx=idx).full
+
+
+@pytest.mark.parametrize("declaration", [
+    "pytest_plugins = get_plugins()",
+    "pytest_plugins = [plugin_name]",
+    "pytest_plugins += extra_plugins",
+])
+def test_uncertain_root_plugin_declaration_fails_closed(tmp_path, declaration):
+    repo = _repo(tmp_path, {**BASE, "conftest.py": declaration + "\n"})
+    idx = imp.build_index(repo)
+    assert idx.shared == set(idx.records)
+    for path in ("src/lonely.py", "tests/test_lonely.py"):
+        result = imp.select([path], repo, idx=idx)
+        assert result.full and result.tests == idx.tests
+
+
+def test_declared_plugin_is_a_dependency_even_without_an_import(tmp_path):
+    repo = _repo(tmp_path, {**BASE, "tests/test_plugin.py": 'pytest_plugins = ["fixture_helpers"]\n',
+                            "tests/fixture_helpers.py": "VALUE = 1\n"})
+    result = imp.select(["tests/fixture_helpers.py"], repo)
+    assert not result.full and result.tests == ["tests/test_plugin.py"]
+
+
+@pytest.mark.parametrize("path", ["tests/quarantine.json", ".pytest.ini"])
+def test_shared_non_python_policy_change_including_deletion_selects_all(tmp_path, path):
+    # The changed file need not still exist in the tree.
+    repo = _repo(tmp_path, BASE)
+    idx = imp.build_index(repo)
+    result = imp.select([path], repo, idx=idx)
+    assert result.full and result.tests == idx.tests
+
+
+def test_old_cached_ast_records_cannot_hide_declared_plugins(tmp_path):
+    import json
+
+    repo = _repo(tmp_path, {**BASE, "conftest.py": 'pytest_plugins = ["permit"]\n',
+                            "scripts/ci/permit.py": "VALUE = 1\n"})
+    cache = repo / "index.json"
+    cache.write_text(json.dumps({"version": 2, "blobs": {
+        imp.blob_sha(repo / "conftest.py"): {"names": [], "strings": []}}}), encoding="utf-8")
+    idx = imp.build_index(repo, cache)
+    assert "scripts/ci/permit.py" in idx.shared
+    assert idx.parsed == len(idx.records)

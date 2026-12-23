@@ -48,6 +48,18 @@ def test_a_dangling_symlink_in_place_of_a_lock_fails_the_idle_check(tmp_path):
         il.check_install_idle(tmp_path / "install")
 
 
+@posix_only
+@pytest.mark.parametrize("allow_update", [False, True])
+def test_a_linked_provisioning_lock_fails_idle_check(tmp_path, allow_update):
+    destination = tmp_path / "install"
+    source = il._lock_path(destination)
+    path = source.with_name(source.name + ".provisioning")
+    path.symlink_to(tmp_path / "missing")
+    with pytest.raises(OSError, match="Refusing linked installation lock"):
+        il.check_install_idle(destination, allow_update=allow_update)
+    assert path.is_symlink()
+
+
 def test_the_final_wait_is_clamped_to_the_time_remaining(tmp_path):
     state = {"t": 0.0, "sleeps": []}
 
