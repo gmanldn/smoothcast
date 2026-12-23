@@ -798,21 +798,28 @@ def test_receiver_confirmation_explains_missing_and_incomplete_status():
 def _idle_await(statuses, *, exit_code=None, timeout=40.0, output=None, **kwargs):
     """Drive the confirmation wait on a fake clock: (error, status polls, elapsed).
 
-    *output* maps a poll number to the helper line printed just before that poll.
+    *output* maps a poll number to a helper line or raw output bytes.
     """
     session = streamer.Session()
     session.caster = SimpleNamespace(poll=lambda: exit_code, stdout=None)
     clock = [0.0]
     calls = []
+    def emit(value):
+        helper = session._helper_output
+        if isinstance(value, bytes):
+            helper._consume_chunk(value)
+        else:
+            helper.feed(value)
+
     if output is not None:
         session._helper_output = streamer._HelperOutput(session.caster)
         if 0 in output:
-            session._helper_output.feed(output[0])
+            emit(output[0])
 
     def info(_device, *, timeout):
         calls.append(timeout)
         if output and len(calls) in output:
-            session._helper_output.feed(output[len(calls)])
+            emit(output[len(calls)])
         return statuses[min(len(calls), len(statuses)) - 1]
 
     with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
@@ -959,6 +966,50 @@ def test_helper_output_never_blocks_on_a_live_helper_and_joins_split_lines():
             assert output.text() == _LOAD_LINE + "Error: playback failed"
     finally:
         os.close(write_end)
+
+
+
+def test_partial_helper_output_restarts_the_idle_window():
+    error, _polls, elapsed = _idle_await(
+        _IDLE, output={0: _LOAD_LINE, 33: b"TV still fetching; no newline yet"})
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 18.0
+
+
+def test_helper_output_bounds_unterminated_activity_and_recovers_at_newline():
+    output = streamer._HelperOutput(SimpleNamespace(stdout=None))
+    limit = output.MAX_LINE_BYTES
+    for _ in range(64):
+        before = output.count
+        output._consume_chunk(b"x" * 65536)
+        assert len(output._partial) <= limit
+        assert output.count > before
+    assert len(output.text()) == limit
+    assert not output.load_sent
+
+    # Exactly the retained suffix starts with a fake announcement; it is
+    # still the middle of an oversized line, not a new LOAD announcement.
+    marker = _LOAD_LINE.encode().rstrip(b"\n")
+    output._consume_chunk(marker + b"x" * (limit - len(marker)) + b"\n")
+    assert not output.load_sent
+    assert len(output.text()) <= limit + 1
+
+    output._consume_chunk(_LOAD_LINE[:6].encode())
+    assert not output.load_sent
+    output._consume_chunk(_LOAD_LINE[6:].encode())
+    assert output.load_sent
+    assert output.text().endswith(_LOAD_LINE)
+
+
+def test_helper_output_retains_only_bounded_completed_diagnostics():
+    output = streamer._HelperOutput(SimpleNamespace(stdout=None))
+    limit = output.MAX_LINE_BYTES
+    for _ in range(30):
+        output._consume_chunk(b"x" * (limit + 100) + b"\n")
+    assert len(output._lines) == 20
+    assert len(output.text()) <= 20 * (limit + 1)
+    assert not output.load_sent
 
 
 @pytest.mark.parametrize("foreign", [

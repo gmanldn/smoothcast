@@ -664,12 +664,15 @@ class _HelperOutput:
     the full confirmation deadline applies.
     """
 
+    MAX_LINE_BYTES = 8192
+
     def __init__(self, caster) -> None:
         self.caster = caster
         self.count = 0
         self.load_sent = False
         self._lines: deque[str] = deque(maxlen=20)
         self._partial = b""
+        self._partial_truncated = False
         self._fd: int | None = None
         try:
             fd = caster.stdout.fileno()
@@ -687,16 +690,34 @@ class _HelperOutput:
                 chunk = os.read(self._fd, 65536)
                 if not chunk:
                     return
-                *lines, self._partial = (self._partial + chunk).split(b"\n")
-                for line in lines:
-                    self.feed(line.decode("utf-8", "replace").rstrip("\r") + "\n")
+                self._consume_chunk(chunk)
         except OSError:
             return  # nothing to read yet
 
-    def feed(self, line: str) -> None:
-        self._lines.append(line)
-        # catt echoes this immediately before it sends the media LOAD.
-        self.load_sent = self.load_sent or line.startswith(('Playing "', 'Showing "'))
+    def _consume_chunk(self, chunk: bytes) -> None:
+        if not chunk:
+            return
+        # Partial output is activity too, even if a helper never writes a
+        # newline. Bound the retained suffix, not the total observed activity.
+        self.count += 1
+        parts = chunk.split(b"\n")
+        for index, part in enumerate(parts):
+            combined = self._partial + part
+            if len(combined) > self.MAX_LINE_BYTES:
+                self._partial_truncated = True
+            self._partial = combined[-self.MAX_LINE_BYTES:]
+            if index == len(parts) - 1:
+                break
+            self.feed(self._partial.decode("utf-8", "replace").rstrip("\r") + "\n",
+                      load_evidence=not self._partial_truncated)
+            self._partial = b""
+            self._partial_truncated = False
+
+    def feed(self, line: str, *, load_evidence: bool = True) -> None:
+        self._lines.append(line[-(self.MAX_LINE_BYTES + 1):])
+        # A retained suffix is not the beginning of a helper announcement.
+        self.load_sent = self.load_sent or (
+            load_evidence and line.startswith(('Playing "', 'Showing "')))
         self.count += 1
 
     def text(self) -> str:
