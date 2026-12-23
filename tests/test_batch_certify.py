@@ -1322,3 +1322,59 @@ def test_local_uncovered_default_psi_threshold_is_70_and_documented(capsys):
         bc.main(["local-uncovered", "--help"])
     out = capsys.readouterr().out
     assert "--max-cpu-psi" in out and "avg10" in out and "70" in out
+
+
+def test_shared_closure_cache_key_is_unchanged_and_computed_once(tmp_path, monkeypatch):
+    import hashlib
+
+    files = {**FILES, "tests/conftest.py": "import test_a\nimport test_b\n",
+             "tests/test_outside.py": "X = 1\n"}
+    repo = _repo(tmp_path, files)
+    idx = imp.build_index(repo)
+    monkeypatch.setattr(rc, "context_fingerprint", lambda root: "fixed-context")
+
+    def previous_key(test):
+        h = hashlib.sha256(b"fixed-context")
+        for rel in sorted({test} | idx.dependencies(test) | idx.shared):
+            h.update(f"|{rel}={idx.blob_of(rel)}".encode())
+        return h.hexdigest()
+
+    expected = {test: previous_key(test) for test in idx.tests}
+    calls = []
+    original = rc._hash_paths
+
+    def counted(context, index, paths):
+        calls.append(frozenset(paths))
+        return original(context, index, paths)
+
+    monkeypatch.setattr(rc, "_hash_paths", counted)
+    assert set(idx.tests) & idx.shared == {"tests/test_a.py", "tests/test_b.py"}
+    for _ in range(10):
+        assert {test: rc.key_for(test, idx) for test in idx.tests} == expected
+    assert calls.count(frozenset(idx.shared)) == 1
+    cache = rc.ResultCache(None)
+    cache.record("tests/test_a.py", idx, True)
+    assert not cache.hit("tests/test_b.py", idx)  # shared inputs are not shared verdicts
+    (repo / "src/a.py").write_text("A = 9\n")
+    assert not cache.hit("tests/test_a.py", imp.build_index(repo))
+
+
+def test_shared_universe_does_not_repeat_dependency_walks_at_scale(tmp_path, monkeypatch):
+    files = {"tests/conftest.py": "import importlib\ndef load(name): return importlib.import_module(name)\n"}
+    files.update({f"tests/test_case_{i}.py": "X = 1\n" for i in range(256)})
+    idx = imp.build_index(_repo(tmp_path, files))
+    assert set(idx.tests) <= idx.shared
+    monkeypatch.setattr(rc, "context_fingerprint", lambda root: "fixed-context")
+    calls = []
+    original = idx.blob_of
+
+    def counted(rel):
+        calls.append(rel)
+        return original(rel)
+
+    monkeypatch.setattr(idx, "blob_of", counted)
+    monkeypatch.setattr(idx, "dependencies",
+                        lambda rel: (_ for _ in ()).throw(AssertionError("redundant reachability walk")))
+    keys = {rc.key_for(test, idx) for test in idx.tests}
+    assert len(keys) == 1 and None not in keys
+    assert calls == sorted(idx.shared)
