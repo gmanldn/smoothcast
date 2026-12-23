@@ -13,7 +13,7 @@ from typing import Optional
 
 IDLE, PREPARING, READY, COMMITTED, ABORTED = (
     "idle", "preparing", "ready", "committed", "aborted")
-DISRUPTIVE = frozenset({"seek", "load", "source_change"})
+DISRUPTIVE = frozenset({"seek", "load", "source_change", "rate_change"})
 
 
 @dataclass(frozen=True)
@@ -25,13 +25,14 @@ class Evidence:
     epoch: int
     receiver_owner: str
     endpoint: str          # endpoint actually serving the media
-    contiguous_buffer_s: float  # real contiguous playable seconds, not duration-position
+    contiguous_buffer_s: float  # contiguous media timeline seconds measured at receipt
     expires_at: float      # monotonic deadline of this proof
     sources_live: int = 1       # live media sources (peers/origin) still serving
     sources_required: int = 1   # quorum needed to keep redundancy
     uploads_in_progress: int = 0  # in-progress uploads/peer-sourced transfers
     receipt_at: float | None = None
     receipt_deadline: float | None = None
+    max_playback_rate: float | None = None  # independently verified upper bound throughout handoff
 
 
 @dataclass(frozen=True)
@@ -68,10 +69,12 @@ def _invalid_evidence(ev: Evidence, now: float, need: float) -> str:
             or type(ev.sources_required) is not int or ev.sources_required < 1
             or type(ev.uploads_in_progress) is not int or ev.uploads_in_progress < 0):
         return "source_state_uncertain"
-    if ev.receipt_at is not None or ev.receipt_deadline is not None:
+    if ev.receipt_at is not None or ev.receipt_deadline is not None or ev.max_playback_rate is not None:
         if (not _finite(ev.receipt_at) or not _finite(ev.receipt_deadline)
                 or not 0 <= ev.receipt_at <= now < ev.receipt_deadline):
             return "receipt_stale_or_uncertain"
+        if not _finite(ev.max_playback_rate) or ev.max_playback_rate < 1:
+            return "playback_rate_uncertain"
     return ""
 
 
@@ -87,9 +90,13 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
             return "receipt_missing"
         if ev.receipt_at < bound.receipt_at:
             return "receipt_regressed"
-        if (ev.receipt_at == bound.receipt_at
-                and ev.receipt_deadline > bound.receipt_deadline):
-            return "receipt_deadline_extended"
+        if ev.max_playback_rate != bound.max_playback_rate:
+            return "playback_rate_bound_changed"
+        if ev.receipt_at == bound.receipt_at:
+            if ev.receipt_deadline > bound.receipt_deadline:
+                return "receipt_deadline_extended"
+            if ev.contiguous_buffer_s > bound.contiguous_buffer_s:
+                return "receipt_buffer_increased"
     if ev.uploads_in_progress:
         return "upload_in_progress"
     if ev.sources_live < max(ev.sources_required, bound.sources_required):
@@ -102,7 +109,12 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
             return f"{name}_changed"
     if now >= ev.expires_at or now >= bound.expires_at:
         return "evidence_expired"
-    if ev.contiguous_buffer_s < need:
+    # Receipt freshness and usable wall-time buffer are different constraints.
+    # Count consumption since observation even if no newer receipt arrived.
+    remaining = ev.contiguous_buffer_s
+    if ev.receipt_at is not None:
+        remaining = remaining / ev.max_playback_rate - (now - ev.receipt_at)
+    if remaining < need:
         return "buffer_short"
     return ""
 
@@ -144,14 +156,18 @@ def receipt_fresh(received_at: object, now: object, max_age_s: float = 5.0) -> b
 def collect_evidence(receipt: object, now: float, *, process_id: int, source_lease: str,
                      candidate: str, worker: str, epoch: int, endpoint: str,
                      expires_at: float, sources_live: int = 1, sources_required: int = 1,
-                     uploads_in_progress: int = 0, max_age_s: float = 5.0) -> Optional[Evidence]:
+                     uploads_in_progress: int = 0, max_age_s: float = 5.0,
+                     max_playback_rate: float | None = None) -> Optional[Evidence]:
     """Build Evidence from a receiver receipt dict, or None (fail closed) if unusable.
 
     ``receipt`` needs ``owner``, ``position``, ``ranges`` and ``received_at``. A stale,
     future-dated or malformed receipt yields None so the caller cannot commit. The
     buffer is the real contiguous range chain, never duration minus position.
+    The caller must prove a sustained upper bound on playback consumption (at
+    least 1x even when paused); an instantaneous rate is not such a guarantee.
     """
-    if not isinstance(receipt, dict):
+    if (not isinstance(receipt, dict) or not _finite(max_playback_rate)
+            or max_playback_rate < 1):
         return None
     received_at = receipt.get("received_at")
     if (not receipt_fresh(received_at, now, max_age_s)
@@ -164,7 +180,7 @@ def collect_evidence(receipt: object, now: float, *, process_id: int, source_lea
     return Evidence(process_id, source_lease, candidate, worker, epoch,
                     receipt.get("owner"), endpoint, ahead, expires_at,
                     sources_live, sources_required, uploads_in_progress,
-                    received_at, deadline)
+                    received_at, deadline, max_playback_rate)
 
 
 def _abort(h: Handoff, reason: str) -> Handoff:
@@ -205,7 +221,10 @@ def commit(h: Handoff, ev: Evidence, now: float) -> Handoff:
     if h.state != READY:
         return _abort(h, "not_ready")
     bad = _mismatch(h.bound, ev, now, h.min_buffer_s, h.observed_at)
-    return _abort(h, bad) if bad else replace(h, state=COMMITTED, bound=ev, observed_at=now)
+    if bad:
+        return _abort(h, bad)
+    bound = replace(ev, expires_at=min(h.bound.expires_at, ev.expires_at))
+    return replace(h, state=COMMITTED, bound=bound, observed_at=now)
 
 
 def interrupt(h: Handoff, event: str) -> Handoff:
