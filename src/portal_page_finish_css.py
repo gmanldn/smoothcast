@@ -479,7 +479,7 @@ CSS += r"""
  #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
  #appBar .brand .site-mark{width:40px;height:40px}
  #appBar .brand .site-mark svg{width:32px;height:32px}
- #appBar .brand h1{font-size:clamp(1.55rem,2.6vw,2.1rem)}
+ #appBar .brand h1{font-size:clamp(1.55rem,2.8vw,2.35rem)}
  #appBar .brand .sc-version{font-size:.72rem}
  #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{min-height:40px}
 }
