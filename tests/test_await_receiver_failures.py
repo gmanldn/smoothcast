@@ -247,3 +247,40 @@ def test_cast_start_timing_matrix(monkeypatch, tmp_path):
         assert baseline == (prepare, base_receiver, prepare + base_receiver)
         assert tuple(b - a for a, b in zip(baseline, pre_load)) == (500, 0, 500)
         assert tuple(b - a for a, b in zip(baseline, before_play)) == (0, 500, 500)
+
+
+REFUSED = {"player_state": "IDLE", "idle_reason": "ERROR", "content_id": URL}
+
+
+def _refusal_wait(monkeypatch, status, *, timeout=40.0):
+    """Wait on a fake clock with a constant receiver status: (error, elapsed)."""
+    clock = [0.0]
+    monkeypatch.setattr(streamer.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(streamer.time, "sleep", lambda delay: clock.__setitem__(0, clock[0] + delay))
+    monkeypatch.setattr(castctl, "supports_push_status", lambda: False)
+    monkeypatch.setattr(castctl, "info", lambda device, timeout=8: status)
+    with pytest.raises(streamer.StreamPreparationError) as error:
+        _session()._await_receiver(
+            "TV", lambda info: playback_state.hls_start_confirmed(info, URL, "Film"),
+            timeout=timeout, own_url=URL)
+    return error.value, clock[0]
+
+
+def test_load_error_naming_our_url_fails_without_waiting(monkeypatch):
+    error, elapsed = _refusal_wait(monkeypatch, REFUSED)
+    assert error.code == "cast.command_failed"
+    assert str(error).startswith("The receiver refused to load this media.")
+    assert elapsed == 0.0
+
+
+@pytest.mark.parametrize("status", [
+    {**REFUSED, "content_id": ""},
+    {**REFUSED, "content_id": "http://192.0.2.1:8000/previous.m3u8"},
+    {**REFUSED, "idle_reason": "CANCELLED"},
+    {**REFUSED, "idle_reason": None},
+    None,
+])
+def test_ambiguous_or_missing_reply_keeps_the_full_deadline(monkeypatch, status):
+    error, elapsed = _refusal_wait(monkeypatch, status)
+    assert "refused" not in str(error)
+    assert elapsed == 40.0
