@@ -17,8 +17,8 @@ from version_parse import parse_version_text  # noqa: F401  (re-export)
 
 MAJOR = 2
 MINOR = 8
-PATCH = 620
-BUILD_ALLOCATION = "f383d4678dd7ed842ed0e1afbeb536cbd1b629f6"
+PATCH = 621
+BUILD_ALLOCATION = "e204db6df8272fc696b30c6fd5a43221ed966e32"
 
 __version__ = f"{MAJOR}.{MINOR}.{PATCH}"
 
