@@ -19,7 +19,7 @@ async function fetch(){const step=steps[calls++];if(step==="down")throw new Erro
 """
 
 
-def _run(scenario: str, *, matcher: str = "") -> None:
+def _check_scenario(scenario: str, *, matcher: str = "") -> None:
     if not shutil.which("node"):
         pytest.skip("Node.js required to run the page script")
     subprocess.run(["node", "-"], input=HARNESS + matcher + portal_update_reload.SCRIPT + scenario,
@@ -27,7 +27,7 @@ def _run(scenario: str, *, matcher: str = "") -> None:
 
 
 def test_reloads_once_the_portal_comes_back_after_going_down():
-    _run(r"""
+    _check_scenario(r"""
 (async()=>{
   steps=["up","down","down","up"];let gaveUp=0;
   await scReloadWhenBack(()=>{gaveUp++});
@@ -37,7 +37,7 @@ def test_reloads_once_the_portal_comes_back_after_going_down():
 
 
 def test_a_portal_that_never_went_down_is_not_reloaded_and_the_caller_is_told():
-    _run(r"""
+    _check_scenario(r"""
 (async()=>{
   steps=Array(50).fill("up");let gaveUp=0;
   await scReloadWhenBack(()=>{gaveUp++});
@@ -70,7 +70,7 @@ def test_settings_panel_shows_the_same_home_headline_as_the_home_screen():
 
 
 def test_fast_restart_detected_without_observed_outage():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(data){
   if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
   return false;
@@ -84,7 +84,7 @@ function reloadForChangedBuild(data){
 
 
 def test_same_build_or_missing_identity_does_not_trigger_reload():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(data){
   if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
   return false;
@@ -98,7 +98,7 @@ function reloadForChangedBuild(data){
 
 
 def test_same_build_recovery_after_outage_preserves_existing_page():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(data){
   if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
   return false;
@@ -112,7 +112,7 @@ function reloadForChangedBuild(data){
 
 
 def test_new_build_after_outage_waits_for_valid_identity():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(data){
   if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
   return false;
@@ -126,7 +126,7 @@ function reloadForChangedBuild(data){
 
 
 def test_concurrent_observers_reload_once_on_changed_build():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(data){
   if(data?.build==="new"&&data.client_schema===1){location.reload();return true}
   return false;
@@ -141,7 +141,7 @@ function reloadForChangedBuild(data){
 
 
 def test_concurrent_observers_reconcile_independently_and_release_single_flight():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(){return false}
 (async()=>{
   steps=["down","up","down","up"];const reconciled=[];
@@ -157,7 +157,7 @@ function reloadForChangedBuild(){return false}
 
 
 def test_failed_probes_back_off_and_observation_has_wall_clock_budget():
-    _run(r"""
+    _check_scenario(r"""
 function reloadForChangedBuild(){return false}
 (async()=>{
   let now=100000;const delays=[];Date.now=()=>now;
@@ -181,7 +181,7 @@ def test_compatible_release_rolls_reconcile_immediately_without_reload():
 const PAGE_BUILD="2.9.1-aaaaaaaaaaaa",CLIENT_SCHEMA=1;
 const paneUnchanged=()=>false,rollSilently=()=>{reloads++},showUpdateNotice=()=>{reloads++};
 """ + SCRIPT
-    _run(r"""
+    _check_scenario(r"""
 (async()=>{
   // The document remains v2.9.1; the host was observed at v2.9.2 earlier.
   const b=v=>({build:"2.9."+v+"-aaaaaaaaaaaa",client_schema:1});
@@ -211,7 +211,7 @@ def test_compatible_release_already_observed_is_not_a_new_transition():
 const PAGE_BUILD="2.9.1-aaaaaaaaaaaa",CLIENT_SCHEMA=1;
 const paneUnchanged=()=>false,rollSilently=()=>{reloads++},showUpdateNotice=()=>{reloads++};
 """ + SCRIPT
-    _run(r"""
+    _check_scenario(r"""
 (async()=>{
   const current={build:"2.9.2-aaaaaaaaaaaa",client_schema:1};
   reloadForChangedBuild(current);

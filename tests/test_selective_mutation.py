@@ -19,6 +19,12 @@ def test_the_harness_detects_a_surviving_mutant():
     assert sm.run_tests(original.replace("Only regular files are supported.", "Only regular files work.")) == []
 
 
+def test_a_mutant_stopped_at_its_first_failure_policy_still_reports_survivors(monkeypatch):
+    benign = ("benign", "Only regular files are supported.", "Only regular files work.")
+    monkeypatch.setattr(sm, "MUTANTS", [benign, sm.MUTANTS[0]])
+    assert sm.survivors() == ["benign"]
+
+
 def test_anchor_must_be_unique():
     with pytest.raises(ValueError):
         sm.mutate("a a", "a", "b")

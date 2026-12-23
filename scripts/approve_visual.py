@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
 
-import visual_approval  # noqa: E402
+import visual_approval
 
 SERVICE = "smoothcast-integration.service"
 OVERRIDE = Path.home() / ".config/systemd/user" / f"{SERVICE}.d" / "override.conf"

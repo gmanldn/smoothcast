@@ -42,7 +42,7 @@ def test_only_a_cast_now_request_carries_intent_to_delivery(tmp_path):
     for name, cast, expected in (("plain", None, {}), ("now", click(), {"cast": {"owner": "guest", **click()}})):
         provider, delivered = Provider(), []
         jobs = acquisition.LinkJobs(tmp_path / name, provider,
-                                    lambda owner, path, **extra: delivered.append(extra), lambda owner: True)
+                                    lambda owner, path, _sink=delivered, **extra: _sink.append(extra), lambda owner: True)
         jobs.submit("guest", MAGNET, "request", cast=cast)
         finish(jobs, provider)
         jobs.close()
