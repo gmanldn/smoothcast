@@ -692,6 +692,7 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
         raise LinkError(422, "Invalid Archive torrent metadata.") from None
     media = inspect_torrent(data, digest)
     return {**candidate, "id": digest, "size": media.size, "source": "Internet Archive",
+            "format": media.relative.suffix[1:].upper(),  # the verified file the worker would take
             "seeders": None, "seed_provenance": "unknown"}
 
 
@@ -795,6 +796,7 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
         results.append({"id": digest, "title": title, "size": media.size,
                         "license": "https://creativecommons.org/licenses/by/3.0/",
                         "source": "WebTorrent · Blender Foundation", "kind": "film",
+                        "format": media.relative.suffix[1:].upper(),
                         "seeders": None, "seed_provenance": "unknown"})
     if not results and failure is not None:
         raise failure
