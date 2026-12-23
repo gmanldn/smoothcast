@@ -1863,11 +1863,11 @@ def _start_ticket(a: argparse.Namespace, number: int) -> int:
                 f"Exact source: {repair.head}; conflict paths: {', '.join(repair.paths)}.\n"
                 "Repair the original pending PR, not a replacement ticket. Fetch develop, "
                 "review both sides, resolve the conflict in this claimed worktree, and run "
-                "affected tests without dropping existing coverage. Recheck the live lease and "
-                "exact PR head before publishing only this ticket branch with "
-                f"--force-with-lease={branch}:{repair.head}. Refresh the PR's source-bound "
-                "test-impact declaration and evidence, then use agent.py ship. "
-                "Do not merge develop yourself or treat an unresolved conflict as delivered.\n")
+                "affected tests without dropping existing coverage: first run "
+                f"agent.py recover {number}, then git merge origin/develop, keeping develop's "
+                "src/version.py and CHANGELOG.md. Refresh the PR's source-bound test-impact "
+                "declaration and evidence, then use agent.py ship, which pushes without force. "
+                "Never force-push or treat an unresolved conflict as delivered.\n")
         brief = folder / "sc-agent-brief.md"
         brief.write_text(packet, encoding="utf-8")
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, td.DigestError) as exc:
@@ -3355,12 +3355,80 @@ def only_coordinator_commits(head: str, tip: str, develop: str) -> bool:
         sha, *parents = line.split()
         subject = git("show", "-s", "--format=%s", sha, check=False).strip()
         if len(parents) == 2:
-            if subject != INTEGRATION_MERGE:
+            if subject != INTEGRATION_MERGE or not any(_ancestor(p, develop) for p in parents):
                 return False
         elif (len(parents) != 1 or not subject.endswith(ship_patch.MARKER)
               or git("diff", "--name-only", parents[0], sha, check=False).split() != ["src/version.py"]):
             return False
     return bool(extra) or head == tip
+
+
+def coordinator_advanced(source: str, tip: str) -> bool:
+    """*tip* is the coordinator's candidate for *source*, after any number of develop merges (#8842)."""
+    if coordinator_tail(source, tip):
+        return True
+    return (git("show", "-s", "--format=%s", tip, check=False).strip().endswith(ship_patch.MARKER)
+            and only_coordinator_commits(source, tip, "origin/develop"))
+
+
+def drop_superseded_candidate(source: str, tip: str) -> bool:
+    """Drop a checked-out candidate PATCH the coordinator has since replaced with *tip* (#8842).
+
+    Only that exact generated version-only commit goes, and only when everything
+    beneath it is already inside *tip*; a later fast-forward then loses nothing.
+    """
+    head = git("rev-parse", "HEAD").strip()
+    if (_ancestor(head, tip) or not ship_patch.is_generated_head(ROOT)
+            or not _ancestor(source, "HEAD^") or not _ancestor("HEAD^", tip)):
+        return False
+    try:
+        return ship_patch.recover_private_patch(ROOT, tip)
+    except ship_patch.PatchAllocationError as exc:
+        print(f"superseded candidate kept: {exc}")
+        return False
+
+
+def published_patch_commit(sha: str, remote_tip: str) -> bool:
+    """A coordinator PATCH commit already on the remote ticket branch: history, not a source edit."""
+    return bool(remote_tip) and (
+        _ancestor(sha, remote_tip)
+        and len(git("show", "-s", "--format=%P", sha, check=False).split()) == 1
+        and git("show", "-s", "--format=%s", sha, check=False).strip().endswith(ship_patch.MARKER)
+        and git("diff", "--name-only", sha + "^", sha, check=False).split() == ["src/version.py"])
+
+
+def queued_followup(task: dict) -> str | None:
+    """The open PR's head when this worktree only fast-forwards it with its owner's new work (#8842).
+
+    ``""``: the PR head is HEAD or ahead of it, or anything is unproven (the
+    queued resume decides). Otherwise the receipt's source and the PR head are
+    both inside HEAD (or HEAD has uncommitted edits on top of them), so shipping
+    again publishes by a plain push and loses nothing.
+    """
+    receipt = queued_receipt(task) or {}
+    number, source, branch = receipt.get("pr"), receipt.get("sha"), task.get("branch")
+    head = git("rev-parse", "HEAD").strip()
+    if (type(number) is not int or not re.fullmatch(r"[0-9a-f]{40}", str(source))
+            or not re.fullmatch(r"[0-9a-f]{40}", head) or not isinstance(branch, str)
+            or not branch.startswith(f"sc/issue-{task['issue']}-")
+            or git("branch", "--show-current").strip() != branch
+            or not _ancestor(source, head)):
+        return ""
+    try:
+        git("fetch", "-q", "origin", "develop")
+        row = queue_json("pr", "view", str(number), "--json",
+                         "number,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,state")
+    except (td.DigestError, SystemExit, OSError):
+        return ""
+    state, tip = remote_branch_tip(branch)
+    if (not isinstance(row, dict) or row.get("number") != number or row.get("state") != "OPEN"
+            or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
+            or row.get("isCrossRepository") is not False or row.get("isDraft") is not False
+            or state != "ok" or row.get("headRefOid") != tip or not _ancestor(tip, head)):
+        return ""
+    if git("status", "--porcelain", "--untracked-files=no").strip():
+        return tip
+    return tip if head != tip and not coordinator_advanced(source, head) else ""
 
 
 def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
@@ -3434,9 +3502,13 @@ def resume_queued_shipment(task: dict) -> int:
     if (not isinstance(source, str) or not re.fullmatch(r"[0-9a-f]{40}", source)
             or not isinstance(branch, str) or not re.fullmatch(
                 rf"sc/issue-{task['issue']}-[a-zA-Z0-9._-]+", branch)
-            or git("branch", "--show-current").strip() != branch
-            or git("status", "--porcelain").strip()):
-        print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+            or git("branch", "--show-current").strip() != branch):
+        print("queued delivery identity or clean worktree not confirmed; preserving receipt "
+              "(wrong branch or malformed receipt: run from the ticket's own worktree)")
+        return 7
+    if dirty := git("status", "--porcelain").strip():
+        print("queued delivery identity or clean worktree not confirmed; preserving receipt "
+              f"(uncommitted: {', '.join(dirty.split()[1::2][:5])}; commit it, then run agent.py ship)")
         return 7
     head = git("rev-parse", "HEAD").strip()
     if head not in (source, receipt.get("merge_sha")):
@@ -3445,10 +3517,14 @@ def resume_queued_shipment(task: dict) -> int:
         # original source receipt in that case: the exact PR identity and merge
         # ancestry below decide whether it is safe to hand off or reconcile.
         # User rebases still go through the stricter source-only requeue path.
-        if not coordinator_tail(source, head):
+        _git_rc("fetch", "-q", "origin", "develop")
+        if not coordinator_advanced(source, head):
             requeued = requeue_rebased_head(task, receipt, head)
             if requeued is None:
-                print("queued delivery identity or clean worktree not confirmed; preserving receipt")
+                print("queued delivery identity or clean worktree not confirmed; preserving receipt "
+                      f"(HEAD {head[:12]} is not the queued {source[:12]} and is not the PR head: "
+                      f"run agent.py ship to publish new commits; if refused, "
+                      f"agent.py recover {task['issue']} first)")
                 return 7
             receipt, source = requeued, head
     try:
@@ -3464,7 +3540,9 @@ def resume_queued_shipment(task: dict) -> int:
             if not isinstance(rows, list) or len(rows) > 1:
                 return 7
             if rows:
-                if rows[0].get("headRefOid") != source:
+                if rows[0].get("headRefOid") not in (source, receipt.get("remote_sha")):
+                    print(f"open PR for {branch} is at an unknown head; preserving receipt; "
+                          f"run agent.py recover {task['issue']}, then agent.py ship")
                     return 7
                 number = rows[0].get("number")
             else:
@@ -3523,11 +3601,32 @@ def resume_queued_shipment(task: dict) -> int:
                 print(f"queued PR #{number} head does not match its remote branch; preserving receipt")
                 return 7
             local_head = git("rev-parse", "HEAD").strip()
-            if local_head != pr_head:
+            if (local_head == source != pr_head and receipt.get("remote_sha") == pr_head
+                    and _ancestor(pr_head, source)):
+                # Our checked follow-up on top of the PR head: a plain push, never forced.
+                if not ensure_live_task_claim(task, branch_diff()):
+                    return 7
+                push = agent_network.remote_command(
+                    ["push", "origin", f"{source}:refs/heads/{branch}"], cwd=ROOT)
+                if push.returncode:
+                    print(f"push to queued PR #{number} rejected; preserving receipt; rerun ship")
+                    return 7
+                receipt = dict(receipt, remote_sha=source)
+                if not queue_journal(task, receipt):
+                    return 7
+                row = dict(row, headRefOid=source)
+            elif (local_head != pr_head
+                    and not _git_rc("fetch", "-q", "origin", branch).returncode
+                    and coordinator_advanced(source, pr_head)
+                    and (_ancestor(local_head, pr_head)
+                         or drop_superseded_candidate(source, pr_head))):
+                pass  # The coordinator's own candidate for this source: keep the receipt.
+            elif local_head != pr_head:
                 if (local_head != source
                         or _git_rc("merge-base", "--is-ancestor", local_head, pr_head).returncode):
                     print(f"queued PR #{number} advanced outside the receipt's fast-forward; "
-                          "manual recovery required")
+                          f"manual recovery required: run agent.py recover {task['issue']}, "
+                          "then agent.py ship")
                     return 7
                 fetch = _git_rc("fetch", "-q", "origin", branch)
                 if fetch.returncode:
@@ -3598,6 +3697,7 @@ def resume_queued_shipment(task: dict) -> int:
             return 7
         # A restart after this fast-forward can still match the durable merge
         # SHA. The local branch never loses source commits.
+        drop_superseded_candidate(source, head)
         git("merge", "--ff-only", merge)
         verification = (str(receipt.get("verification") or "not run (unverified)")
                         + "; source checks only; integrated tree UNVERIFIED")
@@ -3779,9 +3879,12 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         print("refusing to ship: switch to this ticket's private branch/worktree")
         return 2
     warn_own_stash(task.get("branch") if task else None)
+    followup_pr = None
     if queued_receipt(task) is not None:
-        return resume_queued_shipment(task)
-    if task is not None and task.get("pending_pr"):
+        if not queued_followup(task):
+            return resume_queued_shipment(task)
+        followup_pr = queued_receipt(task)["pr"]
+    elif task is not None and task.get("pending_pr"):
         try:
             git("fetch", "-q", "origin", "develop")
         except SystemExit as exc:
@@ -3814,7 +3917,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 return 7  # Confirmed push, handover still pending.
             return 6
         remote_before = git("rev-parse", "origin/develop").strip()
-        if task is not None and task.get("pending_pr"):
+        if task is not None and task.get("pending_pr") and followup_pr is None:
             result = resume_pending_shipment(task)
             if result is not None:
                 if result == 0:
@@ -3878,8 +3981,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             print("cannot establish source ancestry; preserving worktree")
             return 6
         for path in ("src/version.py", "CHANGELOG.md"):
-            if git("log", "--full-history", "--no-merges", "--format=%H",
-                   f"{remote_before}..{before}", "--", path).strip():
+            edits = git("log", "--full-history", "--no-merges", "--format=%H",
+                        f"{remote_before}..{before}", "--", path).split()
+            if any(not published_patch_commit(sha, remote_branch_sha) for sha in edits):
                 print(f"RELEASE METADATA REFUSED: source history edits {path}")
                 return 6
         if guard_base != remote_before:
@@ -3910,6 +4014,11 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             return 6
         if "src/version.py" in changed:
             print("RELEASE METADATA REFUSED: final PATCH is allocated by the coordinator, not source edits.")
+            if followup_pr is not None:
+                print("  your branch still carries the coordinator's unlanded PATCH. Do not force-push. "
+                      f"Remove the {QUEUE_LABEL} label from PR #{followup_pr} so it is not re-allocated, "
+                      "wait until develop reaches that version, then git fetch origin develop && "
+                      "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
             return 6
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
@@ -4035,6 +4144,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                    "remote_sha": remote_branch_sha, "files": changed,
                    "verification": shipment_verification(a.skip_checks, checks_run, unverified_checks, baseline_red),
                    "next": a.next}
+        if followup_pr is not None:
+            receipt["pr"] = followup_pr
         if not queue_journal(task, receipt):
             return 7
         return resume_queued_shipment(task)
