@@ -126,7 +126,7 @@ class PortalService:
 
             def deliver(owner, path, cast=None):
                 server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                             "_portal_source": "link", "_portal_link_cast": cast,
+                                             "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
                                              "_portal_auth_key": owner})
 
             jobs = link_acquisition.LinkJobs(
