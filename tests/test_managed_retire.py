@@ -287,7 +287,8 @@ def test_live_pid_with_unreadable_cmdline_blocks_retirement(tmp_path, monkeypatc
     assert (root / "releases" / C[0] / "f").is_file()
 
 
-def test_pid_disappearing_during_scan_does_not_block_retirement(tmp_path, monkeypatch):
+@pytest.mark.parametrize("failure", [FileNotFoundError, ProcessLookupError])
+def test_pid_disappearing_during_scan_does_not_block_retirement(tmp_path, monkeypatch, failure):
     root = make(tmp_path, current=C[8], previous=C[7])
     proc = tmp_path / "proc"
     entry = proc / "42"
@@ -297,7 +298,7 @@ def test_pid_disappearing_during_scan_does_not_block_retirement(tmp_path, monkey
     def vanished(path):
         if path == entry / "cmdline":
             entry.rmdir()
-            raise FileNotFoundError("process exited")
+            raise failure("process exited")
         return read(path)
 
     monkeypatch.setattr(Path, "read_bytes", vanished)
