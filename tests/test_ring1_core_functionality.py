@@ -291,8 +291,14 @@ def test_mp4_malformed_headers_never_name_an_index(headers, state):
 
 
 def test_mp4_box_map_must_tile_the_file_with_one_bounded_index():
+    # The gap and overlap maps have valid box counts, sizes and total length.
+    assert mp4_index.plan(
+        [("moov", 0, 8), ("free", 8, 8), ("mdat", 16, 8)], 24,
+    ).kind == "faststart"
     huge = mp4_index.MAX_MOOV_BYTES + 1
     for boxes, size in (
+        ([("moov", 0, 8), ("free", 9, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 8), ("free", 7, 8), ("mdat", 16, 8)], 24),
         ([("moov", 0, 8), ("mdat", 16, 8)], 24),
         ([("moov", 0, 16), ("mdat", 8, 16)], 24),
         ([("moov", 0, 8), ("moov", 8, 8), ("mdat", 16, 8)], 24),
