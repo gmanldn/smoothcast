@@ -384,13 +384,7 @@ def test_magnets_are_copyable_without_acquisition_worker():
     assert 'link.select()' in html
 
 
-@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
-    html = page()
-    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
-    end = html.index("\n})();", start) + len("\n})();")
-    source = html[start:end]
-    harness = r"""
+FIND_HARNESS = r"""
 const assert=require("node:assert/strict");
 class Element {
   constructor(){this.listeners={};this.children=[];this.dataset={};this.value="Open film";this.checked=false;this.hidden=false;this.textContent="";this.className="";this.attrs={};this.parentNode=null}
@@ -412,6 +406,15 @@ async function refresh(){refreshes++}
 async function post(url,body){calls.push({url,body});if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
 async function postMagnetStream(){return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}}
 """
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
+    end = html.index("\n})();", start) + len("\n})();")
+    source = html[start:end]
+    harness = FIND_HARNESS
     checks = r"""
 (async()=>{
   search.listeners.click[0]();await new Promise(resolve=>setImmediate(resolve));
@@ -431,6 +434,50 @@ async function postMagnetStream(){return {results:[{id:"a".repeat(40),title:"Ope
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
+
+
+def _run_find(script: str) -> None:
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
+    end = html.index("\n})();", start) + len("\n})();")
+    subprocess.run(["node", "-"], input=FIND_HARNESS + script.replace("//SOURCE", html[start:end]),
+                   text=True, check=True, timeout=30)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_search_dropped_by_a_restart_rejoins_and_shows_results():
+    _run_find(r"""
+let sent=0,rejoined=0;
+postMagnetStream=async()=>{if(++sent===1)throw Object.assign(Error("Session expired"),{status:401});
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
+async function rejoinForSearch(){rejoined++;csrf="rejoined";return true}
+//SOURCE
+(async()=>{
+  search.listeners.click[0]();for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(rejoined,1);assert.equal(sent,2);
+  assert.equal(out.querySelectorAll(".queue-item").length,1);
+  assert.doesNotMatch(status.textContent,/Rejoining|Session expired/);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_title_named_with_extra_words_is_searched_for_downloads():
+    _run_find(r"""
+const sent=[];
+postMagnetStream=async body=>{sent.push(body.q);return sent.length===1
+  ?{results:[],works:[{kind:"film",title:"Open film",year:1991,match_rank:0}]}
+  :{results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}],
+    works:[{kind:"film",title:"Open film",year:1991,match_rank:2}]}};
+//SOURCE
+(async()=>{
+  input.value="open film kevin";
+  search.listeners.click[0]();for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent,["open film kevin","Open film"]);
+  assert.equal(input.value,"Open film");
+  assert.match(status.textContent,/Showing downloads for “Open film”, matched from “open film kevin”/);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
 
 
 def test_find_play_button_sends_play_key_and_shows_server_message():
