@@ -53,7 +53,7 @@ def test_sparse_same_session_update_keeps_receiver_metadata_but_not_control_stat
 
     previous = {"media_session_id": 7, "app_id": "A123", "content_id": "opaque-source",
                 "display_name": "Default Media Receiver", "stream_type": "BUFFERED",
-                "media_metadata": {"title": "Example Film (2020)", "subtitle": "Example subtitle",
+                "media_metadata": {"title": "Example episode", "subtitle": "Example subtitle",
                                    "artist": "Example performer", "albumName": "Example album",
                                    "seriesTitle": "Example series", "season": 2, "episode": 3,
                                    "metadataType": 1, "releaseDate": "2020-02-03",
@@ -63,9 +63,11 @@ def test_sparse_same_session_update_keeps_receiver_metadata_but_not_control_stat
                 "volume_level": 0.5}
     current = {"media_session_id": 7, "app_id": "A123", "content_id": "opaque-source",
                "display_name": "Default Media Receiver", "stream_type": "BUFFERED",
-               "media_metadata": {"title": "Example Film (2020)", "artist": "Updated performer"},
+               "media_metadata": {"title": "Example episode", "artist": "Updated performer"},
                "current_time": 32.0}
 
+    assert ps.external_title_query(previous)[0] == "episode"
+    assert ps.external_title_query(current)[0] == "programme"
     merged = _continuous_metadata(previous, current)
     metadata = merged["media_metadata"]
     assert metadata["subtitle"] == "Example subtitle"
@@ -81,3 +83,18 @@ def test_sparse_same_session_update_keeps_receiver_metadata_but_not_control_stat
     changed = {**current, "media_metadata": {"title": "Different Film (2021)"}}
     rotated = _continuous_metadata(previous, changed)
     assert "artist" not in rotated["media_metadata"]
+
+
+def test_sparse_year_qualified_film_does_not_inherit_episode_metadata():
+    from headless_external import _continuous_metadata
+
+    current = {"media_session_id": 7, "receiver_session_id": "receiver-session",
+               "app_id": "A123", "content_id": "opaque-source",
+               "media_metadata": {"title": "Example Film (2020)"}}
+    previous = {**current, "duration": 5400, "content_type": "video/mp4",
+                "media_metadata": {**current["media_metadata"], "seriesTitle": "Example series",
+                                   "season": 2, "episode": 3, "subtitle": "Episode details"}}
+
+    assert ps.external_title_query(previous)[0] == "episode"
+    assert ps.external_title_query(current)[0] == "film"
+    assert _continuous_metadata(previous, current) == current
