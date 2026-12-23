@@ -31,11 +31,13 @@ def page(browser):
       <select id="picker"><option value="a">A</option><option value="b">B</option></select>
       <select id="rate"><option value="1">1</option><option value="1.5">1.5</option></select>
       <input id="volume" type="range" min="0" max="100"><output id="volumeText"></output>
-      <button id="mute"></button>
+      <button id="mute"></button><button id="subs"></button>
       <span id="audioRow"></span><select id="audioPick">
         <option value="">Default</option><option value="1">eng</option></select></div>''')
     block = 'function syncControls(){' + SCRIPT.split('function syncControls(){', 1)[1].split(
         'root.addEventListener("keydown"', 1)[0]
+    subtitle_entry = 'function syncPreviewSubtitleEntry(' + SCRIPT.split(
+        'function syncPreviewSubtitleEntry(', 1)[1].split('function applyPreviewCaptionAppearance', 1)[0]
     page.add_script_tag(content='''
 const video=document.querySelector('video');
 const controls=document.getElementById('controls'),back=document.getElementById('back'),
@@ -49,6 +51,7 @@ const controls=document.getElementById('controls'),back=document.getElementById(
 let running=true,metadataReady=true,session='auth',source={id:'a',kind:'video'};
 let playlist=[{id:'a'},{id:'b'}];const rates=new Set([1,1.5]);
 let audioTracks=[],audioChoice=null;
+const previewSubReady=true,subButton=document.getElementById('subs'),subDialog={open:false};
 function localReady(){return running&&video.hasAttribute('src')&&!video.hidden}
 video.setAttribute('src','/synthetic');
 const state={duration:120,ended:false,error:null,videoWidth:160};
@@ -64,7 +67,7 @@ for(const el of [picker,rate,volume]){
 window.measure=count=>{observer.takeRecords();valueWrites=0;
  for(let i=0;i<count;i++)syncControls();
  return [observer.takeRecords().length,valueWrites];};
-''' + block)
+''' + subtitle_entry + block)
     page.evaluate('syncControls()')
     yield page
     context.close()
@@ -105,8 +108,10 @@ def test_idle_and_metadata_transitions_preserve_disabled_controls(page):
     page.evaluate('metadataReady=true;syncControls()')
     assert page.locator('#back').is_enabled()
     assert page.locator('#replay').is_enabled()
+    assert page.locator('#subs').is_enabled()
     page.evaluate('running=false;session=null;syncControls()')
     assert not page.locator('#controls').is_visible()
+    assert page.locator('#subs').is_disabled()
     assert page.locator('#picker').is_disabled()
     assert page.evaluate('measure(100)') == [0, 0]
 

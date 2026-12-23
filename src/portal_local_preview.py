@@ -584,7 +584,8 @@ let previewSubToken=0,previewSubPending=false,previewSubFiles=[],previewSubTrack
 const previewCueOriginals=new WeakMap(),previewStyledTracks=new WeakSet();
 function syncPreviewSubtitleEntry(active){
   if(!previewSubReady)return;
-  subButton.hidden=!active;subButton.disabled=!active;
+  if(subButton.hidden!==!active)subButton.hidden=!active;
+  if(subButton.disabled!==!active)subButton.disabled=!active;
   if(!active&&subDialog.open)subDialog.close();
 }
 function applyPreviewCaptionAppearance(){
