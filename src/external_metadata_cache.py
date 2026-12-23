@@ -9,7 +9,6 @@ import re
 import sqlite3
 import threading
 import time
-import unicodedata
 
 import cache_privacy
 import external_metadata_merge as merge
@@ -307,19 +306,6 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
     return record
 
 
-def _visible_search_match(record, tokens):
-    """Reject FTS hits that match only fields expired since the last index write."""
-    def folded(value):
-        return "".join(ch for ch in unicodedata.normalize("NFD", merge.search_text(value))
-                       if not unicodedata.combining(ch))
-    fields = [record.get(key) for key in ("title", "artist", "album", "description",
-                                         "provider", "imdb_id")]
-    fields += record["genres"]
-    fields.append(str(record["provider_id"] or ""))
-    words = [word for field in fields for word in folded(field).split()]
-    return all(any(word.startswith(folded(token)) for word in words) for token in tokens)
-
-
 class MetadataCache:
     """Cache-first metadata store, searchable by provider identity or any rich field.
 
@@ -453,7 +439,7 @@ class MetadataCache:
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
                                       (prefix, prefix + "\uffff", now, limit)).fetchall()
             return [record for row in rows if (record := _with_times(*row, now=now)) is not None
-                    and (not record.get("expired_fields") or _visible_search_match(record, tokens))]
+                    and (not record.get("expired_fields") or merge.visible_search_match(record, tokens))]
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 

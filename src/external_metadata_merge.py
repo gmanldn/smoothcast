@@ -3,12 +3,26 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 
 TIMED_FIELDS = ("runtime", "description", "genres", "artist", "album", "artwork")
 
 
 def search_text(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
+
+
+def visible_search_match(record, tokens):
+    """Reject FTS hits that match only fields expired since the last index write."""
+    def folded(value):
+        return "".join(ch for ch in unicodedata.normalize("NFD", search_text(value))
+                       if not unicodedata.combining(ch))
+    fields = [record.get(key) for key in ("title", "artist", "album", "description",
+                                         "provider", "imdb_id")]
+    fields += record["genres"]
+    fields.append(str(record["provider_id"] or ""))
+    words = [word for field in fields for word in folded(field).split()]
+    return all(any(word.startswith(folded(token)) for word in words) for token in tokens)
 
 
 def same_edition(previous, incoming):
