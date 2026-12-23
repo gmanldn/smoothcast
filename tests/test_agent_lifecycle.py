@@ -597,6 +597,45 @@ def test_pytest_batching_stall_is_unverified_not_a_pass(monkeypatch):
     assert "1 of 4 test files unresolved" in reason
 
 
+@pytest.mark.parametrize("own", [False, True], ids=["static-guard", "author-test"])
+def test_ring1_files_outlast_the_phase_budget_while_permits_are_free(monkeypatch, own):
+    """#7691: the phase clock alone never leaves a Ring1 file UNVERIFIED."""
+    ran = []
+
+    def slow(cmd, timeout):
+        time.sleep(0.4)
+        ran.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    monkeypatch.setattr(agent, "_run_once", slow)
+    monkeypatch.setattr(agent, "pytest_workers", lambda files: 1)
+    monkeypatch.setattr(agent, "PRIORITY_FILES", 1)
+    files = [f"tests/test_{letter}.py" for letter in "abcdefgh"]
+    if own:
+        monkeypatch.setattr(agent, "_ship_own_tests", set(files))
+    else:
+        monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(files))
+    res, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", *files], timeout=1)
+    assert res is not None and res.returncode == 0 and reason == ""
+    assert ran == files
+
+
+def test_ring1_wait_ends_when_the_permit_is_refused(monkeypatch):
+    def busy(cmd, timeout):
+        time.sleep(0.6)
+        return None, "pytest shared process budget unavailable: none free"
+
+    monkeypatch.setattr(agent, "_run_once", busy)
+    monkeypatch.setattr(agent, "pytest_workers", lambda files: 1)
+    monkeypatch.setattr(agent, "PRIORITY_FILES", 1)
+    files = [f"tests/test_{letter}.py" for letter in "abcdefgh"]
+    monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(files))
+    started = time.monotonic()
+    res, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", *files], timeout=1)
+    assert res is None and "8 of 8 test files unresolved" in reason
+    assert time.monotonic() - started < 3
+
+
 def test_pytest_phase_is_bounded_and_reports_stragglers(monkeypatch):
     """The whole phase obeys one deadline; unreached files are unresolved, not lost."""
     def slow(cmd, timeout):

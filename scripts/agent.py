@@ -2720,6 +2720,26 @@ def _ship_check_seconds() -> int:
         return SHIP_CHECK_SECONDS
 
 
+_ship_own_tests: set[str] = set()   # test files this ship's author added or edited: Ring1 (#7691)
+
+
+def _finish_ring1(pending: dict, done: set, waiting: set) -> set:
+    """Past the phase budget, keep waiting for Ring1 files while permits are granted (#7691).
+
+    Ring1 is the maintained guards plus the author's own tests; each still has its
+    per-file cap. A refused permit means the host is busy, so the wait ends there.
+    """
+    ring1 = {*STATIC_GUARDS, *_ship_own_tests}
+    if not any(pending[f] in ring1 for f in waiting):
+        return done
+    waiting = {f for f in waiting if pending[f] in ring1 or not f.cancel()}
+    while (any(pending[f] in ring1 for f in waiting)
+           and not any("budget unavailable" in f.result()[1] for f in done)):
+        more, waiting = concurrent.futures.wait(waiting, return_when=concurrent.futures.FIRST_COMPLETED)
+        done |= more
+    return done
+
+
 def run_headless_check(cmd: list[str], timeout: int = 0
                        ) -> tuple[subprocess.CompletedProcess | None, str]:
     """Never let a missing or stalled optional checker monopolise an agent.
@@ -2728,9 +2748,10 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     (one per file). Those tests are process/IO-bound — each spawns git and gh
     children — so waiting on them serially, or through xdist's test-level split,
     blows the budget on a shared desktop. Running files concurrently keeps the
-    wall clock near the slowest single file, the whole phase still respects one
-    *timeout* deadline, a real failure is decisive, and anything not reached in
-    time is reported as UNVERIFIED instead of silently passing.
+    wall clock near the slowest single file, a real failure is decisive, and
+    anything not reached within the *timeout* phase deadline is reported as
+    UNVERIFIED instead of silently passing. Ring1 files may outlast that deadline
+    (see ``_finish_ring1``).
     """
     timeout = timeout or _ship_check_seconds()
     # Canonical ship plans use fail-fast (-x). Other checker invocations keep
@@ -2755,6 +2776,7 @@ def run_headless_check(cmd: list[str], timeout: int = 0
         # The tests nearest the change are never allowed to fall off the budget silently.
         more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
         done |= more
+    done = _finish_ring1(pending, done, waiting)
     for future in done:
         outcomes[pending[future]] = future.result()
     pool.shutdown(wait=False, cancel_futures=True)
@@ -3900,6 +3922,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             selected += [t for t in near if t not in selected]
             own = tuple(sorted(set(changed) & tests.keys()))
             local = ship_local_tests()
+            _ship_own_tests.clear()
+            _ship_own_tests.update(own)
             guards, central = central_split(selected, local=local, own=own)
             if not local:
                 owed = (ship_impact.defer_unverified(central, changed, issue=(task or {}).get("issue"))
