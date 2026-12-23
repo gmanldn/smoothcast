@@ -9,7 +9,6 @@ import re
 import sqlite3
 import threading
 import time
-import unicodedata
 
 import cache_privacy
 import external_metadata_merge as merge
@@ -27,7 +26,7 @@ _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genr
                                "artist", "album", "artwork"})
 _MATCH_BASES = frozenset({"exact_title_year_unique", "exact_series_episode_unique",
                           "exact_title_unique_provider_id", "exact_title_artist_album",
-                          "exact_title_artist_unique_track"})
+                          "exact_title_artist_unique_track", "direct_provider_record"})
 
 
 def _identity(query):
@@ -307,19 +306,6 @@ def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
     return record
 
 
-def _visible_search_match(record, tokens):
-    """Reject FTS hits that match only fields expired since the last index write."""
-    def folded(value):
-        return "".join(ch for ch in unicodedata.normalize("NFD", merge.search_text(value))
-                       if not unicodedata.combining(ch))
-    fields = [record.get(key) for key in ("title", "artist", "album", "description",
-                                         "provider", "imdb_id")]
-    fields += record["genres"]
-    fields.append(str(record["provider_id"] or ""))
-    words = [word for field in fields for word in folded(field).split()]
-    return all(any(word.startswith(folded(token)) for word in words) for token in tokens)
-
-
 class MetadataCache:
     """Cache-first metadata store, searchable by provider identity or any rich field.
 
@@ -453,14 +439,25 @@ class MetadataCache:
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
                                       (prefix, prefix + "\uffff", now, limit)).fetchall()
             return [record for row in rows if (record := _with_times(*row, now=now)) is not None
-                    and (not record.get("expired_fields") or _visible_search_match(record, tokens))]
+                    and (not record.get("expired_fields") or merge.visible_search_match(record, tokens))]
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 
     def put(self, query, value, *, observed_at=None, metadata_revision=2):
         alias = _identity(query)
+        if alias is None:
+            return False
+        return self._put(alias, value, observed_at=observed_at, metadata_revision=metadata_revision)
+
+    def put_identity(self, value):
+        """Persist a validated public provider record without asserting a title alias."""
+        return self._put(None, value)
+
+    def _put(self, alias, value, *, observed_at=None, metadata_revision=2):
         record = clean_record(value)
-        if alias is None or record is None or self.path.is_symlink():
+        if record is None or self.path.is_symlink():
+            return False
+        if alias is not None and record["match_basis"] == "direct_provider_record":
             return False
         identity_id = record["identity_id"]
         clock_now = self.clock()
@@ -487,7 +484,9 @@ class MetadataCache:
                     previous = _with_times(*previous_row, now=clock_now)
                     if previous is not None:
                         advance_identity = (now >= previous_row[1]
-                                            and record["confidence"] >= previous["confidence"])
+                                            and record["confidence"] >= previous["confidence"]
+                                            and (alias is not None
+                                                 or previous["match_basis"] == "direct_provider_record"))
                         merged = merge.merge_sparse_record(previous, record, clean_record,
                                                      advance_identity=advance_identity)
                         if merged is None:
@@ -521,7 +520,7 @@ class MetadataCache:
                 stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
                 if stored_record is None:
                     return False
-                if advance_identity:
+                if advance_identity and alias is not None:
                     conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
                                           "WHERE alias=?", (alias,)).fetchone()
                     if conflict and conflict[0] <= now:
