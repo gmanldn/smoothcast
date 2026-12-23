@@ -202,6 +202,9 @@ if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
   if(csrf!==d.csrf){
+    dismissedExternalQueueKey=null;
+    nowRow=null;
+    paintIncomingSoon();
     resetSmartUpload();
     if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   }
