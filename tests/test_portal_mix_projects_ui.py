@@ -189,3 +189,54 @@ def test_two_projects_reopen_after_the_portal_server_restarts(tmp_path, monkeypa
             browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_save_choices_reconciles_a_successful_write_when_its_reply_is_lost(tmp_path, monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix-projects.json")
+    portal_mix_projects._STORE.clear()
+    rig = PortalRig()
+    rig.server.pin_required = False
+    rig.server.is_host_client = lambda _address: True
+    rig.server.status_snapshot = lambda: {"queue": [], "queue_revision": 1}
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(service_workers="block")
+            page = context.new_page()
+            lost = {"count": 0}
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Host")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+            page.locator('nav a[href="#projectsPanel"]').click()
+            page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
+            page.locator("#projectCreateName").fill("Reply recovery")
+            page.locator("#projectCreateButton").click()
+            page.locator("#projectStatus").get_by_text('Saved “Reply recovery” · revision 1.').wait_for()
+
+            def drop_save_reply(route):
+                if route.request.post_data_json.get("op") == "save" and lost["count"] == 0:
+                    response = route.fetch()
+                    assert response.status == 200
+                    lost["count"] += 1
+                    route.abort("failed")
+                else:
+                    route.continue_()
+
+            page.route("**/api/mix-projects", drop_save_reply)
+            page.locator("#projectSaveChoicesButton").click()
+            page.locator("#projectStatus").get_by_text("Delayed reply confirmed; playback was not changed.", exact=False).wait_for()
+            assert lost["count"] == 1
+            project = portal_mix_projects.shared_store().get(portal_mix_projects.shared_store().current_id())
+            assert project["revision"] == 2
+            assert project["mix"] and project["subtitle"]
+            context.close()
+            browser.close()
+    finally:
+        rig.close()
