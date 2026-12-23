@@ -144,6 +144,46 @@ async function post(path,body){
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
 }
+async function postMagnetStream(body,signal,onSource){
+  if(stalePage)throw Error(STALE_PAGE_COPY);
+  const response=await fetch("/api/search/magnets/stream",{
+    method:"POST",credentials:"same-origin",signal,
+    headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
+    body:JSON.stringify(body)
+  });
+  if(!response.ok){
+    let data={};
+    try{data=await response.json()}catch(_){}
+    if(response.status===429){const seconds=retryAfterSeconds(response);rateDelayUntil=Date.now()+seconds*1000;throw Error("Too many requests at once. "+waitCopy(seconds))}
+    throw Object.assign(Error(data.error||FAILED_REQUEST_COPY),{status:response.status});
+  }
+  if(!response.body)throw Error("Progressive search is unavailable in this browser. Retry the search.");
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer="",final=null,finished=false;
+  function consume(block){
+    let event="",data="";
+    for(const line of block.split(/\r?\n/)){
+      if(line.startsWith("event:"))event=line.slice(6).trim();
+      else if(line.startsWith("data:"))data+=line.slice(5).trim();
+    }
+    if(!data)return;
+    const payload=JSON.parse(data);
+    if(event==="source"){onSource(payload);return}
+    if(event==="final"){final=payload;return}
+    if(event==="error")throw Object.assign(Error(payload.error||FAILED_REQUEST_COPY),{status:payload.status});
+    if(event==="done")finished=true;
+  }
+  while(!finished){
+    const part=await reader.read();
+    buffer+=decoder.decode(part.value||new Uint8Array(),{stream:!part.done});
+    const blocks=buffer.split(/\r?\n\r?\n/);buffer=blocks.pop()||"";
+    for(const block of blocks)consume(block);
+    if(part.done)break;
+  }
+  if(!final)throw Error("Search ended before the room returned its final result.");
+  return final;
+}
+
 const keepScreenOn=$("keepScreenOn");
 let remoteWakeLock=null,requestingWakeLock=false,remoteDimHintSeen=false;
 try{
@@ -3989,7 +4029,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
-  let generation=0,busy=false,pending=null;
+  let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null;
+  const progressRows=new Map();
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
@@ -4003,6 +4044,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
+    activeMagnetController?.abort();activeMagnetController=null;
+    if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     // Re-submitting the shown query is a refresh, not a new result set.
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
@@ -4029,6 +4072,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
+    if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
     searchNote=busy?"Waiting for the previous search…":"Searching SmoothCast’s known sources…";
     applyKind();
@@ -4385,8 +4429,34 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!current())return;
       searchNote="Searching SmoothCast’s known sources…";
       applyKind();
-      const response=await post("/api/search/magnets",job.kind?{q:job.q,kind:job.kind}:{q:job.q});
+      activeMagnetController=new AbortController();
+      const showProgress=payload=>{
+        if(!current()||!payload||!Array.isArray(payload.results))return;
+        if(!progressBox){
+          progressBox=document.createElement("ul");
+          progressBox.className="find-list find-progress-results";
+          progressBox.setAttribute("aria-label","New magnet results");
+          out.before(progressBox);
+        }
+        progressBox.hidden=false;
+        for(const result of payload.results.slice(0,magnetResultLimit)){
+          if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+          let row=progressRows.get(result.id);
+          if(!row){
+            row=document.createElement("li");row.className="queue-item";
+            const title=document.createElement("strong"),meta=document.createElement("div");
+            meta.className="muted";row.append(title,meta);row._title=title;row._meta=meta;
+            progressRows.set(result.id,row);progressBox.append(row);
+          }
+          row._title.textContent=result.title||"Open media";
+          row._meta.textContent=metaText(result);
+        }
+        searchNote=progressRows.size+" results found; checking remaining sources…";
+      };
+      const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
+        activeMagnetController.signal,showProgress);
       if(!current())return;
+      if(progressBox)progressBox.hidden=true;
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       const results=boundedMagnetRows(response).map((r,i)=>{
@@ -4451,12 +4521,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }catch(err){
       if(!current())return;
       searchNote="";
+      if(progressBox&&progressRows.size){progressBox.hidden=false;status.textContent="Some results arrived before search stopped. "+(err.message||"Magnet search unavailable.")}
       const message=err.message||"Magnet search unavailable.";
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=message;
     }
-    finally{busy=false;if(pending)void drain()}
+    finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
