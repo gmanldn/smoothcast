@@ -70,6 +70,7 @@ import subtitle_encoding
 import subtitle_search
 import subtitle_style
 import streamer_generation
+import generation_prune
 import picture_adjustments
 import storage_folder
 import video_policy
@@ -84,25 +85,33 @@ SERVER_SCRIPT = pathlib.Path(__file__).resolve().parent / "server.py"
 # worker under the running parent. Launch the worker from a private snapshot of
 # the launch generation (streamer_generation.freeze_worker), computed once.
 _frozen_server_script: str | None = None
+_frozen_server_lock = threading.Lock()
 
 
 def _hls_server_script() -> str:
-    """Worker path for the generation loaded at launch; frozen, else the live script."""
+    """Select and retain one worker generation for this parent's lifetime."""
     global _frozen_server_script
-    if _frozen_server_script is None:
-        if frozen_runtime.is_frozen():
-            if _MEDIA_WORKER is not None:
-                raise StreamPreparationError("Scoped packaged worker launch is not qualified",
+    with _frozen_server_lock:
+        if _frozen_server_script is None:
+            if frozen_runtime.is_frozen():
+                if _MEDIA_WORKER is not None:
+                    raise StreamPreparationError("Scoped packaged worker launch is not qualified",
+                                                 code="cast.stream_server_failed")
+                _frozen_server_script = str(SERVER_SCRIPT)
+            else:
+                candidate = str(streamer_generation.freeze_worker(SERVER_SCRIPT, ROOT))
+                if (_MEDIA_WORKER is not None
+                        and not streamer_generation.is_frozen_worker(candidate, cache_root=str(ROOT))):
+                    raise StreamPreparationError("Cannot freeze scoped media worker",
+                                                 code="cast.stream_server_failed")
+                # Record the selection even if the pin cannot yet be taken.
+                # Retry that exact generation, never collect a newer checkout.
+                _frozen_server_script = candidate
+        if streamer_generation.is_frozen_worker(_frozen_server_script, cache_root=str(ROOT)):
+            if not generation_prune.pin_snapshot(pathlib.Path(_frozen_server_script), ROOT):
+                raise StreamPreparationError("Cannot retain frozen media worker",
                                              code="cast.stream_server_failed")
-            _frozen_server_script = str(SERVER_SCRIPT)
-        else:
-            candidate = str(streamer_generation.freeze_worker(SERVER_SCRIPT, ROOT))
-            if (_MEDIA_WORKER is not None
-                    and not streamer_generation.is_frozen_worker(candidate, cache_root=str(ROOT))):
-                raise StreamPreparationError("Cannot freeze scoped media worker",
-                                             code="cast.stream_server_failed")
-            _frozen_server_script = candidate
-    return _frozen_server_script
+        return _frozen_server_script
 SESSION_FILE = ROOT / "session.json"
 PROGRESS_FILE = ROOT / "progress.log"
 FFMPEG_LOG = ROOT / "ffmpeg.log"

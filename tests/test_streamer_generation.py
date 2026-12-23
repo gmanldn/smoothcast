@@ -81,9 +81,43 @@ def test_is_frozen_worker_only_accepts_the_snapshot_shape():
 def test_streamer_launches_from_the_frozen_generation(tmp_path, monkeypatch):
     monkeypatch.setattr(streamer, "ROOT", tmp_path / "cache")
     monkeypatch.setattr(streamer, "_frozen_server_script", None)
-    script = streamer._hls_server_script()
-    assert sg.is_frozen_worker(script)
-    assert streamer._hls_server_script() == script      # memoised once per process
+    pins = {}
+    monkeypatch.setattr(gp, "_parent_pins", pins)
+    try:
+        script = streamer._hls_server_script()
+        assert sg.is_frozen_worker(script)
+        assert streamer._hls_server_script() == script      # memoised once per process
+        assert len(pins) == 1
+    finally:
+        for fd in pins.values():
+            gp.ipc_platform.release_lock(fd)
+
+
+
+def test_failed_generation_pin_retries_exact_selection_not_new_checkout(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    selected = cache / "hls-generation-000000000001" / "server.py"
+    monkeypatch.setattr(streamer, "ROOT", cache)
+    monkeypatch.setattr(streamer, "_frozen_server_script", None)
+    monkeypatch.setattr(streamer, "_MEDIA_WORKER", None)
+    monkeypatch.setattr(streamer.frozen_runtime, "is_frozen", lambda: False)
+    freezes, attempts = [], []
+
+    def freeze(script, root):
+        freezes.append((script, root))
+        return selected
+
+    def pin(snapshot, root):
+        attempts.append((snapshot, root))
+        return len(attempts) == 2
+
+    monkeypatch.setattr(sg, "freeze_worker", freeze)
+    monkeypatch.setattr(gp, "pin_snapshot", pin)
+    with pytest.raises(streamer.StreamPreparationError, match="Cannot retain"):
+        streamer._hls_server_script()
+    assert streamer._hls_server_script() == str(selected)
+    assert len(freezes) == 1
+    assert attempts == [(selected, cache), (selected, cache)]
 
 
 def test_frozen_install_still_uses_the_bundled_server(monkeypatch):
@@ -106,7 +140,8 @@ def gens(tmp_path, monkeypatch):
 
 
 def _left(root):
-    return sorted(p.name for p in root.iterdir())
+    # Retention lock metadata is not a worker generation or media artifact.
+    return sorted(p.name for p in root.iterdir() if p.name != gp.RETENTION_DIR)
 
 
 def test_prune_removes_old_unreferenced_generations(gens):
