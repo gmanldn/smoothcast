@@ -20,6 +20,7 @@ import time
 import uuid
 
 import conflict_resolver
+import dependabot_adopt
 import promotion_boundary
 import visual_approval
 import hold_ledger
@@ -1526,7 +1527,8 @@ RUNTIME_HELPERS = tuple("scripts/ci/" + name for name in (
     "integration_queue.py", "hold_ledger.py", "check_pr_identity.py", "check_version_history.py",
     "ship_patch.py", "tmp_clean.py", "temp_base.py",
     "review_handoff.py", "review_tripwires.py", "test_impact_gate.py",
-    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py"))
+    "promotion_boundary.py", "promotion_mailbox.py", "promotion_handoff.py", "visual_approval.py",
+    "dependabot_adopt.py"))
 
 
 def require_current_runtime(base):
@@ -1600,6 +1602,23 @@ def restart_in_place(*, healthy, execv=None):
     return 0
 
 
+DEPENDABOT_INTERVAL = 3600.0
+_dependabot_due = float("-inf")
+
+
+def adopt_dependabot(holder, *, clock=time.monotonic):
+    """Hourly, under the lease: queue green Dependabot bumps (#8743). Never stops the queue."""
+    global _dependabot_due
+    if clock() < _dependabot_due or not lease_acquire(holder):
+        return
+    _dependabot_due = clock() + DEPENDABOT_INTERVAL
+    try:
+        dependabot_adopt.adopt(gh=lambda *args: run("gh", *args), git=git, merge_tree=merge_tree,
+                               commit_tree=commit_tree, repo=REPO, label=LABEL)
+    except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"Dependabot adoption deferred: {exc}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="publish and merge opted-in PRs")
@@ -1646,6 +1665,8 @@ def main():
                     idle = min(IDLE_POLL_MAX, max(idle, BUSY_POLL) * 2)
                 else:
                     try:
+                        if args.apply and args.watch:
+                            adopt_dependabot(holder)
                         rows = queued_numbers()
                         if args.apply and not advertised and not rows:
                             # Preserve automatic discovery on newly enrolled hosts.
