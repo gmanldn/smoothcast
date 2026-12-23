@@ -644,7 +644,7 @@ def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
 
 
 class DirectPlaybackRejected(StreamPreparationError):
-    """The receiver repeatedly reported IDLE while a direct load was pending."""
+    """The receiver repeatedly reported IDLE after taking up a direct load."""
 
     def __init__(self) -> None:
         super().__init__("Receiver rejected the direct playback request.",
@@ -2999,6 +2999,7 @@ class Session:
         self, device: str, matches: Callable[[dict | None], bool], *,
         timeout: float = 40.0, interval: float = 0.25,
         reject_repeated_idle: bool = False,
+        own_load: Callable[[dict], bool] | None = None,
         cancel: threading.Event | None = None,
     ) -> dict:
         """Confirm the receiver plays our media before a cast is treated as started.
@@ -3023,7 +3024,7 @@ class Session:
             return self._confirm_receiver(
                 device, matches, deadline, interval, None,
                 reject_repeated_idle=reject_repeated_idle,
-                cancel=cancel,
+                own_load=own_load, cancel=cancel,
             )
         updates = _ReceiverUpdates()
         watch = castctl.CastStatusWatch(updates.publish)
@@ -3035,7 +3036,7 @@ class Session:
             return self._confirm_receiver(device, matches, deadline, interval,
                                    updates if subscribed else None,
                                    reject_repeated_idle=reject_repeated_idle,
-                                   cancel=cancel)
+                                   own_load=own_load, cancel=cancel)
         finally:
             watch.close()
 
@@ -3043,6 +3044,7 @@ class Session:
         self, device: str, matches: Callable[[dict | None], bool],
         deadline: float, interval: float, updates: _ReceiverUpdates | None, *,
         reject_repeated_idle: bool = False,
+        own_load: Callable[[dict], bool] | None = None,
         cancel: threading.Event | None = None,
     ) -> dict:
         observed = False
@@ -3051,6 +3053,7 @@ class Session:
         unknown_since: float | None = None
         route_reset = False
         idle_count = 0
+        load_seen = False  # an IDLE before our LOAD lands is the previous item, not a refusal
         while True:
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled while waiting for receiver readiness")
@@ -3061,6 +3064,8 @@ class Session:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
+            # Read before this poll's status, so that status postdates the exit.
+            load_seen = load_seen or (self.caster is not None and self.caster.poll() == 0)
             info = updates.take() if updates is not None else None
             if info is None:
                 try:
@@ -3079,7 +3084,10 @@ class Session:
                 known_state |= castctl.player_state(info) not in {"UNKNOWN", "OFFLINE"}
             if matches(info):
                 return dict(info or {})
-            idle_count = idle_count + 1 if castctl.player_state(info) == "IDLE" else 0
+            state = castctl.player_state(info)
+            load_seen = load_seen or (
+                state == "BUFFERING" and (own_load is None or own_load(info or {})))
+            idle_count = idle_count + 1 if state == "IDLE" and load_seen else 0
             if reject_repeated_idle and idle_count >= 3:
                 raise DirectPlaybackRejected()
             # An explicit UNKNOWN playback state can indicate a stale route.
@@ -3237,6 +3245,7 @@ class Session:
 
         self._await_receiver(
             device, confirmed, reject_repeated_idle=True, cancel=cancel,
+            own_load=lambda info: playback_state.direct_session_matches(info, title),
         )
         if cancel is not None and cancel.is_set():
             raise StreamError("Cast cancelled while waiting for receiver readiness")

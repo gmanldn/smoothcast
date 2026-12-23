@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import progress_model
 import errors
 import failure_boundary
+import pytest
 import streamer
 
 
@@ -794,31 +795,70 @@ def test_receiver_confirmation_explains_missing_and_incomplete_status():
         assert calls == [8.0, 0.75]
 
 
-def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
-    import pytest
-
+def _idle_await(statuses, *, exit_code=None, timeout=40.0, **kwargs):
+    """Drive the confirmation wait on a fake clock: (error, status polls, elapsed)."""
     session = streamer.Session()
-    session.caster = SimpleNamespace(poll=lambda: None, stdout=None)
+    session.caster = SimpleNamespace(poll=lambda: exit_code, stdout=None)
     clock = [0.0]
     calls = []
 
     def info(_device, *, timeout):
         calls.append(timeout)
-        return {"player_state": "IDLE"}
+        return statuses[min(len(calls), len(statuses)) - 1]
 
     with mock.patch.object(streamer.castctl, "supports_push_status", return_value=False), \
          mock.patch.object(streamer.castctl, "info", side_effect=info), \
          mock.patch.object(streamer.time, "monotonic", side_effect=lambda: clock[0]), \
          mock.patch.object(streamer.time, "sleep",
                            side_effect=lambda delay: clock.__setitem__(0, clock[0] + delay)):
-        with pytest.raises(streamer.DirectPlaybackRejected):
+        try:
             session._await_receiver(
-                "Living Room TV", lambda _status: False, timeout=40.0,
-                reject_repeated_idle=True,
-            )
+                "Living Room TV", lambda _status: False, timeout=timeout,
+                reject_repeated_idle=True, **kwargs)
+        except streamer.StreamPreparationError as exc:
+            return exc, len(calls), clock[0]
+    raise AssertionError("the wait cannot succeed: nothing matches")
 
-    assert len(calls) == 3
-    assert clock[0] == 0.5
+
+def test_direct_load_repeated_idle_is_rejected_before_confirmation_timeout():
+    error, polls, elapsed = _idle_await(
+        [{"player_state": "BUFFERING"}, {"player_state": "IDLE"}])
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert polls == 4
+    assert elapsed == 0.75
+
+
+def test_direct_load_idle_before_the_load_lands_is_not_a_rejection():
+    error, polls, elapsed = _idle_await([{"player_state": "IDLE"}], timeout=5.0)
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert error.code == "cast.playback_unconfirmed"
+    assert polls == 20
+    assert elapsed == 5.0
+
+
+def test_direct_load_idle_after_the_helper_exits_cleanly_is_rejected():
+    error, polls, elapsed = _idle_await([{"player_state": "IDLE"}], exit_code=0)
+
+    assert isinstance(error, streamer.DirectPlaybackRejected)
+    assert polls == 3
+    assert elapsed == 0.5
+
+
+@pytest.mark.parametrize("foreign", [
+    {"player_state": "BUFFERING", "title": "Other film"},
+    {"player_state": "PLAYING", "title": "Other film"},
+    {"player_state": "PAUSED", "title": "Other film"},
+    {"player_state": "IDLE", "title": "Film"},
+])
+def test_direct_load_is_not_armed_by_status_that_is_not_our_load(foreign):
+    error, _polls, elapsed = _idle_await(
+        [foreign, {"player_state": "IDLE"}], timeout=5.0,
+        own_load=lambda info: streamer.playback_state.direct_session_matches(info, "Film"))
+
+    assert not isinstance(error, streamer.DirectPlaybackRejected)
+    assert elapsed == 5.0
 
 
 def test_cancel_between_receiver_polls_ignores_late_ready_and_allows_retry():
