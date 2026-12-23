@@ -262,7 +262,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     if width > 960 or (width > 760 and not (update or transfer)):
-                        assert abs(result["bar"]["height"] - 92) <= 1, case
+                        assert abs(result["bar"]["height"] - 55) <= 1, case  # compact desktop bar (#6850)
                     assert result["taglineFont"] < result["font"]
                     assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
@@ -338,7 +338,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 92) <= 1
+                assert abs(original["height"] - 55) <= 1  # compact desktop bar (#6850)
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()
