@@ -14,6 +14,7 @@ import density
 import preference_choices
 import responsive_layout as rl
 import ui_theme
+from gui_source import requires_gui_modules
 
 CSS = ui_theme.CSS.decode("utf-8")
 
@@ -165,6 +166,16 @@ def test_preference_choices_mirror_the_presets():
 
 # --- wiring -------------------------------------------------------------------------------------
 
+def test_density_default_is_packaged_and_offered_on_the_web():
+    import settings_catalog
+    assert '"density": "comfortable"' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
+    assert settings_catalog.HOST_CONTROLS["density"]["kind"] == "choice"
+    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for name in ('"density"', "src/density.py", "src/responsive_layout.py"):
+        assert name in toml
+
+
+@requires_gui_modules("cast_control.py", "preferences_ui.py", "panel_ui.py", "text_fit.py")
 def test_wiring_density_provider_layout_and_text_fit_pass():
     control = (ROOT / "src" / "cast_control.py").read_text(encoding="utf-8")
     assert "STYLE_PROVIDER_PRIORITY_APPLICATION + 2" in control and "apply_density(load_config().get(\"density\"))" in control
@@ -174,12 +185,10 @@ def test_wiring_density_provider_layout_and_text_fit_pass():
     reflow = ui.split("def _refresh_responsive_layout", 1)[1]
     assert 'width, height, self.cfg.get("density"),' in reflow
     assert reflow.index("text_fit.fit_labels(self)") < reflow.index("if state == self._layout_state")
-    assert '"density": "comfortable"' in (ROOT / "src" / "config_defaults.py").read_text(encoding="utf-8")
-    toml = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for name in ('"density"', '"text_fit"', "src/density.py", "src/responsive_layout.py"):
-        assert name in toml
+    assert '"text_fit"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 
+@requires_gui_modules("text_fit.py")
 def test_text_fit_never_overrides_deliberate_settings_and_is_narrow_only():
     source = (ROOT / "src" / "text_fit.py").read_text(encoding="utf-8")
     assert "get_ellipsize() == Pango.EllipsizeMode.NONE and not widget.get_wrap()" in source

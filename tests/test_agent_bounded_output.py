@@ -82,7 +82,10 @@ def test_private_log_fails_closed_when_unwritable(tmp_path):
     assert agent.private_log_path("check", "data", git_dir=blocker) is None
 
 
-def test_timeout_is_reported_not_raised():
+def test_timeout_is_reported_not_raised(tmp_path, monkeypatch):
+    # A private permit pool: this tests the time budget, not whether the shared host
+    # pool happens to be free (it went budget-wait whenever a batch held the slots).
+    monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path))
     res, reason = agent.run_headless_check(
         [sys.executable, "-c", "import time; time.sleep(5)"], timeout=1)
     assert res is None

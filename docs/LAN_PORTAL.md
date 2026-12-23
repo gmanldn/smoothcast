@@ -1,13 +1,6 @@
 # SmoothCast shared room
 
-When the SmoothCast desktop app is running, it starts a small web room on the
-selected private LAN IPv4 interface. The **Room** tab of the main window's
-side panel shows the address. Open that address in a browser on the same local
-network, enter your name, and you join a shared queue with everyone else in the
-room. Joining is open by default on the trusted home LAN; an optional **House
-PIN** can be enabled in Preferences when people you do not trust use the Wi-Fi.
-The app remains the single owner of the queue and the receiver; web actions are
-marshalled onto the GTK thread.
+The windowless SmoothCast daemon serves a web room on the selected private LAN interface. Start or attach using `sc.py`; the terminal prints the room URL and the browser opens the web UI. On the same local network, enter your name and join the shared queue. Joining is open by default on the trusted home LAN; an optional House PIN can be enabled in Settings. The daemon owns room and receiver authority; commands are routed through its owner scheduler, not a GTK thread. See [headless lifecycle](MESH2_LIFECYCLE.md).
 
 Each person can add audio or videos from their device, add uploads to the queue
 instead of playing them immediately, vote on titles, reorder or remove entries,
@@ -65,6 +58,20 @@ host takes the browser to that host's own join prompt. Discovery alone cannot
 transfer a file or issue Cast commands. If multicast discovery is unavailable,
 the UI reports that state rather than implying that no peers exist.
 
+The Room pane's **Around this room** survey merges those two sources with the Cast
+and DLNA receivers SmoothCast already discovers and the targets other mesh nodes
+report. For the host it also lists other devices on the local subnet with their IP,
+hostname and an inferred device type, marked **On the mesh** or **Seen on LAN**.
+Guests see only SmoothCast computer names and receiver names and types: never an IP
+address, model or other device (`GET /api/survey` redacts by role on the server).
+The host can turn the light scan off in that pane (`POST /api/survey`, default on); the
+pane says plainly that it scans the local network lightly. The scan is a few ICMP
+pings per second at most over this computer's own private subnet (never wider than a
+/24), one sweep every 5-10 minutes plus passive neighbour-table reads, skipped while a
+cast is starting or the machine is loaded. It opens no TCP or UDP port, never shows or
+keeps a MAC address, and results expire after ten minutes. If a source is unavailable
+the pane says so instead of showing an empty list.
+
 The address is a friendly mDNS name such as
 `http://smoothcast-lounge.local:PORT/`. SmoothCast derives the name from the
 machine hostname, prefixes it with `smoothcast`, and advertises it with
@@ -78,14 +85,67 @@ contains only the address, never a PIN. You can also use **Copy link**. Because
 the QR prefers the stable entry name, a code printed for the wall keeps working
 after the machine's address changes.
 
-The portal binds directly to a saved preferred port in the 49152–65535 range,
-chosen at random on first use, and falls back to another port only on a real
-collision. It does not check a port and bind later. It uses Python's
+`http://smoothcast.local/` works when the primary room has a listener on
+TCP port 80 and the client resolves the name to that room. The listener
+redirects the browser to the room's actual port when necessary. The
+installation readiness check must use the native resolver and verify the
+portless URL, the room page and its build identity. A check from the installer
+host confirms its view of the LAN. Native qualification also opens the URL
+from a second device on the same network.
+
+A primary with failed mDNS initialisation or registration retries after two seconds, backing off to at most 30
+seconds while it retains the primary role, including when port 80 is the room
+port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
+`entry.mdns.unavailable`, `entry.mdns.init_failed` and
+`entry.mdns.registration_failed`; repeated identical failures in a primary
+session are logged once. Numeric node access remains available during recovery.
+
+### Receiver catalogue and real-LAN homepage acceptance
+
+The headless room scans Cast and DLNA independently of the open browser or
+selected receiver. The automatic scan refreshes when its last attempt is
+30 seconds old, with at most one in flight and one explicitly requested
+follow-up. A failed protocol retains its last known rows; a wholly empty
+successful scan has a 90-second grace window after the last observation.
+The mesh consumes this same catalogue rather than an empty stand-in.
+
+From the actual installation host and a second device on the same LAN,
+run `wget --no-proxy --timeout=5 --tries=1 --max-redirect=1 -qO- http://smoothcast.local/`
+or `python3 scripts/check_lan_homepage.py`. The check must return the
+SmoothCast homepage from the portless URL, following at most one redirect.
+This is explicit native acceptance; the fake Chromecast test uses real
+loopback HTTP with virtualised DNS and port 80, not the physical LAN.
+
+### Port 80 on Linux
+
+A stock Linux user may not bind ports below 1024 (`net.ipv4.ip_unprivileged_port_start`
+is 1024), so without setup the bare URL is refused while
+`http://smoothcast.local:PORT/` works. SmoothCast never elevates itself. It tries
+an ordinary bind, then the narrow root-owned `lan80-bind` helper, and otherwise
+keeps the numeric URL. The reason is recorded in the error log (once per
+address and reason) as `entry.port80.needs_setup` (no permission and no helper
+installed), `entry.port80.helper_failed`, `entry.port80.in_use` (another program
+holds port 80; it is never replaced) or `entry.port80.bind_failed`.
+
+Automatic node ports start at TCP 666 on the selected private LAN interface,
+then try 667–675 on collision. Explicit high-port choices are preserved. On
+Linux, the versioned root-owned lan-bind-v2 helper accepts only TCP 80 and
+666–675; the old port-80 ABI remains a compatibility fallback. The new helper
+requires explicit administrator consent, never automatic privilege escalation.
+If privileged ports cannot be acquired or the range is exhausted, the room
+tries 8080–8089, then an OS-assigned port, and reports its actual URL. Separate
+hosts can use the same numeric port because their IPs differ. The existing
+primary-election lease owns the portless alias; don't bounce a healthy listener.
+Unprivileged listener logic follows the official develop application update;
+new privileged helper ABI revisions require explicit provisioning. Native
+macOS/Windows privileged-port provisioning is not yet qualified. It does not check a port and bind later. It uses Python's
 standard-library `http.server` module; no web framework, portal package or
 additional runtime dependency is installed. The page, styles and scripts are
 served locally with no external assets.
 
 ## LAN swarm roadmap
+
+The following roadmap is historical where it conflicts with the implemented Mesh2 services. Use [Mesh2 lifecycle](MESH2_LIFECYCLE.md) for the current topology. Owner-directed Queue compaction, upload resilience and Smart Upload remain tracked in #4347, #1244 and #4930; they are not claimed complete.
 
 SmoothCast is moving toward a live LAN swarm of full instances, paired browser
 guests and media targets. Each full instance can host a room and discover nearby
@@ -130,6 +190,12 @@ numeric `IP:PORT` address, never a PIN) suited to an idle-TV slate; it keeps the
 numeric endpoint so a phone on a network that blocks mDNS can still join. It
 returns 503 when the QR/imaging libraries or a numeric address are unavailable.
 
+On a smart-TV browser that offers only a remote, the screen page has a **lean-back**
+mode: arrow keys move focus between the visible controls, **Enter** activates the
+focused button, **Escape** leaves full screen or clears focus, and **F** toggles full
+screen. Focus is always drawn, hidden views are skipped so no control is unreachable,
+and on wide screens the controls and their targets grow for viewing from a sofa.
+
 From the **Screens** card on any paired guest's dashboard, pick an item from the
 shared queue and press **Play**. Screens are independent targets: controlling
 one never stops, replaces or takes over the host's own Cast or DLNA playback.
@@ -171,7 +237,7 @@ the same position. Seeking a converted stream restarts it at the new position.
 
 ### Search YouTube from Find (#593)
 
-Enter a song, artist or video title in **Find something to play** and select
+Enter a song, artist or video title in **Find & Play** and select
 **Search YouTube**. House results remain separate; typing alone does not send
 a query to YouTube. Up to ten single-video results show the title, channel and
 duration when known. Confirm that you are authorised to acquire the media and
@@ -196,7 +262,28 @@ video or BitTorrent v1 magnet, confirm their authority to acquire the media,
 and watch the acquisition in the same room feed as other guests. The network
 view shows the room host's active jobs as well. Pending acquisition is not
 playback: the ordinary queue changes only after the host validates the complete
-file and accepts the queue operation. The current receiver is never taken over.
+file and accepts the queue operation. A newly verified link is inserted immediately
+after the current queued item (or first when the current item is not queued),
+using the live owner revision. The current receiver is never taken over.
+Pending and failed YouTube acquisitions are displayed below committed Up Next
+items. If acquisition fails, an authenticated participant can explicitly choose
+**Open in YouTube** to navigate to the official watch page on their device,
+including any adverts. This is not room playback or automatic queue advance.
+The status feed still contains no source identity or URL; the explicit
+handoff resolves an opaque failed-job receipt and returns a no-store redirect.
+When a compatible Cast receiver is selected and the owner permits YouTube,
+the web Find and pasted-link controls instead submit a canonical video identity
+directly to Up Next (no extractor or download required). A failed YouTube
+acquisition can also be converted to a native queue item via **Queue for TV**.
+The queue persists these typed identities alongside local files. When reached,
+SmoothCast asks the selected TV's installed YouTube app to play that video,
+using the existing PyChromecast MDX integration; adverts are handled by YouTube.
+Only a fresh, exact video and receiver/media session acknowledgement counts as
+playback. Automatic advance requires a matching explicit FINISHED event.
+Some receivers or YouTube videos may not expose that evidence or allow playback;
+in that case the room does not claim success or skip automatically. The queued
+row offers an explicit **Open in YouTube** device/browser handoff instead.
+The legacy isolated acquisition API and other media sources remain available.
 
 The initial executor is the **room host**, not a randomly chosen mesh node.
 One active worker and at most four outstanding jobs per room; the same
@@ -368,6 +455,10 @@ current room using its current access settings.
   MP4) cannot be probed or cast until they are complete, so they are cast from
   the finished file. If an early cast cannot start, the completed file is cast
   instead; no upload is lost.
+- The headless daemon starts early in the same way on Cast receivers (#5510).
+  A DLNA receiver waits for the finished file. If the receiver refuses the early
+  start, the daemon casts the finished upload once, to the receiver the guest
+  confirmed; a cast someone else replaced is never restarted.
 - The Shared room card shows up to four active participant names and what
   connected clients are doing: each upload's
   name, progress, transfer rate, phase (receiving, casting while receiving, or
@@ -551,3 +642,42 @@ API references: https://archive.org/advancedsearch.php and https://archivesuppor
 The browser is a first-class room controller, not a reduced remote. Expose desktop media and playback capabilities through the existing authoritative snapshot and command dispatcher; do not add separate controllers or pollers. Fine transport controls now offer ±10-second seeking and mute without requiring a keyboard. Their existing command envelope carries the exact session and revision from the displayed snapshot, and the receiver-side capability checks remain authoritative. Command replay receipts (including errors and in-flight duplicates) are isolated by authenticated participant, client ID and command ID; identical browser-supplied IDs cannot suppress another participant's independent command.
 
 Remaining parity work: chapter navigation using owned cached metadata; audit track selection, subtitle and audio timing, playback speed, repeat/shuffle/sleep timer, picture and audio processing, scrub thumbnails/preview, bookmarks and queue/library management. Host configuration and filesystem access must retain explicit owner control. Verify each feature on both surfaces against the same authoritative state and measure responsiveness via #630.
+
+### Persistent Linux node listener repair
+
+During explicit interactive installer maintenance, the installed versioned LAN
+helper is offered before the persistent node is restored. Declining or failing
+optional provisioning retains the numeric fallback; no unattended privilege
+change or forced additional bounce is performed. Check the installed helper
+without restarting the node or requesting elevated access:
+
+```sh
+python3 ~/.local/opt/smoothcast/setup/lan80_install.py --status
+```
+
+`ready` verifies the trusted executable and exact capability, not a live bind.
+`capability_tool_unavailable` means the fixed-path capability utility could not
+be used (on Debian/Ubuntu, check `libcap2-bin`). A successful live LAN probe is
+still required. To authorise repair explicitly, run the installed helper script
+without `--status` from an interactive terminal; the existing node retains its
+bound port until a safe restart.
+
+
+### YouTube queue metadata (#7795)
+
+Native YouTube queue entries are immediately playable on a compatible Cast
+target. Metadata is independent: the host reuses its trusted Find result
+(title, channel, duration) and resolves pasted or recovered video identities
+on the existing network worker. The qualified read-only extractor can return
+exact public metadata; if unavailable, the isolated YouTube oEmbed endpoint
+can supply title and channel. Missing runtime stays unknown. No credentials,
+arbitrary URLs, download, or encoder are required.
+
+The worker prepares canonical video thumbnails, reuses a bounded room-local
+hot cache, and sends only opaque queue/image tokens in room snapshots. The
+authenticated same-origin thumbnail endpoint serves prepared bytes only.
+Removing an item or disabling external video metadata invalidates its pending
+lookup and image access. Metadata failures do not delay queue acceptance or
+playback. The compact accepted-row layout, theme tokens, existing controls
+and hover/focus inspection are preserved. This hot cache is reconstructible
+after restart; the queue checkpoint retains its original display-name hints.

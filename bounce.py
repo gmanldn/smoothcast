@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Bring this checkout to the latest develop build without interrupting playback (#626).
+"""Bring this checkout to the latest develop build through a safe handoff (#626).
 
-An explicit, operator-triggered update for a source checkout (installed nodes self-update via
-setup/auto_update.py; see docs/BOUNCE.md). It never runs on ordinary launch, never
-touches ``main``, never overwrites a dirty or diverged checkout and never stops
-a running SmoothCast: a live primary keeps its code and its media, and the new
-build is simply ready for the next start. With no primary running it starts the
-canonical launcher (``sc.py``). Preserving a live stream across a restart is a
-separate, qualified step that this tool does not fake.
+This explicit operator action never runs on ordinary launch, touches ``main``,
+or overwrites a dirty or diverged checkout. If the active stream is a qualified
+direct/HLS cast with independently verified workers, it stages a trusted build,
+asks the primary to quit cooperatively, then restarts the controls. Unknown or
+process-owned playback and transfers defer safely. It never kills a process or
+sends receiver STOP/LOAD/seek commands. Real-stream continuity remains
+unverified; see docs/BOUNCE.md. With no primary running it starts the canonical
+launcher (``sc.py``). Installed nodes use setup/auto_update.py instead.
 
     python3 bounce.py [--dry-run] [--local] [--restart]
 """
@@ -129,7 +130,15 @@ def _prepare_install(target: str, *, handoff: bool = False) -> bool:
 def _launch() -> None:
     subprocess.Popen([sys.executable, str(ROOT / "sc.py")], cwd=str(ROOT), start_new_session=True,
                      stdin=subprocess.DEVNULL,
-                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1"})
+                     env={**os.environ, "SMOOTHCAST_UPDATE_APPLIED": "1", "SMOOTHCAST_NO_BROWSER": "1"})
+
+
+def _session_file() -> Path:
+    """The streamer's session record, resolved by the shared paths layer (#701)."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    import paths
+    return paths.hls_cache_dir() / "session.json"
 
 
 def _saved_playback() -> bool:
@@ -139,7 +148,7 @@ def _saved_playback() -> bool:
     # The normal stop path removes this file; stale or unreadable state is a
     # safe defer, not a reason to kill a stream whose owner is uncertain.
     try:
-        session = Path.home() / ".cache" / "cast-control" / "session.json"
+        session = _session_file()
         session.stat()
     except FileNotFoundError:
         return False
@@ -165,7 +174,7 @@ def qualified_handoff() -> bool:
     """
     try:
         import json
-        state = json.loads((Path.home() / ".cache" / "cast-control" / "session.json").read_text())
+        state = json.loads(_session_file().read_text())
         mode = state.get("mode")
         if mode == "direct":
             return True

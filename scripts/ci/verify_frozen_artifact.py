@@ -50,11 +50,11 @@ def check_media_probe(executable: Path) -> None:
     )
     try:
         report = json.loads(result.stdout)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
         raise RuntimeError(
             f"{executable.name} --_smoothcast-media-probe did not print JSON "
             f"({result.returncode}): {(result.stderr or result.stdout)[-1800:]}"
-        )
+        ) from exc
     if not isinstance(report, dict) or "tools" not in report or "ok" not in report:
         raise RuntimeError(f"media probe JSON is missing 'tools'/'ok': {report!r}")
     expected = 0 if report["ok"] else 1

@@ -148,3 +148,13 @@ def test_stage_installed_records_candidate_and_prunes(tmp_path, monkeypatch):
 
 def test_retire_old_releases_is_noop_for_flat_install(tmp_path):
     assert A.retire_old_releases(tmp_path) == []
+
+
+def test_every_update_cycle_retires_old_releases_even_when_the_build_is_current(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(A, "retire_old_releases", lambda installed: calls.append(installed) or [])
+    running = "b" * 40
+    action = A.run_once(tmp_path, stage_root=tmp_path / "stage", facts=lambda i: {"running_commit": running},
+                        flip=lambda s, t: True, apply=lambda s, t: True, tip_fn=lambda: running,
+                        stage_fn=lambda r, t: r / t[:12], log=lambda m: None)
+    assert action == "none" and calls == [tmp_path]

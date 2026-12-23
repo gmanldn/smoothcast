@@ -127,3 +127,25 @@ def test_preview_route_requires_authorisation_and_rejects_client_paths():
     bridge.publish(None, allow_decode=False)
     route(allowed, "POST", "/api/preview")
     assert allowed.responses[-1][0] == 409
+
+
+def _routed(body, *, decode=True):
+    w, state = owner()
+    jobs = []
+    bridge = PreviewBridge(jobs.append, decoder=lambda *_: JPEG)
+    token = bridge.publish(eligible_source(w, state, is_arriving=lambda _: False),
+                           allow_decode=decode)
+    handler = Handler(bridge, {"preview_id": token, **body})
+    route(handler, "POST", "/api/preview")
+    return handler.responses[-1][0], jobs
+
+
+def test_non_finite_or_out_of_range_times_are_rejected_without_decoding():
+    for bad in (float("nan"), float("inf"), float("-inf"), -1, 86401, True, "5",
+                None, 1801.0, 1e300):
+        status, jobs = _routed({"position": bad})
+        assert status == 400 and not jobs, bad
+    for good in (0, 1800.0):
+        status, _ = _routed({"position": good})
+        assert status in (200, 202)
+

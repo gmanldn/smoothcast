@@ -1,4 +1,5 @@
 """Ratchet (#702): every place a request-handling module opens a filesystem path.
+# Snapshot repair: reviewed opener set maintained by the develop commits named in the ship message.
 
 Portal, mesh and link request handlers must never open a path built from request
 data. Media is served only from queue/library entries resolved by the host through
@@ -28,11 +29,28 @@ ALLOWED = {
     ("link_sandbox_probe.py", "fdopen"): 2,
     ("link_sandbox_probe.py", "read_text"): 2,
     ("link_sandbox_probe.py", "read_bytes"): 1,
-    ("mesh_service.py", "read_text"): 2,
+    # One left: the node's own stored identity file. load_settings now reads config.json
+    # through config_read.read_config (bounded, BOM-tolerant; #5759), which is not a
+    # request-path module, so the second mesh_service read_text is gone, not unreviewed.
+    ("mesh_service.py", "read_text"): 1,
+    ("portal_local_preview_http.py", "open_regular"): 1,  # freshly owner-resolved queue file
+    ("portal_local_rendition.py", "open_regular"): 2,  # worker generation and bounded full digest
     ("portal_media.py", "open_regular"): 3,  # def + serve_direct + serve_transcode
     ("portal_media.py", "open"): 1,          # os.open(O_NOFOLLOW) inside open_regular
     ("portal_media.py", "fdopen"): 1,
-    ("portal_uploads.py", "open"): 8,
+    ("portal_upload_mp4.py", "open"): 2,  # incremental index scan + tail-index layout probe (#7784) of the upload partial
+    # Sampled fingerprint moved here unchanged from portal_uploads (#5543): O_NOFOLLOW,
+    # O_BINARY, regular fstat; the path is the upload manager's own stored file.
+    ("portal_upload_identity.py", "fdopen"): 1,
+    ("portal_upload_identity.py", "open"): 1,
+    # Digest of the rendition cache's own entry or a host-fetched output being adopted;
+    # the hardened opener, never a path from request or peer data (peers send digests only).
+    ("portal_local_rendition_cache.py", "open_regular"): 1,
+    # The segment cache's own slot file: O_NOFOLLOW, name derived from a 64-hex digest
+    # (_slot), size and digest re-verified; never a client path. Writes go via store.
+    ("portal_local_segments.py", "open"): 1,
+    ("portal_local_segments.py", "fdopen"): 1,
+    ("portal_uploads.py", "open"): 7,
     ("portal_uploads.py", "read_text"): 1,
 }
 

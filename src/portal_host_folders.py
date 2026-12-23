@@ -1,11 +1,12 @@
 """Host-only folder settings for the web Settings pane (#2094).
 
-The desktop Preferences window edits library folders, subtitle search folders
-and the buffering/upload storage folder with native folder dialogs. The browser
-gets the same edits through a server-side directory browser that is limited to
-the user's home folder and the usual mount points, lists directories only, never
-follows a link out of those roots, and answers the host session only. Every path
-is re-validated by the same functions the desktop uses before it is saved.
+The desktop Preferences window edits library folders, subtitle search folders,
+the screenshot destination and the buffering/upload storage folder with native
+folder dialogs. The browser gets the same edits through a server-side directory
+browser that is limited to the user's home folder and the usual mount points,
+lists directories only, never follows a link out of those roots, and answers
+the host session only. Every path is re-validated by the same functions the
+desktop uses before it is saved.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import Path
 import library_folders
 import paths
 import subtitle_search
+from portal_repoint import Repoint as _Repoint
 
 MAX_ENTRIES = 300
 MAX_PATH = 1024
@@ -153,19 +155,40 @@ def _app_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+# #5579: the shared-library indexer's start/re-point outcome, shown in the Folders panel so a
+# room with no library says why. A fixed message only: no exception text or paths.
+_INDEXER_FAILED = False
+INDEXER_MESSAGE = ("The shared library could not be indexed, so search is empty. "
+                   "Check the folders, then restart SmoothCast to try again.")
+
+
+def report_indexer(failed: bool) -> None:
+    """Record whether the last indexer start or re-point failed (latest outcome wins)."""
+    global _INDEXER_FAILED
+    _INDEXER_FAILED = bool(failed)
+
+
 def state(cfg: dict) -> dict:
     """Current folder settings for the host UI."""
     import storage_folder
     configured = storage_folder.configured(_app_root())
+    import settings
+    screenshot = settings.CaptureSettings.from_config(cfg).screenshot_dir
+    screenshot_path = Path(screenshot).expanduser() if screenshot else paths.home() / "Pictures"
     return {
         "library": [{"id": f.id, "label": f.label, "kind": f.kind, "shared": f.shared, "path": f.path}
                     for f in library_folders.load(cfg)],
         "library_kinds": list(library_folders.KINDS),
+        "indexer": {"failed": _INDEXER_FAILED, "message": INDEXER_MESSAGE if _INDEXER_FAILED else ""},
         "subtitle": subtitle_search.clean_folders(_value(cfg, "subtitle_search_folders")),
         "subtitle_file": (_value(cfg, "subs_path") or "") if _value(cfg, "subs") == "pick" else "",
+        "screenshot": {"custom": bool(screenshot), "path": str(screenshot_path)},
         "storage": {"custom": configured is not None,
                     "path": str(configured if configured is not None else paths.cache_dir())},
     }
+
+
+_repoint = _Repoint(report_indexer)
 
 
 def _save_library(w, folders) -> None:
@@ -174,7 +197,12 @@ def _save_library(w, folders) -> None:
     save_config(w.cfg)
     notify = getattr(w, "on_library_folders_changed", None)
     if callable(notify):
-        notify(folders)
+        _repoint.submit(notify, folders)
+
+
+def _same_folder(existing, path) -> bool:
+    real = os.path.realpath(str(path))
+    return any(os.path.realpath(f.path) == real for f in existing)
 
 
 def apply(w, payload: dict) -> dict:
@@ -187,6 +215,9 @@ def apply(w, payload: dict) -> dict:
         from portal_errors import PortalRequestError
         raise PortalRequestError(403, "Only the host computer can change folders")
     op = payload.get("op")
+    if not isinstance(op, str):
+        from portal_errors import PortalRequestError
+        raise PortalRequestError(400, "Unknown folder action.")
     try:
         existing = library_folders.load(w.cfg)
         if op == "state":
@@ -195,10 +226,14 @@ def apply(w, payload: dict) -> dict:
             path = resolve_allowed(payload.get("path"))
             folders, error = library_folders.add(
                 existing, str(path), str(payload.get("label") or ""),
-                str(payload.get("kind") or "auto"), payload.get("shared") is not False)
+                str(payload.get("kind") or "auto"), payload.get("shared", True))
+            if error and _same_folder(existing, path):
+                error = None  # retry of an applied add: already added is success
+                folders = existing
             if error:
                 raise FolderError(error)
-            _save_library(w, folders)
+            if folders is not existing:
+                _save_library(w, folders)
         elif op in {"library_update", "library_remove"}:
             folder_id = payload.get("id")
             if not any(f.id == folder_id for f in existing):
@@ -222,8 +257,9 @@ def apply(w, payload: dict) -> dict:
                 if f != target]
             save_config(w.cfg)
         elif op == "subtitle_file":
+            picked = str(resolve_subtitle_file(payload.get("path")))  # validate before touching the config
             w.cfg["subs"] = "pick"
-            w.cfg["subs_path"] = str(resolve_subtitle_file(payload.get("path")))
+            w.cfg["subs_path"] = picked
             save_config(w.cfg)
         elif op == "subtitle_file_clear":
             w.cfg["subs"] = "auto"
@@ -237,6 +273,12 @@ def apply(w, payload: dict) -> dict:
             save_config(w.cfg)
         elif op == "storage_reset":
             w.cfg.pop(storage_folder.CONFIG_KEY, None)
+            save_config(w.cfg)
+        elif op == "screenshot_set":
+            w.cfg["screenshot_dir"] = str(resolve_allowed(payload.get("path")))
+            save_config(w.cfg)
+        elif op == "screenshot_reset":
+            w.cfg.pop("screenshot_dir", None)
             save_config(w.cfg)
         else:
             raise FolderError("Unknown folder action.")

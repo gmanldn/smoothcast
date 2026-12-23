@@ -24,7 +24,7 @@ HAZARDOUS = {"play", "seek", "skip", "next", "previous"}
 
 
 def _finite_number(value: object) -> float | None:
-    if type(value) not in (int, float):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
         return None
     try:
         number = float(value)

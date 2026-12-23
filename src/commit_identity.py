@@ -120,6 +120,11 @@ def display_label(version_label: str, revision: str | None,
     return f"{version_label} - {commit_date} - {word}"
 
 
+def without_date(label: str) -> str:
+    """Web display label: version and codename only, no commit date."""
+    return re.sub(r" - (?:\d{4}-\d{2}-\d{2}(?: \d{4}(?:\d{2})?)?|Unknown) - ", " - ", label, count=1)
+
+
 def _read_small(path: Path, size: int = _MARKER_LIMIT) -> str | None:
     try:
         with path.open("rb") as fh:

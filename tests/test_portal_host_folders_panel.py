@@ -66,3 +66,10 @@ def test_catalogue_embeds_panel_once_and_stays_stable():
     assert first == settings_catalog.web_overview_html()
     assert first.count(panel.panel_html()) == 1
     assert first.count('id="hostFolders"') == 1
+
+
+def test_panel_shows_the_indexer_failure_notice_from_state():
+    html = panel.panel_html()
+    assert re.search(r'<p id="hostLibraryIndexNote"[^>]*\shidden></p>', html)
+    assert "d.indexer.failed" in html and "d.indexer.message" in html
+    assert "innerHTML" not in html

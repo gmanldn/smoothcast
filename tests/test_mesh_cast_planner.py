@@ -147,3 +147,36 @@ def test_no_gui_network_or_receiver_side_effects_on_import():
     tree = ast.parse(path.read_text(encoding="utf-8"))
     imported = [n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     assert set(imported) <= {"__future__", "dataclasses", "typing", "mesh_visibility"}
+
+
+def _ready(*ids):
+    return Matrix(*(Seen(n, "ready", 0) for n in ids))
+
+
+def test_energy_breaks_ties_between_equal_modes_before_latency():
+    matrix = _ready("b", "c", "d")
+    nodes = (cap("b", rtt_ms=1, on_battery=True), cap("c", rtt_ms=9), cap("d", rtt_ms=5, cpu_load_1m=3.0))
+    assert select(req(), matrix, nodes).processing_node_id == "c"
+
+
+def test_energy_never_outranks_the_cheaper_mode():
+    matrix = _ready("b", "c")
+    nodes = (cap("b", on_battery=True), cap("c", direct=(), remux=("h264",)))
+    plan = select(req(source_node="b"), matrix, nodes)
+    assert (plan.processing_node_id, plan.mode) == ("b", "direct")
+
+
+def test_absent_equal_or_junk_energy_hints_leave_the_order_unchanged():
+    matrix = _ready("b", "c")
+    assert select(req(), matrix, (cap("b", rtt_ms=7), cap("c", rtt_ms=2))).processing_node_id == "c"
+    both = (cap("b", rtt_ms=7, on_battery=True), cap("c", rtt_ms=2, on_battery=True))
+    assert select(req(), matrix, both).processing_node_id == "c"
+    junk = (cap("b", rtt_ms=7), cap("c", rtt_ms=2, on_battery="yes", cpu_load_1m=float("inf") * 0, user_active=1))
+    assert select(req(), matrix, junk).processing_node_id == "c"
+
+
+def test_energy_never_moves_a_running_session():
+    matrix = _ready("b", "c")
+    nodes = (cap("b", rtt_ms=1, on_battery=True), cap("c", rtt_ms=9))
+    running = Plan("b", "tv", "range_proxy", "a", "s1")
+    assert select(req(), matrix, nodes, current=running) == running

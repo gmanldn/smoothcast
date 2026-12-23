@@ -42,6 +42,9 @@ MAX_READ_PER_TURN = 64
 # dropped so a flooding peer cannot monopolise the loop or starve other peers (#1230).
 MAX_READ_PER_PEER = MAX_READ_PER_TURN // 4
 MAX_URGENT_PENDING = 16
+# Reserved overflow for charged RPC completions, not unadmitted requests.
+MAX_COMPLETION_PENDING = 16
+MAX_COMPLETIONS_PER_TURN = 4
 # Pending-timer ceiling (#1230). At the cap, cancelled entries are compacted away first;
 # if the heap is still full the new timer is refused (returned already cancelled) and counted.
 MAX_PENDING_TIMERS = 8192
@@ -84,11 +87,18 @@ def valid_slow_callbacks(value) -> bool:
     return True
 
 
-class _Timer:
-    __slots__ = ("cancelled",)
+def valid_timer_admission(value) -> bool:
+    """Fixed vocabulary; cumulative counters, not live queue depth."""
+    return (isinstance(value, dict) and set(value) == {"refused", "compacted"}
+            and all(type(n) is int and 0 <= n < 2**53 for n in value.values()))
 
-    def __init__(self) -> None:
+
+class _Timer:
+    __slots__ = ("cancelled", "reservation")
+
+    def __init__(self, reservation: str | None = None) -> None:
         self.cancelled = False
+        self.reservation = reservation
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -104,7 +114,11 @@ class MeshLoop:
         self._lock = threading.Lock()
         self._heap: list[tuple[float, int, _Timer, Callable[[], None]]] = []
         self._counter = itertools.count()
+        # Three fixed coalesced slots: publication, push, periodic repair.
+        # Same deadline order and execution budget as ordinary timers.
+        self._reserved_timers: dict[str, _Timer] = {}
         self._urgent: deque[tuple[float, Callable[[], None]]] = deque()
+        self._completions: deque[tuple[float, Callable[[], None]]] = deque()
         # Fixed-size, process-generation counters; no dynamic callback identities.
         # Separate lock keeps diagnostic reads independent.
         self._slow_callbacks: dict[str, dict[str, int]] = {}
@@ -133,27 +147,54 @@ class MeshLoop:
         return time.time()
 
     def call_later(self, delay: float, callback: Callable[[], None]) -> _Timer:
-        timer = _Timer()
+        return self._schedule_timer(delay, callback)
+
+    def call_later_publication(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        """Reserve one timer for this generation's sole view publisher."""
+        return self._schedule_timer(delay, callback, reservation="publication")
+
+    def call_later_replication_push(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        return self._schedule_timer(delay, callback, reservation="push")
+
+    def call_later_replication_repair(self, delay: float, callback: Callable[[], None]) -> _Timer:
+        return self._schedule_timer(delay, callback, reservation="repair")
+
+    def _schedule_timer(self, delay: float, callback: Callable[[], None], *,
+                        reservation: str | None = None) -> _Timer:
+        timer = _Timer(reservation)
         with self._lock:
             if self._closed or (self._thread is not None and not self._running):
                 timer.cancel()
                 return timer
-            if len(self._heap) >= MAX_PENDING_TIMERS:
+            held = self._reserved_timers.get(reservation) if reservation else None
+            if held is not None and not held.cancelled:
+                timer.cancel()
+                return timer
+            active = sum(not item.cancelled for item in self._reserved_timers.values())
+            limit = MAX_PENDING_TIMERS + active + int(reservation is not None)
+            if len(self._heap) >= limit:
                 live = [e for e in self._heap if not e[2].cancelled]
                 self.timers_compacted += len(self._heap) - len(live)
                 heapq.heapify(live)
                 self._heap[:] = live
-                if len(self._heap) >= MAX_PENDING_TIMERS:
+                if len(self._heap) >= limit:
                     self.timers_refused += 1
                     timer.cancel()
                     return timer
-            heapq.heappush(self._heap, (time.monotonic() + max(0.0, delay),
-                                        next(self._counter), timer, callback))
-        self._wake()
+            when = time.monotonic() + max(0.0, delay)
+            # Only a new earliest deadline can shorten a blocked select().
+            # The loop itself will recompute the timeout before selecting again.
+            wake = not self._heap or when < self._heap[0][0]
+            heapq.heappush(self._heap, (when, next(self._counter), timer, callback))
+            if reservation is not None:
+                self._reserved_timers[reservation] = timer
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
         return timer
 
-    def call_soon_threadsafe(self, callback: Callable[[], None]) -> None:
-        self.call_later(0.0, callback)
+    def call_soon_threadsafe(self, callback: Callable[[], None]) -> bool:
+        """Return False on admission refusal; callers may safely retry undispatched work."""
+        return not self.call_later(0.0, callback).cancelled
 
     def call_soon_urgent(self, callback: Callable[[], None]) -> bool:
         """Bounded reserved lane; False means not admitted, never silently queued."""
@@ -161,14 +202,33 @@ class MeshLoop:
             if (self._closed or (self._thread is not None and not self._running)
                     or len(self._urgent) >= MAX_URGENT_PENDING):
                 return False
+            wake = not self._urgent
             self._urgent.append((time.monotonic(), callback))
-        self._wake()
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
+        return True
+
+    def call_soon_completion(self, callback: Callable[[], None]) -> bool:
+        """Reserved overflow for already-admitted RPCs; execute on the loop only."""
+        with self._lock:
+            if (self._closed or (self._thread is not None and not self._running)
+                    or len(self._completions) >= MAX_COMPLETION_PENDING):
+                return False
+            wake = not self._completions
+            self._completions.append((time.monotonic(), callback))
+        if wake and threading.current_thread() is not self._thread:
+            self._wake()
         return True
 
     # -- readers ---------------------------------------------------------------
     def add_reader(self, sock: socket.socket, callback: Callable[[], None]) -> None:
-        sock.setblocking(False)
-        self._selector.register(sock, selectors.EVENT_READ, callback)
+        with self._lock:
+            # SelectSelector can accept registrations even after close().
+            # Fence retired generations explicitly on every platform.
+            if self._closed:
+                raise ValueError("Mesh loop is closed; create a new generation")
+            sock.setblocking(False)
+            self._selector.register(sock, selectors.EVENT_READ, callback)
         self._wake()
 
     def remove_reader(self, sock: socket.socket) -> None:
@@ -210,7 +270,9 @@ class MeshLoop:
             for _, _, timer, _ in self._heap:
                 timer.cancel()
             self._heap.clear()
+            self._reserved_timers.clear()
             self._urgent.clear()
+            self._completions.clear()
         if self._scope is not None:
             self._scope.cancel()
         if thread is not None:
@@ -240,7 +302,7 @@ class MeshLoop:
                 with self._lock:
                     while self._heap and self._heap[0][2].cancelled:
                         heapq.heappop(self._heap)
-                    timeout = (0.0 if self._urgent else
+                    timeout = (0.0 if self._urgent or self._completions else
                                max(0.0, self._heap[0][0] - time.monotonic())
                                if self._heap else 1.0)
                 try:
@@ -263,6 +325,17 @@ class MeshLoop:
                         enqueued, callback = self._urgent.popleft()
                     if self._running:
                         self._guard(callback, lane="urgent", due=enqueued)
+                # Receipts must not depend on a free routine timer slot.
+                # Still give readers and ordinary timers a turn every batch.
+                for _ in range(MAX_COMPLETIONS_PER_TURN):
+                    with self._lock:
+                        if not self._running:
+                            return
+                        if not self._completions:
+                            break
+                        enqueued, callback = self._completions.popleft()
+                    if self._running:
+                        self._guard(callback, lane="normal", due=enqueued)
                 for key, _mask in events:
                     if not self._running:
                         return
@@ -283,12 +356,15 @@ class MeshLoop:
                         return
                     with self._lock:
                         # Always allow one routine timer per turn. Yield the
-                        # remaining batch on urgent admission or time budget.
-                        if index and (self._urgent or time.monotonic() >= deadline):
+                        # remaining batch on priority admission or time budget.
+                        if index and (self._urgent or self._completions or time.monotonic() >= deadline):
                             break
                         if not self._heap or self._heap[0][0] > now:
                             break
                         _when, _n, timer, callback = heapq.heappop(self._heap)
+                        if (timer.reservation is not None
+                                and self._reserved_timers.get(timer.reservation) is timer):
+                            del self._reserved_timers[timer.reservation]
                     if self._running and not timer.cancelled:
                         self._guard(callback, lane="normal", due=_when)
         finally:
@@ -317,9 +393,12 @@ class MeshLoop:
         """
         with self._lock:
             pending = {"urgent": len(self._urgent), "normal": len(self._heap)}
+            timer_admission = {"refused": self.timers_refused,
+                               "compacted": self.timers_compacted}
         with self._timing_lock:
             return {"bucket_upper_ms": list(_LATENCY_BUCKETS_MS),
                     "pending": pending,
+                    "timer_admission": timer_admission,
                     "histograms": {lane: {"counts": list(counts),
                                           "max_ms": self._timing_max[lane]}
                                    for lane, counts in self._timing.items()},

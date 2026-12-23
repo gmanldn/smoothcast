@@ -1,6 +1,7 @@
 """Dispatch cold-start checks through the installed remote updater (#1695)."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,14 @@ def budget_seconds(environ=None) -> float:
 
 def status_path() -> Path | None:
     try:
-        import paths
+        # This launcher runs in the system interpreter, before src is on
+        # sys.path. Load the canonical path helper without importing app code.
+        spec = importlib.util.spec_from_file_location(
+            "_smoothcast_boot_paths", Path(__file__).resolve().parents[1] / "src" / "paths.py")
+        if spec is None or spec.loader is None:
+            return None
+        paths = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(paths)
         return paths.cache_dir() / STATUS_NAME
     except Exception:  # noqa: BLE001 - status is advisory and must never block a launch
         return None
@@ -85,26 +93,26 @@ def record_status(state: str, reason: str = "") -> None:
 
 
 def _self_repair(installed: Path, python: Path | None, env: dict) -> str | None:
-    """Replace a stale or broken installed updater from the verified staged tree; never raises."""
+    """Restore a broken updater from the same verified installed revision; never raises."""
     if python is None:
         return None
     try:
-        import paths
         import updater_repair
 
-        reason = updater_repair.repair(installed, paths.cache_dir() / updater_repair.STAGED_DIR,
-                                       python, env)
+        reason = updater_repair.repair(installed)
     except Exception as exc:  # noqa: BLE001 - repair is best effort and must never block a launch
-        reason = f"installed updater repair unavailable ({type(exc).__name__})"
+        detail = exc.name if isinstance(exc, ModuleNotFoundError) else type(exc).__name__
+        reason = f"installed updater repair unavailable ({detail or type(exc).__name__})"
     if reason:
         print(f"SmoothCast: {reason}", file=sys.stderr, flush=True)
         record_status("repaired" if "repaired from" in reason else "kept", reason)
     return reason
 
 
-def _spawn(argv: list, env: dict):
+def _spawn(argv: list, env: dict, *, installed: Path):
     """Start the installed updater in its own session so it can outlive a budget expiry."""
-    return subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen(argv, env=env, cwd=str(installed),
+                            stdin=subprocess.DEVNULL, start_new_session=True)
 
 
 def _keep_current(reason: str) -> int:
@@ -142,7 +150,8 @@ def refresh(installed: Path, target: str, running) -> int:
         return _keep_current("installed remote updater unavailable")
 
     try:
-        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)], env)
+        proc = _spawn([str(python), str(updater), "--run", "--installed", str(installed)],
+                      env, installed=installed)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         return _keep_current(f"remote update check unavailable ({type(exc).__name__})")
     budget = budget_seconds()

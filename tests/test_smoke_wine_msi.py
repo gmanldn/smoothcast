@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -20,6 +21,61 @@ class WineGuardTests(unittest.TestCase):
             for key in env:
                 with self.subTest(key=key), self.assertRaises(wine.InstallerError):
                     wine.require_hosted({k: v for k, v in env.items() if k != key})
+
+    def test_local_isolated_mode_refuses_missing_guards(self):
+        env = {"SMOOTHCAST_WINE_LOCAL_ISOLATED": "1", "DISPLAY": ":99",
+               "SMOOTHCAST_WINE_EXPECTED_SHA": "b" * 40}
+        ok = dict(available_mb=lambda: 4096, which=lambda _n: "/usr/bin/bwrap")
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(wine.require_local_isolated(env, **ok), "b" * 40)
+            for key in env:
+                with self.subTest(key=key), self.assertRaises(wine.InstallerError):
+                    wine.require_local_isolated(
+                        {k: v for k, v in env.items() if k != key}, **ok)
+            with self.assertRaises(wine.InstallerError):
+                wine.require_local_isolated(env, available_mb=lambda: 4096,
+                                            which=lambda _n: None)
+            with self.assertRaises(wine.InstallerError):
+                wine.require_local_isolated(env, available_mb=lambda: 100,
+                                            which=ok["which"])
+
+    def test_bwrap_prefix_binds_only_root_and_report_dir_writable(self):
+        prefix = wine.bwrap_prefix(Path("/r"), Path("/rep"))
+        self.assertEqual(prefix[0], "bwrap")
+        self.assertEqual(prefix[1:4], ["--ro-bind", "/", "/"])
+        self.assertEqual([prefix[i + 1] for i, a in enumerate(prefix) if a == "--bind"],
+                         [str(Path("/r")), str(Path("/rep"))])
+        self.assertEqual(prefix[-1], "--")
+
+    def test_local_run_wraps_commands_and_enforces_time_budget(self):
+        done = Mock(returncode=0, stdout="ok\n", stderr="")
+        try:
+            wine._WRAP[:] = ["bwrap", "--"]
+            wine._DEADLINE[:] = [time.monotonic() + 50]
+            with patch.object(wine.subprocess, "run", return_value=done) as sub:
+                self.assertEqual(wine.run(["wine", "--version"], {}, Path("/")), "ok")
+            self.assertEqual(sub.call_args.args[0], ["bwrap", "--", "wine", "--version"])
+            self.assertLessEqual(sub.call_args.kwargs["timeout"], 50)
+            wine._DEADLINE[:] = [time.monotonic() - 1]
+            with patch.object(wine.subprocess, "run") as sub, \
+                    self.assertRaises(wine.InstallerError):
+                wine.run(["wine"], {}, Path("/"))
+            sub.assert_not_called()
+        finally:
+            wine._WRAP.clear()
+            wine._DEADLINE.clear()
+
+    def test_local_smoke_refusal_writes_unverified_report_without_wine(self):
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.object(wine.subprocess, "run") as sub, \
+                patch.dict(wine.os.environ, {}, clear=True):
+            report = Path(temp) / "r" / "report.json"
+            with self.assertRaises(wine.InstallerError):
+                wine.smoke(Path(temp), report, local=True)
+            data = json.loads(report.read_text())
+            self.assertEqual(data["result"], "fail")
+            self.assertIn("error", data)
+            sub.assert_not_called()
 
     def test_rejects_nonzero_exit(self):
         with patch.object(wine.subprocess, "run") as call:

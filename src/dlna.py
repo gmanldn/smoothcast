@@ -13,7 +13,7 @@ from concurrent.futures import Future, wait
 from dataclasses import dataclass
 import hashlib
 from http.client import HTTPConnection, HTTPException
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import logging
 import math
 import os
@@ -25,6 +25,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+from http_listener import ThreadingHTTPServer
 import task_runtime
 import time
 from typing import IO, Iterable
@@ -193,7 +194,7 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         raise DlnaError("Renderer description exceeds safe size limit")
     try:
         root = ET.fromstring(xml)
-    except ET.ParseError as exc:
+    except (ET.ParseError, LookupError) as exc:
         raise errors.coded(DlnaError("Invalid DLNA receiver XML"), "dlna.description_invalid") from exc
     devices = [node for node in root.iter() if _local(node.tag) == "device"]
     device = next((d for d in devices
@@ -216,7 +217,11 @@ def parse_renderer(xml: bytes, location: str, sender_host: str) -> Renderer:
         control = _child_text(service, "controlURL")
         if not control:
             continue
-        endpoint = urljoin(base, control)
+        try:
+            endpoint = urljoin(base, control)
+        except ValueError as exc:  # e.g. "http://[" in a hostile controlURL
+            raise errors.coded(DlnaError("Renderer URL is malformed"),
+                               "dlna.renderer_malformed") from exc
         _url(endpoint, expected_host=sender_host)
         if service_type.startswith(SERVICE_PREFIX + "AVTransport:"):
             transport = (endpoint, service_type)
@@ -260,7 +265,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
     started = time.monotonic()
     deadline = started + budget
     ssdp_end = started + min(2.0, budget * 0.5)
-    # Plan: share bounded network workers, retain this scan deadline, cancel leftovers on return.
+    # Reserve description workers independently of the outer SSDP protocol probe.
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=budget)
 
@@ -312,7 +317,7 @@ def discover(timeout: float = 4.0) -> list[Renderer]:
                         except Exception as exc:  # noqa: BLE001 - report only a sanitized failure count
                             return exc
 
-                    future = runtime.submit("network", scope, inspect_scoped)
+                    future = runtime.submit("discovery_detail", scope, inspect_scoped)
                     if future is not None:
                         pending[location] = future
     except OSError as exc:
@@ -363,7 +368,7 @@ def _upnp_fault(data: bytes) -> str:
     """Extract one bounded, human-readable UPnP fault; never expose raw XML."""
     try:
         root = ET.fromstring(data)
-    except ET.ParseError:
+    except (ET.ParseError, LookupError):  # LookupError: unknown declared encoding
         return ""
     error = next((node for node in root.iter() if _local(node.tag) == "UPnPError"), None)
     if error is None:
@@ -464,7 +469,7 @@ def _soap(renderer: Renderer, action: str, params: dict[str, str],
             if fault:
                 raise errors.coded(DlnaError(f"DLNA {action} failed ({fault})"), "dlna.command_failed")
             return root
-        except ET.ParseError as exc:
+        except (ET.ParseError, LookupError) as exc:
             raise DlnaError(f"DLNA {action} returned invalid XML") from exc
         except (OSError, HTTPException) as exc:
             if (attempt + 1 < attempts
@@ -764,15 +769,23 @@ class ProgressiveFileServer:
                                      "DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000")
                     self.end_headers()
                     if body:
-                        with source.open("rb") as media:
+                        media = source.open("rb")
+                        try:
                             media.seek(start)
                             remaining = end - start + 1
                             while remaining:
                                 data = media.read(min(CHUNK, remaining))
                                 if not data:
                                     break
-                                self.wfile.write(data)
                                 remaining -= len(data)
+                                if not remaining:
+                                    # Release the file before the last bytes leave: a client
+                                    # holding the whole body may delete or replace the file,
+                                    # which Windows refuses while it is open (#6137 pattern).
+                                    media.close()
+                                self.wfile.write(data)
+                        finally:
+                            media.close()
                 except (OSError, BrokenPipeError, ConnectionResetError):
                     return
 

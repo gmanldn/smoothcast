@@ -79,3 +79,11 @@ def test_writer_cannot_roll_until_a_caught_up_successor_exists():
     nodes = tuple(replace(n, log_index=3) if n.node_id != "n0" else n for n in fleet(3))
     assert choose_successor(nodes, writer_id="n0", committed_index=10) is None
     assert admit_step(nodes, "n0", expected_sha=SHA).code == "writer_needs_transfer"
+
+
+def test_five_voter_group_refuses_overlapping_drain_despite_spare_majority():
+    nodes = fleet(5, extra=1)
+    draining = tuple(replace(n, draining=True) if n.node_id == "n4" else n for n in nodes)
+    assert admit_step(draining, "n3", expected_sha=SHA).code == "drain_in_progress"
+    assert admit_step(draining, "c0", expected_sha=SHA).code == "drain_in_progress"
+    assert admit_step(nodes, "n3", expected_sha=SHA).allowed

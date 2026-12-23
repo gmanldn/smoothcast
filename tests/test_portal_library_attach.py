@@ -31,13 +31,22 @@ class _Mesh:
         self.started = True
 
 
+class _Replication(tuple):
+    """Compares as the former ``(name, indexer)`` pair; also keeps the rendition hook (#5065)."""
+
+    def __new__(cls, name, indexer, rendition):
+        self = super().__new__(cls, (name, indexer))
+        self.rendition = rendition
+        return self
+
+
 def _fake_modules(monkeypatch):
     index = ModuleType("library_index_v2")
     index.LibraryIndexer = _Indexer
     mesh = ModuleType("mesh_library")
     mesh.MeshLibrary = _Mesh
     repl = ModuleType("library_replication")
-    repl.Replication = lambda indexer: ("replication", indexer)
+    repl.Replication = lambda indexer, rendition=None: _Replication("replication", indexer, rendition)
     for module in (index, mesh, repl):
         monkeypatch.setitem(sys.modules, module.__name__, module)
 
@@ -71,3 +80,16 @@ def test_optional_indexer_failure_is_tolerated(monkeypatch):
     handles = attach.LibraryHandles()
     attach.ensure_indexer({}, None, handles, ["/films"], busy=lambda: False)
     assert handles.indexer is None
+
+
+def test_peer_rendition_questions_reach_the_servers_local_rendition_service(monkeypatch):
+    """#5065: the replication handler asks whatever service the server holds at that moment."""
+    _fake_modules(monkeypatch)
+    server = SimpleNamespace(library_replication=None)
+    attach.ensure_indexer({}, server, attach.LibraryHandles(), ["/films"], busy=lambda: False)
+    ask = server.library_replication.rendition
+    assert ask("/films/a.mkv", "k") is None  # no local preview service on this server
+    asked = []
+    server.local_renditions = SimpleNamespace(
+        offer=lambda path, key: asked.append((path, key)) or {"key": key})
+    assert ask("/films/a.mkv", "k") == {"key": "k"} and asked == [("/films/a.mkv", "k")]

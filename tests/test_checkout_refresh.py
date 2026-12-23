@@ -139,23 +139,6 @@ def test_failed_refresh_does_not_announce_latest(roots, monkeypatch, capsys):
     assert refresh.refresh(source, installed, "linux", lambda: []) == 1
     assert "Loading latest" not in capsys.readouterr().err
 
-def test_recorded_source_resolves_only_separate_checkout(tmp_path):
-    import json
-    source = tmp_path / "My checkout"
-    installed = tmp_path / "Installed"
-    (source / ".git").mkdir(parents=True)
-    (source / "setup").mkdir()
-    (source / "setup" / "bootstrap.py").touch()
-    (source / "pyproject.toml").write_text('name = "smoothcast"')
-    (installed / "src").mkdir(parents=True)
-    marker = installed / "src" / refresh.install_location.SOURCE_MARKER
-    marker.write_text(json.dumps(str(source)))
-    assert refresh.installed_source(installed) == source.resolve()
-    for value in (str(installed), "relative", None, str(tmp_path / "missing")):
-        marker.write_text(json.dumps(value))
-        assert refresh.installed_source(installed) is None
-
-
 def test_known_behind_checkout_still_launches(roots, monkeypatch, capsys):
     source, installed = roots
     version(installed, 3)

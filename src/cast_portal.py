@@ -1,62 +1,26 @@
-"""Shared-room portal startup, GTK dispatch and playback snapshot ownership."""
+"""Shared-room portal startup, dispatch and playback snapshot ownership (GTK-free)."""
 from __future__ import annotations
 
 import guest_messages
-import media_names
-import pathlib
 import time
 from concurrent.futures import TimeoutError as FutureTimeoutError
 
-import action_state
-import castctl
 import entry_name
-import state_labels
+import paths
+import portal_command_ack
 import lan_interfaces
 from portal_errors import PortalRequestError
 import portal_status
-import recovery_view
+import portal_status_view
+import portal_cast_upload
 import portal_commands
 import portal_dispatch
 import portal_host_ops
-import portal_picture
+import portal_uploads
 import portal_service
-import portal_tracks
-import portal_track_choices
 import settings
-import peer_discovery_ui
-import network_activity
 import task_runtime
 from config_persistence import save_config
-
-
-class _WindowSettingsEffects:
-    """Desktop adapter: apply a web host setting to the live GTK window (#2007)."""
-
-    def __init__(self, window) -> None:
-        self.w = window
-
-    def color_scheme(self, value: object) -> None:
-        from gi.repository import GLib  # desktop app only
-        self.w.app.scheme_action.set_state(GLib.Variant("s", value))
-        self.w._apply_color_scheme()
-
-    def auto_theme(self) -> None:
-        self.w._apply_color_scheme()
-
-    def accent(self, value: object) -> None:
-        self.w.app.apply_accent(value)
-
-    def density(self, value: object) -> None:
-        self.w.app.apply_density(value)
-        self.w._refresh_responsive_layout()
-
-    def widget(self, key: str, value: object) -> None:
-        self.w._sync_host_setting_widgets(key, value)
-
-    def saved(self) -> None:
-        preferences = getattr(self.w, "_preferences_window", None)
-        if preferences is not None:
-            preferences.sync_from_owner()
 
 
 def _status_log(message: str) -> None:
@@ -91,18 +55,13 @@ class PortalController:
         if service is not None and not service.healthy():
             w._stop_portal()
             retry.failed()
-            if hasattr(w, "portal_status_label"):
-                w.portal_status_label.set_text(
-                    "The web room is recovering; an active cast is left running."
-                )
             return True
         if address and not retry.ready():
             return True
         w._stop_portal()
         if not address:
+            self._close_kept_uploads()
             _status_log("SmoothCast web GUI unavailable: no private LAN IPv4 address.")
-            w.portal_status_label.set_text("LAN portal unavailable: no private IPv4 address found.")
-            w._set_room_join_link(None, "Room unavailable — connect to a private LAN")
             return True
         import portal
 
@@ -116,9 +75,21 @@ class PortalController:
                 fence = w._portal_fence = portal_commands.CommandFence(
                     generation=lambda: (w.now_playing, id(w.session)),
                     owner=w._device)
-            commands = portal_commands.CommandDispatcher(w._portal_apply_command, fence=fence)
+            commands = portal_commands.CommandDispatcher(
+                w._portal_apply_command, fence=fence, ack=self._command_ack())
             pin, w._portal_reuse_pin = getattr(w, "_portal_reuse_pin", None), None
+            # An in-place restart carries the manager so an active early cast
+            # keeps reading its growing upload (#4011).
+            uploads = getattr(w, "_portal_kept_uploads", None)
+            w._portal_kept_uploads = None
+            if uploads is None:
+                uploads = portal_uploads.UploadManager(
+                    active_playback_path=lambda: w.now_playing)
+            uploads.set_receiving(lambda event, path, title, size: (
+                w._portal_queue_announce(path, title, size) if event == "add"
+                else w._portal_queue_unannounce(path)))
             w._portal = portal.Portal(address, w._portal_dispatch, pin=pin,
+                                         uploads=uploads,
                                          status_snapshot=snapshot.read,
                                          status_peek=snapshot.peek,
                                          commands=commands, fence=fence,
@@ -126,17 +97,26 @@ class PortalController:
                                          preferred_port=settings.PortalSettings.from_config(w.cfg).port,
                                          link_sources=tuple(kind for kind in ("youtube", "magnet")
                                                             if w.cfg.get("portal_link_" + kind) is True))
+            provider = getattr(w._portal.server, "link_readiness_provider", None)
+            if provider is not None:
+                import link_playback_feed
+                provider.playback_state = link_playback_feed.PlaybackFeed(
+                    lambda: getattr(w, "_stream_watchdog", None))
         except (OSError, portal.PortalError):
             retry.failed()
+            self._close_kept_uploads()
             _status_log("SmoothCast web GUI unavailable: room server could not bind.")
             w._portal = None
             w._portal_ip = None
-            w.portal_status_label.set_text(
-                "Could not start the shared room. Check the network connection and room settings."
-            )
-            w._set_room_join_link(None, "Room unavailable — check network settings")
             return True
-        service = portal_service.PortalService(lambda: w._portal, log=_status_log)
+        import link_playback_feed
+        import prefetch_loop
+        feed = link_playback_feed.PlaybackFeed(lambda: getattr(w, "_stream_watchdog", None))
+        service = portal_service.PortalService(lambda: w._portal, log=_status_log, prefetch_inputs={
+            "playback": feed,
+            "consent": lambda: prefetch_loop.host_consent(w.cfg),
+            "next_source": lambda: prefetch_loop.next_remote_item(
+                tuple(w.queue), w.now_playing, getattr(w, "_portal_queue_provenance", {}))})
         service.start()
         w._portal_service = service
         import app_supervisor
@@ -158,19 +138,7 @@ class PortalController:
             save_config(w.cfg)
         w._portal_cast_uploads = {}
         w._portal_cast_retried = set()
-        w.portal_url_label.set_text(join_url)
-        w._set_room_join_link(join_url)
-        w.portal_copy_button.set_sensitive(True)
-        w.portal_pin_label.set_text(
-            w._portal.pin if w._portal.server.pin_required else "Not required")
         w._ensure_library_indexer()
-        if w._portal.port_fallback:
-            w.portal_status_label.set_text(
-                f"Previous room port {old_port} was in use. New link: {join_url}"
-            )
-        else:
-            w.portal_status_label.set_text("Listening on your local network")
-        w._show_portal_qr(join_url)
         import cast_mesh
         cast_mesh.start(w, address)
         w._sync_portal_activity_timer()
@@ -180,6 +148,41 @@ class PortalController:
         return True
 
 
+    def _command_ack(self):
+        """One durable ack per process: pending commands resolve uncertain once, at first start."""
+        w = self.w
+        ack = getattr(w, "_portal_command_ack", None)
+        if ack is None:
+            try:
+                ack = w._portal_command_ack = portal_command_ack.open_acker(
+                    str(paths.state_dir() / "command-journal.sqlite3"))
+            except Exception:  # noqa: BLE001 - without a journal commands stay in-memory idempotent
+                _status_log("SmoothCast command journal unavailable; commands are not durable.")
+        return ack
+
+    def _keep_uploads(self, current) -> None:
+        """Detach the upload manager so an in-place restart does not cancel readers.
+
+        ``Portal.stop`` closes ``server.uploads``, which cancels every growing-file
+        reader, including one feeding an active early cast (#4011). Only a real
+        shutdown, or a restart that builds no portal, closes it.
+        """
+        server = getattr(current, "server", None)
+        uploads = getattr(server, "uploads", None)
+        if uploads is None:
+            return
+        server.uploads = None
+        self._close_kept_uploads()
+        self.w._portal_kept_uploads = uploads
+
+    def _close_kept_uploads(self) -> None:
+        kept, self.w._portal_kept_uploads = getattr(self.w, "_portal_kept_uploads", None), None
+        if kept is not None:
+            try:
+                kept.close()
+            except Exception as exc:  # noqa: BLE001 - upload cleanup is best-effort and logged
+                _status_log(f"SmoothCast upload shutdown failed: {type(exc).__name__}")
+
     def _stop_portal(self) -> None:
         w = self.w
         import cast_mesh
@@ -188,6 +191,10 @@ class PortalController:
         cast_mesh.stop(w)
         entry, w._entry_name = getattr(w, "_entry_name", None), None
         current, w._portal = getattr(w, "_portal", None), None
+        if getattr(w, "_closing", False):
+            self._close_kept_uploads()
+        else:
+            self._keep_uploads(current)
         goodbye = None
         scope = None
         deadline = 0.0
@@ -240,17 +247,7 @@ class PortalController:
                     _status_log("SmoothCast entry-name shutdown timed out")
             if scope is not None:
                 scope.cancel()
-        if hasattr(w, "portal_url_label"):
-            w.portal_status_label.set_text("Portal stopped")
-            w.portal_copy_button.set_sensitive(False)
-            w._show_portal_qr(None)
-            w.portal_url_label.set_text("—")
-            w._set_room_join_link(None, "Room stopped")
-            w.portal_pin_label.set_text("—")
-        if hasattr(w, "portal_activity_label"):
-            w.portal_activity_label.set_text("No client activity")
-        peer_discovery_ui.refresh_peer_links(
-            w, [], available=False, status="Peer discovery stopped")
+        w.ui.peer_links([], available=False, status="Peer discovery stopped")
 
 
     def _portal_dispatch(self, operation: str, payload: dict) -> object:
@@ -277,14 +274,21 @@ class PortalController:
             name = clean_room_name(payload.get("name"))
             w._rename_portal_room(name)
             return {"name": name}
+        if operation == "settings_shared_read":
+            return portal_host_ops.settings_shared_read(w.cfg)
         if operation in {"settings_read", "settings_update"}:
             current = getattr(w, "_portal", None)
             portal_host_ops.require_host(
                 getattr(current, "server", None), session_key, portal_host_ops.HOST_ONLY_SETTINGS)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(w.cfg)
-            return portal_host_ops.settings_update(
-                w.cfg, payload, save=save_config, effects=_WindowSettingsEffects(w))
+            result = portal_host_ops.settings_update(
+                w.cfg, payload, save=save_config,
+                effects=w.settings_effects)
+            service = getattr(w, "_portal_service", None)
+            if service is not None:
+                service.prefetch_sync()  # the host setting may have changed
+            return result
         if operation == "upload_target":
             return w._portal_upload_target()
         if operation == "music_autogain":
@@ -293,157 +297,12 @@ class PortalController:
                 raise PortalRequestError(400, "Music autogain must be on or off")
             return w._portal_apply_music_autogain(value)
         if operation == "command":
-            envelope = payload.get("envelope")
-            fence = getattr(w, "_portal_fence", None)
-            if not isinstance(envelope, portal_commands.MutationEnvelope) or fence is None:
-                raise PortalRequestError(400, "Invalid command envelope")
-            return portal_commands.run_mutation(w, fence, envelope)
+            return portal_cast_upload.command(w, payload)
         if operation == "status":
-            position, duration = w._portal_timing()
-            title = w.np_title.get_text()
-            if not title and w.now_playing:
-                # A release filename is never a title: show what a person would call the film.
-                name = pathlib.Path(w.now_playing).name
-                title = media_names.clean_title(name) or name
-            queue = w._portal_queue_status()
-            volume = castctl.volume_percent(w.device_info)
-            active = bool(w.session is not None or w.external)
-            can_seek = bool(active and w.session is not None and not w.busy
-                            and not w.external and w.tracker.known)
-            feedback = getattr(w, "_cast_feedback", None)
-            media = getattr(w, "media", None) if active and not w.external else None
-            session_state = getattr(w.session, "state", None) if w.session is not None else None
-            media_matches = bool(media is not None and session_state is not None
-                                 and str(getattr(media, "path", "")) == session_state.file)
-            fence = getattr(w, "_portal_fence", None)
-            track_generation = fence.snapshot()[0] if fence is not None else ""
-            media_key = str(getattr(media, "path", "")) if media is not None else ""
-            raw_audio_tracks = portal_tracks.audio_tracks(media, media_matches)
-            can_select_audio_track = bool(
-                raw_audio_tracks and action_state.can_select_audio_track(
-                    w.session, w.external, w.busy, media))
-            raw_subtitle_tracks = portal_tracks.subtitle_tracks(media, media_matches)
-            can_select_subtitle_track = bool(
-                raw_subtitle_tracks and action_state.can_select_subtitle_track(
-                    w.session, w.external, w.busy, media))
-            track_set = portal_track_choices.choices(
-                media, media_matches, media_key=media_key, generation=track_generation,
-                audio_selected=(getattr(session_state, "audio_track_index", -1)
-                                if session_state is not None else -1),
-                subtitle_selected=(getattr(session_state, "embedded_subtitle_index", -1)
-                                   if session_state is not None else -1))
-            picture, picture_bounds, can_adjust_picture = portal_picture.picture_state(
-                w, media, media_matches)
-            kind = ("video" if getattr(media, "has_video", False) else
-                    "audio" if getattr(media, "is_audio_only", False) else "")
-            can_delay_subtitles, can_toggle_subtitles = portal_commands.subtitle_capabilities(w)
-            can_adjust_audio_delay, _audio_delay_ms = portal_commands.audio_sync_capabilities(w)
-            state = {
-                "can_adjust_audio_delay": can_adjust_audio_delay,
-                "can_delay_subtitles": can_delay_subtitles,
-                "can_toggle_subtitles": can_toggle_subtitles,
-                "cast_feedback": feedback if feedback and feedback.get("receiver") == w._device() else None,
-                "title": title, "receiver": w._device(), "state": w.device_state,
-                "state_label": state_labels.present(w.device_state).label,
-                "state_short": state_labels.present(w.device_state).short,
-                "state_description": state_labels.present(w.device_state).accessible,
-                "state_icon": state_labels.present(w.device_state).icon,
-                "position": position, "duration": duration, "media_kind": kind,
-                # Source seconds per wall second. The tracker is authoritative,
-                # not HLS segment timestamps or a browser-side playback guess.
-                "rate": (w.tracker.rate
-                         if 0.05 <= w.tracker.rate <= 4.0 else 1.0),
-                "volume": volume,
-                "queue": queue, "queue_total": len(w.queue),
-                "queue_revision": w._portal_observe_queue(),
-                "library_copies": w._portal_copy_status(),
-                "active": active, "busy": bool(w.busy),
-                "recovery": recovery_view.view(
-                    getattr(getattr(w, "_stream_watchdog", None), "status", lambda: None)()),
-                "preparing": bool(w.busy and getattr(w, "_dlna_cancel", None) is not None),
-                "can_stop": action_state.can_stop(
-                    w.device_state, w.session, w.external, None,
-                    w.busy, getattr(w, "_dlna_cancel", None),
-                    restart_pending=getattr(w, "_restart_token", None) is not None),
-                "can_play_pause": active and action_state.can_play_pause(
-                    w.device_state, w.session, w.external, None, w.busy),
-                "can_seek": can_seek,
-                "audio_tracks": track_set["audio"],
-                "selected_audio_track": next((t["id"] for t in track_set["audio"] if t["selected"]), "off"),
-                "can_select_audio_track": can_select_audio_track,
-                "subtitle_tracks": track_set["subtitle"],
-                "selected_subtitle_track": next((t["id"] for t in track_set["subtitle"] if t["selected"]), "off"),
-                "can_select_subtitle_track": can_select_subtitle_track,
-                "picture": picture,
-                "picture_bounds": picture_bounds,
-                "can_adjust_picture": can_adjust_picture,
-                "music_autogain": settings.AudioSettings.from_config(w.cfg).music_autogain,
-                "accent": settings.AppearanceSettings.from_config(w.cfg).accent,
-                "network_activity": network_activity.portal_entries(
-                    getattr(w, "_network_activity_entries", []),
-                    w._device_host(w._device()),
-                    getattr(w, "_network_activity_updated", None),
-                ),
-            }
-            fence = getattr(w, "_portal_fence", None)
-            if fence is not None:
-                state["session_id"], state["revision"], _owner = fence.snapshot()
-            return state
+            return portal_status_view.build(w, title=w.np_title.get_text())
         handled = w._portal_queue_action(operation, payload)
         if handled is not None:
             return handled
         if operation == "cast_upload":
-            upload_id = payload.get("upload_id")
-            early = bool(payload.get("early"))
-            accepted_uploads = getattr(w, "_portal_accepted_uploads", None)
-            if accepted_uploads is None:
-                accepted_uploads = w._portal_accepted_uploads = set()
-            if upload_id in accepted_uploads:
-                return "Cast request already submitted. Check Now Playing for receiver status."
-            target = payload.get("cast_target")
-            if target is not None and w._portal_upload_target()["target_id"] != target:
-                raise PortalRequestError(409, "Casting target changed. The upload has not been sent to another receiver.")
-            path = w._portal_upload_path(payload)
-            if w.busy:
-                raise PortalRequestError(409, "SmoothCast is finishing another command")
-            # A rejected request or duplicate contribution must not rename media.
-            if str(path) not in w.queue and str(path) != w.now_playing:
-                w._portal_note_display_name(path, payload.get("name"))
-            if upload_id:
-                accepted_uploads.add(upload_id)
-                if early:
-                    # Tracked only until it is confirmed playing or declared
-                    # stale; a failed early cast is discarded so the finished
-                    # file is cast instead.
-                    casting = getattr(w, "_portal_cast_uploads", None)
-                    if casting is None:
-                        casting = w._portal_cast_uploads = {}
-                    casting[upload_id] = (str(path), time.monotonic())
-            try:
-                w.set_selection(str(path))
-                # Explicit Cast Now is a priority queue operation, not an append.
-                # Resolve by stable ID and use the same revision-fenced mutation
-                # as browser queue edits so GTK and web retain the same order.
-                if str(path) in w.queue and w.queue.index(str(path)) > 0:
-                    from cast_portal_queue import portal_queue_id
-                    w._portal_queue_action("queue_move", {
-                        "id": portal_queue_id(str(path)), "position": 0,
-                        "queue_revision": w._portal_observe_queue(),
-                    })
-                # A partial file must not be direct-cast (catt would stream a
-                # truncated file); force the growing-file HLS transcode instead.
-                w._portal_early = early
-                reason = w._cast_path(path, 0)
-                if reason is not None:
-                    raise PortalRequestError(409, reason)
-            except Exception:  # noqa: BLE001 - a failed submission is not an accepted cast; undo dedupe then re-raise
-                # A failed synchronous submission is not an accepted cast.
-                # Otherwise the same upload ID is silently ignored on retry.
-                if upload_id:
-                    accepted_uploads.discard(upload_id)
-                    getattr(w, "_portal_cast_uploads", {}).pop(upload_id, None)
-                raise
-            finally:
-                w._portal_early = False
-            return "Cast request submitted; receiver confirmation is pending."
+            return portal_cast_upload.cast_upload(w, payload)
         raise PortalRequestError(400, "Unsupported action")

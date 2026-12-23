@@ -107,6 +107,7 @@ class PeerBudget:
             self._rate = self._floor
         if self._rtt_age >= STALE_SAMPLE_S:
             self._rtt_baseline = None
+            self._rate = self._floor
 
         if unhealthy:
             self._state = "unhealthy"
@@ -126,8 +127,11 @@ class PeerBudget:
             self._rate = max(self._floor, int(self._rate * self._decrease))
             return self._rate
 
-        if not delivered:
-            self._state = "unknown"  # no new throughput evidence: never probe upward
+        if not delivered or low_rtt is None:
+            # Throughput alone cannot establish control-plane health. Hold the
+            # current rate through brief measurement gaps; stale RTT has already
+            # returned it to the floor above. Never probe upward blindly.
+            self._state = "unknown"
             return self._rate
         self._state = "healthy"
         self._rate = min(self._ceiling, self._rate + max(1, self._rate // self._increase))

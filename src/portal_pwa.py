@@ -6,22 +6,43 @@ in a secure HTTPS context, so plain-HTTP LAN browsers keep working unchanged.
 """
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from functools import lru_cache
 
 import pwa_manifest
+import pwa_offline
 
+# Registered over HTTPS or on this computer's own loopback address (a secure context, so the
+# headless daemon's http://127.0.0.1 page is installable); plain-HTTP LAN pages never register.
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+INSTALL_SCRIPT = (
+    '(function(){var ev=null,ios=/iPad|iPhone|iPod/.test(navigator.userAgent),'
+    'app=matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;'
+    'function row(){var r=document.getElementById("installApp");if(r)return r;'
+    'var at=document.querySelector(".home-actions");if(!at||app)return null;'
+    'r=document.createElement("p");r.id="installApp";r.className="install-app";r.hidden=true;'
+    'var t=document.createElement("span"),b=document.createElement("button");t.id="installAppText";b.id="installAppButton";'
+    'b.type="button";b.className="secondary";b.textContent="Install SmoothCast app";b.hidden=true;'
+    'b.addEventListener("click",function(){var e=ev;if(!e)return;ev=null;b.disabled=true;'
+    'try{e.prompt();Promise.resolve(e.userChoice).then(function(c){if(c&&c.outcome==="accepted")r.hidden=true;b.disabled=false},'
+    'function(){b.disabled=false})}catch(_){b.disabled=false}});'
+    'r.append(t,b);at.after(r);return r}'
+    'function show(){var r=row();if(!r)return;var b=r.querySelector("button"),t=r.querySelector("span");'
+    'b.hidden=!ev;t.textContent=ev?"Open SmoothCast like an app, one tap from your home screen or desktop. ":'
+    '(ios?"On iPhone or iPad, choose Share, then Add to Home Screen to keep SmoothCast on your home screen.":"");'
+    'r.hidden=!ev&&!ios}'
+    'addEventListener("beforeinstallprompt",function(e){e.preventDefault();ev=e;show()});'
+    'addEventListener("appinstalled",function(){ev=null;var r=document.getElementById("installApp");if(r)r.hidden=true});'
+    'addEventListener("DOMContentLoaded",show)})();')
 REGISTER_HEAD = ('<link rel="manifest" href="/manifest.webmanifest">'
-                 '<script>if("serviceWorker"in navigator&&window.isSecureContext&&location.protocol==="https:")'
+                 '<script>if("serviceWorker"in navigator&&window.isSecureContext&&(location.protocol==="https:"||'
+                 + json.dumps(list(LOOPBACK_HOSTS)).replace(" ", "") + '.indexOf(location.hostname)>=0))'
                  'addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){})});'
-                 '</script>')
+                 + INSTALL_SCRIPT + '</script>')
 
-OFFLINE_HTML = (b'<!doctype html><html lang="en"><head><meta charset="utf-8">'
-                b'<meta name="viewport" content="width=device-width,initial-scale=1"><title>SmoothCast offline</title></head>'
-                b'<body style="font:16px system-ui,sans-serif;background:#101418;color:#eee;padding:24px">'
-                b'<h1>SmoothCast is not reachable</h1><p>Check that this phone is on the same Wi-Fi as the computer, '
-                b'then reload. Playback controls and room status are not available offline.</p></body></html>')
+OFFLINE_HTML = pwa_offline.OFFLINE_HTML
 
 
 def _chunk(kind: bytes, data: bytes) -> bytes:
@@ -44,14 +65,16 @@ def icon_png(size: int) -> bytes:
             + _chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _chunk(b"IEND", b""))
 
 
+@lru_cache(maxsize=1)
 def _files() -> dict[str, tuple[bytes, str]]:
-    return {
-        "/manifest.webmanifest": (pwa_manifest.manifest().encode(), "application/manifest+json"),
-        "/sw.js": (pwa_manifest.service_worker().encode(), "text/javascript; charset=utf-8"),
-        "/offline.html": (OFFLINE_HTML, "text/html; charset=utf-8"),
-        "/static/icon-192.png": (icon_png(192), "image/png"),
-        "/static/icon-512.png": (icon_png(512), "image/png"),
-    }
+    shell = {"/offline.html": (OFFLINE_HTML, "text/html; charset=utf-8"),
+             "/static/icon-192.png": (icon_png(192), "image/png"),
+             "/static/icon-512.png": (icon_png(512), "image/png")}
+    # The worker names its cache after the shell bytes, so a changed offline page or icon
+    # changes sw.js, the browser installs the new worker and installed apps drop the old copy.
+    worker = pwa_manifest.service_worker(pwa_manifest.shell_digest(body for body, _ in shell.values()))
+    return {"/manifest.webmanifest": (pwa_manifest.manifest().encode(), "application/manifest+json"),
+            "/sw.js": (worker.encode(), "text/javascript; charset=utf-8"), **shell}
 
 
 def route(handler, method: str, path: str) -> bool:

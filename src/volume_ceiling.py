@@ -32,7 +32,10 @@ class Guard:
         """(volume to send or None, reason). Host is never clamped."""
         if not receiver_id or not isinstance(requested, (int, float)) or requested != requested:
             return None, "Invalid volume."
-        requested = max(0.0, min(1.0, float(requested)))
+        try:
+            requested = max(0.0, min(1.0, float(requested)))
+        except OverflowError:  # an integer too large for a float is not a volume
+            return None, "Invalid volume."
         if role == "host":
             return requested, ""
         hits = [t for t in self._hits.get((receiver_id, actor), []) if now - t < RATE_WINDOW_S]

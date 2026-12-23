@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Install FFmpeg in GitHub CI without depending on one slow Ubuntu mirror.
+"""Provision and verify FFmpeg/ffprobe on GitHub CI runners.
 
 Primary path uses the signed official Ubuntu archive; bounded fallback uses
-the runner's configured mirrors. Never skip actual decoder/caption tests.
+the runner's configured mirrors. macOS/Windows use their native runner package
+managers only if needed. Never skip actual decoder/caption tests.
 No external Python dependencies. Injectable functions support offline tests.
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ from typing import Callable
 ARCHIVE_UPDATE_SECONDS = 90
 ARCHIVE_INSTALL_SECONDS = 360
 RUNNER_MIRROR_SECONDS = 180
+RUNNER_UPDATE_SECONDS = 120
 
 
 def ubuntu_codename(release: dict[str, str] | None = None) -> str:
@@ -85,11 +87,17 @@ def ensure_ffmpeg(
                 f"::warning::Official archive unavailable ({exc}); "
                 "retrying with runner apt mirrors.", flush=True,
             )
-            # Fresh runner package indices still exist. Bound the last
-            # attempt and avoid repeated slow mirror retries.
+            # The runner image's cached indices can refer to superseded
+            # packages (404). Refresh the signed configured mirrors before
+            # installing; an unsuccessful refresh is not valid evidence.
+            mirror_options = ["-o", "Acquire::Retries=0",
+                              "-o", "Acquire::http::Timeout=20",
+                              "-o", "Acquire::https::Timeout=20"]
+            run(["sudo", "timeout", str(RUNNER_UPDATE_SECONDS),
+                 "apt-get", *mirror_options, "-o", "APT::Update::Error-Mode=any",
+                 "update"], check=True)
             run(["sudo", "timeout", str(RUNNER_MIRROR_SECONDS),
-                 "apt-get", "-o", "Acquire::Retries=0",
-                 "-o", "Acquire::http::Timeout=20",
+                 "apt-get", *mirror_options,
                  "install", "-y", "--no-install-recommends", "ffmpeg"],
                 check=True)
             chosen = "runner-mirror"
@@ -101,9 +109,47 @@ def ensure_ffmpeg(
     return chosen
 
 
+def ensure_host_ffmpeg(
+    *, system: str | None = None,
+    which: Callable[[str], str | None] = shutil.which,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> str:
+    """Provision the hosted CI runner, not the customer's installation.
+
+    Keep already-installed tools; use the runner's native package manager only
+    when one is missing. A partial install or non-executable tool is a red
+    preflight, never a skipped media test.
+    """
+    system = system or platform.system()
+    if system == "Linux":
+        method = ensure_ffmpeg(which=which, run=run)
+    elif which("ffmpeg") and which("ffprobe"):
+        method = "preinstalled"
+    else:
+        commands = {
+            "Darwin": ["brew", "install", "ffmpeg"],
+            "Windows": ["choco", "install", "ffmpeg", "--yes", "--no-progress",
+                        "--execution-timeout=300"],
+        }
+        command = commands.get(system)
+        if command is None:
+            raise RuntimeError(f"Unsupported CI platform for FFmpeg: {system}")
+        manager = which(command[0])
+        if not manager:
+            raise RuntimeError(f"Missing CI package manager: {command[0]}")
+        run([manager, *command[1:]], check=True, timeout=360)
+        method = command[0]
+    for name in ("ffmpeg", "ffprobe"):
+        executable = which(name)
+        if not executable:
+            raise RuntimeError(f"{name} missing from CI PATH after {method}")
+        run([executable, "-version"], check=True, timeout=15)
+    return method
+
+
 if __name__ == "__main__":
     try:
-        ensure_ffmpeg()
+        ensure_host_ffmpeg()
     except (RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
         print(f"::error::FFmpeg CI installation failed: {exc}", file=sys.stderr)
         sys.exit(1)

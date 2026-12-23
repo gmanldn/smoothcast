@@ -11,6 +11,7 @@ from __future__ import annotations
 MAX_DB = 12.0
 BANDS = ("bass", "mid", "treble")
 MIN_INTERVAL_S = 0.5
+LIMITER = "alimiter=limit=0.89:level=disabled"
 _FILTER = {"bass": "bass=g={g}:f=100:w=0.7",
            "mid": "equalizer=f=1000:t=q:w=0.8:g={g}",
            "treble": "treble=g={g}:f=10000:w=0.7"}
@@ -35,14 +36,20 @@ def is_neutral(gains: dict | None) -> bool:
     return all(v == 0.0 for v in normalize(gains).values())
 
 
+def band_filters(gains: dict | None) -> list[str]:
+    """Bass/Mid/Treble fragments in that order; empty when the curve is flat."""
+    g = normalize(gains)
+    return [_FILTER[b].format(g=g[b]) for b in BANDS if g[b] != 0.0]
+
+
 def filter_args(gains: dict | None) -> list[str]:
     """['-af', chain] or [] when neutral. Boosts get an alimiter ceiling."""
     g = normalize(gains)
-    parts = [_FILTER[b].format(g=g[b]) for b in BANDS if g[b] != 0.0]
+    parts = band_filters(g)
     if not parts:
         return []
     if any(v > 0 for v in g.values()):
-        parts.append("alimiter=limit=0.89:level=disabled")      # ~ -1 dBFS ceiling
+        parts.append(LIMITER)                                   # ~ -1 dBFS ceiling
     return ["-af", ",".join(parts)]
 
 

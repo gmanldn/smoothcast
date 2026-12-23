@@ -33,7 +33,7 @@ class RestartBackoff:
     def failed(self) -> float:
         """Record one failed start and return its bounded retry delay."""
         self._failures += 1
-        delay = min(self._maximum, self._initial * (2 ** (self._failures - 1)))
+        delay = min(self._maximum, self._initial * (2 ** min(self._failures - 1, 32)))  # a huge exponent overflows float
         self._retry_at = self._clock() + delay
         return delay
 
@@ -45,8 +45,10 @@ class RestartBackoff:
 
 class PortalService:
     def __init__(self, factory: Callable[[], object], *, search_prepare=None,
-                 log=None):
+                 log=None, prefetch_inputs: dict | None = None):
         self._factory = factory
+        self._prefetch_inputs = prefetch_inputs  # next_source/playback/consent; None = no prefetch
+        self._prefetch = None
         self._search_prepare = search_prepare
         self._log = log or print
         self._lock = threading.Lock()
@@ -57,7 +59,26 @@ class PortalService:
             if self.portal is not None:
                 return
             current = self.portal = self._factory()
+            self._prefetch = self._make_prefetch(current)
         self._start_search(current)
+
+    def _make_prefetch(self, current):
+        """Room-owned next-item prefetch; its loop starts only while the host setting is on."""
+        inputs = self._prefetch_inputs
+        server = getattr(current, "server", None)
+        if inputs is None or server is None:
+            return None
+        from prefetch_loop import PrefetchLoop
+        return PrefetchLoop(
+            jobs=lambda: getattr(server, "link_jobs", None), owner=server.host_session_key,
+            disk_root=lambda: server.uploads.root, **inputs)
+
+    def prefetch_sync(self) -> None:
+        """Re-read the host setting: start or stop the prefetch loop. Cheap; never blocks."""
+        loop = self._prefetch
+        if loop is not None and getattr(self.portal, "server", None) is not None \
+                and self.portal.server.link_jobs is not None:
+            loop.sync()
 
     def _start_search(self, current) -> None:
         """Room-owned qualification; neither a GTK loop nor a window is required."""
@@ -115,6 +136,7 @@ class PortalService:
                 jobs.close()
                 return
             server.link_jobs = jobs
+        self.prefetch_sync()
 
     def healthy(self) -> bool:
         current = self.portal
@@ -124,5 +146,8 @@ class PortalService:
     def stop(self) -> None:
         with self._lock:
             portal, self.portal = self.portal, None
+            loop, self._prefetch = self._prefetch, None
+        if loop is not None:
+            loop.close()  # cancels its speculative job before the room goes away
         if portal is not None:
             portal.stop()

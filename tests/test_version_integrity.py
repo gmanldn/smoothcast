@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from gui_source import combined_source
+from gui_source import combined_source, requires_gui_modules
 
 import version
 import version_parse
@@ -21,8 +21,10 @@ class CanonicalVersionTests(unittest.TestCase):
     def test_parser_lives_outside_release_metadata(self):
         self.assertIs(version.parse_version_text, version_parse.parse_version_text)
         self.assertEqual(version_parse.parse_version_text.__module__, "version_parse")
-        self.assertNotIn("def parse_version_text",
-                         (ROOT / "src" / "version.py").read_text(encoding="utf-8"))
+        # version.py only re-exports it: nothing named parse_version_text is defined there.
+        self.assertNotIn("parse_version_text", {
+            name for name, value in vars(version).items()
+            if callable(value) and getattr(value, "__module__", None) == "version"})
 
     def test_single_semantic_version_source(self):
         self.assertEqual(
@@ -198,6 +200,7 @@ class CanonicalVersionTests(unittest.TestCase):
         )
         self.assertEqual(result.stdout.strip(), f"SmoothCast {version.label()}")
 
+    @requires_gui_modules("doomed")
     def test_gtk_header_title_about_and_cli_share_the_module(self):
         source = combined_source()
         self.assertIn('self.set_title(f"{APP_NAME} {version.label()}")', source)  # SemVer only in the title bar

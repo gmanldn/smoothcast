@@ -1,4 +1,8 @@
-"""Start-up notice for records ``store`` set aside (#701): a catalogued failure for the banner."""
+"""Start-up notice for records ``store`` set aside (#701): a catalogued failure for the banner.
+
+GTK-free: the host room banner is ``portal_host_store_notice``; the native window's toast
+glue is ``error_banner_ui.announce_store_notice`` and goes with GTK (#3384).
+"""
 from __future__ import annotations
 
 import errors
@@ -19,10 +23,3 @@ def set_aside_failure() -> UserFailure | None:
     notice = store.set_aside_notice() or spec.message
     return UserFailure(notice, spec.steps, "", reviewed=True, code=spec.code)
 
-
-def announce(window) -> None:
-    """Tell the user once: the catalogued banner for ``.future``/``.corrupt`` set-asides."""
-    failure = set_aside_failure()
-    if failure:
-        import error_banner_ui
-        error_banner_ui.present(window, failure)

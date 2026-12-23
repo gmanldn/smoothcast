@@ -38,6 +38,89 @@ class PRIdentityTests(unittest.TestCase):
         self.git("commit", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
+    def _retention_fixture(self):
+        Path("tests").mkdir()
+        for name in ("test_one.py", "test two_test.py"):
+            Path("tests", name).write_text("def test_kept():\n    assert True\n")
+        return self.commit("initial tests")
+
+    def test_retention_batches_modified_test_objects(self):
+        base = self._retention_fixture()
+        for name in ("test_one.py", "test two_test.py"):
+            Path("tests", name).write_text("def test_kept():\n    assert 2 == 2\n")
+        head = self.commit("change tests")
+        with patch.object(guard.subprocess, "run", wraps=subprocess.run) as calls:
+            guard.preserve_tests(base, head)
+        self.assertEqual([call.args[0][1] for call in calls.call_args_list],
+                         ["diff", "cat-file", "cat-file"])
+
+    def test_retention_allows_deleting_a_shadowed_duplicate_def(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text(
+            "def test_kept():\n    assert False\n\n\ndef test_kept():\n    assert True\n")
+        base = self.commit("shadowed duplicate")
+        Path("tests/test_one.py").write_text("def test_kept():\n    assert True\n")
+        self.assertIsNone(guard.preserve_tests(base, self.commit("drop the dead copy")))
+
+    def test_retention_still_rejects_losing_the_same_name_in_another_file(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").unlink()
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
+            guard.preserve_tests(base, self.commit("delete one of two same-named tests"))
+
+    def test_retention_rejects_removed_scope(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("def test_new():\n    assert True\n")
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
+            guard.preserve_tests(base, self.commit("replace existing test"))
+
+    def test_retention_rejects_deleted_module(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").unlink()
+        with self.assertRaisesRegex(guard.TestRemoval, "test_kept"):
+            guard.preserve_tests(base, self.commit("delete test module"))
+
+    def test_retention_rejects_type_change(self):
+        base = self._retention_fixture()
+        # Change the Git tree mode without relying on OS symlink permissions.
+        blob = self.git("rev-parse", "HEAD:tests/test_one.py")
+        self.git("update-index", "--cacheinfo", f"120000,{blob},tests/test_one.py")
+        self.git("commit", "-qm", "replace module with link")
+        with self.assertRaisesRegex(guard.TestRemoval, "removed or changed type"):
+            guard.preserve_tests(base, self.git("rev-parse", "HEAD"))
+
+    def test_retention_rejects_oversize_before_reading_payload(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("#" + "x" * (2 * 1024 * 1024))
+        head = self.commit("oversized test")
+        with patch.object(guard.subprocess, "run", wraps=subprocess.run) as calls:
+            with self.assertRaisesRegex(guard.VersionHistoryError, "size budget"):
+                guard.preserve_tests(base, head)
+        self.assertEqual([call.args[0][1] for call in calls.call_args_list],
+                         ["diff", "cat-file"])
+
+    def test_retention_refuses_truncated_or_wrong_identity_batch(self):
+        base = self._retention_fixture()
+        Path("tests/test_one.py").write_text("def test_kept():\n    assert 2 == 2\n")
+        head = self.commit("change tests")
+        real = subprocess.run
+        for mode in ("metadata", "payload", "wrong_identity"):
+            with self.subTest(mode=mode):
+                def corrupt(args, *, _mode=mode, **kwargs):
+                    result = real(args, **kwargs)
+                    if _mode == "metadata" and "--batch-check" in args:
+                        result.stdout = result.stdout.splitlines()[0] + b"\n"
+                    elif "--batch" in args:
+                        if _mode == "payload":
+                            result.stdout = result.stdout[:-1]
+                        elif _mode == "wrong_identity":
+                            result.stdout = b"0" * 40 + result.stdout[40:]
+                    return result
+
+                with patch.object(guard.subprocess, "run", side_effect=corrupt):
+                    with self.assertRaises(guard.VersionHistoryError):
+                        guard.preserve_tests(base, head)
+
     def test_ticket_on_current_base(self):
         Path("feature").write_text("code")
         source = self.commit("ticket")
@@ -187,7 +270,7 @@ class NoAdminBypassTests(unittest.TestCase):
                 for number, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
                     stripped = line.strip()
                     if "--admin" in stripped and not stripped.startswith("#"):
-                        offenders.append(f"{path.relative_to(self.ROOT)}:{number}")
+                        offenders.append(f"{path.relative_to(self.ROOT).as_posix()}:{number}")
         self.assertEqual([o.split(":")[0] for o in offenders],
                          [".github/workflows/auto-patch.yml"])
 

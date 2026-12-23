@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import islice
 import json
+import math
 import os
 from pathlib import Path
 import stat
@@ -11,6 +12,7 @@ import re
 from typing import Iterable, Mapping
 
 import cache_privacy
+import native_youtube
 
 
 SCHEMA_VERSION = 1
@@ -18,6 +20,7 @@ MAX_ITEMS = 1000
 MAX_PATH_CHARS = 4096
 MAX_TITLE_CHARS = 512
 MAX_CHECKPOINT_BYTES = 20 * 1024 * 1024
+MAX_RESUME_SECONDS = 7 * 86400
 
 
 @dataclass(frozen=True)
@@ -26,6 +29,7 @@ class LoadResult:
     unavailable: int = 0
     error: str | None = None
     display_names: tuple[tuple[str, str], ...] = ()
+    resume: tuple[str, float, float] | None = None  # (item, position seconds, saved-at epoch)
 
 
 def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -39,20 +43,35 @@ def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple
     return tuple(result.items())
 
 
+def resume_record(item: object, position: object, saved_at: object, items=()) -> dict | None:
+    """A bounded one-shot resume marker for a queued item, or None when any field is unsafe."""
+    if (not isinstance(item, str) or item not in items
+            or not isinstance(position, (int, float)) or not isinstance(saved_at, (int, float))
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in (position, saved_at))
+            or not 0 <= position <= MAX_RESUME_SECONDS or saved_at <= 0):
+        return None
+    return {"item": item, "position": float(position), "saved_at": float(saved_at)}
+
+
 def write_checkpoint(path: Path, items: Iterable[str], *,
-                     display_names: Mapping[str, str] | None = None) -> None:
+                     display_names: Mapping[str, str] | None = None,
+                     resume: Mapping | None = None) -> None:
     """Atomically save queue order without session or participant credentials."""
     values = list(islice(items, MAX_ITEMS + 1))
     if len(values) > MAX_ITEMS:
         raise ValueError(f"Room queue exceeds the {MAX_ITEMS} item checkpoint limit")
     if any(not isinstance(item, str) or not item or len(item) > MAX_PATH_CHARS
-           or "\x00" in item or not Path(item).is_absolute()
+           or "\x00" in item or (native_youtube.video_id(item) is None and not Path(item).is_absolute())
            for item in values):
-        raise ValueError("Room queue checkpoint accepts absolute local file paths only")
+        raise ValueError("Room queue checkpoint accepts absolute local file paths or canonical YouTube items only")
     payload = {"schema_version": SCHEMA_VERSION, "items": values}
     names = queue_display_names(values, display_names or {})
     if names:
         payload["display_names"] = dict(names)
+    if resume:
+        marker = resume_record(resume.get("item"), resume.get("position"), resume.get("saved_at"), values)
+        if marker:
+            payload["resume"] = marker
     # Match the private writer's JSON encoding (store.Store pretty-prints with
     # sorted keys) before replacing the last readable checkpoint: escaped Unicode
     # and indentation may be much larger than the paths, and load_checkpoint
@@ -105,11 +124,19 @@ def load_checkpoint(path: Path) -> LoadResult:
 
     restored: list[str] = []
     restored_names: dict[str, str] = {}
+    seen: set[str] = set()
     names = payload.get("display_names", {})
     if not isinstance(names, dict):
         names = {}
     unavailable = 0
     for value in values:
+        if native_youtube.video_id(value) is not None:
+            if value not in seen:
+                seen.add(value)
+                restored.append(value)
+                if value in names:
+                    restored_names[value] = names[value]
+            continue
         if (not isinstance(value, str) or not value
                 or len(value) > MAX_PATH_CHARS or "\x00" in value
                 or not Path(value).is_absolute()):
@@ -145,8 +172,16 @@ def load_checkpoint(path: Path) -> LoadResult:
         except (OSError, RuntimeError, ValueError):
             unavailable += 1
             continue
-        restored.append(str(media))
+        key = str(media)
+        if key in seen:
+            continue  # a queue holds each file once; an alias of a finished upload is that file
+        seen.add(key)
+        restored.append(key)
         if value in names:
-            restored_names[str(media)] = names[value]
+            restored_names[key] = names[value]
+    saved = payload.get("resume")
+    marker = (resume_record(saved.get("item"), saved.get("position"), saved.get("saved_at"), restored)
+              if isinstance(saved, dict) else None)
     return LoadResult(tuple(restored), unavailable,
-                      display_names=queue_display_names(restored, restored_names))
+                      display_names=queue_display_names(restored, restored_names),
+                      resume=(marker["item"], marker["position"], marker["saved_at"]) if marker else None)

@@ -1,7 +1,10 @@
+import ast
 from pathlib import Path
 
+from ast_lint import dotted
 import portal
 import recovery_view
+import source_scan
 from stream_watchdog import StreamWatchdog
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -14,8 +17,12 @@ def test_web_front_page_has_live_recovery_banner():
 
 
 def test_room_state_publishes_recovery_from_the_watchdog():
-    source = (SRC / "cast_portal.py").read_text(encoding="utf-8")
-    assert '"recovery": recovery_view.view(' in source and "_stream_watchdog" in source
+    tree = source_scan.function("build", containing="cast_recovery").tree
+    keyed = [v for n in ast.walk(tree) if isinstance(n, ast.Dict)
+             for k, v in zip(n.keys, n.values)
+             if isinstance(k, ast.Constant) and k.value == "recovery"]
+    assert any(isinstance(v, ast.Call) and dotted(v.func) == "recovery_view.view" for v in keyed)
+    assert "_stream_watchdog" in [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
 
 
 def test_payload_is_json_safe_and_hidden_when_healthy():
@@ -55,10 +62,6 @@ def test_native_banner_follows_watchdog_without_redundant_redraws():
     obs(10, 10)  # progress resumes -> banner clears
     stream_watchdog.show_recovery(w)
     assert not w.recovery_banner.visible
-
-
-def test_native_window_builds_the_banner():
-    assert "self.recovery_banner = Gtk.Label" in (SRC / "cast_ui.py").read_text(encoding="utf-8")
 
 
 def test_defaults_detect_stalls_fast_and_allow_two_restarts():

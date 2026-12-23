@@ -243,7 +243,10 @@ class RemoteAcquisition:
                     last = counters
                     progress(counters[0], counters[1])
                 if state == "transfer":
-                    result = collector.collect(job_id)
+                    result = collector.collect(job_id, cancelled=cancelled)
+                    if result == "cancelled" or (result != "queued" and cancelled()):
+                        host.cancel(job_id)
+                        raise links.LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
                     if result == "queued":
                         return self._adopt(job_id, Path(directory))
                     if result == "failed":
@@ -276,7 +279,10 @@ class RemoteAcquisition:
         """Move the verified incoming file into the job's own directory."""
         source = self.paths.pop(job_id)
         directory.mkdir(parents=True, exist_ok=True)
-        target = directory / ("remote" + source.suffix)
+        # The worker's optional display name only renames this private copy (already
+        # sanitised: no separators, bounded); absent (old worker) keeps "remote".
+        stem = self.collector.names.pop(job_id, None) if self.collector is not None else None
+        target = directory / ((stem or "remote") + source.suffix)
         shutil.move(str(source), str(target))
         return links._safe_media(directory, target)
 
@@ -319,21 +325,26 @@ class CompositeProvider:
     def capabilities(self) -> dict:
         return self.remote.capabilities()
 
-    def search_available(self) -> bool:
+    def _local_search_available(self) -> bool:
         local = self.local
-        return bool((local is not None and local.capabilities().get("youtube")
-                     and callable(getattr(local, "search_youtube", None))) or self.remote.search_offers())
+        if not callable(getattr(local, "search_youtube", None)):
+            return False
+        available = getattr(local, "search_available", None)
+        return bool(available() if callable(available) else local.capabilities().get("youtube"))
+
+    def search_available(self) -> bool:
+        return bool(self._local_search_available() or self.remote.search_offers())
 
     def search_youtube(self, value, cancelled):
-        local = self.local
-        if (local is not None and local.capabilities().get("youtube")
-                and callable(getattr(local, "search_youtube", None))):
-            return local.search_youtube(value, cancelled)
+        if self._local_search_available():
+            return self.local.search_youtube(value, cancelled)
         return self.remote.search_youtube(value, cancelled)
 
-    def acquire(self, source, directory, stage, progress, cancelled, frontier=None):
+    def acquire(self, source, directory, stage, progress, cancelled, frontier=None, metadata=None):
         if self.local is not None and self.local.capabilities().get(source.kind):
             extra = {"frontier": frontier} if frontier is not None and getattr(self.local, "supports_frontier", False) is True else {}
+            if metadata is not None and getattr(self.local, "supports_early_metadata", False) is True:
+                extra["metadata"] = metadata
             return self.local.acquire(source, directory, stage, progress, cancelled, **extra)
         return self.remote.acquire(source, directory, stage, progress, cancelled)
 
@@ -359,9 +370,16 @@ def ensure_jobs(portal, cfg: dict):
                                           "_portal_source": "link",
                                           "_portal_auth_key": owner})
 
+        # Reuse the room-owned provider while its background qualification runs.
+        # A second instance would never observe the launcher published on the first.
+        provider = getattr(server, "link_readiness_provider", None)
+        if provider is None:
+            provider = links.CommandProvider(kinds)
+        elif frozenset(provider.kinds) != frozenset(kinds):
+            # Do not widen the room's captured owner permission during mesh startup.
+            return None
         server.link_jobs = links.LinkJobs(Path(portal.uploads.root) / "link-acquisitions",
-                                          links.CommandProvider(kinds), deliver,
-                                          server.session_key_active)
+                                          provider, deliver, server.session_key_active)
         return server.link_jobs
     except Exception:  # noqa: BLE001 - optional convenience, never affects the room
         return None

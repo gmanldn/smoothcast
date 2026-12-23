@@ -27,6 +27,23 @@ def _addr_ok(ip) -> bool:
     return link_egress.is_public_address(str(ip))
 
 
+def _ascii_host(host: str) -> str | None:
+    """IDNA-mapped ASCII host, as resolvers will see it; None if unencodable or percent-encoded.
+
+    Compatibility forms (full-width digits, ideographic dots, enclosed letters) map to
+    ASCII under IDNA, so the address policy must run on the mapped form (#3028).
+    """
+    if "%" in host and ":" not in host:    # IPv6 zone ids are judged by the address policy
+        return None
+    if host.isascii():
+        return host
+    try:
+        mapped = host.encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError:
+        return None
+    return mapped or None
+
+
 def validate(url: str) -> tuple[str | None, str]:
     """(canonical_url, "") or (None, reason)."""
     if not isinstance(url, str) or not url.strip():
@@ -42,6 +59,10 @@ def validate(url: str) -> tuple[str | None, str]:
         host = (parts.hostname or "").rstrip(".").lower()
     except ValueError:
         return None, "That link is not valid."
+    ascii_host = _ascii_host(host)
+    if ascii_host is None:
+        return None, "That link is not valid."
+    host = ascii_host
     if parts.scheme not in ("http", "https"):
         return None, "Only http and https links are supported."
     if parts.username or parts.password:

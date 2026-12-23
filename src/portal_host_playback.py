@@ -26,6 +26,9 @@ def _value(cfg: dict, key: str):
     return cfg.get(key)
 
 
+MAX_SKIPPED = 100_000
+
+
 class PlaybackChoiceError(ValueError):
     """A refused request; the message is authored copy safe to show the host."""
 
@@ -56,6 +59,8 @@ def apply(w, payload: dict) -> dict:
     if current is None or key is None or not current.server.session_key_is_host(key):
         raise PortalRequestError(403, "Only the host computer can change playback settings")
     op = payload.get("op")
+    if not isinstance(op, str):
+        raise PortalRequestError(400, "Unknown playback action.")
     try:
         if op == "state":
             pass
@@ -64,6 +69,10 @@ def apply(w, payload: dict) -> dict:
             if type(value) not in (int, float) or not 0.05 <= value <= 40:
                 raise PlaybackChoiceError("Choose a speed between 0.05x and 40x.")
             w._set_speed(float(value))
+            if getattr(w, "speed_applies_live", True) is False:
+                # No faked readiness: a windowless host only saves the speed for the next cast.
+                return {**state(w.cfg), "speed_applied": "next_session",
+                        "speed_note": "Saved. This speed applies to the next cast, not the current one."}
         elif op == "sleep_set":
             minutes = payload.get("minutes")
             if type(minutes) is not int or minutes not in SLEEP_MINUTES:
@@ -84,7 +93,10 @@ def apply(w, payload: dict) -> dict:
             if additions:
                 w._enqueue(additions)
             result = state(w.cfg)
-            result["playlist"] = {"added": len(additions), "skipped": int(payload.get("skipped") or 0)}
+            skipped = payload.get("skipped")  # advisory display count from the client: never trust its type
+            if type(skipped) is not int or not 0 <= skipped <= MAX_SKIPPED:
+                skipped = 0
+            result["playlist"] = {"added": len(additions), "skipped": skipped}
             return result
         elif op == "playlist_save":
             result = state(w.cfg)

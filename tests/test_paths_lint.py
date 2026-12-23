@@ -38,15 +38,18 @@ XDG_ALLOWLIST = {
     # Run before ``paths`` is importable (bootstrap/installer, no src on sys.path).
     "setup/auto_update.py": 2,
     "setup/install_location.py": 1,
+    # Runs before paths is importable; sc.py has only setup/ on sys.path; stdlib-only by
+    # design (#3020). Verdict (#3492): allowlist was incomplete, not code wrong.
+    "setup/portable_cache.py": 1,
     # Demo sandbox: reads the profile's own XDG_CONFIG_HOME and must fail
     # closed rather than fall back to the real home (docstring + one read).
     "src/demo_mode.py": 2,
     # Demo sandbox: writes the isolated profile's XDG_* env for the child.
     "src/demo_session.py": 2,
+    # Launcher pins the core's resolved roots into the worker unit env (values come from paths.py).
+    "setup/cast_agent_service.py": 2,
     # Env scrub list naming the variables to clear in GUI tests (not a path).
-    "src/gui_test_safety.py": 2,
     # Leftovers: bare XDG root (no cast-control suffix) for non-app locations.
-    "src/preferences_update_ui.py": 1,  # systemd user-unit root
     "src/portal_uploads.py": 1,  # held by another lease (#2819); migrate later
     "src/streamer.py": 1,  # stream owner file; plan-first module, leave
 }

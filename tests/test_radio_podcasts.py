@@ -69,3 +69,39 @@ def test_new_badge_and_per_resident_progress():
     s.set_progress("mum", "g1", 30)
     s.set_progress("", "g1", 5)
     assert s.get_progress("sam", "g1") == 600 and s.get_progress("mum", "g1") == 30 and s.get_progress(None, "g1") == 0.0
+
+
+def _feed(date: str) -> bytes:
+    return (b'<rss version="2.0"><channel><title>S</title><item><title>E</title><guid>g</guid><pubDate>'
+            + date.encode() + b'</pubDate><enclosure url="https://cdn.example.com/1.mp3" type="audio/mpeg"/>'
+            b"</item></channel></rss>")
+
+
+def _published(date: str):
+    feed, _ = rp.parse_feed(_feed(date))
+    return feed["episodes"][0]["published"]
+
+
+def test_an_offsetless_pubdate_is_utc_whatever_the_host_zone():
+    import os
+    import time
+    saved = os.environ.get("TZ")
+    results = set()
+    try:
+        for zone in ("UTC", "America/Los_Angeles", "Asia/Kolkata"):
+            os.environ["TZ"] = zone
+            time.tzset()
+            results.add(_published("Mon, 01 Jan 2024 12:00:00 -0000"))
+    finally:
+        if saved is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+    assert results == {1704110400.0}
+
+
+def test_out_of_range_or_garbled_pubdates_become_unknown_not_errors():
+    assert _published("Mon, 01 Jan 2024 12:00:00 +9999") is None
+    assert _published("not a date") is None
+    assert _published("Mon, 01 Jan 2024 12:00:00 GMT") == 1704110400.0

@@ -10,6 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import media_probe_runner
 import streamer
 import castctl
 
@@ -37,7 +38,7 @@ class MediaCompatibilityTests(unittest.TestCase):
                 ],
             }
             result = subprocess.CompletedProcess([], 0, json.dumps(payload), "")
-            with mock.patch.object(streamer.subprocess, "run", return_value=result):
+            with mock.patch.object(media_probe_runner, "_ffprobe_cancellable", return_value=result):
                 media = streamer.ffprobe(path)
         self.assertAlmostEqual(media.duration, 123.5)
         self.assertAlmostEqual(media.fps, 59.94, places=1)

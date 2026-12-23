@@ -18,8 +18,9 @@ import update_status as us  # noqa: E402
 RUNNING = "b" * 40
 CANDIDATE = "c" * 40
 
-VERSION_OLD = 'MAJOR = 2\nMINOR = 4\nPATCH = 40\nBUILD_ALLOCATION = "a" * 40\n__version__ = f"{MAJOR}.{MINOR}.{PATCH}"\n'
-VERSION_NEW = VERSION_OLD.replace("PATCH = 40", "PATCH = 41").replace('"a" * 40', '"b" * 40')
+VERSION_OLD = ('MAJOR = 2\nMINOR = 4\nPATCH = 40\nBUILD_ALLOCATION = "'
+               + "a" * 40 + '"\n__version__ = f"{MAJOR}.{MINOR}.{PATCH}"\n')
+VERSION_NEW = VERSION_OLD.replace("PATCH = 40", "PATCH = 41").replace("a" * 40, "b" * 40)
 
 
 def write_tree(root: Path, files: dict[str, str]) -> None:
@@ -60,6 +61,15 @@ def test_scope_none_for_docs_tests_and_an_identity_version_bump(tmp_path):
     assert verdict["scope_for"] == CANDIDATE
     assert verdict["scope_against"] == RUNNING
     assert verdict["core_paths"] == []
+
+
+def test_executable_allocation_still_requires_restart_scope(tmp_path):
+    installed = installed_tree(tmp_path / "app", files={"src/version.py": VERSION_OLD})
+    stage = stage_tree(tmp_path / "staged", {
+        "src/version.py": VERSION_NEW.replace('"' + "b" * 40 + '"', '"b" * 40')})
+    verdict = A.scope_for_stage(installed, stage)
+    assert verdict["scope"] == "core"
+    assert "src/version.py" in verdict["core_paths"]
 
 
 def test_scope_core_when_a_source_file_changes(tmp_path):

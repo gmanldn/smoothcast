@@ -63,7 +63,9 @@ def test_staged_update_waits_for_playback_and_never_restarts_itself():
     assert ready.state == "ready" and ready.actions == ("restart_now", "restart_when_idle")
     busy = d(candidate=B, candidate_signed=True, phase="staged", active_commit=A, staged_commit=B, playing=True)
     assert busy.state == "awaiting_idle" and busy.actions == ("restart_when_idle",)
-    assert "will not restart during playback" in busy.detail
+    assert "after playback" in busy.headline
+    assert "Playback stays uninterrupted" in busy.detail
+    assert not busy.running_new_version
 
 
 def test_activation_journal_states_have_honest_wording():
@@ -404,3 +406,42 @@ def test_preferences_preserve_exact_failed_target_from_journal(tmp_path, monkeyp
     facts = uf.facts_for_preferences({}, root=tmp_path, stage_root=stage)
     assert facts.journal_target == B
     assert us.describe(facts).state == "rolled_back"
+
+
+def test_silent_settlement_never_requests_restart_or_claims_loaded_code_changed():
+    settled = dict(active_commit=B, previous_commit=A, journal_state="settled",
+                   journal_target=B, applied_commit=B, applied_version="2.6.999")
+    result = d(**settled)
+    assert result.state == "current" and result.running_new_version
+    assert "restart_now" not in result.actions
+    assert A in result.running_line and "2.6.999" in result.running_line
+    assert d(**{**settled, "applied_commit": None}).state == "unconfirmed"
+    assert d(**settled, candidate=C, staged_commit=C, phase="staged",
+             pinned=True, qualified=True).state == "ready"
+
+
+def test_failed_later_candidate_preserves_confirmed_applied_identity():
+    result = d(active_commit=B, previous_commit=A, journal_state="rolled_back",
+               journal_target=C, applied_commit=B, applied_version="2.6.999")
+    assert result.state == "rolled_back"
+    assert "remains selected" in result.detail
+    assert A in result.running_line and B[:7] in result.running_line
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_verified_restart_free_stage_never_recommends_restart(playing):
+    facts = dict(candidate=B, staged_commit=B, phase="staged", active_commit=A,
+                 pinned=True, qualified=True, playing=playing)
+    pending = d(**facts, restart_scope="none")
+    assert pending.state == "settlement_pending"
+    assert pending.actions == ("check_now",)
+    assert not pending.running_new_version
+    assert "classified as restart-free" in pending.detail
+    for scope in (None, "core", "unknown"):
+        conservative = d(**facts, restart_scope=scope)
+        assert conservative.state == ("awaiting_idle" if playing else "ready")
+    for qualified in (False, None):
+        waiting = d(**{**facts, "qualified": qualified}, restart_scope="none")
+        assert waiting.state == "waiting_checks"
+    invalid = d(**{**facts, "staged_commit": C}, restart_scope="none")
+    assert invalid.state == "unconfirmed"

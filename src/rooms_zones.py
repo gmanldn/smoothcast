@@ -9,6 +9,7 @@ import secrets
 from pathlib import Path
 
 import store
+from name_key import name_key
 
 VERSION = 1
 ICONS = ("tv", "sofa", "bed", "kitchen", "garden", "office")
@@ -30,13 +31,13 @@ class Rooms:
                     self.rooms = {r["id"]: r for r in rooms if isinstance(r, dict) and "id" in r}
                     try:
                         self.tombstones = {k: float(v) for k, v in tombstones.items()}
-                    except (ValueError, TypeError):
+                    except (ValueError, TypeError, OverflowError):
                         self.tombstones = {}
 
     # -- editing -------------------------------------------------------
     def add(self, name: str, icon: str, now: float) -> str | None:
         name = (name or "").strip()[:MAX_NAME]
-        if not name or len(self.rooms) >= MAX_ROOMS or any(r["name"].lower() == name.lower() for r in self.rooms.values()):
+        if not name or len(self.rooms) >= MAX_ROOMS or any(name_key(r["name"]) == name_key(name) for r in self.rooms.values()):
             return None
         rid = "room" + secrets.token_hex(4)
         self.rooms[rid] = {"id": rid, "name": name, "icon": icon if icon in ICONS else "tv", "receivers": [],
@@ -50,7 +51,7 @@ class Rooms:
 
     def rename(self, rid: str, name: str, now: float) -> bool:
         name = (name or "").strip()[:MAX_NAME]
-        if rid not in self.rooms or not name or any(k != rid and r["name"].lower() == name.lower() for k, r in self.rooms.items()):
+        if rid not in self.rooms or not name or any(k != rid and name_key(r["name"]) == name_key(name) for k, r in self.rooms.items()):
             return False
         self.rooms[rid]["name"] = name
         self._touch(rid, now)
@@ -109,7 +110,7 @@ class Rooms:
                 if cur is None or ts > cur["updated_at"]:
                     self.rooms[rid] = {**r, "receivers": list(r.get("receivers") or [])}
                     changed += 1
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             return changed
         if changed:
             self._dedupe_receivers()
