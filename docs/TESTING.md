@@ -213,6 +213,8 @@ only; the symlink and foreign-user guards never touch real user files.
 - Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
   static, because any conftest change makes `impact_select` run the full suite.
 
+**Affected-test selection (#8840):** `scripts/ci/impact_select.py` selects the full suite when a change touches what conftest runs for every test: module level, hooks, helpers, autouse-fixture imports and fixture-loaded modules whose import changes outside state. Fixtures must stay plain `@pytest.fixture` / `(autouse=True)` for their lazy imports to be narrowed; other forms count as always run. Python changes always owe the early-guard and checkout-walking tests. Residual: a fixture-only transitive import could affect a test that never imports it. The nightly audit judges only the runs' combined change, which is often fail-closed, so it is weak evidence here.
+
 **Micro lane (#3444).** `agent.py ship` runs compile, `ruff check` and serial pytest over 1-3 files
 (`process_budget.micro_eligible`) on a separate micro permit pool (`<budget dir>/micro`,
 its own FIFO queue), so they no longer wait behind a batch or bare pytest session that
