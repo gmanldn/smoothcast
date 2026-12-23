@@ -142,7 +142,6 @@ LIVE_CSS += r"""
 #dashboard #homePanel #playback,#dashboard #homePanel #quickCastCard{
   border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none
 }
-#dashboard #homePanel #playback .np-transport button,
 #dashboard #homePanel #quickCastCard .actions button,
 #dashboard #homePanel #quickCastCard .actions a,
 #dashboard #homePanel .home-actions .home-action,
