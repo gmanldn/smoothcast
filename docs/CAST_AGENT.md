@@ -342,8 +342,14 @@ Automatic bootstrap fallback now defers shared-runtime repairs whenever durable
 playback generation pins exist or cannot be read (#8334). Compatible immutable
 managed switches remain eligible. This is a conservative runtime protection
 fence, not generation-specific environments or evidence-based pin retirement.
-Explicit operator maintenance and concurrent runtime mutation still require
-separate lifecycle fencing and qualification.
+Source-copy installers (including the clean-runtime context within them) and
+experimental worker verification/pin publication now share a separate,
+nonblocking runtime lock. The installer rechecks pins inside that lock before
+copying and holds it through bootstrap/rollback; the worker releases the lock
+only after the durable pin exists, before manager I/O. The persistent node's
+lifetime source/update locks are independent of this new lock. Direct in-place
+bootstrap, older installer code, orphaned subprocess recovery and evidence-based
+pin removal still require qualification or further lifecycle fencing.
 
 `setup/cast_agent_service.py` submits the existing fake-only agent to a fixed,
 independent systemd user service from the exact verified managed generation.

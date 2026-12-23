@@ -17,6 +17,7 @@ import subprocess
 import sys
 import uuid
 
+import install_location
 import managed_activation as ma
 import managed_retire
 import managed_startup
@@ -124,8 +125,10 @@ def start_experimental_agent(root: Path, commit: str, *, target: str | None = No
     if (not sys.platform.startswith("linux")
             or (os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1" and run is subprocess.run)):
         raise OSError("independent service launch requires a Linux user manager")
-    command = launch_command(root, commit, target=target, address=address)
-    # Durable before submission (#8334): an ambiguous manager reply or a dead
-    # worker must not let retirement remove the release it may execute.
-    managed_retire.pin_active_generation(Path(root), commit)
+    # Verify and pin while excluding cooperating runtime/source replacement.
+    # After the pin is published, installers refuse even if the manager has
+    # not yet executed the worker. Do not hold the lock across manager I/O.
+    with install_location.playback_runtime_lock(Path(root)):
+        command = launch_command(root, commit, target=target, address=address)
+        managed_retire.pin_active_generation(Path(root), commit)
     run(command, check=True, timeout=15, capture_output=True, text=True)

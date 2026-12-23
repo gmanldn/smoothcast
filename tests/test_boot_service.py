@@ -511,6 +511,22 @@ def test_agent_launch_refuses_unverified_or_changed_generation(world, monkeypatc
     with pytest.raises(ValueError, match="changed during verification"):
         service.start_experimental_agent(root, commit, run=run)
 
+def test_agent_admission_refuses_runtime_replacement(world, monkeypatch):
+    import install_location
+    import managed_retire
+
+    root, _, calls, run = world
+    service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
+    with install_location.playback_runtime_lock(root):
+        with pytest.raises(install_location.InstallBusy):
+            service.start_experimental_agent(root, commit, run=run)
+    assert not calls
+    assert managed_retire.pinned_generations(root) == set()
+    service.start_experimental_agent(root, commit, run=run)
+    assert len(calls) == 1
+    assert managed_retire.pinned_generations(root) == {commit}
+
+
 def test_agent_generation_is_durably_pinned_before_manager_submission(world, monkeypatch):
     import managed_retire
 
