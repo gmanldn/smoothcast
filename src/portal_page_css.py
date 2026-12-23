@@ -135,6 +135,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0}
 #findPanel .find-work-details>.muted,#findPanel .find-work-empty{font-size:.8rem;line-height:1.3;padding:var(--sc-space-xs) var(--sc-space-sm) 6px;overflow-wrap:anywhere}
 #findPanel #magnetResults .queue-item{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-sm)}
+#findPanel #magnetResults .find-pick{width:20px;min-width:20px;flex:0 0 20px}
 #findPanel #magnetResults .queue-item strong{font-size:.9rem;line-height:1.25}
 #findPanel #magnetResults .queue-item>div:first-child .muted{display:inline;font-size:.8rem;line-height:1.3}
 #findPanel #magnetResults .queue-item>div:first-child>a:not([hidden]){font-size:.8rem;margin-inline-start:.5em;overflow-wrap:anywhere}
