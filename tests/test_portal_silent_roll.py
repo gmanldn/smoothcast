@@ -228,6 +228,7 @@ assert.equal(reloads,0);assert.equal(stalePage,changed);
 assert.equal(watches.length,1);
 assert.equal(resets,changed?1:0);
 assert.equal(retainedLocalFile(),true);
+if(changed)assert.match(noticeLine.textContent,/Close it to allow the automatic reload/);
 for(const state of [[true,false],[true,true],[false,false]]){
   [video.paused,video.ended]=state;
   watches[0]();assert.equal(reloads,0);
@@ -249,3 +250,31 @@ src="blob:private";assert.equal(localWatching(),true);
 root.hidden=true;assert.equal(localWatching(),false);
 window.scLocalPreview={active:()=>true};assert.equal(localWatching(),true);
 """)
+
+
+def test_host_reauthentication_sends_no_login_while_a_private_file_is_retained():
+    # Signing in ends in location.reload(), which would discard the private file (#8511).
+    if not shutil.which("node"):
+        pytest.skip("requires Node.js")
+    source = portal_page_js.JS
+    start = source.index("// Explicit host reauthentication")
+    reauth = source[start:source.index("\n})();", start) + len("\n})();")]
+    checks = r"""
+const nodes={},$=id=>nodes[id]||(nodes[id]={hidden:false,value:"",textContent:"",disabled:false,
+  addEventListener(type,fn){this["on"+type]=fn}});
+const posts=[],post=async path=>{posts.push(path);return {room:{can_rename:true}}};
+const matchingBuild=()=>true,PIN_REQUIRED=false;
+let csrf="token",held=true;
+retainedLocalFile=()=>held;
+""" + reauth + r"""
+window.scSetLocalHostAccess(true);
+const submit=()=>nodes.hostAccessLogin.onsubmit({preventDefault(){}});
+(async()=>{
+  await submit();
+  assert.deepEqual(posts,[]);assert.equal(reloads,0);
+  assert.match(nodes.hostAccessStatus.textContent,/Close your local file/);
+  held=false;await submit();
+  assert.deepEqual(posts,["/api/login"]);assert.equal(reloads,1);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(["node", "-"], input=HARNESS + checks, check=True, text=True, timeout=60)
