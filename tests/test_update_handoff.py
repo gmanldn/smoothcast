@@ -130,3 +130,54 @@ def test_collect_evidence_fails_closed_and_commits_only_with_real_buffer():
     assert uh.ready(uh.prepare(uh.Handoff(), gap, 10.0, 20.0), gap, 10.5).reason == "buffer_short"
     bad = uh.collect_evidence(dict(rx, owner=None), 10.0, **kw)
     assert uh.prepare(uh.Handoff(), bad, 10.0, 20.0).reason == "invalid_prepare"
+
+
+def _receipt_evidence(received_at, now, *, max_age_s=5.0, expires_at=100.0):
+    receipt = {"owner": "rx-1", "position": 10.0, "ranges": [(0, 45)],
+               "received_at": received_at}
+    return uh.collect_evidence(receipt, now, process_id=10, source_lease="lease-a",
+                               candidate="cand-1", worker="w1", epoch=3,
+                               endpoint="http://h:1/m", expires_at=expires_at,
+                               max_age_s=max_age_s)
+
+
+@pytest.mark.parametrize("phase", ["ready", "commit"])
+def test_collected_receipt_cannot_outlive_freshness_at_transition(phase):
+    ev = _receipt_evidence(9.0, 10.0)
+    prepared = uh.prepare(uh.Handoff(), ev, 10.0, 20.0)
+    assert prepared.state == uh.PREPARING
+    if phase == "ready":
+        result = uh.ready(prepared, ev, 14.0)
+    else:
+        ready = uh.ready(prepared, ev, 11.0)
+        assert ready.state == uh.READY
+        result = uh.commit(ready, ev, 14.0)
+    assert result.state == uh.ABORTED
+    assert result.reason == "receipt_stale_or_uncertain" and result.rollback_required
+
+
+def test_fresh_receipt_renews_delivery_proof_not_authority():
+    ev = _receipt_evidence(9.0, 10.0, expires_at=20.0)
+    prepared = uh.prepare(uh.Handoff(), ev, 10.0, 20.0)
+    fresh = _receipt_evidence(14.0, 15.0, expires_at=100.0)
+    ready = uh.ready(prepared, fresh, 15.0)
+    assert ready.state == uh.READY
+    assert ready.bound.expires_at == 20.0
+    assert uh.commit(ready, fresh, 16.0).state == uh.COMMITTED
+    newer = _receipt_evidence(19.0, 20.0)
+    assert uh.commit(ready, newer, 20.0).reason == "evidence_expired"
+
+
+def test_receipt_downgrade_regression_and_deadline_extension_refused():
+    ev = _receipt_evidence(9.0, 10.0)
+    h = uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 20.0), ev, 11.0)
+    assert h.state == uh.READY
+    assert uh.commit(h, replace(ev, receipt_at=None, receipt_deadline=None), 11.0).reason == "receipt_missing"
+    assert uh.commit(h, _receipt_evidence(8.0, 11.0), 11.0).reason == "receipt_regressed"
+    assert uh.commit(h, _receipt_evidence(9.0, 11.0, max_age_s=30.0), 11.0).reason == "receipt_deadline_extended"
+
+
+@pytest.mark.parametrize("received,now,age", [(0.0, 5.0, 5.0), (-1.0, 0.0, 5.0),
+                                               (10.0, 10.0, 0.0), (10.0, 10.0, float("inf"))])
+def test_collector_rejects_invalid_or_expired_receipt_deadline(received, now, age):
+    assert _receipt_evidence(received, now, max_age_s=age) is None
