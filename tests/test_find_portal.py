@@ -171,6 +171,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
     for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
+    assert '<p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite">' in html
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html
     assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html

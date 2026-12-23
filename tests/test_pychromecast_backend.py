@@ -1,6 +1,7 @@
 """GTK-free tests for the persistent Google Cast adapter."""
 from __future__ import annotations
 
+import datetime
 import sys
 import uuid
 import os
@@ -1625,5 +1626,85 @@ def test_direct_cast_replacement_cannot_inherit_paused_media(change, media_names
             model.observe("tv", sample, ours=False)
             assert model.active() and model.snapshot()["title"] == "New episode"
             assert sample["player_state"] == "PLAYING"
+    finally:
+        backend.close()
+
+
+def _real_media_cast():
+    """A fake receiver with the installed library's own media controller (no socket)."""
+    media = pytest.importorskip("pychromecast.controllers.media")
+    cast = FakeCast()
+    cast.status.app_id, cast.status.session_id, cast.status.display_name = "APP", "s", "Spotify"
+    controller = cast.media_controller = media.MediaController()
+    controller.send_message = mock.Mock()  # nothing reaches a receiver
+
+    def reply(*status):
+        controller.receive_message(None, {"type": "MEDIA_STATUS", "status": list(status)})
+
+    return cast, controller, reply
+
+
+_PAUSED_EPISODE = {"mediaSessionId": 1, "playerState": "PAUSED", "currentTime": 90,
+                   "media": {"contentId": "episode", "metadata": {"title": "Old episode"}}}
+
+
+def test_empty_media_status_reply_retires_a_paused_external_episode():
+    # A receiver with no media session answers an empty list, which the library
+    # leaves unapplied while still notifying listeners with the old status (#8664).
+    from headless_external import ExternalPlayback
+
+    cast, _controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    model = ExternalPlayback(submit=lambda *_args, **_kwargs: False)  # no lookups
+    try:
+        backend.scan(timeout=0)
+        reply(_PAUSED_EPISODE)
+        model.observe("tv", backend.info("Living Room"), ours=False)
+        assert model.snapshot()["paused"] is True
+        # A confirmed pause and a sparse update of the same session stay visible.
+        reply(_PAUSED_EPISODE)
+        reply({"mediaSessionId": 1, "playerState": "PAUSED"})
+        assert backend.info("Living Room")["title"] == "Old episode"
+        reply()
+        for _ in range(2):  # later receiver-only reports must not restore it
+            sample = backend.info("Living Room")
+            assert sample["player_state"] == "UNKNOWN"
+            assert "title" not in sample and "content_id" not in sample
+            cast.status_listener.new_cast_status(cast.status)
+        model.observe("tv", sample, ours=False)
+        assert model.snapshot() is None
+        reply({"mediaSessionId": 2, "playerState": "PLAYING",
+               "media": {"metadata": {"title": "New episode"}}})
+        assert backend.info("Living Room")["title"] == "New episode"
+    finally:
+        backend.close()
+
+
+def test_empty_media_status_reply_keeps_the_finished_reason():
+    cast, _controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        reply(_PAUSED_EPISODE)
+        reply({"mediaSessionId": 1, "playerState": "IDLE", "idleReason": "FINISHED"})
+        reply()
+        sample = backend.info("Living Room")
+        assert (sample["player_state"], sample["idle_reason"]) == ("IDLE", "FINISHED")
+    finally:
+        backend.close()
+
+
+def test_status_updates_within_one_clock_tick_are_both_published():
+    # Equal ``last_updated`` values are not an unapplied reply (coarse clocks, #8664).
+    media = pytest.importorskip("pychromecast.controllers.media")
+    cast, _controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        with mock.patch.object(media, "datetime") as clock:
+            clock.now.side_effect = lambda _zone: datetime.datetime(2026, 1, 1, tzinfo=_zone)
+            reply(_PAUSED_EPISODE)
+            reply({"mediaSessionId": 1, "playerState": "PLAYING"})
+        assert backend.info("Living Room")["player_state"] == "PLAYING"
     finally:
         backend.close()

@@ -185,3 +185,66 @@ def test_masthead_contract_holds_at_every_breakpoint_edge_and_colour_scheme(sche
             browser.close()
     finally:
         rig.close()
+
+
+def test_catalogued_pane_titles_remain_visible_in_forced_colours():
+    """Every navigable pane keeps its labelled title in the visible content area."""
+    from playwright.sync_api import sync_playwright
+
+    import ui_tokens
+
+    panes = [item["web"] for item in ui_tokens.ROOM_SECTIONS
+             if item.get("web") and item.get("web_nav", True) is not False]
+    rig = PortalRig()
+    rig.server.pin_required = False
+    origin = f"http://{rig.host}"
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            context = browser.new_context(viewport={"width": 1100, "height": 800},
+                                          forced_colors="active", service_workers="block")
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.locator("#loginForm").wait_for(state="visible")
+            page.locator("#name").fill("Pane title accessibility")
+            page.locator("#loginForm button").click()
+            page.locator("#dashboard").wait_for(state="visible")
+
+            for width in (390, 760, 761, 960, 961, 1440):
+                page.set_viewport_size({"width": width, "height": 800})
+                for pane in panes:
+                    link = page.locator(f'#dashboard > nav a[href="#{pane}"]')
+                    link.click()
+                    panel = page.locator(f"#{pane}")
+                    panel.wait_for(state="visible")
+                    heading_id = panel.get_attribute("aria-labelledby")
+                    assert heading_id, (width, pane, "missing aria-labelledby")
+                    heading = page.locator(f"#{heading_id}")
+                    assert heading.is_visible(), (width, pane, heading_id)
+                    geometry = page.evaluate("""([panelId, headingId]) => {
+                        const panel=document.getElementById(panelId);
+                        const heading=document.getElementById(headingId);
+                        const p=panel.getBoundingClientRect();
+                        const h=heading.getBoundingClientRect();
+                        const style=getComputedStyle(heading);
+                        return {text:heading.innerText.trim(), tag:heading.tagName,
+                                title:heading.classList.contains("pane-title"),
+                                top:h.top,bottom:h.bottom,panelTop:p.top,panelBottom:p.bottom,
+                                textShadow:style.textShadow,decoration:style.textDecorationLine,
+                                scrollWidth:document.documentElement.scrollWidth,
+                                clientWidth:document.documentElement.clientWidth};
+                    }""", [pane, heading_id])
+                    case = (width, pane, heading_id)
+                    assert geometry["text"], case
+                    assert geometry["tag"] == "H2" and geometry["title"], case
+                    assert geometry["top"] >= geometry["panelTop"] - 1, case
+                    assert geometry["bottom"] <= geometry["panelBottom"] + 1, case
+                    assert geometry["top"] < geometry["panelTop"] + 120, case
+                    assert geometry["textShadow"] == "none", case
+                    assert "underline" in geometry["decoration"], case
+                    assert geometry["scrollWidth"] <= geometry["clientWidth"] + 1, case
+            browser.close()
+    finally:
+        rig.close()

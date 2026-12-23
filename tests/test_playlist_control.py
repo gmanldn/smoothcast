@@ -43,6 +43,19 @@ class PlaylistTests(unittest.TestCase):
             self.assertEqual(skipped, 0)
             self.assertEqual(playlist.read_text().splitlines()[0], "#EXTM3U")
 
+    def test_round_trip_keeps_sibling_names_starting_with_hash_tilde_or_space(self):
+        with TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            items = []
+            for name in ("#41 intro.mp3", "~draft.mp4", " lead.mkv", "plain.mp4"):
+                (base / name).write_bytes(b"x")
+                items.append(str(base / name))
+            playlist = base / "p.m3u"
+            playlist_control.save_playlist(playlist, items)
+            tracks, skipped = playlist_control.load_playlist(playlist)
+            self.assertEqual(tracks, items)
+            self.assertEqual(skipped, 0)
+
     def test_playlist_with_media_tree_survives_folder_move(self):
         with TemporaryDirectory() as folder:
             base = Path(folder).resolve()

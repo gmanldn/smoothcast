@@ -2551,7 +2551,13 @@ class _Handler(BaseHTTPRequestHandler):
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
+                cast = body.get("cast_when_ready")
+                if cast is not None and "room:write" not in self.server.participant_capabilities(
+                        self.server.session_participant(self._cookie_token()) or "",
+                        host=self.server.session_key_is_host(owner)):
+                    return self._error(403, "This action requires the room:write capability",
+                                       code="portal.missing_capability")
+                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
             except link_acquisition.LinkError as exc:
@@ -2863,10 +2869,10 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path):
-                # Existing authenticated GTK queue authority; never cast now.
+            def deliver(owner, path, cast=None):
+                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
                 self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link",
+                                                   "_portal_source": "link", "_portal_link_cast": cast,
                                                    "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
                 self.uploads.root / "link-acquisitions", provider, deliver,
@@ -3177,7 +3183,7 @@ __SC_OPEN_LOCAL__
 <div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
 <details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
-<details id="nowMore" class="help np-diagnostics np-more"><summary title="Inspect measured streaming performance, recent playback activity and control guidance.">Stream info, activity and help</summary><div class="help-body">
+<details id="nowMore" class="help np-diagnostics np-more"><summary title="Inspect measured streaming performance, recent playback activity and control guidance.">Stream info, activity and help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <details id="streamHealth" class="help np-diagnostics" title="Inspect measured server throughput, latency, decoder evidence and recovery counts."><summary>Stream health</summary><div class="help-body">
 <p class="field-hint">Recent measurements from the SmoothCast streaming server. Direct or external playback may not produce these measurements.</p>
 <dl aria-label="Stream measurements">
@@ -3306,7 +3312,7 @@ __SC_ROOM_GLANCE__
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>

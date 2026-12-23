@@ -117,13 +117,21 @@ def _discard(path: pathlib.Path) -> None:
 
 
 def _extract_one(source: pathlib.Path, attachment: FontAttachment, destination: pathlib.Path) -> bool:
-    """Extract one attachment, returning True only for a valid bounded font."""
+    """Extract one attachment, returning True only for a valid bounded font.
+
+    The attachment is written when the input is opened, so the null output
+    must end at once: ``-t 0`` over video/audio only. Mapping every stream
+    (attachments and sparse subtitles never reach the time limit) made
+    FFmpeg demux the whole film for each font, and a slow or large source
+    then hit the timeout and lost the font.
+    """
     try:
         result = subprocess.run(
             [
                 media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                 "-dump_attachment:t:" + str(attachment.ordinal), str(destination),
-                "-i", str(source), "-map", "0", "-c", "copy", "-f", "null", "-",
+                "-i", str(source), "-t", "0", "-map", "0:v?", "-map", "0:a?",
+                "-c", "copy", "-f", "null", "-",
             ],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False,
         )

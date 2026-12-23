@@ -1851,3 +1851,131 @@ def test_user_submit_promotes_matching_speculative_job(tmp_path):
     finally:
         provider.resume.set()
         jobs.close()
+
+
+def _inline_prewarm(monkeypatch, tmp_path, during_fetch=None, digest_of=None):
+    """Run the prewarm inline against a real durable catalogue in ``tmp_path``."""
+    from concurrent.futures import Future
+    import task_runtime
+
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+    scopes, fetched = [], []
+
+    class Runtime:
+        def scope(self, deadline):
+            scopes.append(task_runtime.Scope(deadline))
+            return scopes[-1]
+
+        def submit(self, lane, scope, work):
+            future = Future()
+            future.set_result(work(scope))
+            return future
+
+    def search(launcher, curl, title, cancelled, deadline):
+        fetched.append(title)
+        digest = next(row[2] for row in (first, second) if row[0] == title)
+        if during_fetch:
+            during_fetch(scopes[-1])
+        return [{"id": digest_of or digest, "title": title, "size": 1,
+                 "license": "https://creativecommons.org/licenses/by/3.0/",
+                 "source": "WebTorrent · Blender Foundation", "kind": "film",
+                 "seeders": None, "seed_provenance": "unknown"}]
+
+    monkeypatch.setattr(acquisition.magnet_catalogue.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
+    monkeypatch.setattr(acquisition, "_webtorrent_results", search)
+    monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
+
+    def run(enabled=lambda: True):
+        monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+        return acquisition._warm_reviewed_catalogue("launcher", "curl", enabled)
+
+    def stored():
+        return [acquisition.magnet_catalogue.has_observation("webtorrent", row[2])
+                for row in (first, second)]
+
+    return run, stored, fetched
+
+
+def test_catalogue_prewarm_persists_and_then_fetches_only_what_is_missing(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
+    assert stored() == [False, False]  # a cold store is missing, not unreadable
+    assert run()
+    assert stored() == [True, True] and len(fetched) == 2
+    assert run()
+    assert len(fetched) == 2
+
+
+def test_catalogue_prewarm_opt_out_blocks_admission_without_cooldown(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
+    assert not run(enabled=lambda: False)
+    assert fetched == [] and stored() == [False, False]
+
+
+@pytest.mark.parametrize("revoke", ["cancel", "opt_out"])
+def test_catalogue_prewarm_stops_and_commits_nothing_when_revoked_mid_fetch(
+        monkeypatch, tmp_path, revoke):
+    allowed = [True]
+
+    def during_fetch(scope):
+        if revoke == "cancel":
+            scope.cancel()
+        else:
+            allowed[0] = False
+
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, during_fetch=during_fetch)
+    assert run(enabled=lambda: allowed[0])
+    assert len(fetched) == 1 and stored() == [False, False]
+
+
+def test_catalogue_prewarm_never_commits_a_mismatched_identity(monkeypatch, tmp_path):
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, digest_of="0" * 40)
+    assert run()
+    assert len(fetched) == 2 and stored() == [False, False]
+    assert acquisition.magnet_catalogue.has_observation("webtorrent", "0" * 40) is False
+
+
+def test_link_jobs_delivers_provider_progress_only_while_owner_is_active():
+
+    class SearchProvider:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            assert value == "Sintel"
+            on_source("archive", [{"id": "a" * 40, "title": "Sintel"}])
+            return [{"id": "a" * 40, "title": "Sintel"}]
+
+    jobs = object.__new__(acquisition.LinkJobs)
+    jobs.provider = SearchProvider()
+    jobs.owner_active = lambda owner: owner == "guest"
+    jobs._closed = False
+    delivered = []
+
+    result = jobs.search_magnets("guest", "Sintel", on_source=lambda *item: delivered.append(item))
+    assert [source for source, _ in delivered] == ["archive"]
+    assert result == delivered[0][1]
+
+
+def test_link_jobs_suppresses_provider_progress_after_owner_revocation():
+    active = [True]
+
+    class SearchProvider:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            active[0] = False
+            on_source("archive", [{"id": "a" * 40, "title": "Sintel"}])
+            return []
+
+    jobs = object.__new__(acquisition.LinkJobs)
+    jobs.provider = SearchProvider()
+    jobs.owner_active = lambda _owner: active[0]
+    jobs._closed = False
+    delivered = []
+
+    with pytest.raises(acquisition.LinkError) as error:
+        jobs.search_magnets("guest", "Sintel", on_source=lambda *item: delivered.append(item))
+    assert error.value.status == 403
+    assert delivered == []

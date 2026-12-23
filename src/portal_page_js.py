@@ -202,6 +202,9 @@ if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
   if(csrf!==d.csrf){
+    dismissedExternalQueueKey=null;
+    nowRow=null;
+    paintIncomingSoon();
     resetSmartUpload();
     if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   }
@@ -460,6 +463,8 @@ function renderNowIdentity(s,titleCopy){
       a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
     linkBox.hidden=!links.length}
   const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  const synopsis=$("nowSynopsis"),synopsisText=s.active&&s.external_view?description.slice(0,500):"";
+  if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
   if(f){const value=release?titleCopy:"";if(f.textContent!==value)f.textContent=value;f.hidden=!value}
@@ -1531,6 +1536,9 @@ function paintIncoming(){
         const target=li._remove;if(!target||remove.disabled)return;
         if(target.kind!=="external")return actOnQueueLink(target);
         if(nowRow?.remove?.key!==target.key)return;
+        if(document.activeElement===remove)$("openUploadEntry")?.focus({preventScroll:true});
+        const feedback=$("queueFeedback");
+        if(feedback)feedback.textContent="Paused external playback hidden from this Queue.";
         dismissedExternalQueueKey=target.key;nowRow=null;paintIncomingSoon();
       });
       const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
@@ -4027,7 +4035,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     void drain();
   }
   const groupOpen={};
-  let kindFilter="",lastStatus="",staleNote="",pickBar=null;
+  let kindFilter="",lastStatus="",staleNote="",pickBar=null,pickSeq=0;
   // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
   const pickedRows=()=>[...out.querySelectorAll(".find-pick:checked")].filter(c=>!c.closest(".find-group")?.hidden);
   function syncPicks(){
@@ -4043,12 +4051,21 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       text.setAttribute("role","status");text.setAttribute("aria-live","polite");
       add.type="button";add.className="tiny";add.textContent="Add to queue";
       clear.type="button";clear.className="tiny secondary";clear.textContent="Clear selection";
+      const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
+      cast.addEventListener("click",async()=>{
+        // Ticked order first; rows ticked by a group checkbox keep their shown order.
+        const picks=pickedRows().sort((a,b)=>(Number(a.dataset.picked)||Infinity)-(Number(b.dataset.picked)||Infinity)||0);
+        const items=picks.map(c=>c.closest("li")?.castNow).filter(Boolean);
+        for(const c of picks)c.checked=false;
+        syncPicks();
+        await castRows(items);
+      });
       add.addEventListener("click",()=>{
         for(const c of pickedRows()){const b=c.closest("li")?.querySelector(".queue-actions button");if(b&&!b.disabled)b.click();c.checked=false}
         syncPicks();
       });
       clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,clear);out.after(bar);pickBar={bar,text};
+      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
   }
@@ -4075,6 +4092,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
+  async function castRows(items){
+    const session=csrf;
+    if(!items.length)return;
+    try{
+      const target=await confirmDeviceTarget(session);
+      if(!target){status.textContent="Cast now not requested.";return}
+      const batch="cast-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+      for(const [rank,send] of items.entries()){
+        if(csrf!==session)return;
+        await send({target,batch,rank});
+      }
+    }catch(err){status.textContent=err.message}
+  }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
     const row=document.createElement("li");row.className="queue-item";
@@ -4096,18 +4127,28 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
-    add.addEventListener("click",async()=>{
-      if(add.disabled||!alive())return;
+    const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
+    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");actions.append(cast);
+    const submit=async intent=>{
+      if(!alive()||(!intent&&add.disabled))return;
       // Cached readiness is advisory; the authenticated server admits or rejects the request.
-      add.disabled=true;add.textContent="Submitting…";
+      add.disabled=true;cast.disabled=true;add.textContent="Submitting…";
       try{
-        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id});
-        if(alive()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
+        // A second request for the same download needs its own id, or it only replays the first receipt.
+        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,
+          request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
+        if(alive()){
+          add.textContent="Download requested";cast.disabled=Boolean(intent);
+          status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
+        }
         void refresh();
-      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
-    });
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}
+    };
+    add.addEventListener("click",()=>submit(null));
+    cast.addEventListener("click",()=>castRows([submit]));
+    row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
-    pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",syncPicks);
+    pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
     row.append(info,actions,pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");

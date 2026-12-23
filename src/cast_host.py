@@ -288,6 +288,7 @@ class HeadlessHost(SessionMixin):
         self._external_display_clock = None
         self._external_runtime = None
         self._force_transcode_once = False
+        self._decoder_ladder = None
         self._last_cast_path = None
         self._playback_attempt = None
         self._recovery_plan = None

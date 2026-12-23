@@ -544,3 +544,31 @@ def test_peer_setup_checks_readiness_after_refresh_and_redacts_refresh_failure(m
         assert "/private" not in status["message"]
     finally:
         hm._link.update(state="idle", message="")
+
+
+def _finish_setup(monkeypatch, on_ready):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb: started.append(cb))
+    hm._link.update(state="idle", message="")
+    assert hm.start_link_setup(on_ready)["status"] == 202
+    started[0](True, "Qualified search tools: curl.")
+    status = hm.link_setup_status()
+    hm._link.update(state="idle", message="")
+    return status
+
+
+def test_link_setup_reports_actual_room_readiness(monkeypatch):
+    for state, needle in (("ready", "can now download"), ("owner_off", "off in Settings"),
+                          ("restart_needed", "Restart SmoothCast"), ("search_only", "search only")):
+        status = _finish_setup(monkeypatch, lambda s=state: s)
+        assert status["state"] == "ok" and needle in status["message"], state
+    missing = _finish_setup(monkeypatch, None)
+    assert missing["state"] == "ok" and "Restart SmoothCast" in missing["message"]
+
+    def boom():
+        raise RuntimeError("/secret/path")
+    failed = _finish_setup(monkeypatch, boom)
+    assert failed["state"] == "failed" and "secret" not in failed["message"]

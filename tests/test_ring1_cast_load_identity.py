@@ -786,6 +786,17 @@ def test_equal_up_next_revision_never_reinserts_consumed_prefix():
     assert agent.handle("status", {"session": sid})["result"]["up_next"]["items"] == []
     assert len(queue["items"]) == 1
 
+    newer = {"revision": 8, "items": [{"item_id": "c", "media": "/media/c.mkv"}]}
+    accepted = agent.handle("set_up_next", {"session": sid, "up_next": newer,
+                            "expected_generation": 2, "op_id": "newer"})
+    assert accepted["result"] == {"revision": 8, "applied": True}
+
+    stale = agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                         "expected_generation": 2, "op_id": "older-replay"})
+    assert stale["result"] == {"revision": 8, "applied": False}
+    assert agent.handle("status", {"session": sid})["result"]["up_next"] == newer
+
+
 
 def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
     import cast_agent_client as client

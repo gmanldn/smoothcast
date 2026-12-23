@@ -400,3 +400,43 @@ def test_unconfirmed_or_rearmed_stream_does_not_inherit_receiver_identity():
     assert w.feed({"player_state": "UNKNOWN", "app_id": "NEW",
                    "receiver_session_id": "session-b"}) is None
     assert events == [] and w.item == "b"
+
+
+@pytest.mark.parametrize("terminal,kind,allow_recovery", [
+    ({"player_state": "UNKNOWN", "app_id": "OTHER"}, rw.LOST, False),
+    ({"player_state": "UNKNOWN", "receiver_session_id": "session-b"}, rw.LOST, False),
+    (status("PLAYING", "other-url"), rw.LOST, False),
+    (status("IDLE", idle_reason="CANCELLED"), rw.LOST, False),
+    (status("IDLE", idle_reason="INTERRUPTED"), rw.LOST, False),
+    (status("IDLE"), rw.LOST, False),
+    (status("IDLE", idle_reason="FINISHED", is_active_input=False), rw.LOST, False),
+    (status("IDLE", idle_reason="FINISHED", is_stand_by=True), rw.LOST, False),
+    (status("IDLE", idle_reason="ERROR"), rw.FAILED, True),
+    (None, rw.LOST, True),
+])
+def test_recovery_eligibility_follows_receiver_evidence(terminal, kind, allow_recovery):
+    events = []
+    w = rw.ReceiverWatch(events.append, miss_limit=1)
+    w.arm("a", generation=17, require_content_identity=True)
+    assert w.bind_content(OURS, generation=17)
+    assert w.feed(status("PLAYING", app_id="CC1AD845",
+                         receiver_session_id="session-a")) is None
+    event = w.feed(terminal)
+    assert event.kind == kind and event.generation == 17
+    assert event.allow_recovery is allow_recovery
+    assert events == [event] and w.item is None
+    assert w.feed(terminal) is None
+
+
+def test_youtube_session_replacement_never_offers_old_playback_recovery():
+    import native_youtube
+
+    video = "dQw4w9WgXcQ"
+    w = rw.ReceiverWatch(lambda event: None)
+    w.arm(native_youtube.item(video), generation=4)
+    first = {"player_state": "PLAYING", "app_id": native_youtube.APP,
+             "content_id": video, "receiver_session_id": "session-a", "media_session_id": 1}
+    assert w.feed(first) is None
+    event = w.feed(dict(first, media_session_id=2))
+    assert event.kind == rw.LOST and event.generation == 4
+    assert event.allow_recovery is False
