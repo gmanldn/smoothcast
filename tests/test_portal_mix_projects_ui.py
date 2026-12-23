@@ -24,6 +24,8 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     for operation in ('op:"list"', 'op:"get"', 'op:"switch"',
                       'op:"create"', 'op:"rename"', 'op:"save"', 'op:"apply"'):
         assert operation in portal_mix_project_ui.JS
+    assert 'op:"switch",id,base_revision:d.project.revision' in portal_mix_project_ui.JS
+    assert "This project changed while opening" in portal_mix_project_ui.JS
     assert "projectApplyChoicesButton" in portal_mix_project_ui.HTML
     assert "in one save" in portal_mix_project_ui.HTML
     assert "preferred_subtitle_languages" in portal_mix_project_ui.JS

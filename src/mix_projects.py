@@ -151,11 +151,14 @@ class MixProjects:
 
         return self._mutate(change)
 
-    def switch(self, project_id: str) -> dict[str, Any]:
-        """Select the current project. Selection only; never starts playback."""
+    def switch(self, project_id: str, base_revision: int) -> dict[str, Any]:
+        """Select the current project only when its observed revision is current."""
         def change(data: dict) -> dict[str, Any]:
-            if project_id not in data["projects"]:
+            project = data["projects"].get(project_id)
+            if project is None:
                 return {"status": "missing"}
+            if project["revision"] != base_revision:
+                return {"status": "conflict", "revision": project["revision"]}
             data["current"] = project_id
             return {"status": "saved"}
 

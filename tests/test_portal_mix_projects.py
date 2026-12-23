@@ -30,6 +30,19 @@ def test_stale_save_is_a_conflict_that_changes_nothing(tmp_path):
     assert s.get(pid)["media"] == ["m1"]
 
 
+def test_stale_switch_is_a_conflict_and_does_not_select_project(tmp_path):
+    s = _store(tmp_path)
+    first = ops.handle(s, {"op": "create", "name": "A"}, host=True)[1]["project"]
+    second = ops.handle(s, {"op": "create", "name": "B"}, host=True)[1]["project"]
+    assert ops.handle(s, {"op": "save", "id": first["id"], "base_revision": 1,
+                          "media": ["m1"]}, host=True)[0] == 200
+
+    code, body = ops.handle(s, {"op": "switch", "id": first["id"],
+                                "base_revision": 1}, host=True)
+    assert (code, body["status"], body["revision"]) == (409, "conflict", 2)
+    assert s.current_id() == second["id"]
+
+
 def test_invalid_input_is_a_typed_400_never_a_traceback(tmp_path):
     s = _store(tmp_path)
     for payload in ({"op": "nope"}, {"op": "create", "name": ""}, {"op": "create", "name": 5},
@@ -41,7 +54,7 @@ def test_invalid_input_is_a_typed_400_never_a_traceback(tmp_path):
 
 def test_missing_name_taken_and_failed_writes_map_to_distinct_statuses(tmp_path, monkeypatch):
     s = _store(tmp_path)
-    assert ops.handle(s, {"op": "switch", "id": "nope"}, host=True)[0] == 404
+    assert ops.handle(s, {"op": "switch", "id": "nope", "base_revision": 1}, host=True)[0] == 404
     ops.handle(s, {"op": "create", "name": "A"}, host=True)
     code, body = ops.handle(s, {"op": "create", "name": "a"}, host=True)
     assert (code, body["status"], body["reason"]) == (409, "refused", "name_taken")

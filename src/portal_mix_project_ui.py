@@ -121,10 +121,10 @@ JS = r'''(()=>{
     loading=true;open.disabled=true;list.disabled=true;status.textContent="Opening project…";
     try{
       const d=await post("/api/mix-projects",{op:"get",id});if(!alive(s,g))return;
-      if(HOST_CLIENT){const changed=await post("/api/mix-projects",{op:"switch",id});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
+      if(HOST_CLIENT){const changed=await post("/api/mix-projects",{op:"switch",id,base_revision:d.project.revision});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
       paint(d.project,d.media);list.value=id;
       status.textContent=HOST_CLIENT?"Opened “"+d.project.name+"” · saved revision "+d.project.revision+". Playback was not changed.":"Opened “"+d.project.name+"” read-only. Only the room host can select a project for the room.";
-    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";retry.hidden=false}
+    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":error.status===409?"This project changed while opening. Reload the project list before retrying.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";retry.hidden=false}
     finally{if(alive(s,g)){loading=false;open.disabled=!list.value;list.disabled=!list.options.length||!list.options[0].value}}
   }
   list.addEventListener("change",()=>{if(list.value)void openProject(list.value)});
