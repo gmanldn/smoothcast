@@ -1404,8 +1404,8 @@ function initYoutube(){
 }
 function initMagnets(){
   let generation=0,pending=null,busy=false,shownQuery="",shownSession="",staleNote="",searchNote="";
-  let kindOverride="";
-  const rows=new Map();
+  let kindOverride="",progressBox=null;
+  const rows=new Map(),progressRows=new Map();
   function applyKind(){}
   function syncKindSession(){}
   function invalidate(){generation++;pending=null}
