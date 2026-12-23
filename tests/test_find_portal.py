@@ -231,10 +231,10 @@ class Element {
   querySelectorAll(selector){return this.children.flatMap(child=>[...(selector==="."+child.className?[child]:[]),...child.querySelectorAll(selector)])}
 }
 const elements={},$=id=>elements[id]??=new Element();
-const document={createElement:()=>new Element()};
+const created=[],document={createElement:()=>{const element=new Element();created.push(element);return element}};
 const localStorage={getItem:()=>null,setItem(){}};
 let csrf="paired",youtubeSearchBusy=false,linkCapabilities={youtube_search:true,magnet_search:true};
-let linkStorageAvailable=true, calls=[],mode="empty",resolveOld;
+let linkStorageAvailable=true, calls=[],mode="empty",resolveOld,resolveMagnetStream,staleSource,streamSignal;
 let submissions=[],admission="reject",resolveSubmission,refreshes=0;
 const updateLinkControls=()=>{},clock=()=>"",refresh=()=>{refreshes++};
 async function post(url,body){
@@ -254,6 +254,10 @@ async function post(url,body){
           ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
 }
 async function postMagnetStream(body,signal,onSource){
+  if(mode==="delayed-stream"){
+    streamSignal=signal;staleSource=onSource;
+    return new Promise(resolve=>{resolveMagnetStream=resolve});
+  }
   calls.push(["/api/search/magnets",body.q]);
   onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}]});
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}],
@@ -305,6 +309,13 @@ const event=type=>input.dispatchEvent(new Event(type));
   input.value="Another film";event("input");event("sc-find-submit");event("sc-find-external");
   mode="empty";resolveOld({results:[]});await tick();await tick();
   assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/magnets","Open film"],["/api/search/magnets","Another film"],["/api/search/youtube","Another film"]]);
+  linkCapabilities.youtube_search=false;mode="delayed-stream";event("sc-find-external");await tick();
+  assert.equal(typeof staleSource,"function");
+  input.value="Replacement query";event("input");
+  assert.equal(streamSignal.aborted,true,"superseded stream is cancelled");
+  staleSource({results:[{id:"c".repeat(40),title:"Stale result"}]});
+  assert.equal(created.filter(element=>element.className==="find-progress-results").length,0,"old stream cannot paint into the replacement query");
+  resolveMagnetStream({results:[]});await tick();await tick();
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
