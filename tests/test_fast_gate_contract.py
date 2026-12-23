@@ -237,3 +237,15 @@ def test_all_lanes_green_with_evidence_is_the_only_pass():
     jobs = {name: "success" for name in qb.REQUIRED_JOBS}
     assert qb.evaluate(jobs, {n: frozenset() for n in jobs}, {}).ok is True
     assert ld.promotion_verdict(qb.REQUIRED_JOBS, {n: ("success", True) for n in qb.REQUIRED_JOBS}) == ld.PASS
+
+
+def test_source_change_runs_the_quick_guards_first_in_one_process():
+    """#8882: a starved per-file pool merged a raw thread its own guard would refuse."""
+    assert set(fast_gate.SOURCE_GUARDS) <= set(fast_gate.EARLY_WARNING_TESTS)
+    steps = agent.plan_checks(["src/portal.py"], {name: "" for name in fast_gate.SOURCE_GUARDS})
+    pytest_steps = [(label, cmd) for label, cmd in steps if label.startswith("pytest")]
+    label, cmd = pytest_steps[0]
+    assert label.startswith("pytest source guards")
+    assert "tests/test_raw_threads.py" in cmd and "-n" not in cmd
+    assert agent._split_pytest(cmd) is None
+    assert all("tests/test_raw_threads.py" not in other for _, other in pytest_steps[1:])

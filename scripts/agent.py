@@ -2618,6 +2618,12 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     skipped = set(skip)
     chosen = [t for t in tests_for(changed, tests) if t not in skipped]
     chosen += [t for t in extra if t not in chosen and t not in skipped]
+    if any(f.startswith("src/") for f in py):
+        guards = [g for g in fast_gate.SOURCE_GUARDS if g not in skipped and (ROOT / g).is_file()]
+        if guards:
+            chosen = [t for t in chosen if t not in guards]
+            steps.append((f"pytest source guards ({len(guards)} files)",
+                          [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *guards]))
     if chosen:
         chosen = fast_gate.ship_order(chosen, changed, STATIC_GUARDS)
         xdist = ["-n", "auto"] if len(chosen) > 3 else []
@@ -2717,7 +2723,7 @@ def _split_pytest(cmd: list[str]) -> tuple[list[str], list[str]] | None:
     if "pytest" not in cmd:
         return None
     files = [t for t in cmd if _TEST_FILE.match(t)]
-    if len(files) < PYTEST_BATCH_MIN:
+    if len(files) < PYTEST_BATCH_MIN or set(files) <= set(fast_gate.SOURCE_GUARDS):
         return None
     base: list[str] = []
     drop = False
