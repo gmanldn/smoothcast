@@ -153,6 +153,8 @@ def matching_works(name, candidates):
             rank = 2
         elif f" {wanted} " in f" {actual} ":
             rank = 1
+        elif row.get("query_match") is True:  # #8802: the catalogue matched on more than the title
+            rank = 0
         else:
             continue
         year = row.get("year")

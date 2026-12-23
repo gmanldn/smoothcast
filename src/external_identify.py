@@ -17,6 +17,8 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
+import find_film_wikidata
+
 from external_identity import _EPISODE_MARKER
 
 MAX_TEXT = 120
@@ -603,4 +605,6 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     wanted = _normal(title)
     matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
     matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+    if kind == "film" and not matches and not cancelled():
+        matches = find_film_wikidata.find_films(title, lambda url: _get(fetch, url), cancelled)
     return matches[:20]
