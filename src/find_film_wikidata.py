@@ -10,11 +10,14 @@ import difflib
 import re
 from urllib.parse import urlencode
 
+import task_runtime
+
 _FILM = "haswbstatement:P31=Q11424"
 _DESCRIBED = re.compile(r"((?:18|19|20|21)\d{2})\b.*\bfilm\b")
 _ADULT = re.compile(r"\b(?:porn\w*|erotic)\b", re.IGNORECASE)
 
 
+_PAIR_SECONDS = 8.0  # longer than any one bounded read
 _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 
 
@@ -35,17 +38,29 @@ def _pages(data) -> dict:
     return pages if isinstance(pages, dict) else {}
 
 
+def _both(first, second) -> tuple:
+    """Run two reads together: each costs about a second through the sandbox."""
+    done = []
+    runtime = task_runtime.shared()
+    # A runtime-owned thread, not a pool slot: this already runs inside one.
+    thread = runtime.spawn_daemon("find-film-read", runtime.scope(), lambda _: done.append(second()),
+                                  thread_name="find-film-read")
+    one = first()
+    if thread is None:  # the runtime is shutting down
+        return one, second()
+    thread.join(_PAIR_SECONDS)
+    return one, done[0] if done else None
+
+
 def _search(text: str, fetch) -> dict:
-    """One search, plus one for titles Wikidata stores only as "all languages"."""
-    pages = _pages(fetch(url(text)))
-    untitled = [key for key, page in pages.items()
-                if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label")]
-    if untitled:
-        shared = _pages(fetch(url(text, "mul")))
-        for key in untitled:
+    """English titles, plus those Wikidata stores only as "all languages"."""
+    pages, shared = map(_pages, _both(lambda: fetch(url(text)),
+                                      lambda: fetch(url(text, "mul"))))
+    for key, page in pages.items():
+        if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label"):
             label = ((shared.get(key) or {}).get("entityterms") or {}).get("label")
             if label:
-                pages[key].setdefault("entityterms", {})["label"] = label
+                page.setdefault("entityterms", {})["label"] = label
     return pages
 
 
@@ -83,22 +98,27 @@ def find_films(name: str, fetch, cancelled) -> list[dict]:
     wanted = _words(name)
     if not wanted:
         return []
-    # A trailing actor's name may not be indexed: try once without the last word.
-    for words in (wanted, wanted[:-1] if len(wanted) > 2 else []):
-        if not words or cancelled():
-            break
-        rows = _rows(_search(" ".join(words), fetch), wanted)
-        if rows:
-            return rows
-    if cancelled():
-        return []
-    # Nothing matched as typed: ask for near spellings of the longer words.
+    rows = _rows(_search(" ".join(wanted), fetch), wanted)
+    if rows or cancelled():
+        return rows
+    # A trailing actor's name may not be indexed: try without the last word,
+    # and at the same time near spellings of the longer words.
     fuzzy = " ".join(word + "~" if len(word) > 2 and word not in _FILLER else word
                      for word in wanted)
-    rows = _rows(_search(fuzzy, fetch), wanted, _close)
+
+    def shortened():
+        return _rows(_search(" ".join(wanted[:-1]), fetch), wanted) if len(wanted) > 2 else []
+
+    def near():
+        return _rows(_search(fuzzy, fetch), wanted, _close)
+
+    rows, close = _both(shortened, near)
+    close = close or []
+    if rows:
+        return rows
     # A plain misspelling of one title should name that title alone.
     typed = [word for word in wanted if word not in _FILLER]
-    whole = [row for row in rows if len(found := [
+    whole = [row for row in close if len(found := [
         word for word in _words(row["title"]) if word not in _FILLER]) == len(typed)
         and all(map(_close, typed, found))]
-    return whole or rows
+    return whole or close

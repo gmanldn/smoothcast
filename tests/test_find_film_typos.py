@@ -31,7 +31,8 @@ def test_misspelled_title_names_that_film_alone(typed, title):
     replies = [(title, 1991), ("The Lost World: Jurassic Park", 1997), ("The Prince of Thieves", 1948)]
     found = find_film_wikidata.find_films(typed, _search(replies, seen), lambda: False)
     assert [row["title"] for row in found] == [title]
-    assert "~" in seen[-1] and not any("~" in text for text in seen[:-1])
+    # The words as typed are tried first; near spellings only when they find nothing.
+    assert "~" not in seen[0] and any("~" in text for text in seen)
 
 
 def test_unrelated_films_are_not_offered_for_a_misspelling():
@@ -48,4 +49,5 @@ def test_correct_spelling_never_asks_for_near_spellings():
             "label": ["Jaws"], "description": ["1975 film by Steven Spielberg"]}}}}}
 
     assert find_film_wikidata.find_films("jaws", fetch, lambda: False)[0]["year"] == 1975
-    assert len(seen) == 1 and "%7E" not in seen[0]
+    # One round: the two title languages together, never near spellings.
+    assert len(seen) == 2 and not any("%7E" in url for url in seen)
