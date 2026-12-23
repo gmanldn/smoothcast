@@ -52,7 +52,9 @@ class PreflightTests(unittest.TestCase):
                 output.write_bytes(b"matroska sample")
                 seen["folder"] = output.parent
                 return subprocess.CompletedProcess(args, 0, "", "")
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 report = preflight.check_media(
                     media, audio_track_index=0,
                     subs_file=subtitles, burn_subs=True,
@@ -130,7 +132,9 @@ class PreflightTests(unittest.TestCase):
                 seen["args"] = args
                 Path(args[-1]).write_bytes(b"matroska sample")
                 return subprocess.CompletedProcess(args, 0, "", "")
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 preflight.check_media(media, embedded_subtitle_index=0)
             args = seen["args"]
             self.assertIn("-filter_complex", args)
@@ -194,7 +198,9 @@ class PreflightTests(unittest.TestCase):
                 Path(args[-1]).write_bytes(b"encoded motion sample")
                 return subprocess.CompletedProcess(args, 0, "", "")
 
-            with mock.patch.object(preflight.subprocess, "run", side_effect=complete):
+            with mock.patch.object(preflight.subprocess, "run", side_effect=complete), \
+                 mock.patch.object(preflight.media_probe_runner, "_ffprobe_cancellable",
+                                   side_effect=lambda args, _cancel, **_kw: complete(args)):
                 result = preflight.check_media(media)
             self.assertGreater(result.bytes_rendered, 0)
             self.assertEqual(len(rendered), 1)

@@ -949,6 +949,19 @@ def transfers_busy(roots, *, now: float | None = None, quiet_s: float = QUIET_S)
     return False
 
 
+def playback_handoff_blocks(facts: dict) -> bool:
+    """True when live playback has a bound update handoff (#8233) that is not COMMITTED.
+
+    Facts without a ``handoff`` are unchanged (legacy path). A present handoff of any other
+    type, or one not in the committed state, blocks; this never authorises anything itself.
+    """
+    if "handoff" not in facts or not facts.get("playback"):
+        return False
+    import update_handoff
+    h = facts["handoff"]
+    return not (isinstance(h, update_handoff.Handoff) and h.state == update_handoff.COMMITTED)
+
+
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
                 primaries: int, playback: bool, handoff_ok: bool,
                 transfers: bool | None, qualified: bool = False, restart_scope: object = None,
@@ -1143,6 +1156,9 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
+    if playback_handoff_blocks(f):
+        log("SmoothCast update: staged; playback handoff is not committed, current build kept.")
+        return "wait"
     if (settle_fn is not None and qualified and validate_fn is not None
             and f.get("primaries") == 1 and f.get("transfers") is False):
         # The callback independently proves exact loaded and selected identities.

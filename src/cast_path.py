@@ -23,6 +23,7 @@ import cast_failure_code
 import castctl
 import command_trace
 import direct_probe
+import decoder_fallback
 import dlna
 import errors
 import fingerprint
@@ -34,6 +35,7 @@ import playback_state
 import preflight
 import queue_metadata
 import receiver_memory
+import receiver_profiles
 import reliability_metrics
 import settings
 import streamer
@@ -44,6 +46,38 @@ import task_runtime
 
 
 CONFIG_DIR = paths.config_dir()  # GTK-free owner (#2007); kept as a name so tests can point it elsewhere
+
+def observe_ladder(media: object, model: object, *, direct: bool) -> dict | None:
+    """Observe-only decoder-ladder choice for the probed *media* (#8200 slice 1).
+
+    Reads facts already probed for the capability gate; never raises and never
+    changes the playback decision. *direct* is the decision actually taken.
+    Returns ``{"rung", "reason"}`` (reason is user-visible) or None.
+    """
+    try:
+        _label, caps = receiver_profiles.profile_for_cast_model(model)
+        streams = []
+        if getattr(media, "vcodec", ""):
+            streams.append({"kind": "video", "codec": media.vcodec})
+        for track in getattr(media, "audio_streams", None) or ():
+            streams.append({"kind": "audio", "codec": getattr(track, "codec", "")})
+        if not any(s["kind"] == "audio" for s in streams) and getattr(media, "acodec", ""):
+            streams.append({"kind": "audio", "codec": media.acodec})
+        supported = {"video": caps.video_codecs or (), "audio": caps.audio_codecs or ()}
+        step, _plan = decoder_fallback.plan_step(
+            streams, supported, () if direct else ("direct",),
+            unavailable={"remux": "not offered by this build yet"})
+        return {"rung": step.rung, "reason": step.reason}
+    except Exception:  # noqa: BLE001 - observation must never affect playback
+        return None
+
+
+def _ladder_fields(host: object, media: object) -> dict:
+    ladder = getattr(host, "_decoder_ladder", None)
+    if isinstance(ladder, dict) and ladder.get("media") is media:
+        return {"rung": ladder["rung"], "rung_reason": ladder["reason"]}
+    return {}
+
 
 class CastPathMixin:
     @command_trace.traced("desktop", "cast")
@@ -383,6 +417,11 @@ class CastPathMixin:
                     use_direct and offset == 0 and media.direct_ok and not burn and gate_ok
                     and embedded is None and not music_enabled
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
+                ladder = observe_ladder(media, model, direct=direct_eligible)
+                if ladder is not None:
+                    self._decoder_ladder = {"media": media, **ladder}
+                    install_store.record_event(
+                        "decoder_rung", {"result": ladder["rung"], "reason": "observed"})
                 if receiver_memory.should_try_direct(
                         direct_eligible, learned, receiver_key, codec_key):
                     direct_error = None
@@ -520,7 +559,8 @@ class CastPathMixin:
                 )
                 return
             self._cast_feedback = {"receiver": device, "state": "confirmed",
-                                   "message": "The TV or speaker confirmed playback."}
+                                   "message": "The TV or speaker confirmed playback.",
+                                   **_ladder_fields(self, media)}
             self._cast_starting = False
             self._dlna_cancel = None
             if self._closing:

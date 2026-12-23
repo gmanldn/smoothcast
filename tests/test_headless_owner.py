@@ -567,3 +567,106 @@ def test_confirmed_recovery_position_survives_local_retirement(monkeypatch):
     assert r.calls[-1] == ("retire",)
     assert o.handle("play", {"media": "b"})["accepted"]
     assert o._recovery_evidence is None
+
+
+def test_refused_stop_preserves_real_watch_until_confirmed_outcome():
+    import receiver_watch as rw
+
+    for state in ("PLAYING", "PAUSED"):
+        for outcome in ("finished", "failed", "lost"):
+            r = FakeReceiver()
+            o = ho.HeadlessOwner(port=r, status=rw.ReceiverStatus)
+            assert o.handle("play", {"media": "a"})["accepted"]
+            watch = o._status.watch
+            url = "http://127.0.0.1:5000/movie.m3u8"
+            watch.feed({"player_state": "PLAYING", "content_id": url})
+            if state == "PAUSED":
+                assert o.handle("pause", {})["accepted"]
+                watch.feed({"player_state": state, "content_id": url})
+            before = o.snapshot()["playback"]
+            generation = o._load_generation
+            r.ok = False
+            assert o.handle("stop", {}) == {
+                "accepted": False, "reason": "receiver_rejected", "command": "stop"}
+            assert o.snapshot()["playback"] == before
+            assert o._load_generation == generation and watch.item == "a"
+            assert r.calls.count(("stop",)) == 1
+            if outcome == "lost":
+                for _ in range(rw.MISS_LIMIT - 1):
+                    assert watch.feed(None) is None
+                event = watch.feed(None)
+            else:
+                event = watch.feed({"player_state": "IDLE", "content_id": url,
+                                    "idle_reason": "FINISHED" if outcome == "finished" else "ERROR"})
+            assert event is not None and event.kind == outcome
+            assert event.generation == generation
+            after = o.snapshot()["playback"]
+            assert after["status"] == "idle" and after["item"] is None
+            assert r.calls.count(("stop",)) == 1  # do not issue a second, blind STOP
+            assert watch.feed({"player_state": "IDLE", "content_id": url,
+                               "idle_reason": "FINISHED"}) is None
+            assert (o.snapshot()["last_error"] != "") == (outcome != "finished")
+
+
+def test_acknowledged_stop_fences_already_queued_receiver_outcomes():
+    import receiver_watch as rw
+
+    for reason in ("FINISHED", "ERROR", "CANCELLED"):
+        work = []
+        r = FakeReceiver()
+        o = ho.HeadlessOwner(port=r, spawn=work.append, status=rw.ReceiverStatus,
+                             settings=lambda: {"autonext": True})
+        assert o.handle("queue.add", {"media": "a"})["accepted"]
+        assert o.handle("queue.add", {"media": "b"})["accepted"]
+        assert o.handle("play", {"media": "a"})["accepted"]
+        work.pop(0)()
+        watch = o._status.watch
+        url = "http://127.0.0.1:5000/movie.m3u8"
+        watch.feed({"player_state": "PLAYING", "content_id": url})
+        event = watch.feed({"player_state": "IDLE", "content_id": url, "idle_reason": reason})
+        assert event is not None and len(work) == 1
+        old_generation = o._load_generation
+        assert o.handle("stop", {})["accepted"]
+        assert o._load_generation == old_generation + 1 and watch.item is None
+        work.pop(0)()
+        assert not work
+        state = o.snapshot()["playback"]
+        assert state["status"] == "idle" and state["owner"] is None
+        assert o.snapshot()["last_error"] == ""
+        assert o.recovery_offer() is None
+        assert ("load", "b") not in r.calls
+        assert r.calls.count(("stop",)) == 1
+
+
+def test_confirmed_relinquishment_cannot_offer_retry_before_external_observation():
+    for terminal in (
+        {"player_state": "UNKNOWN", "app_id": "OTHER"},
+        {"player_state": "UNKNOWN", "receiver_session_id": "session-b"},
+        {"player_state": "PLAYING", "content_id": "other-url"},
+        {"player_state": "IDLE", "idle_reason": "CANCELLED"},
+        {"player_state": "IDLE", "idle_reason": "INTERRUPTED"},
+        {"player_state": "IDLE", "idle_reason": "FINISHED", "is_active_input": False},
+        {"player_state": "IDLE", "idle_reason": "FINISHED", "is_stand_by": True},
+        {"player_state": "IDLE"},
+    ):
+        o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+        assert o.handle("play", {"media": "a"})["accepted"]
+        w = rw.ReceiverWatch(status.on_event)
+        generation = o._load_generation
+        url = "http://127.0.0.1:5000/movie.m3u8"
+        w.arm("a", generation=generation, require_content_identity=True)
+        assert w.bind_content(url, generation=generation)
+        assert w.feed({"player_state": "PLAYING", "content_id": url,
+                       "app_id": "CC1AD845", "receiver_session_id": "session-a"}) is None
+        assert not o.external.active()
+        sample = {"content_id": url, **terminal}
+        event = w.feed(sample)
+        assert event.kind == rw.LOST and event.allow_recovery is False
+        assert o.snapshot()["playback"]["status"] == "idle"
+        assert o.snapshot()["playback"]["owner"] is None
+        assert o.recovery.pending is None and o.recovery_offer() is None
+        assert o.recover(1) is not None
+        assert r.calls.count(("load", "a")) == 1
+        assert ("load", "b") not in r.calls and ("stop",) not in r.calls
+        assert r.calls.count(("retire",)) == 1
+        assert w.feed(sample) is None

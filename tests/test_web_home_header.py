@@ -262,9 +262,9 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     if width > 960 or (width > 760 and not (update or transfer)):
-                        assert abs(result["bar"]["height"] - 55) <= 1, case
+                        assert abs(result["bar"]["height"] - 92) <= 1, case
                     assert result["taglineFont"] < result["font"]
-                    assert result["tagline"]["left"] >= result["title"]["right"] - 1
+                    assert result["tagline"]["left"] >= result["title"]["right"] - 1, (case, result["tagline"], result["title"])
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
@@ -305,14 +305,19 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
         browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
         try:
             page = browser.new_page(viewport={"width": width, "height": 680},
-                                    color_scheme=scheme, java_script_enabled=False,
-                                    service_workers="block", reduced_motion="reduce")
+                                    color_scheme=scheme, service_workers="block",
+                                    reduced_motion="reduce")
             page.route("**/*", lambda route: route.continue_()
                        if route.request.url.startswith(origin + "/") else route.abort())
             page.goto(origin + "/", wait_until="domcontentloaded")
             # Actual served markup/CSS and production chooser; only the external
-            # status and receiver command transport are fake.
+            # status and receiver command transport are fake. A browser with
+            # scripting disabled does not run listeners added afterwards, so keep
+            # scripting on and replace the page's own chip with the faked instance.
             page.evaluate("""() => {
+                document.getElementById("receiverChip")?.remove();
+                document.getElementById("receiverDialog")?.remove();
+                document.getElementById("receiverDefaultBanner")?.remove();
                 document.documentElement.classList.remove("sc-boot");
                 document.getElementById("scBoot").hidden = true;
                 window.receiverCalls = [];
@@ -333,7 +338,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 55) <= 1
+                assert abs(original["height"] - 92) <= 1
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()
@@ -430,5 +435,68 @@ def test_masthead_tagline_has_equal_dash_gaps_and_optical_alignment(server, sche
                 assert abs(result["offset"] - expected_offset) <= .5, case
                 assert result["height"] == result["neutralHeight"], case
                 assert result["fits"] and result["overflow"] <= 1, case
+        finally:
+            browser.close()
+
+
+def test_room_home_uses_shared_electric_glass_without_repainting_status():
+    from portal_page_finish_css import CSS
+
+    rule = re.search(r"#appBar \.home-btn\{([^}]+)\}", CSS)
+    assert rule
+    assert "border-radius:var(--sc-radius-button)" in rule.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
+    assert "color:var(--button-glass-text)" in rule.group(1)
+    assert "#appBar .home-btn:focus-visible{outline:3px solid var(--button-focus)" in CSS
+    assert "#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    assert "#appBar .home-btn{background:var(--button-glass-from);box-shadow:none;filter:none}" in CSS
+    assert "html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}" in CSS
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_home_and_native_picker_share_electric_glass(server, scheme):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, java_script_enabled=False,
+                                    service_workers="block", reduced_motion="reduce")
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                // Inert picker fixture: no upload or input event is dispatched.
+                const picker=document.createElement('input');
+                picker.type='file'; picker.id='themeFileProbe';
+                document.body.append(picker);
+            }""")
+            for width in (320, 1440):
+                page.set_viewport_size({"width": width, "height": 900})
+                for selector, pseudo in (("#homeButton", None), ("#themeFileProbe", "::file-selector-button")):
+                    style = page.locator(selector).evaluate(
+                        "(el,pseudo) => {const s=getComputedStyle(el,pseudo);return [s.backgroundImage,s.color,s.borderTopLeftRadius]}", pseudo)
+                    assert "rgb(16, 45, 73)" in style[0], (selector, style)
+                    assert "rgb(21, 63, 102)" in style[0], (selector, style)
+                    assert style[1:] == ["rgb(255, 255, 255)", "12px"], (selector, style)
+                page.locator("#themeFileProbe").evaluate("el => el.disabled=true")
+                assert page.locator("#themeFileProbe").evaluate(
+                    "el => getComputedStyle(el,'::file-selector-button').backgroundColor") == "rgb(64, 86, 107)"
+                page.locator("#themeFileProbe").evaluate("el => el.disabled=false")
+                assert page.locator("#videoFile").evaluate(
+                    "el => getComputedStyle(el,'::file-selector-button').display") == "none"
+            page.emulate_media(contrast="more")
+            assert page.locator("#homeButton").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+            assert page.locator("#themeFileProbe").evaluate(
+                "el => getComputedStyle(el,'::file-selector-button').backgroundImage") == "none"
+            page.emulate_media(forced_colors="active")
+            assert page.locator("#homeButton").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
+            assert page.locator("#themeFileProbe").evaluate(
+                "el => getComputedStyle(el,'::file-selector-button').backgroundImage") == "none"
         finally:
             browser.close()

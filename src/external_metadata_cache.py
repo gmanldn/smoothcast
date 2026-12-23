@@ -1,7 +1,6 @@
 """Durable, identity-keyed external media metadata and search index."""
 from __future__ import annotations
 
-from collections import OrderedDict
 from contextlib import closing
 import json
 import math
@@ -12,6 +11,7 @@ import threading
 import time
 
 import cache_privacy
+import external_metadata_merge as merge
 import sqlite_busy
 from media_identity import identity_key, programme_key
 from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
@@ -19,14 +19,14 @@ from external_identify import MIN_IDENTITY_CONFIDENCE, canonical_identity
 TTL = 30 * 86400
 LIMIT = 10_000
 MAX_PAYLOAD = 4096
-HOT_LIMIT = 256
-HOT_TTL = 300
+# Bounded internal timestamps are additional to the public payload budget.
+MAX_STORED_PAYLOAD = MAX_PAYLOAD + 512
 _PROVIDERS = frozenset({"Apple", "TVmaze", "Wikidata"})
 _PROVENANCE_FIELDS = frozenset({"title", "year", "runtime", "description", "genres", "imdb_id",
                                "artist", "album", "artwork"})
 _MATCH_BASES = frozenset({"exact_title_year_unique", "exact_series_episode_unique",
                           "exact_title_unique_provider_id", "exact_title_artist_album",
-                          "exact_title_artist_unique_track"})
+                          "exact_title_artist_unique_track", "direct_provider_record"})
 
 
 def _identity(query):
@@ -56,10 +56,6 @@ def _text(value, maximum):
     if not text or any(not ch.isprintable() for ch in text):
         return None
     return text
-
-
-def _search_text(value):
-    return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
 
 
 def clean_record(value):
@@ -148,6 +144,99 @@ def clean_record(value):
     return record if len(encoded.encode("utf-8")) <= MAX_PAYLOAD else None
 
 
+_FLIGHT_LIMIT = 64
+_FLIGHT_WAIT = 2.0
+_FLIGHT_POLL = 0.05
+_flight_lock = threading.Lock()
+_flights: dict[tuple[str, str], threading.Event] = {}
+
+
+def _wait_for_catalogue_flight(event, cancelled):
+    """Wait only on a background worker, without retaining the registry lock."""
+    deadline = time.monotonic() + _FLIGHT_WAIT
+    while not cancelled():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if event.wait(min(_FLIGHT_POLL, remaining)):
+            return not cancelled()
+    return False
+
+
+def _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous):
+    if cancelled():
+        return None
+    try:
+        rich = clean_record(lookup(query, cancelled))
+    except (OSError, ValueError, TimeoutError):
+        rich = None
+    if cancelled():
+        return None
+    if rich is not None:
+        if cache is not None and cache.put(query, rich):
+            # An ambiguous alias is intentionally unresolved; do not bypass it.
+            rich = cache.get(query)
+        return None if cancelled() else rich
+    if previous is not None:
+        return {key: value for key, value in previous.items() if key != "refresh_required"}
+    return None
+
+
+def resolve_public_catalogue(query, *, cache, lookup, cancelled, network):
+    """Shared cache-first resolution for public catalogue facts, on a worker.
+
+    A successful write returns the cumulative durable projection. Concurrent
+    authorised callers for the same database and query share one provider
+    attempt, then independently reread SQLite. No session data is shared.
+    """
+    if query is None or cancelled():
+        return None
+    previous = cache.get(query) if cache is not None else None
+    if cancelled():
+        return None
+    if previous is not None and not previous.get("refresh_required"):
+        return previous
+    if not network:
+        return ({key: value for key, value in previous.items() if key != "refresh_required"}
+                if previous is not None else None)
+    if not isinstance(cache, MetadataCache):
+        return _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous)
+    alias = _identity(query)
+    if alias is None:
+        return None
+    try:
+        flight_key = (str(cache.path.resolve()), alias)
+    except (OSError, RuntimeError):
+        return None
+    with _flight_lock:
+        event = _flights.get(flight_key)
+        if event is None:
+            if len(_flights) >= _FLIGHT_LIMIT:
+                return None
+            event = threading.Event()
+            _flights[flight_key] = event
+            leader = True
+        else:
+            leader = False
+    if not leader:
+        if not _wait_for_catalogue_flight(event, cancelled):
+            return None
+        rich = cache.get(query)
+        return None if cancelled() else rich
+    try:
+        # A writer may have completed between the initial miss and admission.
+        previous = cache.get(query)
+        if cancelled():
+            return None
+        if previous is not None and not previous.get("refresh_required"):
+            return previous
+        return _read_or_lookup_catalogue(query, cache, lookup, cancelled, previous)
+    finally:
+        with _flight_lock:
+            _flights.pop(flight_key, None)
+            event.set()
+
+
 def _schema(db):
     db.execute("""CREATE TABLE IF NOT EXISTS external_metadata_v2 (
         identity_id TEXT PRIMARY KEY, metadata TEXT NOT NULL, title_key TEXT NOT NULL,
@@ -177,17 +266,42 @@ def _has_fts(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_metadata_fts'").fetchone() is not None
 
 
-def _with_times(raw, observed_at, expires_at, metadata_revision=2):
+def _with_times(raw, observed_at, expires_at, metadata_revision=2, *, now):
+    """Project only live fields; legacy rows use their original row timestamp."""
     try:
-        record = clean_record(json.loads(raw))
+        payload = json.loads(raw)
+        record = clean_record(payload)
     except (ValueError, TypeError, RecursionError):
         # A damaged stored row is a cache miss, not a failure of the caller.
         return None
     if record is None:
         return None
+    stamps = payload.get("field_observed_at")
+    ranks = payload.get("field_confidence")
+    legacy = "field_observed_at" not in payload
+    legacy_ranks = "field_confidence" not in payload
+    live_times, live_ranks, expired = {}, {}, []
+    for key in merge.TIMED_FIELDS:
+        if record[key] in (None, [], ""):
+            continue
+        stamp = observed_at if legacy else stamps.get(key) if isinstance(stamps, dict) else None
+        rank = record["confidence"] if legacy_ranks else ranks.get(key) if isinstance(ranks, dict) else None
+        if (type(stamp) in (int, float) and observed_at - TTL < stamp < expires_at
+                and 0 <= now - stamp < TTL and type(rank) in (int, float)
+                and MIN_IDENTITY_CONFIDENCE <= rank <= 1.0):
+            live_times[key] = float(stamp)
+            live_ranks[key] = float(rank)
+            continue
+        record[key] = [] if key == "genres" else None
+        record["provenance"].pop(key, None)
+        expired.append(key)
+    record["field_observed_at"] = live_times
+    record["field_confidence"] = live_ranks
     record["observed_at"] = float(observed_at)
     record["expires_at"] = float(expires_at)
-    if metadata_revision < 2:
+    if expired:
+        record["expired_fields"] = expired
+    if metadata_revision < 2 or expired:
         record["refresh_required"] = True
     return record
 
@@ -196,45 +310,10 @@ class MetadataCache:
     """Cache-first metadata store, searchable by provider identity or any rich field.
 
     All SQLite and network access belongs to the existing metadata worker. The
-    bounded RAM LRU serves repeated lookups without opening the product database.
+    authoritative SQLite snapshot prevents stale instance-local metadata projections.
     """
     def __init__(self, path, *, clock=time.time):
         self.path, self.clock = Path(path), clock
-        self._lock = threading.Lock()
-        self._hot = OrderedDict()
-
-    def _hot_get(self, key):
-        now = self.clock()
-        with self._lock:
-            row = self._hot.get(key)
-            if row is None:
-                return None
-            expires_at, loaded_at, raw = row
-            observed_at = expires_at - TTL
-            if (not 0 <= now - observed_at < TTL or not 0 <= now - loaded_at < HOT_TTL
-                    or now >= expires_at):
-                self._hot.pop(key, None)
-                return None
-            self._hot.move_to_end(key)
-        try:
-            return json.loads(raw)
-        except (ValueError, TypeError, RecursionError):
-            return None
-
-    def _hot_put(self, key, record):
-        if not isinstance(key, str) or not record:
-            return
-        try:
-            raw = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-        except (TypeError, ValueError):
-            return
-        now = self.clock()
-        expires_at = record.get("expires_at", now + TTL)
-        with self._lock:
-            self._hot[key] = (expires_at, now, raw)
-            self._hot.move_to_end(key)
-            while len(self._hot) > HOT_LIMIT:
-                self._hot.popitem(last=False)
 
     def _read(self, sql, args):
         if not self.path.is_file() or self.path.is_symlink():
@@ -251,14 +330,18 @@ class MetadataCache:
         if alias is None or self.path.is_symlink():
             return None
         now = self.clock()
-        conflict = self._read("SELECT 1 FROM external_metadata_alias_conflicts_v1 "
-                              "WHERE alias=? AND expires_at>?", (alias, now))
-        if conflict is not None:
-            return None
-        row = self._read("""SELECT a.identity_id FROM external_metadata_aliases_v1 a
+        # Resolve conflicts, the alias and its target in one SQLite snapshot.
+        # A conflict or an expired target must not trigger legacy promotion.
+        row = self._read("""SELECT a.identity_id, m.metadata, m.observed_at,
+                m.expires_at, m.metadata_revision
+            FROM external_metadata_aliases_v1 a
+            LEFT JOIN external_metadata_v2 m ON m.identity_id=a.identity_id AND m.expires_at>?
             WHERE a.alias=? AND a.expires_at>? AND NOT EXISTS (
                 SELECT 1 FROM external_metadata_alias_conflicts_v1 c
-                WHERE c.alias=a.alias AND c.expires_at>?)""", (alias, now, now))
+                WHERE c.alias=a.alias AND c.expires_at>?)
+            UNION ALL SELECT NULL, NULL, NULL, NULL, NULL
+            FROM external_metadata_alias_conflicts_v1 WHERE alias=? AND expires_at>?
+            LIMIT 1""", (now, alias, now, now, alias, now))
         if row is None:
             legacy = self._read("SELECT metadata, observed_at FROM external_metadata_v1 WHERE identity=?",
                                 (alias,))
@@ -273,7 +356,7 @@ class MetadataCache:
                 upgraded["refresh_required"] = True
                 return upgraded
             return self.get_identity(upgraded["identity_id"])
-        return self.get_identity(row[0])
+        return _with_times(*row[1:], now=now) if row[1] is not None else None
 
     @staticmethod
     def _upgrade_legacy(query, raw):
@@ -289,27 +372,27 @@ class MetadataCache:
         basis = None
         record["artwork"] = None  # v1 discarded provider artwork; refresh it once
         if kind == "music" and row_kind == "music":
-            if (_search_text(record.get("title")) != _search_text(name)
-                    or _search_text(record.get("artist")) != _search_text(first)
-                    or (second and _search_text(record.get("album")) != _search_text(second))):
+            if (merge.search_text(record.get("title")) != merge.search_text(name)
+                    or merge.search_text(record.get("artist")) != merge.search_text(first)
+                    or (second and merge.search_text(record.get("album")) != merge.search_text(second))):
                 return None
             basis = "exact_title_artist_album" if second else "exact_title_artist_unique_track"
             record["confidence"] = 0.99
         elif kind == "film" and row_kind == "film":
-            if (_search_text(record.get("title")) != _search_text(name)
+            if (merge.search_text(record.get("title")) != merge.search_text(name)
                     or record.get("year") != first):
                 return None
             basis, record["confidence"] = "exact_title_year_unique", 0.99
         elif kind == "episode" and row_kind == "episode":
             match = re.fullmatch(r"(.+?)\s+S(\d{1,2})E(\d{1,3})", record.get("title", ""), re.I)
             series = re.sub(r"\s+\(\d{4}\)$", "", name) if isinstance(name, str) else ""
-            if (not match or _search_text(match[1]) != _search_text(series)
+            if (not match or merge.search_text(match[1]) != merge.search_text(series)
                     or int(match[2]) != first or int(match[3]) != second):
                 return None
             record["season"], record["episode"] = first, second
             basis, record["confidence"] = "exact_series_episode_unique", 0.99
         elif kind == "programme" and row_kind in {"film", "series"}:
-            if _search_text(record.get("title")) != _search_text(name):
+            if merge.search_text(record.get("title")) != merge.search_text(name):
                 return None
             basis = ("exact_title_year_unique" if record.get("year") is not None
                      else "exact_title_unique_provider_id")
@@ -323,21 +406,16 @@ class MetadataCache:
     def get_identity(self, identity_id):
         if not isinstance(identity_id, str) or len(identity_id) > 96 or self.path.is_symlink():
             return None
-        cached = self._hot_get(identity_id)
-        if cached is not None:
-            return cached
+        now = self.clock()
         row = self._read("SELECT metadata, observed_at, expires_at, metadata_revision FROM external_metadata_v2 "
-                         "WHERE identity_id=? AND expires_at>?", (identity_id, self.clock()))
+                         "WHERE identity_id=? AND expires_at>?", (identity_id, now))
         if row is None:
             return None
-        record = _with_times(row[0], row[1], row[2], row[3])
-        if record is not None:
-            self._hot_put(identity_id, record)
-        return record
+        return _with_times(*row, now=now)
 
     def search(self, text, *, limit=20):
         """Search title, people, album, description, genres and public provider IDs."""
-        query = _search_text(text)
+        query = merge.search_text(text)
         if not query or not self.path.is_file() or self.path.is_symlink():
             return []
         limit = max(1, min(100, limit if type(limit) is int else 20))
@@ -360,32 +438,66 @@ class MetadataCache:
                         FROM external_metadata_v2 WHERE title_key>=? AND title_key<? AND expires_at>?
                         ORDER BY confidence DESC, observed_at DESC, identity_id LIMIT ?""",
                                       (prefix, prefix + "\uffff", now, limit)).fetchall()
-            return [record for row in rows if (record := _with_times(*row)) is not None]
+            return [record for row in rows if (record := _with_times(*row, now=now)) is not None
+                    and (not record.get("expired_fields") or merge.visible_search_match(record, tokens))]
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return []
 
     def put(self, query, value, *, observed_at=None, metadata_revision=2):
         alias = _identity(query)
+        if alias is None:
+            return False
+        return self._put(alias, value, observed_at=observed_at, metadata_revision=metadata_revision)
+
+    def put_identity(self, value):
+        """Persist a validated public provider record without asserting a title alias."""
+        return self._put(None, value)
+
+    def _put(self, alias, value, *, observed_at=None, metadata_revision=2):
         record = clean_record(value)
-        if alias is None or record is None or self.path.is_symlink():
+        if record is None or self.path.is_symlink():
+            return False
+        if alias is not None and record["match_basis"] == "direct_provider_record":
             return False
         identity_id = record["identity_id"]
-        now = self.clock() if observed_at is None else observed_at
-        if (type(now) not in (int, float) or not math.isfinite(now) or now > self.clock()
+        clock_now = self.clock()
+        now = clock_now if observed_at is None else observed_at
+        if (type(now) not in (int, float) or not math.isfinite(now)
+                or not 0 <= clock_now - now < TTL
                 or type(metadata_revision) is not int or metadata_revision not in {1, 2}):
             return False
         expires_at = now + TTL
-        encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-        if len(encoded.encode("utf-8")) > MAX_PAYLOAD:
-            return False
+        record = merge.seed_field_evidence(record, now)
+        advance_identity = True
         try:
             cache_privacy.ensure_private_directory(self.path.parent)
             with closing(sqlite_busy.connect_bounded(self.path, "interactive")) as db, db:
+                # Serialize read/merge/write across independent cache instances.
+                db.execute("BEGIN IMMEDIATE")
                 _schema(db)
-                # An expired record no longer owns the identity. Remove it
-                # before a legacy promotion can be considered.
                 db.execute("DELETE FROM external_metadata_v2 WHERE identity_id=? AND expires_at<=?",
-                           (identity_id, now))
+                           (identity_id, clock_now))
+                previous_row = db.execute(
+                    "SELECT metadata, observed_at, expires_at, metadata_revision "
+                    "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
+                if previous_row and previous_row[3] == metadata_revision:
+                    previous = _with_times(*previous_row, now=clock_now)
+                    if previous is not None:
+                        advance_identity = (now >= previous_row[1]
+                                            and record["confidence"] >= previous["confidence"]
+                                            and (alias is not None
+                                                 or previous["match_basis"] == "direct_provider_record"))
+                        merged = merge.merge_sparse_record(previous, record, clean_record,
+                                                     advance_identity=advance_identity)
+                        if merged is None:
+                            return True
+                        record = merged
+                        if not advance_identity:
+                            # Supplemental evidence cannot extend the identity's TTL or alias.
+                            now, expires_at = previous_row[1], previous_row[2]
+                encoded = json.dumps(record, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+                if len(encoded.encode("utf-8")) > MAX_STORED_PAYLOAD:
+                    return False
                 db.execute("""INSERT INTO external_metadata_v2
                     (identity_id, metadata, title_key, provider, provider_id, kind, year,
                      confidence, metadata_revision, observed_at, expires_at)
@@ -396,35 +508,39 @@ class MetadataCache:
                     confidence=excluded.confidence, metadata_revision=excluded.metadata_revision,
                     observed_at=excluded.observed_at,
                     expires_at=excluded.expires_at
-                    WHERE external_metadata_v2.metadata_revision<=excluded.metadata_revision""",
-                           (identity_id, encoded, _search_text(record["title"]), record["provider"],
+                    WHERE external_metadata_v2.metadata_revision<excluded.metadata_revision
+                    OR (external_metadata_v2.metadata_revision=excluded.metadata_revision
+                        AND external_metadata_v2.observed_at<=excluded.observed_at
+                        AND external_metadata_v2.confidence<=excluded.confidence)""",
+                           (identity_id, encoded, merge.search_text(record["title"]), record["provider"],
                             str(record["provider_id"] or record["imdb_id"] or ""), record["kind"],
                             record["year"], record["confidence"], metadata_revision, now, expires_at))
                 stored_row = db.execute("SELECT metadata, observed_at, expires_at, metadata_revision "
                                         "FROM external_metadata_v2 WHERE identity_id=?", (identity_id,)).fetchone()
-                stored_record = _with_times(*stored_row) if stored_row else None
+                stored_record = _with_times(*stored_row, now=clock_now) if stored_row else None
                 if stored_record is None:
                     return False
-                conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
-                                      "WHERE alias=?", (alias,)).fetchone()
-                if conflict and conflict[0] <= now:
-                    db.execute("DELETE FROM external_metadata_alias_conflicts_v1 WHERE alias=?", (alias,))
-                    conflict = None
-                existing = db.execute("SELECT identity_id FROM external_metadata_aliases_v1 "
-                                      "WHERE alias=? AND expires_at>?", (alias, now)).fetchone()
-                if existing and existing[0] != identity_id:
-                    db.execute("DELETE FROM external_metadata_aliases_v1 WHERE alias=?", (alias,))
-                    db.execute("""INSERT INTO external_metadata_alias_conflicts_v1 VALUES (?, ?, ?)
-                        ON CONFLICT(alias) DO UPDATE SET observed_at=excluded.observed_at,
-                        expires_at=excluded.expires_at""", (alias, now, expires_at))
-                    conflict = (expires_at,)
-                if not conflict:
-                    db.execute("""INSERT INTO external_metadata_aliases_v1
-                        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(alias) DO UPDATE SET
-                        identity_id=excluded.identity_id, confidence=excluded.confidence,
-                        match_basis=excluded.match_basis, observed_at=excluded.observed_at,
-                        expires_at=excluded.expires_at""",
-                               (alias, identity_id, record["confidence"], record["match_basis"], now, expires_at))
+                if advance_identity and alias is not None:
+                    conflict = db.execute("SELECT expires_at FROM external_metadata_alias_conflicts_v1 "
+                                          "WHERE alias=?", (alias,)).fetchone()
+                    if conflict and conflict[0] <= now:
+                        db.execute("DELETE FROM external_metadata_alias_conflicts_v1 WHERE alias=?", (alias,))
+                        conflict = None
+                    existing = db.execute("SELECT identity_id FROM external_metadata_aliases_v1 "
+                                          "WHERE alias=? AND expires_at>?", (alias, now)).fetchone()
+                    if existing and existing[0] != identity_id:
+                        db.execute("DELETE FROM external_metadata_aliases_v1 WHERE alias=?", (alias,))
+                        db.execute("""INSERT INTO external_metadata_alias_conflicts_v1 VALUES (?, ?, ?)
+                            ON CONFLICT(alias) DO UPDATE SET observed_at=excluded.observed_at,
+                            expires_at=excluded.expires_at""", (alias, now, expires_at))
+                        conflict = (expires_at,)
+                    if not conflict:
+                        db.execute("""INSERT INTO external_metadata_aliases_v1
+                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(alias) DO UPDATE SET
+                            identity_id=excluded.identity_id, confidence=excluded.confidence,
+                            match_basis=excluded.match_basis, observed_at=excluded.observed_at,
+                            expires_at=excluded.expires_at""",
+                                   (alias, identity_id, record["confidence"], record["match_basis"], now, expires_at))
                 if _has_fts(db):
                     db.execute("DELETE FROM external_metadata_fts WHERE identity_id=?", (identity_id,))
                     db.execute("""INSERT INTO external_metadata_fts
@@ -445,10 +561,6 @@ class MetadataCache:
                 if _has_fts(db):
                     db.execute("""DELETE FROM external_metadata_fts WHERE identity_id NOT IN
                         (SELECT identity_id FROM external_metadata_v2)""")
-            self._hot_put(identity_id, stored_record)
-            if conflict:
-                with self._lock:
-                    self._hot.pop(alias, None)
             return True
         except (sqlite3.Error, OSError, ValueError, TypeError):
             return False

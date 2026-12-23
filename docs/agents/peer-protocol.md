@@ -85,6 +85,6 @@ a Network/health row should render it (not yet wired into `mesh_ui.py`).
 
 `python3 scripts/ci/api_compat.py --base REF [--head REF|working-tree]` diffs
 `docs/api/openapi.json` base-to-head; breaking findings exit 1. Deliberate breaks
-need an entry (kind, location, reason, ticket) in `docs/api/compat-waivers.json`.
+need an entry (kind, location, reason, ticket, expires as YYYY-MM-DD; an expired waiver stops excusing the change) in `docs/api/compat-waivers.json`.
 Old-consumer fixtures in `tests/test_api_compat.py` are frozen, never regenerated.
 Ship/CI wiring is deferred.

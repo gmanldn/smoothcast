@@ -480,8 +480,10 @@ async function walkMp4Boxes(file){
   return offset===file.size?boxes:null;
 }
 // Bounded: a slow read must never delay admission; the page then just omits the map.
-function mp4BoxesWithin(file,ms){
-  return Promise.race([walkMp4Boxes(file).catch(()=>null),new Promise(resolve=>setTimeout(resolve,ms,null))]);
+// The walk starts alongside the fingerprint and cache probe; only the wait is capped after them.
+function startMp4Boxes(file){return walkMp4Boxes(file).catch(()=>null)}
+function mp4BoxesWithin(walk,ms){
+  return Promise.race([walk,new Promise(resolve=>setTimeout(resolve,ms,null))]);
 }
 async function prepareUploadAdmission(file,session,quick,warm=null){
   // Optional metadata must never be on the transfer critical path.
@@ -999,6 +1001,7 @@ $("uploadButton").addEventListener("click",async()=>{
         showError("uploadStatus",`Preparing ${batchIndex+1}/${batchFiles.length}: ${file.name}…`);
         // Ask first whether the host already holds this exact file (#4014).
         monitorText("transferOperation","Reading local file fingerprint");
+        const mp4Walk=queueOnly?null:startMp4Boxes(file);
         const {fingerprint,hit,duration}=await prepareUploadAdmission(file,session,quickCastFlow&&!queueOnly,warmIdentity);
         warmIdentity=null;
         if(cancelUpload){await discardUpload();break}
@@ -1021,7 +1024,7 @@ $("uploadButton").addEventListener("click",async()=>{
         }
         if(cancelUpload){await discardUpload();break}
         if(!session||csrf!==session)return;
-        const mp4Boxes=queueOnly?null:await mp4BoxesWithin(file,300);
+        const mp4Boxes=queueOnly?null:await mp4BoxesWithin(mp4Walk,300);
         state=await uploadRequest("POST","/api/uploads",JSON.stringify({name:file.name,size:file.size,queue:queueOnly,cast_target:queueOnly?null:batchCastTarget,batch_index:batchIndex+1,batch_total:batchFiles.length,fingerprint,...(duration?{duration}:{}),...(mp4Boxes?{mp4_boxes:mp4Boxes}:{})}),json);
         if(typeof state.existing==="string"){
           // No bytes sent: the host cast or queued its stored copy.

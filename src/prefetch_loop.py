@@ -121,7 +121,8 @@ class PrefetchLoop:
         try:
             self._step()
         except Exception:  # noqa: BLE001 - a prefetch fault must never reach playback
-            error_log.log_throttled("prefetch.step", "Next-item prefetch step failed", code="runtime.background_job_failed")
+            error_log.log_throttled("prefetch.step", error_log.site_tag("prefetch_step") + "Next-item prefetch step failed",
+                                    code="runtime.background_job_failed")
 
     def _step(self) -> None:
         jobs = self._jobs()

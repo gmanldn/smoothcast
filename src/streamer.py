@@ -1871,6 +1871,7 @@ class Session:
         # MKV attachments. Removed when the session stops or restarts.
         self._fonts_dir: pathlib.Path | None = None
         self._growing_input_path: pathlib.Path | None = None
+        self.uploaded_sidecars = subtitle_encoding.CastSidecars(paths.runtime_dir() / "cast-captions")
 
     @property
     def mode(self) -> str:
@@ -2181,7 +2182,10 @@ class Session:
         font_attachments.cleanup_fonts(self._fonts_dir)
         self._fonts_dir = None
 
-    def stop(self, device: str, *, send_stop: bool = True) -> bool:
+    def stop(self, device: str, *, send_stop: bool = True,
+             preserve_uploaded_subtitle: pathlib.Path | None = None) -> bool:
+        if preserve_uploaded_subtitle is not None and not self.uploaded_sidecars.owns(preserve_uploaded_subtitle):
+            raise StreamError("Uploaded subtitle selection is no longer owned")
         remote_stopped = False
         state = self.state
         if state is not None and state.mode == "transcode":
@@ -2227,6 +2231,7 @@ class Session:
         # Process termination may have taken seconds. Re-read ownership rather
         # than reuse the earlier server verdict for shared filesystem cleanup.
         self._cleanup_stopped_hls(match)
+        self.uploaded_sidecars.retain(preserve_uploaded_subtitle)
         self.state = None
         self.ffmpeg = None
         self.server = None

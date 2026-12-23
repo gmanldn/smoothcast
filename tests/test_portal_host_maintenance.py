@@ -307,7 +307,7 @@ def test_manual_check_route_reports_real_admission(monkeypatch):
 
     for admission, expected in (("scheduled", 202), ("in_progress", 202),
                                 ("overdue", 409), ("ineligible", 409), ("unavailable", 503)):
-        monkeypatch.setattr(status, "request_check", lambda *a, **k: admission)
+        monkeypatch.setattr(status, "request_check", lambda *a, admission=admission, **k: admission)
         handler = H()
         assert http.route(handler, "POST", "/api/update")
         (code, body), = handler.sent
@@ -477,3 +477,98 @@ def test_peer_setup_missing_native_prerequisites_does_not_start(monkeypatch):
     handler._body_cache = {"peer": True}
     hm.link_setup_response(handler)
     assert handler.errors == [(409, "BitTorrent setup unavailable: install slirp4netns.")]
+
+
+def test_peer_setup_success_reports_actual_room_readiness(monkeypatch):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda *, peer=False: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb, *, peer=False: started.append(cb))
+    try:
+        for kinds, capabilities, expected in (
+            (("magnet",), {"magnet": True}, "available in this room"),
+            (("magnet",), {"magnet": False}, "downloads are not available"),
+            (("magnet",), None, "downloads are not available"),
+            (("youtube",), {"magnet": False}, "Owner permission is off"),
+            (None, None, "readiness could not be confirmed"),
+        ):
+            hm._link.update(state="idle", message="")
+            host = _Handler()
+            host._body_cache = {"peer": True}
+            server = host.server
+            server.link_readiness_provider = SimpleNamespace(kinds=kinds) if kinds is not None else None
+            jobs = SimpleNamespace(capabilities=lambda capabilities=capabilities: capabilities) if capabilities is not None else None
+            server.link_jobs = jobs
+            refreshed = []
+            server.refresh_link_readiness = lambda refreshed=refreshed: refreshed.append(True)
+            hm.link_setup_response(host)
+            assert host.sent == [(202, {"ok": True, "state": "running"})]
+            started.pop()(True, "Isolation qualified.")
+            status = hm.link_setup_status()
+            assert status["state"] == "ok" and expected in status["message"]
+            assert refreshed == [True] and server.link_jobs is jobs
+            assert server.link_readiness_provider is None or server.link_readiness_provider.kinds == kinds
+    finally:
+        hm._link.update(state="idle", message="")
+
+
+def test_peer_setup_checks_readiness_after_refresh_and_redacts_refresh_failure(monkeypatch):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda *, peer=False: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb, *, peer=False: started.append(cb))
+    host = _Handler()
+    host._body_cache = {"peer": True}
+    server = host.server
+    server.link_readiness_provider = SimpleNamespace(kinds=("magnet",))
+    server.link_jobs = None
+    try:
+        hm._link.update(state="idle", message="")
+        server.refresh_link_readiness = lambda: setattr(
+            server, "link_jobs", SimpleNamespace(capabilities=lambda: {"magnet": True}))
+        hm.link_setup_response(host)
+        started.pop()(True, "Isolation qualified.")
+        assert hm.link_setup_status()["message"] == "BitTorrent worker qualified and available in this room."
+
+        def broken_refresh():
+            raise RuntimeError("/private/host/path")
+
+        server.refresh_link_readiness = broken_refresh
+        hm.link_setup_response(host)
+        started.pop()(True, "Isolation qualified.")
+        status = hm.link_setup_status()
+        assert status["state"] == "failed"
+        assert status["message"] == "Isolation qualified but room worker refresh failed. Retry setup."
+        assert "/private" not in status["message"]
+    finally:
+        hm._link.update(state="idle", message="")
+
+
+def _finish_setup(monkeypatch, on_ready):
+    import link_setup
+
+    started = []
+    monkeypatch.setattr(link_setup.link_provision, "unsupported_reason", lambda: "")
+    monkeypatch.setattr(link_setup, "start_setup", lambda cb: started.append(cb))
+    hm._link.update(state="idle", message="")
+    assert hm.start_link_setup(on_ready)["status"] == 202
+    started[0](True, "Qualified search tools: curl.")
+    status = hm.link_setup_status()
+    hm._link.update(state="idle", message="")
+    return status
+
+
+def test_link_setup_reports_actual_room_readiness(monkeypatch):
+    for state, needle in (("ready", "can now download"), ("owner_off", "off in Settings"),
+                          ("restart_needed", "Restart SmoothCast"), ("search_only", "search only")):
+        status = _finish_setup(monkeypatch, lambda s=state: s)
+        assert status["state"] == "ok" and needle in status["message"], state
+    missing = _finish_setup(monkeypatch, None)
+    assert missing["state"] == "ok" and "Restart SmoothCast" in missing["message"]
+
+    def boom():
+        raise RuntimeError("/secret/path")
+    failed = _finish_setup(monkeypatch, boom)
+    assert failed["state"] == "failed" and "secret" not in failed["message"]

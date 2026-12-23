@@ -1301,6 +1301,7 @@ class _Handler(BaseHTTPRequestHandler):
             for n in nodes if isinstance(n, dict) and str(n.get("url", "")).startswith("http://"))
         mine = html.escape(self.server.hostname_label or "This computer")
         body = (_NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                .replace("/*STANDALONE_BUTTONS*/", portal_screen_page.STANDALONE_BUTTON_CSS)
                 .replace("__SC_NODES_BRAND__", smoothcast_assets.brand_svg("scNodes"))
                 .replace("__MINE__", mine).replace("__ROWS__", rows)
                 .replace("__SC_VERSION__", _display_version())
@@ -1433,6 +1434,7 @@ class _Handler(BaseHTTPRequestHandler):
         # transport changes too; only the moving playhead itself is left out.
         rate = state.get("rate")
         external = state.get("external")
+        fields += (state.get("external_app_presence"),)
         fields += (round(rate, 2) if isinstance(rate, (int, float)) else rate,
                    {k: v for k, v in external.items() if k != "position"}
                    if isinstance(external, dict) else external)
@@ -2549,7 +2551,13 @@ class _Handler(BaseHTTPRequestHandler):
                     job_id = jobs.retry(owner, body.get("id"), host=self.server.session_key_is_host(owner))
                     return self._send(202, {"ok": True, "id": job_id,
                                             "message": "Retry accepted; Up Next updates when the media is ready"})
-                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"))
+                cast = body.get("cast_when_ready")
+                if cast is not None and "room:write" not in self.server.participant_capabilities(
+                        self.server.session_participant(self._cookie_token()) or "",
+                        host=self.server.session_key_is_host(owner)):
+                    return self._error(403, "This action requires the room:write capability",
+                                       code="portal.missing_capability")
+                job_id = jobs.submit(owner, body.get("url"), body.get("request_id"), cast=cast)
                 return self._send(202, {"ok": True, "id": job_id,
                                         "message": "Download accepted; Up Next updates when the media is ready"})
             except link_acquisition.LinkError as exc:
@@ -2861,10 +2869,10 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path):
-                # Existing authenticated GTK queue authority; never cast now.
+            def deliver(owner, path, cast=None):
+                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
                 self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link",
+                                                   "_portal_source": "link", "_portal_link_cast": cast,
                                                    "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
                 self.uploads.root / "link-acquisitions", provider, deliver,
@@ -2995,6 +3003,7 @@ li a:hover{border-color:var(--accent)}
 :focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 @media(max-width:560px){.app-bar{gap:var(--sc-space-sm);padding:0 var(--sc-space-md)}.home-btn{padding:0 15px 0 11px}.app-bar strong{display:none}}
 @media(forced-colors:active){.home-btn{border:2px solid ButtonText}}
+/*STANDALONE_BUTTONS*/
 </style></head><body>
 <header class="app-bar"><span class="nodes-mark" aria-hidden="true">__SC_NODES_BRAND__</span><a class="home-btn" href="/" title="Back to this computer's room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><strong>SmoothCast</strong><span class="sc-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span><!--SC_DEMO--></header>
 <main><h1>SmoothCast in this house</h1><p>Open any computer to join its room.</p>
@@ -3158,7 +3167,7 @@ __SC_PROJECT_PANEL__
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div>
 __SC_OPEN_LOCAL__
-<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
+<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">Length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
 <progress id="progress" max="1" value="0" aria-label="Playback progress" title="Playback position relative to a known duration."></progress>
@@ -3174,7 +3183,7 @@ __SC_OPEN_LOCAL__
 <div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
 <details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
-<details id="nowMore" class="help np-diagnostics np-more"><summary title="Inspect measured streaming performance, recent playback activity and control guidance.">Stream info, activity and help</summary><div class="help-body">
+<details id="nowMore" class="help np-diagnostics np-more"><summary title="Inspect measured streaming performance, recent playback activity and control guidance.">Stream info, activity and help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <details id="streamHealth" class="help np-diagnostics" title="Inspect measured server throughput, latency, decoder evidence and recovery counts."><summary>Stream health</summary><div class="help-body">
 <p class="field-hint">Recent measurements from the SmoothCast streaming server. Direct or external playback may not produce these measurements.</p>
 <dl aria-label="Stream measurements">
@@ -3303,7 +3312,7 @@ __SC_ROOM_GLANCE__
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
 <details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>

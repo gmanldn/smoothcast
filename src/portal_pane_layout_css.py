@@ -10,6 +10,8 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 @media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}
 /* On phones the wordmark group may shrink so the tagline never pushes the page wider than the viewport. */
 @media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
+/* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
+@media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
 /* A two-line version at 361 px must still fit inside the bar (#7621). */
 @media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
 /* Keep the visible now-playing control on its own row on narrow screens
@@ -61,6 +63,14 @@ CSS = r"""/* The tagline is a sibling of the unchanged wordmark/version group. I
 #appBar .brand .site-mark{width:75px;height:75px}
 #appBar .brand .site-mark svg{width:51px;height:51px}
 @media(max-width:560px){:root:has(#appBar){--bar-h:76px}#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
+/* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark. */
+@media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:1.15rem}}
+@media(max-width:399px){#appBar .brand .site-mark{width:44px;height:44px}#appBar .brand .site-mark svg{width:34px;height:34px}}
+@media(max-width:359px){#appBar .brand h1{font-size:1.125rem}}
+/* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
+@media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
+@media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
+@media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
 /* Version and build name ride inside the update button, above its status. */
 #appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.7rem;font-weight:500;opacity:.85;margin-bottom:2px}
 """

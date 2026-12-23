@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
-from concurrent.futures import wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
@@ -148,9 +148,10 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        coverage = {}
+        coverage, found = {}, {row.get("id") for row in results if isinstance(row, dict)}
         classification, work, works = find_classify.classify_with_works(
-            query, lookup, kind, coverage=coverage)
+            query, lookup, kind, coverage=coverage, vetted=[
+                {"kind": "film", "title": title} for title, _, digest in _WEBTORRENT_FILMS if digest in found])
         if coverage:
             payload["metadata_coverage"] = coverage
         if works:
@@ -178,14 +179,24 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
     except LinkError as exc:
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if exc.status not in (502, 503, 504):
+        if exc.status not in (429, 502, 503, 504):
             raise
-        payload = magnet_search_response([], query, kind, lookup)
+        retained = []
+        if isinstance(query, str) and 3 <= len(query.strip()) <= 200:
+            policy = magnet_sources.Policy().read()
+            if any(policy[name] for name in magnet_sources.ORIGINS):
+                retained = magnet_catalogue.cached_results(_search_text(query), policy)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
+        if exc.status == 429 and not retained:
             raise
-        payload["discovery_error"] = "Magnet discovery could not complete. Try again."
+        payload = magnet_search_response(retained, query, kind, lookup)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+        if not retained and "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
+            raise
+        payload["discovery_error"] = ("Showing previously verified magnet links. Live sources could not be refreshed."
+                                      if retained else "Magnet discovery could not complete. Try again.")
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -916,8 +927,9 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
-                            policy: dict | None = None, *, observe=None, cached=None) -> list[dict]:
-    """Search applicable catalogues concurrently, under one admission and deadline."""
+                            policy: dict | None = None, *, observe=None, cached=None,
+                            on_source=None) -> list[dict]:
+    """Search concurrently, optionally reporting bounded rows on the request thread."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
     scope = None
@@ -967,39 +979,46 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             else:
                 futures[provider] = future
 
+        retained_rows = cached(text, policy) if cached is not None else []
+        if cancelled() or scope.revoked:
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if on_source is not None and retained_rows:
+            on_source("retained", [row.copy() for row in retained_rows[:policy["result_limit"]]])
+
         pending = set(futures.values())
-        # Keep one absolute deadline. A stalled adapter cannot delay a healthy
-        # one indefinitely; cooperative cancellation stops its subprocess.
         while pending and not cancelled() and not scope.revoked:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            _, pending = wait(pending, timeout=min(0.1, remaining))
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-
-        for provider, future in futures.items():
-            if not future.done() or future.cancelled():
-                failures[provider] = LinkError(504, "Magnet search timed out.")
-                continue
-            outcome = future.result()
-            if outcome is None:  # runtime declined expired work before entry
-                failures[provider] = LinkError(504, "Magnet search timed out.")
-                continue
-            rows, error = outcome
-            if error is None:
-                results[provider] = rows
-            elif isinstance(error, LinkError):
-                if error.status not in (413, 422, 502, 503, 504):
+            done, pending = wait(pending, timeout=min(0.1, remaining), return_when=FIRST_COMPLETED)
+            for provider, future in futures.items():
+                if future not in done:
+                    continue
+                if cancelled() or scope.revoked:
+                    raise LinkError(403, guest_messages.ACCESS_REMOVED)
+                outcome = None if future.cancelled() else future.result()
+                if outcome is None:  # runtime declined expired work before entry
+                    failures[provider] = LinkError(504, "Magnet search timed out.")
+                    continue
+                rows, error = outcome
+                if error is None:
+                    results[provider] = rows
+                    if on_source is not None and rows:
+                        on_source(provider, [row.copy() for row in rows[:policy["result_limit"]]])
+                elif isinstance(error, LinkError):
+                    if error.status not in (413, 422, 502, 503, 504):
+                        raise error
+                    failures[provider] = error
+                elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
+                    failures[provider] = LinkError(503, "Magnet source unavailable.")
+                else:
                     raise error
-                failures[provider] = error
-            elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
-                failures[provider] = LinkError(503, "Magnet source unavailable.")
-            else:
-                raise error
 
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        for provider, future in futures.items():
+            if future in pending:
+                failures[provider] = LinkError(504, "Magnet search timed out.")
         unique = {}
         partial_sources = set()
         failure = None
@@ -1020,9 +1039,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                     registry.record(provider, success=False)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if cached is not None:
-            for row in cached(text, policy):
-                unique.setdefault(row["id"], row)
+        for row in retained_rows:
+            unique.setdefault(row["id"], row)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
@@ -1438,7 +1456,7 @@ class CommandProvider:
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
 
-    def search_magnets(self, value: object, cancelled) -> list[dict]:
+    def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1458,7 +1476,7 @@ class CommandProvider:
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                         registry=magnet_sources.Registry(), policy=policy,
                                         observe=magnet_catalogue.commit_observations,
-                                        cached=magnet_catalogue.cached_results)
+                                        cached=magnet_catalogue.cached_results, on_source=on_source)
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1511,7 +1529,7 @@ class CommandProvider:
                     return None
                 return count, time.time()
 
-            return runtime.submit("catalogue", scope, work)
+            return runtime.submit("magnet_seed_probe", scope, work)
 
         futures = {}
         try:
@@ -1795,6 +1813,19 @@ class _Job:
     speculative: bool = False  # idle-time prefetch (#8193): never queued, yields to any user job
     byte_cap: int | None = None  # speculative transfer ceiling handed to the provider
     cancel: threading.Event = field(default_factory=threading.Event)
+    cast: dict | None = None  # "Cast now" intent (#8641): memory only, a restart drops it
+
+
+def cast_intent(value: object, owner: str) -> dict | None:
+    """Validate a "Cast now" request; ``owner`` is the session that clicked."""
+    if value is None:
+        return None
+    target, batch, rank = (value.get(k) for k in ("target", "batch", "rank")) \
+        if isinstance(value, dict) else (None, None, None)
+    if (not isinstance(target, str) or not SHA256.fullmatch(target) or not isinstance(batch, str)
+            or not REQUEST_ID.fullmatch(batch) or type(rank) is not int or not 0 <= rank < 100):
+        raise LinkError(400, "Cast now request is invalid.")
+    return {"owner": owner, "target": target, "batch": batch, "rank": rank}
 
 
 JOURNAL_SCHEMA = 1
@@ -2013,7 +2044,7 @@ class LinkJobs:
         available = getattr(self.provider, "magnet_search_available", None)
         return bool(not self._closed and callable(available) and available())
 
-    def search_magnets(self, owner: str, value: object) -> list[dict]:
+    def search_magnets(self, owner: str, value: object, on_source=None) -> list[dict]:
         search = getattr(self.provider, "search_magnets", None)
         if not self.magnet_search_available() or not callable(search):
             raise LinkError(503, "Archive search is unavailable in this room.")
@@ -2021,7 +2052,11 @@ class LinkJobs:
             return self._closed or not self.owner_active(owner)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        results = search(value, cancelled)
+        def report(source, rows):
+            if on_source is not None and not cancelled():
+                on_source(source, rows)
+
+        results = search(value, cancelled, on_source=report) if on_source is not None else search(value, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         return results
@@ -2050,8 +2085,9 @@ class LinkJobs:
             self._journal = None
 
     @update_admission.shared.wrap(_update_draining)
-    def submit(self, owner: str, value: object, request: object) -> str:
+    def submit(self, owner: str, value: object, request: object, *, cast: object = None) -> str:
         source = parse_link(value)
+        intent = cast_intent(cast, owner)
         if not isinstance(request, str) or not REQUEST_ID.fullmatch(request):
             raise LinkError(400, "Submission identifier is invalid.")
         if not self.owner_active(owner):
@@ -2061,8 +2097,8 @@ class LinkJobs:
                 raise LinkError(503, "The room is shutting down.")
             if self._journal_error:
                 raise LinkError(503, "The SmoothCast computer could not save the download. Try again shortly.")
-            if not self.capabilities().get(source.kind):
-                raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+            # Replaying a recorded receipt is not admission of new work.
+            # A transient worker failure must not obscure an accepted request.
             receipt = self._requests.get((owner, request))
             if receipt is not None:
                 job = self._jobs.get(receipt)
@@ -2070,7 +2106,9 @@ class LinkJobs:
                     if job.source != source:
                         raise LinkError(409, "Submission identifier was already used for another link.")
                     return job.id
-            return self._enqueue(owner, source, request)
+            if not self.capabilities().get(source.kind):
+                raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
+            return self._enqueue(owner, source, request, cast=intent)
 
     @staticmethod
     def _shared_failed(job):
@@ -2178,7 +2216,8 @@ class LinkJobs:
         return count
 
     def _enqueue(self, owner: str, source: Source, request: str, *,
-                 speculative: bool = False, byte_cap: int | None = None) -> str:
+                 speculative: bool = False, byte_cap: int | None = None,
+                 cast: dict | None = None) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
         same = [j for j in self._jobs.values() if j.source == source]
         for job in same:
@@ -2186,6 +2225,7 @@ class LinkJobs:
                 if job.speculative and not speculative:
                     job.speculative = False  # a user wants it: promote, keep the transfer
                     self._revision += 1
+                job.cast = cast or job.cast  # "Cast now" on a download already in flight
                 self._remember_request(owner, request, job.id)
                 return job.id  # still working: one external download per source
         retained = next((j for j in reversed(same) if j.stage == "ready" and j.digest), None)
@@ -2211,7 +2251,7 @@ class LinkJobs:
                 if value == expired.id:
                     self._requests.pop(key)
         job = _Job(secrets.token_hex(12), owner, request, source, title=source.label,
-                   speculative=speculative, byte_cap=byte_cap)
+                   speculative=speculative, byte_cap=byte_cap, cast=cast)
         if source.kind == "magnet":
             # Advisory display facts only: never trust them for worker admission,
             # file selection, progress denominators or playback eligibility.
@@ -2409,10 +2449,11 @@ class LinkJobs:
                     if not self._save():
                         raise LinkError(503, "Queue delivery receipt could not be saved.")
                     delivered = True
+                    intent = job.cast
                 # Keep the file if a dispatch may have happened. A lost
                 # response must not remove media already in the queue.
                 if not job.speculative:  # prefetch only retains the verified file
-                    self.deliver(job.owner, path)
+                    self.deliver(job.owner, path, **({"cast": intent} if intent else {}))
                 with self._lock:
                     self._change(job, stage="ready")
                     if not self._save():

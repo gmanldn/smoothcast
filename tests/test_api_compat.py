@@ -109,7 +109,7 @@ def test_base_ref_mode_and_waivers(tmp_path):
     del broken["paths"][first]
     repo = _repo(tmp_path, doc, broken)
     assert api_compat.run_ref("base", None, repo) == 1
-    waiver = [{"kind": "path-removed", "location": first, "reason": "intentional", "ticket": "#1"}]
+    waiver = [{"kind": "path-removed", "location": first, "reason": "intentional", "ticket": "#1", "expires": "2999-01-01"}]
     (tmp_path / "docs" / "api" / "compat-waivers.json").write_text(json.dumps(waiver))
     assert api_compat.run_ref("base", None, repo) == 0
     (tmp_path / "docs" / "api" / "compat-waivers.json").write_text(json.dumps([{"kind": "path-removed", "location": first}]))
@@ -163,3 +163,45 @@ def test_old_consumer_fixture_fails_when_field_removed():
 def test_committed_waiver_file_is_valid_and_empty():
     text = (ROOT / "docs" / "api" / "compat-waivers.json").read_text(encoding="utf-8")
     assert api_compat.load_waivers(text) == set()
+
+
+_WAIVER = {"kind": "field-removed", "location": "POST /api/x request.a", "reason": "r", "ticket": "#1"}
+
+
+def test_waiver_needs_a_valid_expiry_and_stops_excusing_after_it():
+    import datetime
+    import pytest
+    day = datetime.date(2026, 12, 20)
+    entry = {**_WAIVER, "expires": "2026-12-20"}
+    key = (_WAIVER["kind"], _WAIVER["location"])
+    assert api_compat.load_waivers(json.dumps([entry]), today=day) == {key}                      # through its last day
+    assert api_compat.load_waivers(json.dumps([entry]), today=day + datetime.timedelta(days=1)) == set()
+    for bad in (_WAIVER, {**_WAIVER, "expires": "soon"}, {**_WAIVER, "expires": ""}):
+        with pytest.raises(ValueError):
+            api_compat.load_waivers(json.dumps([bad]), today=day)
+    found = [("breaking", _WAIVER["kind"], _WAIVER["location"])]
+    assert api_compat.unwaived(found, api_compat.load_waivers(json.dumps([entry]), today=day)) == []
+    expired = api_compat.load_waivers(json.dumps([entry]), today=day + datetime.timedelta(days=1))
+    assert api_compat.unwaived(found, expired) == found                                            # blocks again
+
+
+def _with_param(doc, **param):
+    doc = copy.deepcopy(doc)
+    doc["paths"]["/api/room/access"]["post"]["parameters"] = [dict(name="room", **param)]
+    return doc
+
+
+def test_parameter_semantics_are_diffed():
+    base = _with_param(BASE, **{"in": "query", "schema": {"type": "string"}})
+    cases = {
+        "parameter-removed": copy.deepcopy(BASE),
+        "parameter-now-required": _with_param(BASE, **{"in": "query", "required": True, "schema": {"type": "string"}}),
+        "type-changed": _with_param(BASE, **{"in": "query", "schema": {"type": "integer"}}),
+    }
+    for kind, doc in cases.items():
+        assert kind in {k for _, k, _ in api_compat.compare(base, doc)}, kind
+    added = {(s, k) for s, k, _ in api_compat.compare(BASE, base)}
+    assert added == {("additive", "parameter-added")}
+    required = {k for _, k, _ in api_compat.compare(BASE, _with_param(BASE, **{"in": "query", "required": True, "schema": {}}))}
+    assert "required-parameter-added" in required
+    assert api_compat.compare(base, copy.deepcopy(base)) == []

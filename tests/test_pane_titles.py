@@ -471,3 +471,20 @@ def test_splash_brand_category_computed_rebrand_and_accessibility(browser, schem
         assert accessible["fill"] == accessible["color"]
     finally:
         context.close()
+
+
+def test_navigation_frames_share_blue_button_tokens_without_replacing_title_identity():
+    menu = _rule("#dashboard nav a")
+    active = _rule('#dashboard nav a[aria-current="page"]')
+    toggle = _rule("#dashboard>nav .sc-rail-toggle")
+    assert "border-radius:var(--sc-radius-button)" in menu and "border-radius:var(--sc-radius-button)" in toggle
+    assert "var(--button-glow)" in menu and "var(--button-glow)" in active
+    assert "border-color:var(--nav-active)" in active
+    assert "inset 0 -2px var(--nav-active)" in active
+    assert "background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in toggle
+    assert "color:var(--button-glass-text)" in toggle
+    assert "outline:3px solid var(--button-focus)" in _rule("#dashboard nav a:focus-visible")
+    assert "outline:3px solid var(--button-focus)" in _rule("#dashboard>nav .sc-rail-toggle:focus-visible")
+    assert "#dashboard>nav .sc-rail-toggle{background:var(--button-glass-from);box-shadow:none;filter:none}" in finish.CSS
+    assert _menu_title_declarations(finish.CSS)["text-shadow"] == "var(--pane-title-glow)"
+    assert "prefers-reduced-transparency:reduce" in finish.CSS

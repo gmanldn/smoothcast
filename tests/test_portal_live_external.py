@@ -129,6 +129,8 @@ def test_transport_is_optimistic_and_external_gates_reach_every_entry_point():
     assert "const s=liveView(raw);" in status and "renderExternalCast(s);" in status
     assert "s.external_view?false:undefined" in status  # Previous/Next stay disabled for another app
     assert "renderSharedQueue(raw)" in status
+    assert "renderRoomTransfers(s)" in status  # the same normalised playback identity
+    assert "renderRoomTransfers(raw)" not in status
     assert 'if(!busy&&(action==="play_pause"||action==="stop"))optimisticTransport(action);' in SCRIPT
 
 
@@ -1059,3 +1061,29 @@ const fetch=async(path,options)=>{
     result = subprocess.run(["node", "-"], input=fixture+SCRIPT[start:end]+checks,
                             text=True, check=True, timeout=10, capture_output=True)
     assert result.stdout.strip() == "completed", result.stderr
+
+
+def test_live_external_synopsis_is_readable_and_clears_on_source_change():
+    info = _home().split('<details id="nowMore"', 1)[1].split("</details>", 1)[0]
+    assert '<p id="nowSynopsis" class="muted" hidden></p>' in info
+    if not shutil.which("node"):
+        pytest.skip("Node.js unavailable")
+    checks = r"""
+const assert=require("node:assert/strict");
+const title={},synopsis={hidden:true,textContent:""};
+const $=id=>({title,nowSynopsis:synopsis}[id]??null);
+const monitorText=()=>{},nowPlayingTitle=title=>title;
+const showing={active:true,external_view:true,rich_metadata:{description:"A verified <programme> synopsis."}};
+renderNowIdentity(showing,"Programme");
+assert.equal(synopsis.textContent,"A verified <programme> synopsis.");
+assert.equal(synopsis.hidden,false);
+renderNowIdentity({...showing,rich_metadata:null},"Replacement");
+assert.equal(synopsis.textContent,"");
+assert.equal(synopsis.hidden,true);
+renderNowIdentity(showing,"Programme");
+renderNowIdentity({...showing,active:false},"Nothing playing");
+assert.equal(synopsis.textContent,"");
+assert.equal(synopsis.hidden,true);
+"""
+    subprocess.run(["node", "-"], input=_function("renderNowIdentity") + checks,
+                   text=True, check=True, timeout=10)

@@ -9,7 +9,8 @@ server directly, so ``DaemonLinks`` does the same three things for it:
 - the provider comes from the same owner switches (``portal_link_youtube`` /
   ``portal_link_magnet``, read once: they apply after a room restart);
 - finished downloads join Up Next through the server's own ``queue_add``
-  dispatch with the requesting session as owner, never cast at once;
+  dispatch with the requesting session as owner; only an explicit "Cast now"
+  casts them, and only if the TV is then free (#8641);
 - search qualification (``link_setup.prepare_room``) runs on its own daemon
   thread, never blocks serving and never raises into the daemon.
 
@@ -99,19 +100,39 @@ class DaemonLinks:
 
         self._spawn("room-search-qualification", work)
 
-    def refresh_readiness(self) -> None:
-        """Reconnect a newly qualified worker, without replacing a live job journal."""
+    def refresh_readiness(self) -> str:
+        """Reconnect a newly qualified worker, without replacing a live job journal.
+
+        Returns the actual room state: ``ready`` (downloads admitted),
+        ``owner_off`` (no link kind allowed), ``restart_needed`` (a live journal
+        predates the worker), ``search_only`` or ``unavailable``.
+        """
+        factory = self._factory or link_acquisition.CommandProvider
         with self._lock:
             stopping = getattr(self.server, "stopping", None)
-            if (self._closed or self.server.link_jobs is not None
-                    or (stopping is not None and stopping.is_set())):
-                return
+            if self._closed or (stopping is not None and stopping.is_set()):
+                return "unavailable"
+            kinds = self.provider.kinds if self.provider is not None else link_kinds(self.cfg)
+            jobs = self.server.link_jobs
+            if jobs is not None:
+                if not kinds:
+                    return "owner_off"
+                live = jobs.capabilities()
+                fresh = {} if all(live.get(k) for k in kinds) else factory(kinds).capabilities()
+                # Never replace a live journal; name the kinds only a restart can bring in.
+                self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
+                if any(live.values()):
+                    return "ready"
+                return "restart_needed" if any(fresh.values()) else "search_only"
             # Re-read executable paths and the newly qualified wrapper. Retain
             # the permissions of this room, not the setup utility's permissions.
-            factory = self._factory or link_acquisition.CommandProvider
-            provider = factory(self.provider.kinds if self.provider is not None else link_kinds(self.cfg))
+            provider = factory(kinds)
             self.provider = self.server.link_readiness_provider = provider
         self._publish()
+        if not provider.kinds:
+            return "owner_off"
+        jobs = self.server.link_jobs
+        return "ready" if jobs is not None and any(jobs.capabilities().values()) else "search_only"
 
     def _publish(self) -> None:
         server = self.server
@@ -126,10 +147,10 @@ class DaemonLinks:
                     or any(provider.capabilities().values())):
                 return
 
-            def deliver(owner, path) -> None:
-                # The room's authenticated queue authority; never cast now.
+            def deliver(owner, path, cast=None) -> None:
+                # The room's authenticated queue authority; casts only for "Cast now" (#8641).
                 server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                              "_portal_source": "link",
+                                              "_portal_source": "link", "_portal_link_cast": cast,
                                               "_portal_auth_key": owner})
 
             server.link_jobs = link_acquisition.LinkJobs(

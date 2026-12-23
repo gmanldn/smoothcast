@@ -87,7 +87,9 @@ def fetch(host: str, port: int, job: str, token: str, destination: Path, *,
                 with os.fdopen(fd, mode) as out:
                     while True:
                         _check_cancelled(cancelled)
-                        chunk = response.read(SEND_CHUNK)
+                        # read1 returns what has arrived; read() would wait for a full
+                        # slice and let a trickling sender outlast the deadline (#3034).
+                        chunk = response.read1(SEND_CHUNK)
                         _check_cancelled(cancelled)
                         if not chunk:
                             break

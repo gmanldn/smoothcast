@@ -730,7 +730,8 @@ const actions=["vote","play","move-earlier","move-later","next","remove"];
 for(const row of original){
   const buttons=row.children[1].children;
   assert.deepEqual(buttons.map(b=>b.dataset.queueAction),actions);
-  assert(buttons.every(b=>b.getAttribute("data-entry-action")==="true"));
+  assert.deepEqual(buttons.map(b=>b.getAttribute("data-entry-action")==="true"),[false,true,false,false,false,false]);
+  assert.deepEqual(buttons.map(b=>b.className.includes("secondary")),[false,false,true,true,true,true]);
   assert(buttons.every(b=>b.title&&b.getAttribute("aria-label")&&!b.hidden));
   assert.equal(buttons[0].getAttribute("aria-pressed"),"false");
 }
@@ -746,6 +747,9 @@ assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"t
 queuePlayingId="b";
 renderQueue(rows,3);
 assert.equal(original[1].dataset.expanded,"true");
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["b","a","c"]);
+assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
+assert.equal(original[1].children[0].children[4].textContent,"02");
 assert.deepEqual(original[1].children[1].children.map(b=>b.hidden),[false,true,false,false,true,false]);
 assert.equal(original[2].children[1].children[4].disabled,true);
 rows[1].voted=false;rows[1].votes=0;queuePlayingId=null;
@@ -753,7 +757,14 @@ renderQueue(rows,4);
 assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"false");
 assert.equal(original[1].children[1].children[1].hidden,false);
 assert.equal(original[1].dataset.expanded,"false");
-assert(original[1].children[1].children.every(b=>b.getAttribute("data-entry-action")==="true"));
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["a","b","c"]);
+assert.deepEqual(original[1].children[1].children.map(b=>b.getAttribute("data-entry-action")==="true"),[false,true,false,false,false,false]);
+queueLimit=1;queuePlayingId="c";renderQueue(rows,5);
+assert.deepEqual(queue.children.filter(row=>row.dataset.queueId).map(row=>row.dataset.queueId),["c","a"]);
+assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
+queueLimit=100;renderQueue(rows,6);
+assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["c","a","b"]);
+assert.equal(queue.children.filter(row=>row.dataset.queueId==="c").length,1);
 """
     result = subprocess.run([node, "-"], input=DOM + harness + render + checks,
                             text=True, capture_output=True, check=False, timeout=60)
@@ -1934,3 +1945,46 @@ def test_full_mesh_search_roster_and_cast_network_lane_are_independent(monkeypat
         release.set()
         service.close()
         assert runtime.shutdown(budget=5)
+
+
+def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
+    from portal_page_queue_finish_css import CSS
+    assert CSS.count(".queue-actions>[data-queue-action]") >= 2
+    assert ".queue-actions>[data-entry-action]" not in CSS
+    assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
+    assert "background:var(--card);color:var(--danger);border:1px solid var(--danger)" in CSS
+
+
+def test_remove_paused_external_playback_is_view_only_and_session_scoped():
+    assert _run_client(r"""
+const paused={active:true,external_view:true,external_app:"Spotify",state:"PAUSED",
+  session_id:"one",title:"Episode",receiver:"TV"};
+const poll=state=>{renderRoomTransfers(state);paintIncoming()};
+const button=()=>queue.children[0].children[1].children[2];
+poll(paused);
+assert.equal(button().hidden,false);
+assert.equal(button().textContent,"Remove");
+els.openUploadEntry=new El("button");
+els.openUploadEntry.focus=options=>{
+  assert.deepEqual(options,{preventScroll:true});
+  document.activeElement=els.openUploadEntry;
+};
+document.activeElement=button();
+button().click();
+assert.equal(document.activeElement,els.openUploadEntry);
+assert.equal(els.queueFeedback.textContent,"Paused external playback hidden from this Queue.");
+poll({...paused,position:20});
+assert.equal(queue.children.length,0);
+poll({...paused,state:"PLAYING"});
+assert.equal(button().hidden,true);
+poll(paused);button().click();
+poll({...paused,session_id:"two"});
+assert.equal(button().hidden,false);
+button().click();
+poll({...paused,session_id:"two",title:"Next episode"});
+assert.equal(button().hidden,false);
+poll({...paused,external_view:false});
+assert.equal(button().hidden,true);
+assert.deepEqual(posts,[]);
+console.log(JSON.stringify(queue.children[0].getAttribute("aria-current")));
+""", []) == "true"

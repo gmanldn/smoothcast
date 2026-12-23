@@ -343,6 +343,8 @@ independent systemd user service from the exact verified managed generation.
 There is no automatic boot invocation or core-child fallback. Unlike the
 future production restart policy above, this prototype sets Restart=no:
 a crash does not imply that surviving helpers or a receiver are idle.
+Before submission the launcher durably pins that generation against retirement
+(#8334). The pin survives a failed or ambiguous submission; nothing unpins it yet.
 Manager submission is not readiness or continuity evidence. Production launch,
 runtime lifetime pinning, native cgroup verification and recovery remain gates.
 

@@ -8,6 +8,7 @@ No I/O except the optional CLI, which compares two JSON files.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import sys
 from typing import Any
@@ -78,6 +79,16 @@ def _responses(doc, op):
     return result
 
 
+def _params(doc, path_item, op):
+    """Map (in, name) -> (required, schema) for path-level and operation-level parameters."""
+    result = {}
+    for item in list(path_item.get("parameters", [])) + list(op.get("parameters", [])):
+        item = _resolve(doc, item)
+        if isinstance(item, dict) and item.get("name"):
+            result[(item.get("in", "query"), item["name"])] = (bool(item.get("required")), item.get("schema") or {})
+    return result
+
+
 def compare(base: dict, head: dict) -> list[tuple[str, str, str]]:
     """Return sorted (severity, kind, location) findings; empty base is refused."""
     if not isinstance(base, dict) or not base.get("paths"):
@@ -104,6 +115,18 @@ def compare(base: dict, head: dict) -> list[tuple[str, str, str]]:
                 if bop.get("security") != hop.get("security"):
                     # Any auth change is reviewed; dropping a requirement is a silent access downgrade.
                     out.append(("breaking", "security-changed", where))
+                bp_, hp_ = _params(base, bpaths[path], bop), _params(head, hpaths[path], hop)
+                for key in sorted(set(bp_) | set(hp_)):
+                    label = f"{where} {key[0]}:{key[1]}"
+                    if key not in hp_:
+                        out.append(("breaking", "parameter-removed", label))
+                    elif key not in bp_:
+                        kind = "required-parameter-added" if hp_[key][0] else "parameter-added"
+                        out.append(("breaking" if hp_[key][0] else "additive", kind, label))
+                    else:
+                        if hp_[key][0] and not bp_[key][0]:
+                            out.append(("breaking", "parameter-now-required", label))
+                        _schema(base, head, bp_[key][1], hp_[key][1], label, "request", out)
                 bb, hb = _body(base, bop), _body(head, hop)
                 for mime in sorted(bb):
                     if mime not in hb:
@@ -127,20 +150,31 @@ SPEC = "docs/api/openapi.json"
 WAIVERS = "docs/api/compat-waivers.json"
 
 
-def load_waivers(text: str | None) -> set[tuple[str, str]]:
-    """Parse reviewed waivers: [{kind, location, reason, ticket}]; incomplete entries are refused."""
+def load_waivers(text: str | None, today: datetime.date | None = None) -> set[tuple[str, str]]:
+    """Parse reviewed waivers: [{kind, location, reason, ticket, expires}].
+
+    Incomplete entries and malformed ``expires`` (ISO date) are refused. A waiver
+    excuses a breaking change only through its expiry day; afterwards it is
+    ignored, so the change blocks again until it is renewed or properly negotiated.
+    """
     if not text:
         return set()
     entries = json.loads(text)
     if not isinstance(entries, list):
         raise ValueError("waivers must be a JSON list")
+    today = today or datetime.date.today()
     out = set()
     for entry in entries:
         if not isinstance(entry, dict) or not all(
-            str(entry.get(k, "")).strip() for k in ("kind", "location", "reason", "ticket")
+            str(entry.get(k, "")).strip() for k in ("kind", "location", "reason", "ticket", "expires")
         ):
-            raise ValueError("each waiver needs kind, location, reason and ticket")
-        out.add((entry["kind"], entry["location"]))
+            raise ValueError("each waiver needs kind, location, reason, ticket and expires")
+        try:
+            expires = datetime.date.fromisoformat(str(entry["expires"]))
+        except ValueError as exc:
+            raise ValueError("waiver expires must be an ISO date (YYYY-MM-DD)") from exc
+        if expires >= today:
+            out.add((entry["kind"], entry["location"]))
     return out
 
 

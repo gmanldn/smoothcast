@@ -28,10 +28,10 @@ CSS = """
 #openLocalStage{display:flex;flex-direction:column;gap:8px;min-width:0;background:transparent}
 #openLocalVideo{display:block;width:100%;max-height:min(56vh,560px);aspect-ratio:16/9;background:#000;border-radius:var(--sc-radius-sm,10px);cursor:pointer}
 #openLocalStage[data-kind=audio] #openLocalVideo{aspect-ratio:auto;height:0;max-height:0}
-#openLocalVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:#fff}
+#openLocalVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:white}
 #openLocalVideo[data-sub-size="small"]::cue{font-size:clamp(.8rem,1.8vw,1.2rem)}
 #openLocalVideo[data-sub-size="large"]::cue{font-size:clamp(1.2rem,3.5vw,2.2rem)}
-#openLocalVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px #000,0 0 2px #000}
+#openLocalVideo[data-sub-background="transparent"]::cue{background:transparent;text-shadow:0 1px 3px black,0 0 2px black}
 #openLocalSmartSubs{margin-inline-start:auto}
 #openLocalSubtitleDialog .subtitle-style-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:var(--sc-space-sm)}
 #openLocalSubtitleDialog .subtitle-style-grid label{display:grid;gap:4px}

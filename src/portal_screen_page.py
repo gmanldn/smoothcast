@@ -17,6 +17,43 @@ KNOWN_MIMES_JS = (
 )
 
 
+STANDALONE_BUTTON_CSS = r"""
+/* Standalone /screen and /nodes share the room's canonical button roles. */
+button:not(.ghost):not(.update-btn){
+  background:linear-gradient(135deg,var(--entry-fill),var(--entry-fill-end));color:var(--entry-text)
+}
+:is(button.ghost,.home-link,.home-btn,.update-btn){
+  background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text)
+}
+:is(button,.home-link,.home-btn,.update-btn){
+  border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);
+  box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
+  transition:opacity .3s,filter 160ms ease,box-shadow 160ms ease
+}
+:is(button,.home-link,.home-btn,.update-btn):focus-visible{
+  outline:3px solid var(--button-focus);outline-offset:3px
+}
+:is(button,.home-link,.home-btn,.update-btn):hover:not(:disabled):not([aria-disabled=true]){
+  filter:brightness(1.07);box-shadow:0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)
+}
+button:not(.ghost):not(.update-btn):disabled,button.ghost:disabled,button.update-btn:disabled{
+  background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;filter:none;opacity:1
+}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+  button:not(.ghost):not(.update-btn){background:var(--entry-fill)}
+  :is(button.ghost,.home-link,.home-btn,.update-btn){background:var(--button-glass-from)}
+  :is(button,.home-link,.home-btn,.update-btn),:is(button,.home-link,.home-btn,.update-btn):hover:not(:disabled):not([aria-disabled=true]){box-shadow:none;filter:none}
+  button:not(.ghost):not(.update-btn):disabled,button.ghost:disabled,button.update-btn:disabled{
+    background:var(--button-disabled);color:var(--button-disabled-text)
+  }
+}
+@media(prefers-reduced-motion:reduce){
+  :is(button,.home-link,.home-btn,.update-btn){transition:none}
+}
+html[data-sc-reduce-motion] :is(button,.home-link,.home-btn,.update-btn){transition:none}
+"""
+
+
 def screen_page(*, pin_required: bool = True) -> bytes:
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
             .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
@@ -26,7 +63,8 @@ def screen_page(*, pin_required: bool = True) -> bytes:
             .replace("__SC_VERSION__", version.identity_label())
             .replace("__SC_SCREEN_JOIN_BRAND__", smoothcast_assets.brand_svg("scScreenJoin"))
             .replace("__SC_SCREEN_START_BRAND__", smoothcast_assets.brand_svg("scScreenStart"))
-            .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())).encode("utf-8")
+            .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+            .replace("/*STANDALONE_BUTTONS*/", STANDALONE_BUTTON_CSS)).encode("utf-8")
 
 
 def panel_html() -> str:
@@ -125,6 +163,7 @@ html[__SC_MOTION_ATTR__] #hud,html[__SC_MOTION_ATTR__] #tools,html[__SC_MOTION_A
    targets on wide screens, so a remote can drive /screen without a pointer. */
 a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 @media(min-width:900px){button,.home-link{min-height:56px;font-size:1rem}#hud .title{font-size:1.35rem}}
+/*STANDALONE_BUTTONS*/
 </style></head><body>
 <a class="home-link" id="homeLink" href="/" title="Back to the SmoothCast room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><span class="sc-version screen-version" id="scVersion" aria-label="Host version __SC_VERSION__">__SC_VERSION__</span>
 <div class="stage" id="loginView" hidden><form class="card" id="loginForm" autocomplete="off">

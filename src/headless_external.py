@@ -42,6 +42,7 @@ EXTERNAL_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING"})
 OWN_GRACE = 4.0          # seconds a content-less sample after our own playback stays ours
 ACTIVE_INTERVAL = 1.5    # observation cadence while external media plays (DLNA poller's)
 IDLE_INTERVAL = 5.0      # cadence while the receiver shows nothing external
+APP_PRESENCE_TTL = 15.0  # app-only evidence is never a playback clock
 # #4000: after a transport command, read sooner and follow the receiver while it settles
 # (a bounded burst: these are real reads); near a track's end, read just after it ends.
 COMMAND_SETTLE = 0.25
@@ -113,6 +114,34 @@ def capabilities(info: dict, provenance: str) -> tuple[bool, bool]:
     return True, seekable
 
 
+_IDENTITY_METADATA_GROUPS = (
+    ("seriesTitle", "series_title"),
+    ("season", "seasonNumber"),
+    ("episode", "episodeNumber"),
+    ("metadataType",),
+    ("releaseDate",),
+)
+
+
+def _identity_metadata_conflicts(previous: dict, current: dict) -> bool:
+    """Explicit partial identity evidence wins over inherited metadata."""
+    for group in _IDENTITY_METADATA_GROUPS:
+        old = [previous[key] for key in group if key in previous]
+        new = [current[key] for key in group if key in current]
+        if group[0] in {"season", "episode"}:
+            # The protocol accepts both integer and decimal-string episode fields.
+            def normalize(value):
+                if type(value) is int:
+                    return value
+                if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+                    return int(value)
+                return value
+            old, new = list(map(normalize, old)), list(map(normalize, new))
+        if any(type(a) is not type(b) or a != b for a in old for b in new):
+            return True
+    return False
+
+
 def _continuous_metadata(previous, current):
     """Retain identity evidence across partial samples of a proven media session.
 
@@ -136,15 +165,16 @@ def _continuous_metadata(previous, current):
     new_title = playback_state._sender_media_title(current)
     old_query = playback_state.external_title_query(previous)
     new_query = playback_state.external_title_query(current)
-    # A bare title in a sparse sample may be missing the prior release date.
-    same_bare_film = bool(old_query and new_query and old_query[0] == "film"
-                          and new_query == ("programme", old_query[1], 0, 0)
-                          and old_title == new_title)
-    # The same sender title under the same session fence is the same media even when
-    # a sparse push omits the series fields that shaped the earlier query.
-    same_titled = bool(old_title and old_title == new_title)
+    # A sparse same-title sample can lose structured episode/year fields.
+    # A different structured query, however, is positive identity evidence:
+    # even a receiver that reuses its session/content ID must not inherit the
+    # old programme's artwork or measured length in that case.
+    same_titled_sparse = bool(old_query and new_query and old_title
+                             and old_title == new_title
+                             and old_query[0] in {"film", "episode"}
+                             and new_query[0] == "programme")
     if (new_title and new_title != old_title) or (
-            new_query and new_query != old_query and not same_bare_film and not same_titled):
+            new_query and new_query != old_query and not same_titled_sparse):
         return current
     if not old_title and not old_query:
         return current
@@ -153,9 +183,14 @@ def _continuous_metadata(previous, current):
     next_meta = current.get("media_metadata")
     meta = dict(next_meta) if isinstance(next_meta, dict) else {}
     if isinstance(prior_meta, dict):
-        for key in ("subtitle", "artist", "seriesTitle", "albumName", "season", "episode",
-                    "seasonNumber", "episodeNumber", "width", "height", "images",
-                    "metadataType", "releaseDate"):
+        if _identity_metadata_conflicts(prior_meta, meta):
+            return current
+        for group in _IDENTITY_METADATA_GROUPS:
+            if not any(key in meta for key in group):
+                for key in group:
+                    if key in prior_meta:
+                        meta[key] = prior_meta[key]
+        for key in ("subtitle", "artist", "albumName", "width", "height", "images"):
             if key not in meta and key in prior_meta:
                 meta[key] = prior_meta[key]
         if "genre" not in meta and "genre" in prior_meta:
@@ -190,6 +225,23 @@ def _continuous_metadata(previous, current):
             and (position is None or position <= prior_length)):
         result["duration"] = prior_length
     return result
+
+
+def reported_app_presence(info, label: str) -> dict | None:
+    """Recognised receiver app is open, not evidence of media playback."""
+    if not isinstance(info, dict) or castctl.player_state(info) not in {"IDLE", "UNKNOWN"}:
+        return None
+    if info.get("is_stand_by") is True or info.get("is_active_input") is False:
+        return None
+    app_id = info.get("app_id")
+    if not isinstance(app_id, str) or not 0 < len(app_id) <= 128 or not app_id.isprintable():
+        return None
+    from external_media_harvest import _reported_provider
+    if not _reported_provider(info):
+        return None
+    return {"app": info["display_name"].strip()[:80],
+            "receiver": label[:120], "provenance": "receiver_app",
+            "playback_confirmed": False}
 
 
 def _acquisition_identity(info):
@@ -242,6 +294,8 @@ class ExternalPlayback:
         self._sender_catalogue_retry_at = 0.0
         self._manual: dict | None = None
         self._info: dict | None = None
+        self._app_presence: dict | None = None
+        self._app_seen = -math.inf
         self._receiver = ""
         self._receiver_label = ""
         self._state = ""
@@ -265,11 +319,18 @@ class ExternalPlayback:
     def clear(self) -> bool:
         """Forget external playback; True when that changed what is published."""
         with self._lock:
-            was = self._info is not None
+            was = self._info is not None or self._app_presence is not None
             self._reset()
             if self._observer is not None:
                 self._observer.reset()
             return was
+
+    def app_presence(self) -> dict | None:
+        """Read-only app hint; never enters active(), receiver() or snapshot()."""
+        with self._lock:
+            if self._app_presence is None or not 0 <= self._clock() - self._app_seen < APP_PRESENCE_TTL:
+                return None
+            return dict(self._app_presence)
 
     def receiver(self) -> str | None:
         """The observed receiver's key (port name) while external media plays."""
@@ -331,6 +392,16 @@ class ExternalPlayback:
         from settings import ExternalLookupSettings
         return ExternalLookupSettings.from_config(self.cfg() or {}).title
 
+    def _public_metadata_cache(self):
+        """Receiver and sender workers use the same durable public cache."""
+        cache_path = getattr(self.duration_cache, "path", None)
+        if cache_path is None:
+            self._metadata_cache = None
+        elif self._metadata_cache is None or self._metadata_cache.path != cache_path:
+            from external_metadata_cache import MetadataCache
+            self._metadata_cache = MetadataCache(cache_path)
+        return self._metadata_cache
+
     def _schedule_sender_catalogue(self, token):
         with self._lock:
             key, query = self._sender_catalogue_identity()
@@ -350,6 +421,7 @@ class ExternalPlayback:
                     self._sender_catalogue_key = None
                     self._sender_catalogue_record = None
                 return
+            cache = self._public_metadata_cache()
             attempt = self._sender_catalogue_inflight = object()
             self._sender_catalogue_key = identity
             self._sender_catalogue_record = None
@@ -372,9 +444,14 @@ class ExternalPlayback:
                 if row is not None:
                     result[:] = [dict(row, remembered=True), epoch]
                     return
-            from external_metadata_cache import clean_record
+            from external_metadata_cache import resolve_public_catalogue
             from link_acquisition import catalogue_title_metadata
-            result[0] = clean_record(catalogue_title_metadata(query, cancelled, provider=self.provider()))
+
+            def lookup(title_query, is_cancelled):
+                return catalogue_title_metadata(title_query, is_cancelled, provider=self.provider())
+
+            result[0] = resolve_public_catalogue(query, cache=cache, lookup=lookup,
+                                                 cancelled=cancelled, network=True)
 
         def done():
             with self._lock:
@@ -501,7 +578,13 @@ class ExternalPlayback:
             if state == "IDLE":
                 self._own_content = None  # our last stream is over on the receiver
             if state not in EXTERNAL_STATES or not isinstance(info, dict):
-                return self.clear()
+                presence = reported_app_presence(info, label or receiver)
+                previous = self._app_presence
+                had_media = self._info is not None
+                self.clear()
+                if presence is not None and now >= self._own_until:
+                    self._app_presence, self._app_seen = presence, now
+                return had_media or previous != self._app_presence
             content = info.get("content_id")
             content = content if isinstance(content, str) and content else None
             if (self._own_content is not None and content == self._own_content) or (
@@ -509,6 +592,8 @@ class ExternalPlayback:
                 return self.clear()  # still our stream, seen after our own stop or finish
             self._own_content = None
             before = self.snapshot()
+            self._app_presence = None
+            self._app_seen = -math.inf
             if self._manual is not None and self._manual["key"] != self._stream_key(receiver, info):
                 self._manual = None  # other media: a confirmed title never carries over
             elif self._manual is not None and (state == "PLAYING") != (self._manual["since"] is not None):
@@ -585,11 +670,7 @@ class ExternalPlayback:
         if self._wrapper is None or self._wrapper.base is not base:
             from library_runtime import LibraryDurationProvider
             self._wrapper = LibraryDurationProvider(base, self.indexer)
-        cache_path = getattr(self.duration_cache, "path", None)
-        if cache_path is not None and (self._metadata_cache is None
-                                       or getattr(self._metadata_cache, "path", None) != cache_path):
-            from external_metadata_cache import MetadataCache
-            self._metadata_cache = MetadataCache(cache_path)
+        self._public_metadata_cache()
         if (self._observer is None or self._observer.provider is not self._wrapper
                 or self._observer.knowledge is not self.duration_cache
                 or self._observer.metadata_cache is not self._metadata_cache):
@@ -884,7 +965,7 @@ class ExternalWatch:
         after = self.model.media_key()
         if after is not None and after != before:
             self._follow, self._follow_interval = NEW_MEDIA_READS, NEW_MEDIA_INTERVAL
-        if changed or ours or self.model.playing():
+        if changed or ours or self.model.playing() or self.model.app_presence() is not None:
             self._publish()
             return True
         return False
@@ -912,6 +993,7 @@ class ExternalWatch:
     def _observe_discovered(self) -> bool:
         observers = self._sync_observers()
         current = self.model.receiver()
+        app_only = None
         for key in sorted(observers, key=lambda k: k != current):
             port, label = observers[key]
             info = self._read(port)
@@ -919,6 +1001,11 @@ class ExternalWatch:
                 changed = self.model.observe(key, info, ours=False, label=label)
                 self._sweep_knowledge(observers, exclude=key)
                 return changed
+            if app_only is None and reported_app_presence(info, label) is not None:
+                app_only = (key, info, label)
+        if app_only is not None:
+            key, info, label = app_only
+            return self.model.observe(key, info, ours=False, label=label)
         return self.model.clear()
 
     def _sweep_knowledge(self, observers, *, exclude):

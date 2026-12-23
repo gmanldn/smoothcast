@@ -186,7 +186,7 @@ def test_recognised_work_browser_helpers_keep_categories_independent():
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    start = JS.index("  function showWorks(works){")
+    start = JS.index("  function showWorks(works,coverage=null){")
     end = JS.index("  function catalogueId(result){", start)
     harness = r"""
 const assert=require("node:assert/strict");
@@ -235,6 +235,26 @@ assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"http
 assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com.evil/gb/movie/example/id123"}),"");
 kindFilter="music";applyWorkKind();
 assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
+kindFilter="";
+showWorks([{kind:"show",title:"Example"}],{film:"unavailable",show:"searched",music:"partial",book:"not_searched"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · live lookup unavailable");
+assert.equal(workBox.children[0].children[1].children[0].textContent,"No recognised works returned; metadata coverage is incomplete.");
+assert.equal(workBox.children[2].children[0].textContent,"Music · recognised works (0) · partial coverage");
+assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · live lookup not checked");
+showWorks([],{film:"searched",show:"searched",music:"searched",book:"searched"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · no matches");
+assert.equal(workBox.children[0].children[1].children[0].textContent,"No matching works from the checked metadata sources.");
+kindFilter="film";applyWorkKind();
+assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["film"]);
+kindFilter="";showWorks([]);
+showWorks([{kind:"film",title:"Example Film",year:1999}],{film:"searched",show:"searched",music:"searched",book:"partial"});
+assert.equal(workBox.children.length,4);
+assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (1)");
+assert.equal(workBox.children[0].open,true);
+assert.equal(workBox.children[1].open,false);
+assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · partial coverage");
 showWorks([]);
 assert.ok(workBox.hidden&&workBox.children.length===0);
 """
@@ -360,3 +380,27 @@ def test_duplicate_identity_only_adds_matching_catalogue_link():
         {**film, "catalogue_url": "https://itunes.apple.com/gb/movie/example/id123"}])
     assert len(works) == 1
     assert works[0]["catalogue_url"].endswith("/id123")
+
+
+def test_reviewed_publisher_match_settles_kind_only_without_other_signal():
+    import link_acquisition as la
+    title, _, digest = la._WEBTORRENT_FILMS[2]
+    rows = [{"id": digest, "title": title, "kind": "film"}]
+
+    def classified(query, kind=None, lookup=None, results=rows):
+        return la.magnet_search_response(results, query, kind, lookup or (lambda name: []))
+
+    payload = classified(title.upper())
+    assert payload["classification"] == {
+        "kind": "film", "confidence": 0.85, "reason": "exact title match in reviewed catalogue"}
+    assert "work" not in payload and "works" not in payload
+    # Unreviewed uploads and partial titles are not identity evidence.
+    assert classified(title, results=[{**rows[0], "id": "a" * 40}])["classification"]["kind"] == "unknown"
+    assert classified(title + " trailer")["classification"]["kind"] == "unknown"
+    # Overrides, ambiguity and metadata identity keep priority.
+    assert classified(title, "music")["classification"]["kind"] == "music"
+    ambiguous = classified(title, lookup=lambda name: [
+        {"kind": "series", "title": title}, {"kind": "music", "title": title}])
+    assert ambiguous["classification"]["kind"] == "unknown"
+    series = classified(title, lookup=lambda name: [{"kind": "series", "title": title}])
+    assert series["classification"]["kind"] == "show"

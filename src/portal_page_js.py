@@ -202,6 +202,9 @@ if(!PIN_REQUIRED)configureOpenJoin();
 else $("loginHint").textContent="Your device must be on the same Wi-Fi. Joining needs the House PIN.";
 function enterRoom(d){
   if(csrf!==d.csrf){
+    dismissedExternalQueueKey=null;
+    nowRow=null;
+    paintIncomingSoon();
     resetSmartUpload();
     if(typeof clearQueueWatchLinks==="function")clearQueueWatchLinks();
   }
@@ -460,6 +463,8 @@ function renderNowIdentity(s,titleCopy){
       a.rel="noopener noreferrer";a.referrerPolicy="no-referrer";a.title="Open verified "+item.label+" information in a new tab";return a}))}
     linkBox.hidden=!links.length}
   const detailNode=$("nowDetails"),description=s.rich_metadata&&typeof s.rich_metadata.description==="string"?s.rich_metadata.description:"";
+  const synopsis=$("nowSynopsis"),synopsisText=s.active&&s.external_view?description.slice(0,500):"";
+  if(synopsis){if(synopsis.textContent!==synopsisText)synopsis.textContent=synopsisText;synopsis.hidden=!synopsisText}
   if(detailNode)detailNode.title=description?description.slice(0,500):"Known source, duration or media details. Missing evidence is not guessed.";
   const f=$("nowFilename"),t=$("nowTech");
   if(f){const value=release?titleCopy:"";if(f.textContent!==value)f.textContent=value;f.hidden=!value}
@@ -745,7 +750,16 @@ function renderQueue(items,revision=queueRevision){
     empty.className="empty";
     empty.textContent="Queue is empty. Add media above.";
     nodes.push(empty);
-  }else rows.slice(0,queueLimit).forEach((item,index)=>{
+  }else {
+    // Display order only: current accepted media is always first. The real
+    // ordered queue, action indices and revision remain authoritative.
+    const visible=rows.slice(0,queueLimit).map((item,index)=>({item,index}));
+    if(playingIndex>=0){
+      const slot=visible.findIndex(entry=>entry.index===playingIndex);
+      if(slot>=0)visible.unshift(visible.splice(slot,1)[0]);
+      else visible.unshift({item:rows[playingIndex],index:playingIndex});
+    }
+    visible.forEach(({item,index})=>{
     const itemTitle=typeof item.title==="string"&&item.title?item.title:"Video";
     const id=String(item.id||"");
     let li=oldRows.get(id);
@@ -894,7 +908,8 @@ function renderQueue(items,revision=queueRevision){
     Array.from(buttons).forEach((button,i)=>{
       set(button,"textContent",captions[i]);
       attr(button,"aria-label",labels[i]);
-      attr(button,"data-entry-action","true");
+      if(i===1)attr(button,"data-entry-action","true");
+      else if(button.getAttribute("data-entry-action"))button.removeAttribute("data-entry-action");
       if(i===0)attr(button,"aria-pressed",String(!!item.voted));
       set(button,"title",tips[i]);
       set(button,"className","tiny"+(i===0?" vote"+(item.voted?" on":""):"")
@@ -904,7 +919,8 @@ function renderQueue(items,revision=queueRevision){
       set(button,"hidden",playing&&(i===1||i===4));
     });
     nodes.push(li);
-  });
+    });
+  }
   if(rows.length>queueLimit){
     let more=Array.from(queue.children).find(row=>row.className==="queue-more");
     if(!more){
@@ -1348,7 +1364,7 @@ async function actOnQueueLink(job){
   finally{linkInFlight.delete(id)}
   paintIncomingSoon();void refresh();
 }
-let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0;
+let roomTransferSignature=null,serverTransfers=[],localUploads=[],localUploadIndex=0,nowRow=null,incomingPaint=0,dismissedExternalQueueKey=null;
 const INCOMING_CHIPS={copying:"Copying from peer",pending:"Waiting to download",resolving:"Finding source",downloading:"Downloading",queueing:"Adding to Up Next",failed:"Failed",delivery_uncertain:"Queue status uncertain",uncertain:"Queue status uncertain",waiting:"Waiting",paused:"Paused — resume available",cancelled:"Cancelled",retry:"Delivery needs retry",receiving:"Uploading",buffering:"Starting playback",verifying:"Checking",submitting:"Requesting delivery",awaiting_acceptance:"Awaiting host",receipt_pending:"Media saved · receipt pending"};
 const INCOMING_ATTENTION=new Set(["paused","retry","receipt_pending","failed","delivery_uncertain","uncertain"]);
 const NOW_CHIPS={PLAYING:"Playing",PAUSED:"Paused",BUFFERING:"Buffering",IDLE:"Preparing"};
@@ -1357,10 +1373,14 @@ function renderRoomTransfers(state){
   const signature=JSON.stringify(rows);
   if(signature!==roomTransferSignature){roomTransferSignature=signature;serverTransfers=rows}
   const active=state.active||state.preparing;
-  const key=active?[state.title,state.state,state.receiver,state.preparing].join("|"):"";
-  nowRow=active?{id:"now",cls:"now",title:state.title||"Preparing playback…",
+  const title=state.title||(state.active?"Media title unavailable":"Preparing playback…");
+  const dismissKey=state.active&&state.external_view&&state.state==="PAUSED"?
+    JSON.stringify([state.session_id,state.receiver,state.external_app,title]):null;
+  if(dismissKey!==dismissedExternalQueueKey)dismissedExternalQueueKey=null;
+  nowRow=active&&(!dismissKey||dismissKey!==dismissedExternalQueueKey)?{id:"now",cls:"now",title,
     stage:state.preparing&&!state.active?"IDLE":String(state.state||"PLAYING"),
-    note:state.receiver?"Playing on "+state.receiver:"",pos:Number(state.position)||0,dur:Number(state.duration)||0,key}:null;
+    note:[state.external_view?"External · "+(state.external_app||"another app"):"",state.receiver?"Playing on "+state.receiver:""].filter(Boolean).join(" · "),pos:Number(state.position)||0,dur:Number(state.duration)||0,
+    remove:dismissKey?{kind:"external",key:dismissKey}:null}:null;
   paintIncomingSoon();
 }
 function setLocalUploads(files){
@@ -1434,7 +1454,8 @@ function paintIncoming(){
   const rows=[];
   // A current queue entry already carries aria-current and its own playback label.
   // Match the authoritative queue identity, never a filename/title (repeats are valid).
-  if(nowRow&&!q.querySelector(':scope > li[data-queue-id][aria-current="true"]'))rows.push(nowRow);
+  const acceptedCurrent=q.querySelector(':scope > li[data-queue-id][aria-current="true"]');
+  if(nowRow&&!acceptedCurrent)rows.push(nowRow);
   for(const r of serverTransfers){
     const own=byId.get(r.id);
     const stage=r.stage!=="receipt_pending"&&own&&["paused","retry"].includes(own.stage)?own.stage:r.stage;
@@ -1511,7 +1532,15 @@ function paintIncoming(){
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
       const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
-      remove.addEventListener("click",()=>{if(li._remove&&!remove.disabled)return actOnQueueLink(li._remove)});
+      remove.addEventListener("click",()=>{
+        const target=li._remove;if(!target||remove.disabled)return;
+        if(target.kind!=="external")return actOnQueueLink(target);
+        if(nowRow?.remove?.key!==target.key)return;
+        if(document.activeElement===remove)$("openUploadEntry")?.focus({preventScroll:true});
+        const feedback=$("queueFeedback");
+        if(feedback)feedback.textContent="Paused external playback hidden from this Queue.";
+        dismissedExternalQueueKey=target.key;nowRow=null;paintIncomingSoon();
+      });
       const watch=document.createElement("a");watch.className="secondary tiny";watch.hidden=true;
       watch.target="_blank";watch.rel="noopener noreferrer";watch.textContent="Open in YouTube";
       watch.title="Open the official YouTube player on this device, including any adverts. This does not cast to the room.";
@@ -1563,6 +1592,7 @@ function paintIncoming(){
     chip.title=upload?"Current transfer stage reported by the room. Percentages measure received bytes, not queue acceptance.":"Current playback state reported by the room.";
     if(li.dataset.stage!==row.stage)li.dataset.stage=row.stage;
     li.setAttribute("aria-label",row.title+": "+label);
+    if(row.cls==="now")li.setAttribute("aria-current","true");
     // A progressive Play-now upload is the cast itself: no Cancel there, the host refuses it.
     const stop=side.children[1],cancellable=!!row.cancel&&upload&&!["buffering","submitting","awaiting_acceptance","queueing","receipt_pending"].includes(row.stage);
     li._cancel=cancellable?row.cancel:null;stop.hidden=!cancellable;
@@ -1577,7 +1607,11 @@ function paintIncoming(){
     }
     const remove=side.children[2];
     li._remove=row.remove||null;remove.hidden=!li._remove;
-    if(li._remove){
+    if(li._remove?.kind==="external"){
+      remove.textContent="Remove";remove.disabled=false;
+      remove.setAttribute("aria-label","Remove paused external playback from Queue: "+row.title);
+      remove.title="Hide this paused item from this Queue view without stopping playback.";
+    }else if(li._remove){
       const id=li._remove.id,busy=linkRemoving.has(id);
       remove.textContent=busy?"Removing…":"Remove";
       remove.disabled=busy||linkInFlight.has(id)||linkRetrying.has(id)||linkCancelling.has(id);
@@ -1591,7 +1625,7 @@ function paintIncoming(){
     else if(meter.hasAttribute("value"))meter.removeAttribute("value");
     const firstTail=rows.findIndex(r=>r.kind==="youtube");
     const position=row.kind==="youtube"
-      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index;
+      ?Array.from(q.children).filter(node=>node.dataset.linkTail!=="1").length+index-firstTail:index+(acceptedCurrent?1:0);
     const current=q.children[position]||null;
     if(current!==li)q.insertBefore(li,current);
   });
@@ -1728,8 +1762,19 @@ function renderLevels(levels){
   monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
 }
 
+// App presence is separate from actual playback and never changes transport.
+function externalAppPresenceText(s){
+  const p=s?.external_app_presence;
+  if(s?.active||s?.preparing||s?.external_view||!p||p.provenance!=="receiver_app"||
+    p.playback_confirmed!==false||typeof p.app!=="string"||!p.app.trim()||p.app.length>80||
+    (Number.isFinite(s.snapshot_age_ms)&&s.snapshot_age_ms>=15000))return "";
+  const receiver=typeof p.receiver==="string"&&p.receiver.trim()? " on "+p.receiver.trim().slice(0,120):"";
+  return p.app.trim()+" is open"+receiver+" · Playback not confirmed";
+}
 // #2076: app name and same-origin artwork for an EXTERNAL cast; the poster keeps its title card otherwise.
 function renderExternalCast(s){
+  const presence=$("externalAppPresence");
+  if(presence){const text=externalAppPresenceText(s);if(presence.textContent!==text)presence.textContent=text;presence.hidden=!text}
   const line=$("nowApp"),art=$("nowArt"),poster=$("livePoster"),ext=!!(s&&s.external_view);
   if(line){const text=ext?"From "+(s.external_app||"another app"):"";if(line.textContent!==text)line.textContent=text;line.hidden=!ext}
   if(!art)return;const src=ext?s.external_art:"";
@@ -1786,7 +1831,8 @@ function applyStatus(d){
   if(!acceptRoomSnapshot(d))return true;
     const raw=d.state||{};
     if(!d.state||typeof d.state!=="object")return false;
-    // The Live card reads the normalised view (EXTERNAL casts included); queue, room, mesh and screens read the raw snapshot.
+    // Playback identity for both Live and the pinned current row uses the same
+    // normalised view. Queue admission, revisions and transfer receipts stay raw.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
     renderLevels(s.levels);
@@ -1797,7 +1843,7 @@ function applyStatus(d){
     syncExternalAcquire(raw);
     // Queue and contribution progress are independent of pending transport commands.
     // Do not discard their SSE snapshots while a control is awaiting acknowledgement.
-    renderSharedQueue(raw);renderRoomTransfers(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
+    renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
     renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
@@ -1817,13 +1863,14 @@ function applyStatus(d){
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
-    monitorText("state",playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
-    const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
+    const appPresence=externalAppPresenceText(s);
+    monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
+    const titleCopy=appPresence?"External app":s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
     renderNowIdentity(s,titleCopy);
     const mirrorView=String(s.external_app||"").trim().toLowerCase()==="chrome mirroring",sourceClock=s.external_provenance==="sender"&&s.source_position_known,manualClock=s.external_provenance!=="sender"&&s.manual_position_explicit===true;
     $("playback").dataset.mirror=mirrorView?"true":"false";
     $("playback").dataset.sourceClock=mirrorView&&(sourceClock||manualClock)?"true":"false";
-    {const h=$("idleHint");if(h)h.hidden=!!(s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
+    {const h=$("idleHint");if(h)h.hidden=!!(appPresence||s.active||s.preparing)||["OFFLINE","ERROR","UNKNOWN","EXTERNAL"].includes(String(s.state||"").toUpperCase());
       const start=upNextStart(s),text=start&&Array.isArray(s.queue)&&s.queue.length?start.why:"Nothing is playing yet. Choose something under Find & Play.";
       if(h&&h.textContent!==text)h.textContent=text}
     {const d=$("nowDetails"),parts=[];if(s.active&&typeof s.media_details==="string"&&s.media_details)parts.push(s.media_details);if(s.active&&typeof s.media_size==="string"&&s.media_size)parts.push(s.media_size);const t=parts.join(" · ");if(d){d.textContent=t;d.hidden=!t}}
@@ -1924,8 +1971,11 @@ function forgetLiveSnapshot(){scRecovery.live=null;try{localStorage.removeItem(L
 // disabled and a visible "last known" marker until the room answers.
 function paintLiveSnapshot(s){
   const card=$("playback");if(!card)return false;
+  const presence=$("externalAppPresence");if(presence){presence.textContent="";presence.hidden=true}
   card.classList.add("is-stale");card.dataset.stale="1";
   monitorText("state","Last known"+(s.state_label?" · "+s.state_label:"")+" · updating…");
+  // Same toggle as renderSmartSubtitles, so the heading does not reflow on reconcile.
+  const captions=$("subtitlesOpen");if(captions){captions.hidden=!s.active;captions.disabled=true}
   const titleCopy=s.active?(s.title||"Media title unavailable"):s.preparing?"Preparing playback…":"Nothing playing";
   renderNowIdentity(s,titleCopy);
     const app=$("nowApp");if(app){app.textContent=s.external_view?"From "+(s.external_app||"another app"):"";app.hidden=!s.external_view}
@@ -2821,7 +2871,7 @@ function renderSmartSubtitles(state){
   const button=$("subtitlesOpen"),dialog=$("subtitlesDialog"),hint=$("subtitleAvailability");
   if(!button||!dialog||!hint)return;
   const view=smartSubtitleState(state);
-  button.hidden=!view.active;
+  button.hidden=!view.active;button.disabled=false;
   hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
@@ -3985,7 +4035,40 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     void drain();
   }
   const groupOpen={};
-  let kindFilter="",lastStatus="",staleNote="";
+  let kindFilter="",lastStatus="",staleNote="",pickBar=null,pickSeq=0;
+  // #8622: multiselect over the shown rows; the bar drives each row's own Add to queue button.
+  const pickedRows=()=>[...out.querySelectorAll(".find-pick:checked")].filter(c=>!c.closest(".find-group")?.hidden);
+  function syncPicks(){
+    for(const g of groupItems.values()){
+      const all=[...g.list.querySelectorAll(".find-pick")],on=all.filter(c=>c.checked).length;
+      g.all.checked=Boolean(all.length)&&on===all.length;g.all.indeterminate=on>0&&on<all.length;
+    }
+    const n=pickedRows().length;
+    if(!pickBar){
+      if(!n||typeof out.after!=="function")return;
+      const bar=document.createElement("div"),text=document.createElement("span"),add=document.createElement("button"),clear=document.createElement("button");
+      bar.className="find-bar";bar.setAttribute("role","region");bar.setAttribute("aria-label","Selected results");
+      text.setAttribute("role","status");text.setAttribute("aria-live","polite");
+      add.type="button";add.className="tiny";add.textContent="Add to queue";
+      clear.type="button";clear.className="tiny secondary";clear.textContent="Clear selection";
+      const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
+      cast.addEventListener("click",async()=>{
+        // Ticked order first; rows ticked by a group checkbox keep their shown order.
+        const picks=pickedRows().sort((a,b)=>(Number(a.dataset.picked)||Infinity)-(Number(b.dataset.picked)||Infinity)||0);
+        const items=picks.map(c=>c.closest("li")?.castNow).filter(Boolean);
+        for(const c of picks)c.checked=false;
+        syncPicks();
+        await castRows(items);
+      });
+      add.addEventListener("click",()=>{
+        for(const c of pickedRows()){const b=c.closest("li")?.querySelector(".queue-actions button");if(b&&!b.disabled)b.click();c.checked=false}
+        syncPicks();
+      });
+      clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
+      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text};
+    }
+    pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+  }
   function applyKind(){
     applyWorkKind();
     let shown=0;
@@ -4002,13 +4085,27 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
-  input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind()});
+  input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
   function metaText(result){
     const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
     return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.source||"Internet Archive",result.creator||"",downloads,(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seeders_observed_at?result.seeders+" seeds (tracker-reported)":"Seeds not measured"),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
+  // #8641: one TV confirmation, then one request at a time so the download order is the pick order.
+  async function castRows(items){
+    const session=csrf;
+    if(!items.length)return;
+    try{
+      const target=await confirmDeviceTarget(session);
+      if(!target){status.textContent="Cast now not requested.";return}
+      const batch="cast-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+      for(const [rank,send] of items.entries()){
+        if(csrf!==session)return;
+        await send({target,batch,rank});
+      }
+    }catch(err){status.textContent=err.message}
+  }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
     const row=document.createElement("li");row.className="queue-item";
@@ -4030,17 +4127,29 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     });
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
-    add.addEventListener("click",async()=>{
-      if(add.disabled||!alive())return;
+    const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
+    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");actions.append(cast);
+    const submit=async intent=>{
+      if(!alive()||(!intent&&add.disabled))return;
       // Cached readiness is advisory; the authenticated server admits or rejects the request.
-      add.disabled=true;add.textContent="Submitting…";
+      add.disabled=true;cast.disabled=true;add.textContent="Submitting…";
       try{
-        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,request_id});
-        if(alive()){add.textContent="Download requested";status.textContent=receipt.message||"Download requested; follow Queue."}
+        // A second request for the same download needs its own id, or it only replays the first receipt.
+        const receipt=await post("/api/link-jobs",{url:"magnet:?xt=urn:btih:"+result.id,
+          request_id:intent?"c-"+request_id:request_id,...(intent?{cast_when_ready:intent}:{})});
+        if(alive()){
+          add.textContent="Download requested";cast.disabled=Boolean(intent);
+          status.textContent=intent&&!intent.rank?"Download requested; casts when ready if the TV is free.":receipt.message||"Download requested; follow Queue.";
+        }
         void refresh();
-      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;add.textContent="Retry download"}}
-    });
-    row.append(info,actions);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+      }catch(err){if(alive()){status.textContent=err.message;add.disabled=false;cast.disabled=false;add.textContent="Retry download"}}
+    };
+    add.addEventListener("click",()=>submit(null));
+    cast.addEventListener("click",()=>castRows([submit]));
+    row.castNow=submit;
+    const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
+    pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
+    row.append(info,actions,pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4051,8 +4160,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   // Metadata works are independent of acquisition rows. A work has no
   // queue action until an authorised variant has been bound to its identity.
-  function showWorks(works){
-    if(!Array.isArray(works)||!works.length){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+  function showWorks(works,coverage=null){
+    const searched=coverage!==null&&typeof coverage==="object";
+    const records=Array.isArray(works)?works:[];
+    if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
@@ -4063,12 +4174,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const sections=[];
     for(const [kind,label] of categories){
-      const entries=works.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
-      if(!entries.length)continue;
+      const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
+      if(!entries.length&&!searched)continue;
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??true;
-      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")";
+      group.className="find-work-group";group.dataset.kind=kind;group.open=previous.get(kind)??Boolean(entries.length);
+      const observed=searched?coverage[kind]:null;
+      const note=observed==="searched"?(entries.length?"":" · no matches"):
+        observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
+      head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
       list.className="find-list";list.setAttribute("aria-label",label+" recognised works");
+      if(!entries.length){
+        const empty=document.createElement("li");empty.className="find-work-empty muted";
+        empty.textContent=observed==="searched"?"No matching works from the checked metadata sources.":"No recognised works returned; metadata coverage is incomplete.";
+        list.append(empty);
+      }
       for(const work of entries){
         const item=document.createElement("li"),title=document.createElement("strong"),meta=document.createElement("div");
         item.className="queue-item";meta.className="muted";
@@ -4278,7 +4397,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
-      showWorks(response.works);
+      showWorks(response.works,response.metadata_coverage||{});
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
@@ -4302,8 +4421,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
           item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
           head.className="find-group-head";
+          const all=document.createElement("input"),name=document.createElement("span");
+          all.type="checkbox";all.className="find-pick-all";all.setAttribute("aria-label","Select all "+heads[kind]);
+          // The checkbox sits in the summary: stop it toggling the details.
+          all.addEventListener("click",e=>e.stopPropagation());
+          all.addEventListener("keydown",e=>e.stopPropagation());all.addEventListener("keyup",e=>e.stopPropagation());
+          all.addEventListener("change",()=>{for(const c of list.querySelectorAll(".find-pick"))c.checked=all.checked;syncPicks()});
+          head.append(all,name);
           box.addEventListener("toggle",()=>{groupOpen[kind]=box.open});
-          box.append(head,list);item.append(box);group={item,head,list};groupItems.set(kind,group);
+          box.append(head,list);item.append(box);group={item,head:name,list,all};groupItems.set(kind,group);
         }
         const label=heads[kind]+" ("+kindRows.length+")";if(group.head.textContent!==label)group.head.textContent=label;
         // Move nodes only when the seed order really changed; moving a focused node blurs it.
@@ -4313,6 +4439,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       }
       const placed=out.children;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
+      syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;

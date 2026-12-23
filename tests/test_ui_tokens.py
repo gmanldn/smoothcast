@@ -16,6 +16,8 @@ def test_gtk_radii_all_on_scale():
 def test_web_root_declares_the_same_scale():
     for name in ("sm", "md", "lg"):
         assert f"--sc-radius-{name}:{ui_tokens.RADIUS[name]}px" in portal._HTML
+    assert f"--sc-radius-button:{ui_tokens.BUTTON_RADIUS}px" in portal._HTML
+    assert ui_tokens.BUTTON_RADIUS == 12
     for name, value in ui_tokens.SPACING.items():
         assert f"--sc-space-{name}:{value}px" in portal._HTML
     for name, value in ui_tokens.TYPE.items():

@@ -111,7 +111,8 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
                     cover, start=lambda work: self._preview_submit(work, "network"),
                     retry_after=60.0,
                     resolve=lambda c, cancelled: self._resolve_external_cover(
-                        c, provider, lambda: self._closing or cancelled()))
+                        c, provider, lambda: self._closing or cancelled(),
+                        getattr(getattr(self.owner, "external", None), "duration_cache", None)))
             elif isinstance(cover, portal_cover.Cover) and cover.query:
                 doc["cover_id"] = art.publish(
                     cover, start=lambda work: self._preview_submit(work, "network"),
@@ -124,14 +125,14 @@ class HeadlessPreviewMixin(HeadlessMetadataMixin):
         self._publish_owned_metadata(doc, item, published, cover, provider)
 
     @staticmethod
-    def _resolve_external_cover(cover, provider, cancelled):
+    def _resolve_external_cover(cover, provider, cancelled, knowledge=None):
         if cover.url:
             art = portal_cover.fetch_external(cover, provider, cancelled)
             if art is not None or cancelled():
                 return art
         if cover.query and not cancelled():
-            from portal_catalogue_art import resolve
-            return resolve(cover.query, provider, cancelled)
+            from portal_catalogue_art import resolve_with_knowledge
+            return resolve_with_knowledge(cover.query, provider, cancelled, knowledge)
         return None
 
     def _starting_cover(self, item: str | None):

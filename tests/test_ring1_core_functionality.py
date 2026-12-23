@@ -11,6 +11,9 @@ import pytest
 
 import cast_intent as ci
 from cast_real_worker import RealWorker
+import cast_agent_client as agent_ipc
+from cast_agent_port import RealAgentReceiverPort
+import cast_agent_protocol as agent_proto
 import early_cast_policy
 import find_query
 import find_schema as fs
@@ -24,7 +27,7 @@ from portal_upload_activity import room_queue_receipts, room_transfers, upload_s
 from queue_metadata import portal_queue_id
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
-import update_handoff as handoff  # noqa: E402
+import update_handoff as handoff
 
 
 def _intent(sequence, kind=ci.CAST_NOW, target="tv", session="new"):
@@ -199,6 +202,8 @@ def test_replacement_cast_is_not_cancelled_by_old_session_controls():
     ("bytes 3-4/10", 2, 2, False, False, 409),
     ("bytes 0-1/10", 2, 0, True, False, 404),
     ("bytes 0-1/10", 2, 0, False, True, 409),
+    ("bytes 3-2/10", 0, 3, False, False, 400),
+    ("bytes 9-10/10", 2, 9, False, False, 400),
 ])
 def test_invalid_upload_chunk_never_opens_file_or_reads_body(
         byte_range, length, received, cancelled, complete, status):
@@ -258,6 +263,52 @@ def test_mp4_uuid_header_cannot_be_smaller_than_its_required_bytes():
         assert (result.state == "index") is (uuid_size >= 24)
 
 
+def test_oversized_upload_chunk_is_refused_before_the_body_is_read():
+    length = portal_uploads.CHUNK_SIZE + 1
+    manager = SimpleNamespace(_get=lambda owner, uid: SimpleNamespace(size=length))
+    with pytest.raises(portal_uploads.UploadError) as error:
+        portal_uploads.UploadManager.append(manager, "owner", "upload",
+                                            f"bytes 0-{length - 1}/{length}", length, None)
+    assert error.value.status == 400
+
+
+def _box(size, kind=b"free"):
+    return size.to_bytes(4, "big") + kind
+
+
+@pytest.mark.parametrize("headers,state", [
+    ({0: _box(16)[:7]}, "unusable"),
+    ({0: _box(7)}, "unusable"),
+    ({0: _box(65)}, "unusable"),
+    ({0: _box(1), 8: (65).to_bytes(8, "big")}, "unusable"),
+    ({0: _box(1), 8: (15).to_bytes(8, "big")}, "unusable"),
+    ({0: _box(1), 8: b"short"}, "unusable"),
+    ({0: _box(1, b"moov"), 8: (64).to_bytes(8, "big")}, "index"),
+    ({0: _box(0)}, "unusable"),
+])
+def test_mp4_malformed_headers_never_name_an_index(headers, state):
+    assert mp4_index.discover_index(lambda offset, _length: headers.get(offset), 64).state == state
+
+
+def test_mp4_box_map_must_tile_the_file_with_one_bounded_index():
+    # The gap and overlap maps have valid box counts, sizes and total length.
+    assert mp4_index.plan(
+        [("moov", 0, 8), ("free", 8, 8), ("mdat", 16, 8)], 24,
+    ).kind == "faststart"
+    huge = mp4_index.MAX_MOOV_BYTES + 1
+    for boxes, size in (
+        ([("moov", 0, 8), ("free", 9, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 8), ("free", 7, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 16), ("mdat", 8, 16)], 24),
+        ([("moov", 0, 8), ("moov", 8, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, 8), ("mdat", 8, 8), ("mdat", 16, 8)], 24),
+        ([("moov", 0, huge), ("mdat", huge, 8)], huge + 8),
+        ([("moov", 0, 8), ("mdat", 8, 8)], 24),
+    ):
+        assert mp4_index.plan(boxes, size) == mp4_index.UNUSABLE
+
+
 def test_find_partial_catalogue_preserves_identity_and_source_coverage():
     rows = links.MagnetSearchResults(
         [{"id": "a" * 40, "title": "Example Film", "kind": "film"}],
@@ -275,7 +326,8 @@ def test_find_partial_catalogue_preserves_identity_and_source_coverage():
 
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
-def test_find_errors_never_hide_admission_or_invent_availability(status):
+def test_find_errors_never_hide_admission_or_invent_availability(status, monkeypatch):
+    monkeypatch.setattr(links.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise links.LinkError(status, "fixture error")
 
@@ -291,6 +343,37 @@ def test_find_errors_never_hide_admission_or_invent_availability(status):
         with pytest.raises(links.LinkError) as error:
             links.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
         assert error.value.status == status
+
+
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+def test_find_recovers_policy_filtered_cache_on_early_live_failure(status, monkeypatch):
+    policy = {"archive": True, "webtorrent": False, "result_limit": 2}
+    rows = [{"id": "a" * 40, "title": "Example Film", "kind": "film"}]
+    revoked = False
+
+    def cached(text, current_policy):
+        assert text == "Example Film"
+        assert current_policy == policy
+        return rows
+
+    def search():
+        raise links.LinkError(status, "live discovery failed")
+
+    monkeypatch.setattr(links.magnet_sources.Policy, "read", lambda _: policy)
+    monkeypatch.setattr(links.magnet_catalogue, "cached_results", cached)
+    result = links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
+    assert result["results"] == rows
+    assert "previously verified" in result["discovery_error"]
+
+    def revoke_during_read(text, current_policy):
+        nonlocal revoked
+        revoked = True
+        return cached(text, current_policy)
+
+    monkeypatch.setattr(links.magnet_catalogue, "cached_results", revoke_during_read)
+    with pytest.raises(links.LinkError) as error:
+        links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
+    assert error.value.status == 403
 
 
 def test_find_revocation_after_discovery_discards_results():
@@ -425,6 +508,16 @@ def test_link_aliases_join_one_durable_admission_and_request_conflicts_fail(monk
         room.submit("owner", "magnet:?xt=urn:btih:" + "b" * 40, "request-one")
     assert conflict.value.status == 409
     assert len(records) == len(scheduled) == 1
+
+
+def test_link_replay_identifier_is_scoped_to_its_owner(monkeypatch):
+    monkeypatch.setattr(links, "_MAGNET_CACHE", Cache())
+    room, records, scheduled = _link_room()
+    first = room.submit("owner", "magnet:?xt=urn:btih:" + "a" * 40, "request-one")
+    second = room.submit("guest", "magnet:?xt=urn:btih:" + "b" * 40, "request-one")
+    assert first != second
+    assert len(records) == len(scheduled) == len(room._jobs) == 2
+    assert room.submit("owner", "magnet:?xt=urn:btih:" + "a" * 40, "request-one") == first
 
 
 def test_link_journal_failure_never_schedules_or_leaves_replay_alias(monkeypatch):
@@ -691,3 +784,67 @@ def test_real_worker_observation_fences_reservation_lost_during_readback():
     owned = True
     with pytest.raises(ProtocolError):
         worker._observe()
+
+
+def _reattach_fixture(monkeypatch):
+    from copy import deepcopy
+
+    hello = {"proto": agent_proto.PROTO_VERSION, "min": agent_proto.MIN_SUPPORTED,
+             "max": agent_proto.MAX_SUPPORTED, "build": "fixture", "agent_pid": 10,
+             "started_at": 1.0, "seq": 4, "generation_fence": True}
+    row = {"session": "s1", "receiver": "cast:" + "a" * 32, "state": "playing",
+           "generation": 1, "stream_url": "http://fixture.invalid/media.m3u8",
+           "position": 10.0, "duration": 120.0}
+    checkpoint = {"agent": deepcopy(hello), "seq": 4, "receiver": row["receiver"],
+                  "session": "s1", "generation": 1, "stream_url": row["stream_url"]}
+    observations, commands = [], []
+
+    def observe(*args, **kwargs):
+        observations.append(True)
+        return agent_ipc._observation(hello, {"seq": 4, "sessions": [deepcopy(row)]})
+
+    def dispatch(command, args, **kwargs):
+        commands.append(command)
+        if command == "stop":
+            row["state"] = "ended"
+            return deepcopy(row)
+        raise agent_ipc.AgentUnavailable("acknowledgement lost")
+
+    monkeypatch.setattr(agent_ipc, "observe_sessions", observe)
+    monkeypatch.setattr(agent_ipc, "session_command", dispatch)
+    return checkpoint, row, observations, commands
+
+
+@pytest.mark.parametrize("damage", ["closed", "lost-ack", "ended", "confirmed-stop"])
+def test_reattach_cannot_export_uncertain_or_terminal_checkpoint(monkeypatch, damage):
+    checkpoint, row, observations, commands = _reattach_fixture(monkeypatch)
+    port = RealAgentReceiverPort(checkpoint)
+    prior = port.checkpoint()
+    assert prior == checkpoint and not commands
+    if damage == "closed":
+        port.close()
+    elif damage == "lost-ack":
+        assert not port.pause() and port.uncertain
+    elif damage == "ended":
+        row["state"] = "ended"
+        assert port.refresh() is None and port.uncertain
+    else:
+        assert port.stop()
+    sent = commands[:]
+    with pytest.raises(agent_ipc.AgentUnavailable):
+        port.checkpoint()
+    assert not port.pause() and not port.resume() and not port.stop()
+    assert commands == sent
+    assert prior == checkpoint  # historical evidence is not silently rewritten
+
+
+@pytest.mark.parametrize("field,value", [
+    ("agent_pid", True), ("started_at", float("nan")), ("proto", "1"),
+    ("build", ""), ("generation_fence", "true"),
+])
+def test_malformed_reattach_identity_fails_before_ipc(monkeypatch, field, value):
+    checkpoint, _row, observations, commands = _reattach_fixture(monkeypatch)
+    checkpoint["agent"][field] = value
+    with pytest.raises(agent_ipc.AgentUnavailable):
+        RealAgentReceiverPort(checkpoint)
+    assert not observations and not commands

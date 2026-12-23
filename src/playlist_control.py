@@ -56,7 +56,11 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
         try:
             # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
             # also raises it from resolve() on a symlink loop. Skip such entries.
-            candidate = Path(entry).expanduser()
+            candidate = Path(entry)
+            # Test the raw entry: Path drops a leading "./", which anchors a
+            # literal "~name" file that must not be expanded as a home directory.
+            if entry.startswith("~"):
+                candidate = candidate.expanduser()
             if not candidate.is_absolute():
                 candidate = path.parent / candidate
             candidate = candidate.resolve()
@@ -99,6 +103,10 @@ def save_playlist(path: Path, items: list[str]) -> None:
             # On Windows, relpath across different drive letters is invalid.
             # Preserve an absolute path rather than failing to save the queue.
             entry = str(media)
+        if entry[:1] in ("#", "~") or entry[:1].isspace():
+            # load_playlist reads "#..." as a comment, expands "~..." as a home
+            # directory and strips leading whitespace: anchor the entry instead.
+            entry = os.path.join(os.curdir, entry)
         entries.append(entry)
     data = "#EXTM3U\n" + "".join(entry + "\n" for entry in entries)
     try:

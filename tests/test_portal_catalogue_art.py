@@ -622,3 +622,111 @@ def test_qualified_bare_film_falls_back_and_reuses_persistent_art(tmp_path, monk
     assert art.resolve(query, None, lambda: False, cache=PreparedCoverCache(tmp_path),
                        fetch=lambda _: pytest.fail("cache miss"),
                        fetch_image=lambda _: pytest.fail("cache miss")) == pc.Art(JPEG, "image/jpeg")
+
+
+def test_canonical_artwork_reuses_known_url_and_invalidates_changed_image(tmp_path, monkeypatch):
+    from external_metadata_cache import MetadataCache
+    from portal_cover_cache import PreparedCoverCache
+
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    db = MetadataCache(tmp_path / "metadata.sqlite3")
+    record = {"kind": "film", "title": "Promising Young Woman", "year": 2020,
+              "provider": "Apple", "provider_id": 101, "confidence": 0.99,
+              "match_basis": "exact_title_year_unique", "artwork": APPLE}
+    assert db.put(FILM, record)
+    byte_cache = PreparedCoverCache(tmp_path / "covers")
+    calls = []
+    original = art.resolve
+
+    def fetch_image(url):
+        calls.append(url)
+        return JPEG if "film.jpg" in url else b"\xff\xd8\xffnew\xff\xd9"
+
+    def resolve(query, provider, cancelled, **kwargs):
+        return original(query, provider, cancelled, cache=byte_cache,
+                        fetch=lambda _: pytest.fail("repeated catalogue title lookup"),
+                        fetch_image=fetch_image, **kwargs)
+
+    monkeypatch.setattr(art, "resolve", resolve)
+    assert art.resolve_with_knowledge(FILM, None, lambda: False, db) == pc.Art(JPEG, "image/jpeg")
+    assert art.resolve_with_knowledge(FILM, None, lambda: False, db) == pc.Art(JPEG, "image/jpeg")
+    assert calls == [CANON]
+    changed = APPLE.replace("film.jpg", "changed.jpg")
+    assert db.put(FILM, dict(record, artwork=changed))
+    assert art.resolve_with_knowledge(FILM, None, lambda: False, db) == pc.Art(
+        b"\xff\xd8\xffnew\xff\xd9", "image/jpeg")
+    assert calls == [CANON, CANON.replace("film.jpg", "changed.jpg")]
+
+
+def test_canonical_artwork_miss_unsafe_stale_or_cancelled_preserves_policy(tmp_path, monkeypatch):
+    from external_metadata_cache import MetadataCache
+    import time
+
+    db = MetadataCache(tmp_path / "metadata.sqlite3")
+    query = ("programme", "promising young woman", 0, 0)
+    record = {"kind": "film", "title": "Promising Young Woman", "year": 2020,
+              "provider": "Apple", "provider_id": 101, "confidence": 0.99,
+              "match_basis": "exact_title_year_unique", "artwork": APPLE}
+    calls = []
+    def resolve(q, provider, cancelled, **kwargs):
+        calls.append((q, kwargs))
+        return None
+    monkeypatch.setattr(art, "resolve", resolve)
+    art.resolve_with_knowledge(query, None, lambda: False, db)
+    assert calls[-1] == (query, {})
+    assert db.put(query, record, observed_at=time.time() - 86401)
+    art.resolve_with_knowledge(query, None, lambda: False, db)
+    assert calls[-1] == (query, {})
+    assert db.put(query, dict(record, artwork="https://evil.invalid/image.jpg"))
+    # Missing artwork is merged with the old value, but its independent age
+    # remains stale for a bare programme.
+    art.resolve_with_knowledge(query, None, lambda: False, db)
+    assert calls[-1] == (query, {})
+    before = len(calls)
+    assert art.resolve_with_knowledge(query, None, lambda: True, db) is None
+    assert len(calls) == before
+
+
+def test_external_cover_worker_uses_shared_knowledge(tmp_path, monkeypatch):
+    from headless_portal_preview import HeadlessPreviewMixin
+    knowledge = SimpleNamespace(path=tmp_path / "metadata.sqlite3")
+    cover = pc.ExternalCover("", "Promising Young Woman", 2020, "TV", FILM)
+    calls = []
+    def resolve(query, provider, cancelled, source):
+        calls.append((query, source))
+        assert not cancelled()
+        return pc.Art(JPEG, "image/jpeg")
+    monkeypatch.setattr(art, "resolve_with_knowledge", resolve)
+    assert HeadlessPreviewMixin._resolve_external_cover(cover, None, lambda: False, knowledge) == pc.Art(
+        JPEG, "image/jpeg")
+    assert calls == [(FILM, knowledge)]
+
+
+def test_owned_cover_worker_uses_shared_knowledge(tmp_path, monkeypatch):
+    import settings
+    from headless_portal_preview import HeadlessPreviewMixin
+
+    knowledge = SimpleNamespace(path=tmp_path / "metadata.sqlite3")
+    cover = SimpleNamespace(query=FILM)
+    enabled = [True]
+    calls = []
+
+    def resolve(query, provider, cancelled, source):
+        calls.append((query, provider, source, cancelled()))
+        return pc.Art(JPEG, "image/jpeg")
+
+    monkeypatch.setattr(art, "resolve_with_knowledge", resolve)
+    monkeypatch.setattr(settings.ExternalLookupSettings, "from_config",
+                        lambda cfg: SimpleNamespace(title=enabled[0]))
+    host = SimpleNamespace(
+        _closing=False, cfg={}, owner=SimpleNamespace(external=SimpleNamespace(duration_cache=knowledge)),
+        _prepared_covers=SimpleNamespace(resolve=lambda c, **kw: kw["catalogue_art"](c, lambda: False)))
+    server = SimpleNamespace(link_readiness_provider="provider")
+
+    def run():
+        return HeadlessPreviewMixin._resolve_owned_cover(host, cover, server, lambda: False)
+
+    assert run() == pc.Art(JPEG, "image/jpeg")
+    enabled[0] = False
+    run()
+    assert calls == [(FILM, "provider", knowledge, False), (FILM, "provider", knowledge, True)]

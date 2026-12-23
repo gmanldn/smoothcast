@@ -1,6 +1,6 @@
 """Pure PREPARE/READY handoff state machine bound to media delivery (#8233).
 
-Not wired into the updater and not activation authority. Every transition takes
+Evidence is collected via ``collect_evidence``; not activation authority. Every transition takes
 caller-supplied evidence and a monotonic ``now``; uncertain or mismatched proof
 aborts. Abort/rollback are idempotent and only report ``rollback_required``;
 this module never asks anything to STOP or LOAD an active session.
@@ -91,6 +91,60 @@ def _mismatch(bound: Evidence, ev: Evidence, now: float, need: float,
     if ev.contiguous_buffer_s < need:
         return "buffer_short"
     return ""
+
+
+def contiguous_buffer_s(ranges: object, position: object) -> float:
+    """Real contiguous playable seconds ahead of ``position`` from buffered ranges.
+
+    ``ranges`` is a sequence of ``(start, end)`` receiver-reported intervals. Only
+    the chain of touching/overlapping intervals that contains ``position`` counts;
+    a gap, a position outside every range, or any malformed input yields 0.0
+    (fail closed), never duration minus position.
+    """
+    if not _finite(position) or position < 0 or not isinstance(ranges, (list, tuple)):
+        return 0.0
+    spans = []
+    for r in ranges:
+        if (not isinstance(r, (list, tuple)) or len(r) != 2
+                or not _finite(r[0]) or not _finite(r[1]) or r[0] < 0 or r[1] < r[0]):
+            return 0.0
+        spans.append((r[0], r[1]))
+    end = None
+    for lo, hi in sorted(spans):
+        if end is None:
+            if lo <= position < hi:
+                end = hi
+        elif lo <= end:
+            end = max(end, hi)
+        else:
+            break
+    return 0.0 if end is None else end - position
+
+
+def receipt_fresh(received_at: object, now: object, max_age_s: float = 5.0) -> bool:
+    """A receiver receipt is usable only if recent and not from the future."""
+    return (_finite(received_at) and _finite(now) and _finite(max_age_s)
+            and 0 <= now - received_at <= max_age_s)
+
+
+def collect_evidence(receipt: object, now: float, *, process_id: int, source_lease: str,
+                     candidate: str, worker: str, epoch: int, endpoint: str,
+                     expires_at: float, sources_live: int = 1, sources_required: int = 1,
+                     uploads_in_progress: int = 0, max_age_s: float = 5.0) -> Optional[Evidence]:
+    """Build Evidence from a receiver receipt dict, or None (fail closed) if unusable.
+
+    ``receipt`` needs ``owner``, ``position``, ``ranges`` and ``received_at``. A stale,
+    future-dated or malformed receipt yields None so the caller cannot commit. The
+    buffer is the real contiguous range chain, never duration minus position.
+    """
+    if not isinstance(receipt, dict):
+        return None
+    if not receipt_fresh(receipt.get("received_at"), now, max_age_s):
+        return None
+    ahead = contiguous_buffer_s(receipt.get("ranges"), receipt.get("position"))
+    return Evidence(process_id, source_lease, candidate, worker, epoch,
+                    receipt.get("owner"), endpoint, ahead, expires_at,
+                    sources_live, sources_required, uploads_in_progress)
 
 
 def _abort(h: Handoff, reason: str) -> Handoff:

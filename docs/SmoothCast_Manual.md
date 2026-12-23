@@ -1,16 +1,16 @@
 # SmoothCast Manual
 
-**Product guide and technical reference | develop v2.8.x, release v2.8.0 | 17 December 2026**
+**Product guide and technical reference | v2.9.x | 23 December 2026**
 
 **Media, Automatically**
 
-Source snapshot: [c6112848ed8f](https://github.com/gmanldn/smoothcast/commit/c6112848ed8f), the reconciliation of the annotated tag `v2.8.0` into develop (SemVer; the linked SHA identifies the reviewed source). **Edition status:** the stamp is 2.9, the edition now in development; the text below describes the released 2.8.0; the branded PDF and 5 December loopback screenshots (`docs/manual/*.jpg`, capture `63d4e44dd82e`) have not been regenerated. The `v2.8.0` tag carries the exhaustive qualification receipt (1592 tests); later develop commits are covered by the CI2 snapshot cycle. `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
+Text snapshot: [c6112848ed8f](https://github.com/gmanldn/smoothcast/commit/c6112848ed8f), the reconciliation of the annotated tag `v2.8.0` into develop (SemVer; the linked SHA identifies the reviewed release text). **Edition status:** the PDF and loopback screenshots were regenerated for the v2.9.x edition on 23 December 2026 from the develop build `v2.8.489` at [SHA 109bfc7e82371d3d7c878f5a483ac587773992e6](https://github.com/gmanldn/smoothcast/commit/109bfc7e82371d3d7c878f5a483ac587773992e6). The prose below describes the released 2.8.0; this prepared edition does not claim a 2.9 release or qualification. The `v2.8.0` tag carries the exhaustive qualification receipt (1592 tests); later develop commits are covered by the CI2 snapshot cycle. `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
 
 The 2.8.0 programme (#5056) is released as the annotated tag `v2.8.0`; 2.9.0 is now in development. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
 
 ## PART I — The experience
 
-### Media Engineered Beautifully - Automatically
+### Media, Automatically
 
 *Your media on every screen in the house, and everyone in the room has a hand on the queue.*
 

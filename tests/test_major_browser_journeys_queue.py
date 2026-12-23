@@ -234,7 +234,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     framed: getComputedStyle(queue).borderTopWidth === '2px' &&
-                      getComputedStyle(queue).borderTopColor === getComputedStyle(document.querySelector('#appBar .brand h1')).color,
+                      getComputedStyle(queue).borderTopColor === (() => {   // the --info token, as painted
+                        const probe = document.createElement('span'); probe.style.color = 'var(--info)';
+                        document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; })(),
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),

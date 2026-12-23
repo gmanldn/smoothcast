@@ -1108,3 +1108,239 @@ def test_injected_clock_is_independent_of_process_monotonic(monkeypatch):
     assert model.snapshot()["position"] == pytest.approx(61.0)
     now[0] += 4
     assert model.snapshot()["position"] == pytest.approx(65.0)
+
+
+# #8559: receiver app status alone is not evidence of media playback.
+APP_ONLY = {"player_state": "UNKNOWN", "app_id": "1234ABCD", "display_name": "Netflix"}
+
+
+@pytest.mark.parametrize("patch", [
+    {"app_id": ""}, {"app_id": None}, {"display_name": "Default Media Receiver"},
+    {"display_name": "Unknown application"}, {"is_stand_by": True},
+    {"is_active_input": False}, {"player_state": "PLAYING"},
+])
+def test_app_presence_requires_recognised_receiver_evidence(patch):
+    assert he.reported_app_presence({**APP_ONLY, **patch}, "TV") is None
+
+
+def test_app_presence_never_acquires_media_and_expires_or_clears():
+    clock = Clock()
+    model = he.ExternalPlayback(clock=clock)
+    assert model.observe("tv", APP_ONLY, ours=False)
+    assert model.app_presence() == {"app": "Netflix", "receiver": "tv",
+                                    "provenance": "receiver_app", "playback_confirmed": False}
+    assert model.snapshot() is None and not model.active() and not model.playing()
+    assert model.receiver() is None and model.media_key() is None
+    assert not model.observe("tv", APP_ONLY, ours=False)
+    clock.now += he.APP_PRESENCE_TTL
+    assert model.app_presence() is None
+    # Publish the removal even when the previous observation has already expired.
+    assert model.observe("tv", None, ours=False)
+    assert model.observe("tv", APP_ONLY, ours=False)
+    assert model.observe("tv", YOUTUBE, ours=False)
+    assert model.app_presence() is None and model.active()
+    assert model.observe("tv", APP_ONLY, ours=True)
+    assert model.app_presence() is None and not model.active()
+    assert not model.observe("tv", APP_ONLY, ours=False)
+    clock.now += he.OWN_GRACE + 0.01
+    assert model.observe("tv", APP_ONLY, ours=False)
+
+
+def test_app_presence_is_read_only_in_portal_status():
+    host, port = _host(info=APP_ONLY)
+    assert host.external_watch.tick()
+    status = host.status()
+    assert status["external"] is None and status["external_app_presence"]["app"] == "Netflix"
+    assert not status["active"] and not status["can_seek"] and not status["can_play_pause"]
+    assert not port.sent
+    with pytest.raises(PortalRequestError):
+        host._portal_handle("seek", {"value": 15})
+    assert not port.sent
+    port.info = {"player_state": "IDLE"}
+    assert host.external_watch.tick()
+    assert host.status()["external_app_presence"] is None
+
+
+def test_discovered_confirmed_media_takes_precedence_over_open_app():
+    kitchen = Observer("k", dict(APP_ONLY))
+    lounge = Observer("l", dict(YOUTUBE))
+    ports = {"192.168.1.20:8009": kitchen, "192.168.1.21:8009": lounge,
+             "DLNA · Bedroom · 192.168.1.30": Observer("b", {"player_state": "IDLE"})}
+    host, _ = _unconfigured_host(ports)
+    assert host.external_watch.tick()
+    assert host.status()["external"]["app"] == "YouTube"
+    assert host.status()["external_app_presence"] is None
+    lounge.info = {"player_state": "IDLE"}
+    assert host.external_watch.tick()
+    status = host.status()
+    assert status["external"] is None
+    assert status["external_app_presence"]["receiver"] == "Kitchen"
+    assert not kitchen.sent and not lounge.sent
+
+
+@pytest.mark.parametrize("app_id,namespaces", [
+    (None, ["urn:x-cast:com.google.cast.media"]),
+    ("1234ABCD", ["urn:x-cast:com.google.cast.receiver"]),
+])
+def test_kept_cast_mirror_drops_old_media_without_app_or_media_channel(app_id, namespaces):
+    import time
+    from castctl import _StatusMirror
+
+    media = SimpleNamespace(player_state="PLAYING", duration=600.0, media_session_id=1,
+                            title="Old movie", content_id="old", current_time=100.0,
+                            media_metadata={"title": "Old movie"},
+                            media_custom_data={"private": "old"}, supported_media_commands=3)
+    receiver = SimpleNamespace(app_id=app_id, display_name="Netflix", volume_level=.5)
+    cc = SimpleNamespace(wait=lambda **kwargs: None, status=receiver,
+                         media_controller=SimpleNamespace(status=media),
+                         socket_client=SimpleNamespace(app_namespaces=namespaces))
+    status = _StatusMirror._observe(cc, time.monotonic() + 1, reused=False)
+    assert status["player_state"] == "UNKNOWN"
+    assert not ({"content_id", "current_time", "duration", "media_session_id", "title",
+                 "media_metadata", "media_custom_data", "supported_media_commands"} & status.keys())
+    assert status["display_name"] == "Netflix"
+
+
+def test_app_presence_browser_message_is_honest_and_not_restored_from_cache():
+    import shutil
+    import subprocess
+    from portal_page_js import JS
+
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("function externalAppPresenceText(")
+    end = JS.index("// #2076:", start)
+    script = r"""
+const assert=require("node:assert/strict");
+const s={active:false,external_app_presence:{app:"Netflix",receiver:"TV",
+  provenance:"receiver_app",playback_confirmed:false}};
+assert.equal(externalAppPresenceText(s),"Netflix is open on TV · Playback not confirmed");
+assert.equal(externalAppPresenceText({...s,active:true}),"");
+assert.equal(externalAppPresenceText({...s,preparing:true}),"");
+assert.equal(externalAppPresenceText({...s,external_view:true}),"");
+assert.equal(externalAppPresenceText({...s,snapshot_age_ms:15000}),"");
+assert.equal(externalAppPresenceText({...s,external_app_presence:{...s.external_app_presence,playback_confirmed:true}}),"");
+assert.equal(externalAppPresenceText({}),"");
+"""
+    subprocess.run(["node", "-"], input=JS[start:end]+script, text=True, check=True, timeout=10)
+
+
+@pytest.mark.parametrize("old_fields,new_fields,expected_kind", [
+    ({"metadataType": 1, "releaseDate": "1950"}, {"metadataType": 1, "releaseDate": "1990"}, "film"),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1},
+     {"seriesTitle": "Example Show", "season": 1, "episode": 2}, "episode"),
+])
+def test_same_title_changed_structured_identity_never_inherits_old_metadata(
+        old_fields, new_fields, expected_kind):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 5400,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", **old_fields,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", **new_fields}}
+    old_query = he.playback_state.external_title_query(first)
+    new_query = he.playback_state.external_title_query(current)
+    assert old_query[0] == new_query[0] == expected_kind
+    assert old_query != new_query
+    assert he._continuous_metadata(first, current) == current
+
+
+def test_same_title_sparse_episode_still_inherits_known_metadata():
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", "seriesTitle": "Example Show",
+                                "season": 1, "episode": 1,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None, "media_metadata": {"title": "Example"}}
+    assert he.playback_state.external_title_query(first)[0] == "episode"
+    assert he.playback_state.external_title_query(current)[0] == "programme"
+    result = he._continuous_metadata(first, current)
+    assert result["duration"] == 1800
+    assert result["media_metadata"] == first["media_metadata"]
+    assert current["duration"] is None
+
+
+@pytest.mark.parametrize("old_fields,partial_fields", [
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episode": 2}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episodeNumber": 2}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"episode": None}),
+    ({"seriesTitle": "Example Show", "season": 1, "episode": 1}, {"series_title": "Another Show"}),
+    ({"metadataType": 1, "releaseDate": "1950"}, {"releaseDate": "1990"}),
+])
+def test_partial_identity_change_does_not_inherit_stale_metadata(old_fields, partial_fields):
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", **old_fields,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", **partial_fields}}
+    assert he._continuous_metadata(first, current) == current
+
+
+def test_equivalent_partial_alias_retains_metadata_without_shadowing():
+    first = {"player_state": "PLAYING", "current_time": 20, "duration": 1800,
+             "app_id": "app", "media_session_id": 1, "content_id": "opaque",
+             "receiver_session_id": "app-a",
+             "media_metadata": {"title": "Example", "seriesTitle": "Example Show",
+                                "season": 1, "episode": 1,
+                                "images": [{"url": "https://image.tmdb.org/old.jpg"}]}}
+    current = {**first, "duration": None,
+               "media_metadata": {"title": "Example", "episodeNumber": "01"}}
+    result = he._continuous_metadata(first, current)
+    assert result["duration"] == 1800
+    assert result["media_metadata"]["images"] == first["media_metadata"]["images"]
+    assert "episode" not in result["media_metadata"]
+    assert result["media_metadata"]["episodeNumber"] == "01"
+    assert he.playback_state.external_title_query(result) == he.playback_state.external_title_query(first)
+
+
+@pytest.mark.parametrize("warm", [True, False])
+def test_paired_sender_public_catalogue_uses_receiver_durable_cache(tmp_path, monkeypatch, warm):
+    import link_acquisition
+    from external_metadata_cache import MetadataCache
+    from media_knowledge import MediaKnowledge
+
+    path = tmp_path / "external.sqlite3"
+    query = ("film", "example film", 2020, 0)
+    record = {"kind": "film", "title": "Example Film", "year": 2020,
+              "provider": "Apple", "provider_id": 801, "confidence": 0.99,
+              "match_basis": "exact_title_year_unique", "runtime": 5400,
+              "description": "Catalogue description."}
+    if warm:
+        assert MetadataCache(path).put(query, record)
+    calls = []
+
+    def lookup(q, cancelled, *, provider=None):
+        calls.append(q)
+        return record
+
+    monkeypatch.setattr(link_acquisition, "catalogue_title_metadata", lookup)
+    jobs = []
+
+    def submit(work, *, done):
+        jobs.append((work, done))
+        return True
+
+    model = he.ExternalPlayback(clock=Clock(), submit=submit,
+                                cfg=lambda: {"external_duration_lookup": False,
+                                             "external_title_duration_lookup": True})
+    model.duration_cache = MediaKnowledge(path)
+    mirror = {"display_name": "Chrome Mirroring", "app_id": "mirror",
+              "receiver_session_id": "session-a", "player_state": "PLAYING",
+              "title": "Chrome tab casting", "current_time": 5, "stream_type": "LIVE"}
+    model.observe("tv", mirror, ours=False)
+    token = model.bind_sender()
+    assert token
+    assert model.report_sender(token, 0, {"title": "Example Film (2020)", "duration": 5400,
+                                          "position": 100, "paused": False, "rate": 1})
+    while jobs:
+        work, done = jobs.pop(0)
+        work()
+        done()
+    assert model.snapshot()["rich_metadata"]["description"] == "Catalogue description."
+    assert MetadataCache(path).get(query)["runtime"] == 5400
+    assert calls == ([] if warm else [query])
+    assert model._public_metadata_cache() is model._metadata_cache

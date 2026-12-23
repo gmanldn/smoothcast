@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+import subtitle_cues
 import subtitle_encoding as enc
 from gui_source import main_window_methods, requires_gui_modules
 
@@ -81,14 +82,14 @@ def test_embedded_extraction_maps_one_track_and_builds_source_time_cues(tmp_path
         calls.append((args, kwargs))
         return mock.Mock(returncode=0, stdout=output)
 
-    monkeypatch.setattr(enc.subprocess, "run", run)
+    monkeypatch.setattr(subtitle_cues.subprocess, "run", run)
     cues = enc.load_embedded_timed_cues(source, 3)
     assert enc.cue_at(cues, 2.5) == "Embedded line"
     args, kwargs = calls[0]
     assert args[args.index("-map") + 1] == "0:s:3"
     assert args[args.index("-fs") + 1] == str(enc.MAX_SUBTITLE_BYTES)
     assert kwargs["timeout"] == 15
-    assert kwargs["stdin"] is enc.subprocess.DEVNULL
+    assert kwargs["stdin"] is subtitle_cues.subprocess.DEVNULL
 
 
 def test_embedded_extraction_rejects_bad_indices_failures_and_output_limit(tmp_path, monkeypatch):
@@ -97,10 +98,10 @@ def test_embedded_extraction_rejects_bad_indices_failures_and_output_limit(tmp_p
     for index in (-1, True, "0"):
         with pytest.raises(enc.SubtitleEncodingError, match="index"):
             enc.load_embedded_timed_cues(source, index)
-    monkeypatch.setattr(enc.subprocess, "run", lambda *_a, **_k: mock.Mock(returncode=1, stdout=b""))
+    monkeypatch.setattr(subtitle_cues.subprocess, "run", lambda *_a, **_k: mock.Mock(returncode=1, stdout=b""))
     with pytest.raises(enc.SubtitleEncodingError, match="could not be extracted"):
         enc.load_embedded_timed_cues(source, 0)
-    monkeypatch.setattr(enc.subprocess, "run", lambda *_a, **_k: mock.Mock(
+    monkeypatch.setattr(subtitle_cues.subprocess, "run", lambda *_a, **_k: mock.Mock(
         returncode=0, stdout=b"x" * enc.MAX_SUBTITLE_BYTES))
     with pytest.raises(enc.SubtitleEncodingError, match="exceeds 16 MiB"):
         enc.load_embedded_timed_cues(source, 0)

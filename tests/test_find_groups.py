@@ -31,7 +31,7 @@ def test_room_page_groups_results_by_kind_and_labels_unmeasured_seeds():
     assert "find-group-head" in html and "Seeds not measured" in html
     # Unknown or missing kinds land in Other, never dropped (rows are keyed by infohash since
     # counts update in place, so the kind is resolved once per row).
-    assert 'const groupKind=result=>["book","film","music","show"].includes(result.kind)?result.kind:"other"' in html
+    assert 'const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other")' in html
     assert "groups[entry.kind].push(entry.row)" in html and "Add to queue" in html
 
 
@@ -103,3 +103,14 @@ assert.ok(rows.get("0").meta.textContent.includes("not refreshed"));
 """
     subprocess.run(["node", "-"], input="const magnetResultLimit=50;\n"+helpers+checks,
                    text=True, check=True, timeout=10)
+
+
+def test_find_rows_have_multiselect_with_group_select_all_and_sticky_bar():
+    """#8622: checkbox per row, per-group select-all, sticky 'N selected' bar reusing Add to queue."""
+    html = portal._HTML
+    assert 'pick.type="checkbox"' in html and 'all.type="checkbox"' in html
+    assert 'pick.setAttribute("aria-label","Select "' in html
+    assert 'all.setAttribute("aria-label","Select all "' in html
+    assert 'pickBar.text.textContent=n+" selected:"' in html
+    assert '.queue-actions button");if(b&&!b.disabled)b.click()' in html  # existing add action, no new endpoint
+    assert "#findPanel .find-bar{position:sticky;bottom:0" in html

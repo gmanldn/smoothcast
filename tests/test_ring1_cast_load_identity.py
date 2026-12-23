@@ -786,6 +786,17 @@ def test_equal_up_next_revision_never_reinserts_consumed_prefix():
     assert agent.handle("status", {"session": sid})["result"]["up_next"]["items"] == []
     assert len(queue["items"]) == 1
 
+    newer = {"revision": 8, "items": [{"item_id": "c", "media": "/media/c.mkv"}]}
+    accepted = agent.handle("set_up_next", {"session": sid, "up_next": newer,
+                            "expected_generation": 2, "op_id": "newer"})
+    assert accepted["result"] == {"revision": 8, "applied": True}
+
+    stale = agent.handle("set_up_next", {"session": sid, "up_next": queue,
+                         "expected_generation": 2, "op_id": "older-replay"})
+    assert stale["result"] == {"revision": 8, "applied": False}
+    assert agent.handle("status", {"session": sid})["result"]["up_next"] == newer
+
+
 
 def test_cast_agent_command_does_not_retry_ambiguous_delivery(monkeypatch):
     import cast_agent_client as client
@@ -1106,3 +1117,49 @@ def test_superblock_dev_uses_mountinfo_when_stat_dev_is_anonymous(tmp_path):
     finally:
         ipc_platform.release_lock(held)
     assert not auth._holds_exclusive_locks(os.getpid(), {ident})
+
+
+@pytest.mark.parametrize("app_id,session_id,changed", [
+    ("app-a", "session-a", False),
+    ("app-b", "session-a", True),
+    ("app-a", "session-b", True),
+    ("app-b", "session-b", True),
+])
+def test_kept_observer_fences_receiver_session_before_using_cached_media(app_id, session_id, changed):
+    import time
+    from castctl import _StatusMirror, _MEDIA_NAMESPACE
+
+    media = SimpleNamespace(player_state="PLAYING", media_session_id=1,
+                            current_time=42.0, duration=600.0, content_id="old",
+                            media_metadata={"title": "Old film"}, supported_media_commands=3)
+    cc = SimpleNamespace(wait=lambda **kwargs: None,
+                         status=SimpleNamespace(app_id="app-a", session_id="session-a"),
+                         media_controller=SimpleNamespace(status=media))
+    calls = []
+
+    def update_status(*, callback_function):
+        calls.append("status")
+        cc.status = SimpleNamespace(app_id=app_id, session_id=session_id)
+        callback_function()
+
+    cc.socket_client = SimpleNamespace(
+        app_namespaces=[_MEDIA_NAMESPACE],
+        receiver_controller=SimpleNamespace(update_status=update_status))
+    first = _StatusMirror._observe(cc, time.monotonic() + 1, reused=False)
+    assert first["content_id"] == "old"
+    result = _StatusMirror._observe(cc, time.monotonic() + 1, reused=True)
+    assert calls == ["status"]
+    if changed:
+        # None is the existing signal for bounded connection replacement.
+        assert result is None
+        fresh = SimpleNamespace(wait=cc.wait, status=cc.status,
+                                media_controller=SimpleNamespace(status=SimpleNamespace(
+                                    player_state="PAUSED", media_session_id=2, content_id="new",
+                                    media_metadata={"title": "New film"})),
+                                socket_client=cc.socket_client)
+        result = _StatusMirror._observe(fresh, time.monotonic() + 1, reused=False)
+        assert result["content_id"] == "new" and result["title"] == "New film"
+        assert result["receiver_session_id"] == session_id
+    else:
+        assert result["content_id"] == "old" and result["title"] == "Old film"
+        assert result["current_time"] == 42.0

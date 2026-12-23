@@ -282,6 +282,8 @@ def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch):
     host._portal_queue_action("queue_play", {"id": host._portal_queue_status()[0]["id"]})
     assert host.status()["state_label"].startswith("Starting on ")
     work.pop()()  # the LOAD settled
+    assert host.status()["state_label"] == "Buffering"  # no receiver proof yet (#7951)
+    port.observe({"player_state": "PLAYING", "current_time": 0.5}, True)  # still at the start: starving
     assert host.status()["state_label"] == "Playing"
     monkeypatch.setattr(port.pace, "on_slow", None)  # hold the restart: read the label first
     run(port, 0.7)
@@ -294,6 +296,7 @@ def test_room_status_explains_a_slow_encode_through_the_restart(monkeypatch):
     assert "lighter picture" in restarting["state_label"]
     work.pop()()  # the lighter LOAD settled
     assert log[-1][2] == headless_pace.LIGHTER_QUALITY
+    port.observe({"player_state": "PLAYING", "current_time": 0.5}, True)
     assert host.status()["state_label"] == "Playing · lighter picture for this computer"
     run(port, 0.7)  # even the lighter picture cannot keep up
     assert "this computer converts the video too slowly (0.7x)" in host.status()["state_label"]

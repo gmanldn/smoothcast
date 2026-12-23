@@ -69,8 +69,9 @@ def test_cached_exact_title_displaces_contextual_hits_before_result_cap(monkeypa
                  for i in range(1, 9)]
     exact = {"id": "a" * 40, "title": "Open Film"}
     monkeypatch.setattr(links, "_archive_search_results", lambda *args: unrelated)
+    policy = dict(links.magnet_sources.DEFAULT_POLICY, result_limit=8)
     result = links._archive_search_command("launcher", "curl", "Open Film", lambda: False,
-                                           cached=lambda *_: [exact])
+                                           policy=policy, cached=lambda *_: [exact])
     assert len(result) == 8
     assert result[0] == exact
     assert unrelated[-1] not in result

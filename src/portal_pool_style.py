@@ -38,7 +38,7 @@ STYLE = r"""
 #mediaPanel .media-bar{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
 @media(min-width:760px){#mediaPanel .media-bar{grid-template-columns:auto minmax(0,1fr);align-items:center}}
 #mediaPanel .media-tabs{display:flex;gap:2px;padding:4px;border:var(--hair);border-radius:var(--sc-radius-md);background:var(--input);overflow-x:auto;scrollbar-width:none}
-#mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 var(--sc-space-md);border:2px solid transparent;border-radius:var(--sc-radius-md);background:transparent;color:var(--muted);font-weight:650;white-space:nowrap}
+#mediaPanel .media-tabs button{flex:1 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 var(--sc-space-md);font-weight:650;white-space:nowrap}
 #mediaPanel .media-tabs .n{font-size:.74rem;font-variant-numeric:tabular-nums;padding:1px 7px;border-radius:var(--sc-radius-pill);background:var(--tint)}
 #mediaPanel .media-tabs button[aria-selected="true"] .n{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
 @media(max-width:480px){#mediaPanel .media-tabs button{padding:0 8px;gap:5px;font-size:.88rem}}
@@ -58,7 +58,8 @@ STYLE = r"""
 #mediaPanel .media-item strong{display:block;font-size:.88rem;line-height:1.3;overflow-wrap:anywhere}
 #mediaPanel .media-meta,#mediaPanel .media-cell,#mediaPanel .media-state{font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
 #mediaPanel .media-cell{font-variant-numeric:tabular-nums}
-#mediaPanel .media-action{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 4.5rem;gap:4px;align-items:center}#mediaPanel .media-action>button{grid-column:1;width:100%;margin:0}#mediaPanel .media-action>button.media-delete{grid-column:2;color:var(--danger)}
+#mediaPanel .media-action{min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 4.5rem;gap:4px;align-items:center}#mediaPanel .media-action>button{grid-column:1;width:100%;margin:0}#mediaPanel .media-action>button.media-delete{grid-column:2}
+#mediaPanel .media-action>button.media-delete:not(:disabled){background:var(--card);color:var(--danger);border:1px solid var(--danger)}
 #mediaPanel .media-item button,#mediaPanel .media-ask button{min-height:44px;min-width:44px;padding:6px 8px;font-size:.78rem;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #mediaPanel .media-item.away{background:transparent}
 #mediaPanel .media-item.away .media-glyph{background:var(--tint);color:var(--dim)}
