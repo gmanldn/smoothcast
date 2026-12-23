@@ -124,3 +124,62 @@ def test_cached_fallback_does_not_claim_remote_freshness(world, monkeypatch):
         world.stage, "cached", TIP, "offline"))
     assert explicit_launch.refresh(world.installed, "linux", world.checkout) == 0
     assert "SMOOTHCAST_LATEST_DEVELOP_TIP" not in os.environ
+
+
+@pytest.mark.parametrize("blocked_root", ["installed", "previous"])
+@pytest.mark.parametrize("malformed", [False, True])
+def test_stop_defers_before_cleanup_for_pinned_runtime(tmp_path, monkeypatch, blocked_root, malformed):
+    import managed_retire
+
+    installed, previous = (tmp_path / name for name in ("installed", "previous"))
+    for root in (installed, previous):
+        root.mkdir()
+    pin_dir = tmp_path / blocked_root / managed_retire.PIN_DIRECTORY
+    pin_dir.mkdir()
+    (pin_dir / TIP).write_text("malformed" if malformed else "", encoding="utf-8")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("cleanup must not run while playback protection is present")
+
+    monkeypatch.setattr(explicit_launch, "cleanup_python", unexpected)
+    assert explicit_launch._stop(installed, tmp_path / "stage", previous) is False
+    assert (pin_dir / TIP).is_file()
+
+
+def test_stop_defers_if_playback_admission_lock_is_busy(tmp_path, monkeypatch):
+    import install_location
+
+    installed = tmp_path / "installed"
+    installed.mkdir()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("cleanup must not run while playback admission holds the lock")
+
+    monkeypatch.setattr(explicit_launch, "cleanup_python", unexpected)
+    with install_location.playback_runtime_lock(installed):
+        assert explicit_launch._stop(installed, tmp_path / "stage") is False
+
+
+def test_stop_holds_all_runtime_locks_until_cleanup_returns(tmp_path, monkeypatch):
+    import install_location
+
+    installed, previous = (tmp_path / name for name in ("installed", "previous"))
+    for root in (installed, previous):
+        root.mkdir()
+    calls = []
+
+    def cleanup(root, stage, *others, maintenance=False):
+        assert (root, others, maintenance) == (installed, (previous,), True)
+        for path in (installed, previous):
+            with pytest.raises(install_location.InstallBusy):
+                with install_location.playback_runtime_lock(path):
+                    pytest.fail("runtime lock was not held")
+        calls.append(root)
+        return True
+
+    monkeypatch.setattr(explicit_launch, "_stop_unpinned", cleanup)
+    assert explicit_launch._stop(installed, tmp_path / "stage", previous, maintenance=True)
+    assert calls == [installed]
+    for path in (installed, previous):
+        with install_location.playback_runtime_lock(path):
+            pass
