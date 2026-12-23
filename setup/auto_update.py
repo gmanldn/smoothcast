@@ -963,7 +963,7 @@ def playback_handoff_blocks(facts: dict) -> bool:
 
 
 def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, staged_commit: str | None,
-                primaries: int, playback: bool, handoff_ok: bool,
+                primaries: int, playback: bool | None, handoff_ok: bool,
                 transfers: bool | None, qualified: bool = False, restart_scope: object = None,
                 scope_against: str | None = None, pending_transaction: bool = False,
                 install_lock_held: bool = False) -> tuple[str, str]:
@@ -991,8 +991,10 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
     if (restart_scope == "none" and running_commit and scope_against == running_commit
             and pending_transaction is False and install_lock_held is False):
         return "settle", f"Applying {staged_commit[:12]}; no restart is needed."
+    if type(primaries) is not int or primaries < 0:
+        return "wait", "Update staged; running process count is unknown."
     if primaries == 0:
-        return ("wait", "Update staged; playback state is unknown.") if playback else (
+        return ("wait", "Update staged; playback state is unknown.") if playback is not False else (
             "start", f"Installing {staged_commit[:12]}; nothing is running.")
     if primaries != 1:
         return "wait", "Update staged; more than one SmoothCast is running."
@@ -1084,7 +1086,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     # A selected idle generation is not yet a running build. Complete the
     # outstanding activation before fetching or stacking another candidate.
     if (resume_launch is not None and f.get("activation_state") == "awaiting_launch"
-            and f.get("primaries") == 0
+            and type(f.get("primaries")) is int and f["primaries"] == 0
             and f.get("activation_target") == f.get("running_commit")
             and _SHA.fullmatch(f.get("activation_target") or "")):
         return "start" if resume_launch(Path(installed), f["activation_target"]) else "wait"
@@ -1169,7 +1171,8 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         log("SmoothCast update: staged; playback handoff is not committed, current build kept.")
         return "wait"
     if (settle_fn is not None and qualified and validate_fn is not None
-            and f.get("primaries") == 1 and f.get("transfers") is False):
+            and type(f.get("primaries")) is int and f["primaries"] == 1
+            and f.get("transfers") is False):
         # The callback independently proves exact loaded and selected identities.
         # A failed/unknown silent path never authorises a disruptive update.
         try:
@@ -1180,7 +1183,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             log(f"SmoothCast update: silent activation deferred ({type(exc).__name__}).")
     action, message = decide_flip(
         installed=True, enabled=enabled, staged_commit=tip, running_commit=f.get("running_commit"),
-        primaries=f.get("primaries", 1), playback=bool(f.get("playback", True)),
+        primaries=f.get("primaries"), playback=f.get("playback"),
         handoff_ok=bool(f.get("handoff_ok", False)), transfers=f.get("transfers"),
         qualified=qualified)
     blocker = f.get("blocker") or {}
