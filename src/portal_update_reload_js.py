@@ -22,6 +22,9 @@ async function scReloadWhenBack(gaveUp){
 async function observeUpdateReturn(){
   let down=false,failures=0;
   const started=Date.now();
+  // Snapshot once per single-flight observation, not once per probe. A long-
+  // lived page may already have survived several compatible release bumps.
+  const baseline=typeof lastCompatiblePageBuild==="string"?lastCompatiblePageBuild:null;
   for(let i=0;i<180&&Date.now()-started<90000;i++){
     await new Promise(r=>setTimeout(r,Math.min(2000,500*2**Math.max(0,failures-1))));
     try{
@@ -33,6 +36,11 @@ async function observeUpdateReturn(){
         let data=null;
         try{data=await response.json()}catch(_){}
         if(reloadForChangedBuild(data))return false;
+        // A compatible but different host identity proves a transition even
+        // if the portal never disappeared. Reconcile status (not a claim of
+        // successful activation); auth and mutation fences remain unchanged.
+        if(baseline!==null&&data?.build!==baseline
+           &&typeof samePageBuild==="function"&&samePageBuild(data))return true;
         // Same-build recovery never needs a page replacement; all interested
         // controls reconcile from this one observation.
         if(down&&typeof data?.build==="string"&&data.build&&Number.isInteger(data.client_schema))return true;
