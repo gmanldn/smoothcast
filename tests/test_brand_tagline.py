@@ -525,7 +525,7 @@ def _assert_transport_layout_does_not_own_primary_paint(css):
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     paint_properties = {"background", "background-color", "background-image", "color",
                         "border", "border-color", "border-width", "border-radius",
-                        "box-shadow", "font-weight", "filter", "opacity"}
+                        "box-shadow", "font-weight", "font-size", "font-family", "font", "filter", "opacity"}
     for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         transport = ".np-transport" in selector or ('[data-action="play_pause"]' in selector
                                                    and "#playback" in selector)
@@ -542,7 +542,8 @@ def test_transport_scoped_css_is_geometry_only():
     _assert_transport_layout_does_not_own_primary_paint(CSS)
 
 
-@pytest.mark.parametrize("declaration", ["box-shadow:none", "border-radius:4px", "background:green"])
+@pytest.mark.parametrize("declaration", ["box-shadow:none", "border-radius:4px", "background:green",
+                                         "font-size:.8rem", "font-weight:650", "font-family:serif"])
 def test_transport_paint_guard_rejects_legacy_override(declaration):
     from portal_page_css import CSS
 
@@ -576,3 +577,19 @@ def test_shared_disabled_paint_excludes_persistent_primary_role():
     assert len(dim_rules) == 2
     for selector in dim_rules:
         assert selector.count(':not([data-entry-paint="persistent"])') == 2, selector
+
+
+def test_shared_blue_button_typography_pins_owner_approved_scale():
+    from portal_page_finish_css import CSS
+
+    import re
+
+    rules = [(selector, body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", CSS)
+             if "[data-entry-action]" in selector]
+    primary = [body for _, body in rules if "background:linear-gradient(135deg,var(--entry-fill)" in body]
+    assert len(primary) == 1
+    assert "font-weight:800;" in primary[0] and "font-size:1.0625rem;" in primary[0]
+    assert "font-family:" not in primary[0], "retain inherited app typeface"
+    sizes = [body for _, body in rules if "font-size:" in body]
+    assert len(sizes) == 3
+    assert sum("font-size:1rem;" in body for body in sizes) == 2

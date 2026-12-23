@@ -473,8 +473,13 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                         disabled = paint(node);
                         node.disabled = false;
                       }
+                      const typography = getComputedStyle(node);
                       return {selector,count:1,hook:node.getAttribute('data-entry-action'),
-                              enabled,disabled,restored:paint(node)};
+                              enabled,disabled,restored:paint(node),
+                              weight:typography.fontWeight,size:parseFloat(typography.fontSize),
+                              family:typography.fontFamily,inherited:getComputedStyle(node.parentElement).fontFamily,
+                              expectedSize:parseFloat(getComputedStyle(document.documentElement).fontSize) *
+                                (matchMedia('(max-width:480px)').matches || node.closest('#quickCastCard .actions') ? 1 : 1.0625)};
                     } finally {
                       if (node.tagName === 'BUTTON') node.disabled = original;
                     }
@@ -493,6 +498,8 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert len(result["category"]) == 14
                 for control in result["category"]:
                     assert control["count"] == 1 and control["hook"] == "true", control
+                    assert control["weight"] == "800" and control["family"] == control["inherited"], control
+                    assert control["size"] == pytest.approx(control["expectedSize"], abs=0.02), control
                     paint = control["enabled"]
                     assert "linear-gradient(135deg" in paint[0], control
                     assert "rgb(36, 227, 237)" in paint[0] and "rgb(80, 173, 255)" in paint[0], control
