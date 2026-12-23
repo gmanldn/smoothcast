@@ -83,16 +83,23 @@ def cleanup_python(installed: Path, *previous_roots: Path, stage: Path | None = 
     return None
 
 
-def _stop(installed: Path, stage: Path, *previous_roots: Path, maintenance: bool = False) -> bool:
-    """Exclude independent playback admission before any destructive cleanup."""
+@contextmanager
+def playback_maintenance(*installation_roots: Path):
+    """Hold runtime admission locks for a bounded disruptive maintenance step."""
     import install_location
 
+    roots = sorted({root.resolve() for root in installation_roots})
+    with ExitStack() as locks:
+        for root in roots:
+            locks.enter_context(install_location.playback_runtime_lock(root))
+            install_location._refuse_pinned_runtime(root)
+        yield
+
+
+def _stop(installed: Path, stage: Path, *previous_roots: Path, maintenance: bool = False) -> bool:
+    """Exclude independent playback admission before any destructive cleanup."""
     try:
-        roots = sorted({root.resolve() for root in (installed, *previous_roots)})
-        with ExitStack() as locks:
-            for root in roots:
-                locks.enter_context(install_location.playback_runtime_lock(root))
-                install_location._refuse_pinned_runtime(root)
+        with playback_maintenance(installed, *previous_roots):
             return _stop_unpinned(installed, stage, *previous_roots, maintenance=maintenance)
     except (OSError, ValueError) as exc:
         _say(f"Process cleanup deferred ({exc})")
