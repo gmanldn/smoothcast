@@ -217,7 +217,7 @@ def test_hidden_cwd_of_a_possible_smoothcast_process_stays_unknowable(tmp_path, 
 
 
 def test_skipped_scan_never_retires_newly_eligible_live_generation(tmp_path, monkeypatch):
-    root = make(tmp_path, count=3, current=C[0])
+    root = make(tmp_path, count=4, current=C[0])
     candidates = mr.retirement_candidates
     scans = []
     moved = False
@@ -229,9 +229,9 @@ def test_skipped_scan_never_retires_newly_eligible_live_generation(tmp_path, mon
             assert result == []
             moved = True
             # A worker still uses C[0], but a concurrent activation moves
-            # the current pointer beyond it just after the preliminary check.
+            # the current/previous pointers beyond it after the preliminary check.
             (root / "active.json").write_text(json.dumps({
-                "current": C[2], "previous": None, "seq": 2, "runtime": None}))
+                "current": C[3], "previous": C[2], "seq": 4, "runtime": None}))
         return result
 
     def scan(_root):
