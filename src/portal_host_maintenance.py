@@ -60,6 +60,18 @@ def link_setup_status() -> dict:
                 "message": _link["message"] or ("Not available here: " + reason + "." if reason else "")}
 
 
+_READINESS_TEXT = {
+    "ready": "Isolation qualified and this room can now download links.",
+    "owner_off": "Isolation qualified, but link downloads are off in Settings. "
+                 "Turn them on there; SmoothCast will not change it for you.",
+    "restart_needed": "Isolation qualified, but this room is still running with the old worker. "
+                      "Restart SmoothCast on the host at a quiet moment to use it.",
+    "search_only": "Isolation qualified, but this room can search only; downloads are not ready. "
+                   "Check the missing tools in Settings, then retry setup.",
+    "unavailable": "Isolation qualified, but this room is stopping or unavailable. Restart SmoothCast on the host.",
+}
+
+
 def _peer_room_message(room) -> str:
     """Qualification is not proof the running room can admit a download."""
     provider = getattr(room, "link_readiness_provider", None)
@@ -94,10 +106,16 @@ def start_link_setup(on_ready=None, *, peer=False, room=None) -> dict:
     def done(ok: bool, text: str) -> None:
         if ok:
             try:
-                if callable(on_ready):
-                    on_ready()
                 if peer:
+                    if callable(on_ready):
+                        on_ready()
                     text = _peer_room_message(room)
+                elif callable(on_ready):
+                    state = on_ready()
+                    text = _READINESS_TEXT.get(state, text)
+                else:
+                    text = ("Isolation qualified, but this room cannot report download readiness. "
+                            "Restart SmoothCast on the host, then check downloads.")
             except Exception:  # noqa: BLE001 - report failure without exposing paths
                 ok, text = False, "Isolation qualified but room worker refresh failed. Retry setup."
         with _link_lock:
