@@ -418,16 +418,41 @@ def _mark_feed_stale() -> None:
         pass
 
 
+# One issue or its comment pages, asked twice by one command, is read once (#6949).
+_ISSUE_READ = re.compile(r"repos/[^/]+/[^/]+/issues/\d+(/comments\?per_page=100(&page=\d+)?)?")
+_issue_memo: dict = {}   # path -> (monotonic, wall clock before the read, raw reply)
+
+
+def _unwritten_since(directory: Path, when: float) -> bool:
+    """True when no worker on this host has written through gh() since *when*."""
+    try:
+        return float((directory / FEED_STALE_MARK).read_text()) < when
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+
+
 def gh(*args: str) -> object:
     writing = bool(_FEED_WRITE_FLAGS.intersection(args))
     if writing:
         _feed_memo.clear()      # a write may change the claim feed: the next read must be fresh
+        _issue_memo.clear()
+    key = args[0] if len(args) == 1 and _ISSUE_READ.fullmatch(args[0]) else None
+    directory = _feed_cache_dir() if key else None     # SC_FEED_CACHE=off disables this memo too
+    if directory is not None and (hit := _issue_memo.get(key)):
+        if time.monotonic() - hit[0] < FEED_MEMO_S and _unwritten_since(directory, hit[1]):
+            return json.loads(hit[2])                   # parsed afresh: callers cannot share mutations
+    began = time.monotonic(), time.time()
     try:
         out = td._run_gh(["api", *args])
     finally:
         if writing:
             _mark_feed_stale()  # also on failure: the write may have landed
-    return json.loads(out) if out.strip() else None
+    value = json.loads(out) if out.strip() else None
+    if directory is not None and value is not None:
+        _issue_memo[key] = (*began, out)
+    return value
 
 
 _viewer_memo: list = []
@@ -637,12 +662,7 @@ def _shared_scan_fresh(directory: Path, state: dict, now: float) -> bool:
     age = now - state.get("scanned_at", 0.0)
     if not 0 <= age < FEED_SHARED_TTL_S:
         return False
-    try:
-        return float((directory / FEED_STALE_MARK).read_text()) < state["scanned_at"]
-    except FileNotFoundError:
-        return True
-    except (OSError, ValueError):
-        return False
+    return _unwritten_since(directory, state["scanned_at"])
 
 
 def recent_comments(hours: float = TTL_MAX / 60 + 0.5, pages: int = 12) -> list[dict]:
