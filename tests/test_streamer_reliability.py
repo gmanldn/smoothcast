@@ -240,14 +240,24 @@ class StreamerReliabilityTests(unittest.TestCase):
     def test_existing_healthy_server_is_reused(self):
         self._server_env()
         session = streamer.Session()
+        # time.sleep is process-global: count only this thread's waits, so a
+        # background thread left by an earlier test cannot fail the reuse path.
+        caller, waits, real_sleep = threading.get_ident(), [], streamer.time.sleep
+
+        def sleep(seconds):
+            if threading.get_ident() == caller:
+                waits.append(seconds)
+            else:
+                real_sleep(seconds)
+
         with mock.patch.object(streamer, "_port_open", return_value=True), \
              mock.patch.object(streamer, "_server_probe",
                                return_value=(True, "192.168.1.23", 4321)), \
-             mock.patch.object(streamer.time, "sleep") as sleep, \
+             mock.patch.object(streamer.time, "sleep", sleep), \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             session._start_server("192.168.1.23", "192.168.1.50")
             popen.assert_not_called()
-            sleep.assert_not_called()
+            self.assertEqual(waits, [])
             self.assertIsNone(session.server)
 
     def test_stalled_health_probe_spends_only_its_share_then_checks_next_port(self):
