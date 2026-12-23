@@ -1933,3 +1933,49 @@ def test_catalogue_prewarm_never_commits_a_mismatched_identity(monkeypatch, tmp_
     assert run()
     assert len(fetched) == 2 and stored() == [False, False]
     assert acquisition.magnet_catalogue.has_observation("webtorrent", "0" * 40) is False
+
+
+def test_link_jobs_delivers_provider_progress_only_while_owner_is_active():
+
+    class SearchProvider:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            assert value == "Sintel"
+            on_source("archive", [{"id": "a" * 40, "title": "Sintel"}])
+            return [{"id": "a" * 40, "title": "Sintel"}]
+
+    jobs = object.__new__(acquisition.LinkJobs)
+    jobs.provider = SearchProvider()
+    jobs.owner_active = lambda owner: owner == "guest"
+    jobs._closed = False
+    delivered = []
+
+    result = jobs.search_magnets("guest", "Sintel", on_source=lambda *item: delivered.append(item))
+    assert [source for source, _ in delivered] == ["archive"]
+    assert result == delivered[0][1]
+
+
+def test_link_jobs_suppresses_provider_progress_after_owner_revocation():
+    active = [True]
+
+    class SearchProvider:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            active[0] = False
+            on_source("archive", [{"id": "a" * 40, "title": "Sintel"}])
+            return []
+
+    jobs = object.__new__(acquisition.LinkJobs)
+    jobs.provider = SearchProvider()
+    jobs.owner_active = lambda _owner: active[0]
+    jobs._closed = False
+    delivered = []
+
+    with pytest.raises(acquisition.LinkError) as error:
+        jobs.search_magnets("guest", "Sintel", on_source=lambda *item: delivered.append(item))
+    assert error.value.status == 403
+    assert delivered == []

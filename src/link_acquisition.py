@@ -1450,7 +1450,7 @@ class CommandProvider:
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
 
-    def search_magnets(self, value: object, cancelled) -> list[dict]:
+    def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1470,7 +1470,7 @@ class CommandProvider:
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                         registry=magnet_sources.Registry(), policy=policy,
                                         observe=magnet_catalogue.commit_observations,
-                                        cached=magnet_catalogue.cached_results)
+                                        cached=magnet_catalogue.cached_results, on_source=on_source)
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -2025,7 +2025,7 @@ class LinkJobs:
         available = getattr(self.provider, "magnet_search_available", None)
         return bool(not self._closed and callable(available) and available())
 
-    def search_magnets(self, owner: str, value: object) -> list[dict]:
+    def search_magnets(self, owner: str, value: object, on_source=None) -> list[dict]:
         search = getattr(self.provider, "search_magnets", None)
         if not self.magnet_search_available() or not callable(search):
             raise LinkError(503, "Archive search is unavailable in this room.")
@@ -2033,7 +2033,11 @@ class LinkJobs:
             return self._closed or not self.owner_active(owner)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        results = search(value, cancelled)
+        def report(source, rows):
+            if on_source is not None and not cancelled():
+                on_source(source, rows)
+
+        results = search(value, cancelled, on_source=report) if on_source is not None else search(value, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         return results
