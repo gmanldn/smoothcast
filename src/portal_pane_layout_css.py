@@ -27,6 +27,9 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(max-width:560px){#appBar .brand-text{flex-shrink:1;min-width:0}}
 /* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
 @media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
+/* Enlarged text can leave no room beside the wordmark: below a readable width the tagline takes its
+   own line instead of collapsing to one letter per line and painting past the screen (#8861). */
+@media(max-width:379px){#appBar .brand{flex-wrap:wrap}#appBar .site-tagline{min-width:6em}}
 /* A two-line version at 361 px must still fit inside the bar (#7621). */
 @media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
 /* Keep the visible now-playing control on its own row on narrow screens
@@ -68,6 +71,14 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
    later-added control (receiver chip, Home, Update, Transfers) sorts after it, never before. */
 #appBar .brand{order:-1}
 #appBar .receiver-chip{order:3;flex:0 1 auto}
+/* Phones have two masthead rows. Update and the receiver chip share what Home and Projects leave,
+   rather than wrapping to a third row that pushes the wordmark off the top (#8861). */
+@media(max-width:560px){
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) :is(#updateBtn,.receiver-chip){flex:1 1 0;min-width:64px}
+ #appBar #updateBtn::before{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #appBar #updateBtn{padding-inline:4px}
+ #appBar:has(#updateBtn:not([hidden])) #updateBtn{min-width:88px}
+}
 /* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
 #appBar .brand h1{font-weight:850;letter-spacing:-.04em;color:var(--text);
   text-shadow:0 0 1px var(--room-glow),0 0 6px var(--room-glow),0 0 14px color-mix(in srgb,var(--room-glow) 55%,transparent)}
