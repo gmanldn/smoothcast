@@ -192,3 +192,101 @@ def test_identified_film_reaches_the_search_reply_and_is_published_early():
     assert [(w["title"], w["match_rank"]) for w in payload["works"] if w["kind"] == "film"] == [(FILM, 0)]
     assert [w["title"] for w in published[0]["works"] if w["kind"] == "film"] == [FILM]
     assert len(calls) == 1, "the final reply reuses the early observation"
+
+
+def _cast_fetch(seen, people, films, direct=()):
+    def fetch(url):
+        catalogue_https.endpoint(url)
+        params = dict(parse_qsl(urlsplit(url).query))
+        if "media" in params:
+            return {"results": []}
+        search = params["gsrsearch"]
+        seen.append(search)
+        if search.endswith("haswbstatement:P31=Q5"):
+            return _reply(*people)
+        if search == "haswbstatement:P31=Q11424 haswbstatement:P161=Q123":
+            return _reply(*films)
+        if "haswbstatement:P161=" in search:
+            raise AssertionError("unexpected person selected")
+        return _reply(*direct)
+    return fetch
+
+
+_PERSON = ("Q123", "Will Ferrell", "American actor and comedian")
+_CAST = (("Q234", "Elf", "2003 film"), ("Q345", "Step Brothers", "2008 film"),
+         ("Q456", "Anchorman: The Legend of Ron Burgundy", "2004 film"),
+         ("Q567", "Not a film", "2004 novel"))
+
+
+@pytest.mark.parametrize("query", ["Will Ferel", "Will Ferrell"])
+def test_actor_name_search_projects_real_filmography_to_movies(query):
+    seen = []
+    fetch = _cast_fetch(seen, [_PERSON, ("Q999", "William Ferrell", "American writer")], _CAST)
+    rows = external_identify.find_title_candidates(query, "film", fetch)
+    assert {r["matched_person"] for r in rows} == {"Will Ferrell"}
+    works = find_classify.matching_works(query, rows)
+    assert {(w["title"], w["year"]) for w in works} == {
+        ("Elf", 2003), ("Step Brothers", 2008), ("Anchorman: The Legend of Ron Burgundy", 2004)}
+    assert all(w["kind"] == "film" and w["match_rank"] == 0 for w in works)
+    assert "haswbstatement:P31=Q11424 haswbstatement:P161=Q123" in seen
+
+
+@pytest.mark.parametrize("people", [
+    [("Q999", "William Smith", "American actor")],
+    [_PERSON, ("Q999", "Will Ferell", "American actor")],
+    [("not-a-qid", "Will Ferrell", "American actor")],
+])
+def test_unrelated_ambiguous_or_invalid_person_does_not_expand(people):
+    seen = []
+    rows = find_film_wikidata.find_films("Will Ferel", _cast_fetch(seen, people, _CAST), lambda: False)
+    assert rows == []
+    assert not any("P161=" in query for query in seen)
+
+
+def test_direct_title_wins_over_person_filmography():
+    rows = find_film_wikidata.find_films("Will Ferrell",
+        _cast_fetch([], [_PERSON], _CAST, [("Q111", "Will Ferrell", "2001 film")]), lambda: False)
+    assert [row["title"] for row in rows] == ["Will Ferrell"]
+
+
+def test_cancelled_person_lookup_does_not_request_filmography():
+    stopped = []
+    def fetch(url):
+        stopped.append(True)
+        return _reply(_PERSON)
+    assert find_film_wikidata._cast_films(["will", "ferel"], fetch, lambda: bool(stopped)) == []
+    assert len(stopped) == 1
+
+
+@pytest.mark.parametrize("search", [
+    "will ferel -haswbstatement:P31=Q5 haswbstatement:P31=Q5",
+    "will OR ferel haswbstatement:P31=Q5",
+    "haswbstatement:P31=Q11424 haswbstatement:P161=Q123|P161=Q456",
+    "haswbstatement:P31=Q11424 haswbstatement:P161=Q0",
+    "haswbstatement:P31=Q11424 haswbstatement:P161=Q123*",
+    "haswbstatement:P31=Q11424 haswbstatement:P161=Q123 haswbstatement:P57=Q456",
+])
+def test_person_and_cast_search_routes_do_not_accept_arbitrary_operators(search):
+    with pytest.raises(ValueError):
+        catalogue_https.endpoint(find_film_wikidata._query_url(search))
+
+
+def test_person_lookup_starts_before_slow_apple_store_returns():
+    import threading
+
+    cast_done = threading.Event()
+    seen = []
+    original = _cast_fetch(seen, [_PERSON], _CAST)
+
+    def fetch(url):
+        params = dict(parse_qsl(urlsplit(url).query))
+        if "media" in params:
+            assert cast_done.wait(3), "person lookup was delayed behind Apple"
+            return {"results": []}
+        result = original(url)
+        if "P161=" in params["gsrsearch"] and params["wbetlanguage"] == "mul":
+            cast_done.set()
+        return result
+
+    rows = external_identify.find_title_candidates("Will Ferel", "film", fetch)
+    assert {row["title"] for row in rows} == {"Elf", "Step Brothers", "Anchorman: The Legend of Ron Burgundy"}

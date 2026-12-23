@@ -11,7 +11,10 @@ def _search(replies, seen):
     """Exact searches find nothing; only the near-spelling search answers."""
     def fetch(url):
         catalogue_https.endpoint(url)  # near-spelling requests stay on the approved route
-        text = dict(parse_qsl(urlsplit(url).query))["gsrsearch"].split(" haswbstatement")[0]
+        search = dict(parse_qsl(urlsplit(url).query))["gsrsearch"]
+        if "haswbstatement:P31=Q5" in search or "haswbstatement:P161=" in search:
+            return {"batchcomplete": ""}
+        text = search.split(" haswbstatement")[0]
         seen.append(text)
         if "~" not in text:
             return {"batchcomplete": ""}
