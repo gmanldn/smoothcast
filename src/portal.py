@@ -2378,15 +2378,20 @@ class _Handler(BaseHTTPRequestHandler):
                     "settings": sections,
                     "_portal_auth_key": self.server._session_key(token or ""),
                 })
-            queue = portal_screens_http._cached_queue(self)
+            queue_state = portal_screens_http._cached_queue_state(self)
+            queue = queue_state.get("queue") if queue_state is not None else None
             available = (None if queue is None else
                          [item["id"] for item in queue
                           if isinstance(item, dict) and isinstance(item.get("id"), str)
                           and item["id"]])
+            queue_revision = (queue_state.get("queue_revision")
+                              if queue_state is not None
+                              and type(queue_state.get("queue_revision")) is int else None)
             code, answer = portal_mix_projects.handle(
                 portal_mix_projects.shared_store(), body,
                 host=self.server.session_is_host(self._cookie_token()),
                 available=available,
+                queue_revision=queue_revision,
                 apply_choices=apply_project_choices)
             return self._send(code, answer)
         if handler_name == "login":
