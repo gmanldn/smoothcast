@@ -78,7 +78,9 @@ function show(v){
 function isHost(){const room=typeof lastRoom==="undefined"?null:lastRoom;return Boolean(room&&room.can_rename===true)}
 async function sync(){
   box.hidden=!isHost();
-  if(box.hidden||loaded||inflight||document.hidden||Date.now()<retryAt)return;
+  // An expired session has no token: asking would only be refused until the host rejoins.
+  const signedOut=typeof csrf!=="undefined"&&!csrf;
+  if(box.hidden||loaded||inflight||document.hidden||signedOut||Date.now()<retryAt)return;
   inflight=true;
   try{show((await post("/api/room/access",{op:"status"})).locked);loaded=true;failures=0;btn.disabled=false;status.textContent=""}
   catch(error){
