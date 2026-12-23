@@ -25,6 +25,8 @@ def test_standalone_button_roles_and_accessibility(width, scheme):
     screen = portal_screen_page.screen_page().decode()
     nodes = (portal._NODES_HTML.replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
              .replace("/*STANDALONE_BUTTONS*/", portal_screen_page.STANDALONE_BUTTON_CSS))
+    from playwright.sync_api import expect
+
     with chromium() as browser:
         for markup, primary_id, secondary_id in (
             (screen, "#loginSubmit", "#homeLink"),
@@ -50,7 +52,7 @@ def test_standalone_button_roles_and_accessibility(width, scheme):
                     assert primary.evaluate("e => getComputedStyle(e).color") == "rgb(7, 27, 45)"
                     primary.evaluate("e => e.disabled = true")
                     assert primary.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(40, 93, 140)"
-                    assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
+                    expect(primary).to_have_css("box-shadow", "none")  # fades out over 160 ms
                     primary.evaluate("e => e.disabled = false")
                 page.keyboard.press("Tab")
                 secondary.focus()
