@@ -82,6 +82,8 @@ class WatchEvent:
     detail: str = ""
     generation: int | None = None
     recovery: RecoveryEvidence | None = field(default=None, repr=False)
+    # Explicit relinquishment is not a transient transport failure.
+    allow_recovery: bool = True
 
 
 def next_item(item: str, queue: Sequence[str], cfg: dict,
@@ -257,7 +259,7 @@ class ReceiverWatch:
                                    and isinstance(session, str) and 0 < len(session) <= 128
                                    and session != self._confirmed_receiver_session)
                 if app_changed or session_changed:
-                    return WatchEvent(LOST, item, "The receiver app or session changed.")
+                    return WatchEvent(LOST, item, "The receiver app or session changed.", allow_recovery=False)
             return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
         content = str((info or {}).get("content_id") or "")
@@ -273,7 +275,7 @@ class ReceiverWatch:
         if content and self._ours and content != self._ours:
             if self._require_content and state == "IDLE":
                 return None  # completion of a different URL cannot retire our stream
-            return WatchEvent(LOST, item, "Another app took over the receiver.")
+            return WatchEvent(LOST, item, "Another app took over the receiver.", allow_recovery=False)
         if state != "IDLE":
             return None
         return self._idle_event(info)
@@ -290,7 +292,7 @@ class ReceiverWatch:
             return None
         if identity != self._youtube_session:
             if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
-                return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.")
+                return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.", allow_recovery=False)
             return None  # incomplete app/ad status never advances the room queue
         return self._idle_event(info) if state == "IDLE" else None
 
@@ -302,11 +304,11 @@ class ReceiverWatch:
             return WatchEvent(FAILED, item, "The receiver stopped the media"
                               + (f" (error {code})." if code else "."))
         if reason in ("CANCELLED", "INTERRUPTED"):
-            return WatchEvent(LOST, item, "Playback was stopped on the receiver.")
+            return WatchEvent(LOST, item, "Playback was stopped on the receiver.", allow_recovery=False)
         if reason != "FINISHED":
-            return WatchEvent(LOST, item, "Receiver completion was not confirmed.")
+            return WatchEvent(LOST, item, "Receiver completion was not confirmed.", allow_recovery=False)
         if self._standby is True or self._active_input is False:
-            return WatchEvent(LOST, item, "TV is on standby or another input; automatic playback stopped.")
+            return WatchEvent(LOST, item, "TV is on standby or another input; automatic playback stopped.", allow_recovery=False)
         return WatchEvent(FINISHED, item)
 
 

@@ -636,3 +636,37 @@ def test_acknowledged_stop_fences_already_queued_receiver_outcomes():
         assert o.recovery_offer() is None
         assert ("load", "b") not in r.calls
         assert r.calls.count(("stop",)) == 1
+
+
+def test_confirmed_relinquishment_cannot_offer_retry_before_external_observation():
+    for terminal in (
+        {"player_state": "UNKNOWN", "app_id": "OTHER"},
+        {"player_state": "UNKNOWN", "receiver_session_id": "session-b"},
+        {"player_state": "PLAYING", "content_id": "other-url"},
+        {"player_state": "IDLE", "idle_reason": "CANCELLED"},
+        {"player_state": "IDLE", "idle_reason": "INTERRUPTED"},
+        {"player_state": "IDLE", "idle_reason": "FINISHED", "is_active_input": False},
+        {"player_state": "IDLE", "idle_reason": "FINISHED", "is_stand_by": True},
+        {"player_state": "IDLE"},
+    ):
+        o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+        assert o.handle("play", {"media": "a"})["accepted"]
+        w = rw.ReceiverWatch(status.on_event)
+        generation = o._load_generation
+        url = "http://127.0.0.1:5000/movie.m3u8"
+        w.arm("a", generation=generation, require_content_identity=True)
+        assert w.bind_content(url, generation=generation)
+        assert w.feed({"player_state": "PLAYING", "content_id": url,
+                       "app_id": "CC1AD845", "receiver_session_id": "session-a"}) is None
+        assert not o.external.active()
+        sample = {"content_id": url, **terminal}
+        event = w.feed(sample)
+        assert event.kind == rw.LOST and event.allow_recovery is False
+        assert o.snapshot()["playback"]["status"] == "idle"
+        assert o.snapshot()["playback"]["owner"] is None
+        assert o.recovery.pending is None and o.recovery_offer() is None
+        assert o.recover(1) is not None
+        assert r.calls.count(("load", "a")) == 1
+        assert ("load", "b") not in r.calls and ("stop",) not in r.calls
+        assert r.calls.count(("retire",)) == 1
+        assert w.feed(sample) is None
