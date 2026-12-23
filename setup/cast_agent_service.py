@@ -128,7 +128,7 @@ def start_experimental_agent(root: Path, commit: str, *, target: str | None = No
     # Verify and pin while excluding cooperating runtime/source replacement.
     # After the pin is published, installers refuse even if the manager has
     # not yet executed the worker. Do not hold the lock across manager I/O.
-    with install_location.playback_runtime_lock(Path(root)):
+    with install_location.playback_admission_lock(Path(root)):
         command = launch_command(root, commit, target=target, address=address)
         managed_retire.pin_active_generation(Path(root), commit)
     run(command, check=True, timeout=15, capture_output=True, text=True)

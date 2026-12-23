@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -154,6 +155,79 @@ class InstallInterlockTests(unittest.TestCase):
                 raise RuntimeError("rollback")
         self.assertFalse(self.destination.exists())
         install_location.check_install_idle(self.destination)
+
+
+    def test_bootstrap_writer_excludes_admission_and_other_bootstrap(self):
+        with install_location.bootstrap_runtime_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                with install_location.playback_admission_lock(self.destination):
+                    self.fail("worker admitted during bootstrap")
+            with self.assertRaises(install_location.InstallBusy):
+                with install_location.bootstrap_runtime_lock(self.destination):
+                    self.fail("second bootstrap admitted")
+            # Admission must not leak the runtime lock when provisioning is busy.
+            with install_location.playback_runtime_lock(self.destination):
+                pass
+            with install_location.playback_admission_lock(self.root / "other"):
+                pass
+        with install_location.playback_admission_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                with install_location.bootstrap_runtime_lock(self.destination):
+                    self.fail("bootstrap admitted during worker admission")
+
+    def test_bootstrap_child_protects_runtime_after_parent_lock_released(self):
+        ready, release = self.root / "ready", self.root / "release"
+        script = (
+            "import sys,time\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0,sys.argv[1])\n"
+            "import install_location as il\n"
+            "with il.bootstrap_runtime_lock(Path(sys.argv[2])):\n"
+            "    Path(sys.argv[3]).touch()\n"
+            "    deadline=time.monotonic()+15\n"
+            "    while not Path(sys.argv[4]).exists():\n"
+            "        if time.monotonic()>deadline: raise SystemExit(2)\n"
+            "        time.sleep(.01)\n"
+        )
+        child = None
+        try:
+            with install_location.playback_runtime_lock(self.destination):
+                child = subprocess.Popen(
+                    [sys.executable, "-c", script, str(ROOT / "setup"),
+                     str(self.destination), str(ready), str(release)])
+                deadline = time.monotonic() + 10
+                while not ready.exists():
+                    self.assertIsNone(child.poll())
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.01)
+            # Parent no longer owns runtime; the actual child still owns provisioning.
+            with self.assertRaises(install_location.InstallBusy):
+                with install_location.playback_admission_lock(self.destination):
+                    self.fail("worker admitted after parent released runtime lock")
+            with install_location.playback_runtime_lock(self.destination):
+                pass
+            release.touch()
+            self.assertEqual(child.wait(timeout=10), 0)
+            with install_location.playback_admission_lock(self.destination):
+                pass
+        finally:
+            if child is not None and child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
+
+    def test_crashed_bootstrap_releases_provisioning_lock(self):
+        script = (
+            "import sys, os; from pathlib import Path; "
+            "sys.path.insert(0, sys.argv[1]); import install_location as i; "
+            "lock=i.bootstrap_runtime_lock(Path(sys.argv[2])); "
+            "lock.__enter__(); os._exit(17)"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script, str(ROOT / "setup"), str(self.destination)],
+            timeout=10, check=False)
+        self.assertEqual(result.returncode, 17)
+        with install_location.playback_admission_lock(self.destination):
+            pass
 
 
 if __name__ == "__main__":

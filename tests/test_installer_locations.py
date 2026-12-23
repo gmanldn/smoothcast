@@ -262,6 +262,58 @@ class InstallLocationTests(unittest.TestCase):
             self.assertTrue(marker.is_file())
 
 
+    def test_bootstrap_owns_provisioning_lock_through_reconciliation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            seen = []
+
+            def fenced(label, result):
+                def run(*args, **kwargs):
+                    with self.assertRaises(install_location.InstallBusy):
+                        with install_location.bootstrap_runtime_lock(root):
+                            self.fail("bootstrap released provisioning before " + label)
+                    seen.append(label)
+                    return result
+                return run
+
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", side_effect=fenced("native", (Path(sys.executable), {}))), \
+                 mock.patch.object(bootstrap, "ensure_venv", side_effect=fenced("runtime", root / ".venv/bin/python")), \
+                 mock.patch.object(bootstrap, "install_link_search_tools"), \
+                 mock.patch.object(bootstrap, "initialize_install_state", side_effect=fenced("state", None)), \
+                 mock.patch.object(bootstrap, "reconcile_managed_reference", side_effect=fenced("reconcile", None)), \
+                 mock.patch.object(bootstrap.native_runtime, "save", side_effect=fenced("manifest", None)), \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                # A legacy source-copy parent owns the runtime lock already.
+                with install_location.playback_runtime_lock(root):
+                    self.assertEqual(bootstrap.main(["--target", "linux", "--in-place", "--no-shortcuts"]), 0)
+            self.assertEqual(seen, ["native", "runtime", "manifest", "state", "reconcile"])
+            with install_location.playback_admission_lock(root):
+                pass
+
+    def test_busy_bootstrap_refuses_writes_but_not_read_only_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = ["--target", "linux", "--in-place", "--no-shortcuts"]
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                 mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                 mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                with install_location.playback_admission_lock(root):
+                    self.assertEqual(bootstrap.main(args), 1)
+                    provision.assert_not_called()
+                    runtime.assert_not_called()
+                    self.assertEqual(bootstrap.main([*args, "--check"]), 0)
+                    provision.assert_called_once_with(check=True)
+                    runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                    save.assert_not_called()
+
+
 class VirginEntrypointTests(unittest.TestCase):
     def test_shell_scripts_are_bash_syntax_valid(self):
         if os.name == "nt":

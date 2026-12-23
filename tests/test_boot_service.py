@@ -512,13 +512,14 @@ def test_agent_launch_refuses_unverified_or_changed_generation(world, monkeypatc
     with pytest.raises(ValueError, match="changed during verification"):
         service.start_experimental_agent(root, commit, run=run)
 
-def test_agent_admission_refuses_runtime_replacement(world, monkeypatch):
+@pytest.mark.parametrize("lock_name", ["playback_runtime_lock", "bootstrap_runtime_lock"])
+def test_agent_admission_refuses_runtime_replacement(world, monkeypatch, lock_name):
     import install_location
     import managed_retire
 
     root, _, calls, run = world
     service, commit, _, _, _ = _agent_launch_fixture(root, monkeypatch)
-    with install_location.playback_runtime_lock(root):
+    with getattr(install_location, lock_name)(root):
         with pytest.raises(install_location.InstallBusy):
             service.start_experimental_agent(root, commit, run=run)
     assert not calls
