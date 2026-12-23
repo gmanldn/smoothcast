@@ -1245,6 +1245,7 @@ def test_prepared_restart_is_bound_to_exact_service_and_cast_role(monkeypatch):
 def test_core_cleanup_never_signals_helper_with_unknown_namespace(monkeypatch, tmp_path):
     import startup_cleanup as cleanup
 
+    monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
     worker = cleanup.Process(400, "encoder", 1, ("ffmpeg",), scope_known=False)
     monkeypatch.setattr(cleanup, "discover", lambda _: [worker])
     monkeypatch.setattr(cleanup, "_stop_orphans", lambda *a: pytest.fail("unknown worker signalled"))

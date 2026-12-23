@@ -400,6 +400,10 @@ def test_malformed_namespace_stops_nothing(tmp_path, monkeypatch):
 
 
 def test_unreadable_proc_namespace_preserves_live_media(tmp_path, monkeypatch):
+    import pytest
+
+    if not hasattr(os, "getuid"):
+        pytest.skip("POSIX proc identity fixture")
     monkeypatch.setattr(cleanup.platform, "system", lambda: "Linux")
     monkeypatch.delenv("SMOOTHCAST_MEDIA_WORKER", raising=False)
     pid = 54721
@@ -458,4 +462,5 @@ def test_namespace_change_before_term_is_unresolved_and_never_signalled(monkeypa
             cleanup._stop_orphans([old], Path("/proc"), report, 0)
         kill.assert_not_called()
         assert report.unresolved == [old.pid]
+        assert report.scope_unverified
         assert report.stopped == []

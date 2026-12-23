@@ -42,6 +42,7 @@ class CleanupReport:
     temp_dirs_removed: int = 0
     errors: list[str] = field(default_factory=list)
     retained_stream: bool = False
+    scope_unverified: bool = False
 
 
 # Only the isolated explicit-maintenance child supplies additional exact
@@ -162,11 +163,11 @@ def _same_process(process: Process, proc_root: Path) -> bool:
                 and current.scope == process.scope)
 
 
-def _scope_conflict(process: Process, proc_root: Path) -> bool:
+def _still_present(process: Process, proc_root: Path) -> bool:
+    # A failed exact-identity check followed by evidence of the same birth
+    # is not proof of exit, even if the second environment read recovers.
     current = _current_process(process, proc_root)
-    return bool(current and current.start_ticks == process.start_ticks
-                and (not current.scope_known or not process.scope_known
-                     or current.scope != process.scope))
+    return bool(current and current.start_ticks == process.start_ticks)
 
 
 def _stop_orphans(processes: list[Process], proc_root: Path,
@@ -191,8 +192,9 @@ def _stop_orphans(processes: list[Process], proc_root: Path,
             return False
 
     def unresolved_scope(process: Process) -> bool:
-        if not _scope_conflict(process, proc_root):
+        if not _still_present(process, proc_root):
             return False
+        report.scope_unverified = True
         if process.pid not in report.unresolved:
             report.unresolved.append(process.pid)
             report.errors.append(f"helper {process.pid} namespace unverified; preserving media")
@@ -254,6 +256,7 @@ def cleanup_before_window(
         # not treat unreadable ownership as an ordinary legacy session.
         report.preserved = sorted(p.pid for p in discovered)
         report.unresolved = sorted(unknown)
+        report.scope_unverified = True
         report.errors.append("helper namespace unverified; preserving media")
         return report
     # Helpers launched under another media worker namespace belong to that
@@ -286,7 +289,7 @@ def cleanup_before_window(
     _stop_orphans([p for p in processes if p.pid not in protected],
                   proc_root, report, grace)
 
-    if any("namespace unverified" in error for error in report.errors):
+    if report.scope_unverified:
         return report  # changed ownership during signal revalidation
     hls_busy = any(by_pid[pid].kind in {"server", "encoder"} for pid in report.unresolved)
     if not hls_busy and (not report.retained_stream or (state and state.mode == "direct")):
