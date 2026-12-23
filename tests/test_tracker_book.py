@@ -327,3 +327,44 @@ def test_tracker_selection_canonicalises_owner_and_enforces_hard_budget(tmp_path
     assert b.ordered(owner, limit=2) == ["https://mine.example.org/announce"]
     many = [f"https://tracker{i}.example.org/announce" for i in range(100)]
     assert b.ordered(many, limit=1000) == many[:tb.MAX_ACTIVE]
+
+
+def test_unchanged_feed_restamps_the_held_list_and_counts_as_a_good_refresh(tmp_path):
+    now = [1000.0]
+    b = book(tmp_path, now)
+    best = "ngosang-best"
+    origin = tb.SOURCES[best][0]
+    sent = []
+    reply = [b"udp://a.example.org:1/announce\n\n200 \"v1\""]
+
+    def conditional(url, limit, etag):
+        sent.append((url, etag))
+        if url != origin:
+            raise OSError("mirror down")
+        return reply[0]
+
+    def run():
+        sent.clear()
+        return tb.refresh(None, b, sources=(best,), conditional=conditional)
+
+    assert run() == 1 and sent == [(origin, "")]
+    reply[0] = b'\n304 "v1"'
+    now[0] += tb.STALE_SECONDS + 1  # a re-stamped row must survive the prune
+    assert run() == 1 and sent == [(origin, '"v1"')]
+    assert b.due_sources() == tuple(n for n in tb.SOURCES if n != best)
+    assert b.store.read()["trackers"]["udp://a.example.org:1/announce"]["last_seen"] == now[0]
+    # A failure keeps the held list; mirrors never receive the origin's validator.
+    reply[0] = b"oops\n500 "
+    assert run() == -1
+    assert [etag for _url, etag in sent] == ['"v1"', "", ""]
+    assert b.held_lists()[best]["urls"] == ["udp://a.example.org:1/announce"]
+    # A new body without an ETag drops the validator.
+    reply[0] = b"udp://b.example.org:1/announce\n\n200 "
+    run()
+    assert b.held_lists() == {}
+
+
+def test_reply_trailer_rejects_unsafe_etags():
+    assert tb.read_reply(b'x\ny\n200 W/"ab"') == (b"x\ny", b"200", 'W/"ab"')
+    for bad in (b"%header{etag}", b'"a b"', b'"a"\r', b"bare", b'"' + b"a" * 129 + b'"'):
+        assert tb.read_reply(b"x\n200 " + bad)[2] == ""
