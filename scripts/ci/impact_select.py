@@ -26,8 +26,10 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("src", "scripts", "setup", "tests", "fakecast")
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv", "build", "dist"}
-CACHE_VERSION = 2
-FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini")
+CACHE_VERSION = 3  # AST records now include declarative pytest plugin dependencies
+FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini")
+# Collection and regression-attribution policy consumed outside the Python graph.
+SHARED_TEST_DATA = ("tests/quarantine.json",)
 _STR_OK = re.compile(r"^\S{1,200}$")
 
 
@@ -131,6 +133,37 @@ def _call_name(node: ast.Call) -> str:
     return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
 
 
+def _pytest_plugin_names(node: ast.AST) -> set[str] | None:
+    """Names from a declarative pytest_plugins assignment; None means uncertain."""
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        targets = [node.target]
+    else:
+        return set()
+    if not any(isinstance(target, ast.Name) and target.id == "pytest_plugins" for target in targets):
+        return set()
+    if isinstance(node, ast.AugAssign):
+        return None
+    value = node.value
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        specs = value.value.split(",") if value.value else []
+    elif isinstance(value, (ast.List, ast.Tuple)):
+        if not all(isinstance(item, ast.Constant) and isinstance(item.value, str)
+                   for item in value.elts):
+            return None
+        specs = [item.value for item in value.elts]
+    else:
+        return None
+    names = set()
+    for spec in specs:
+        parts = spec.strip().split(".")
+        if not all(part.isidentifier() for part in parts):
+            return None
+        names.update((parts[0], parts[-1]))
+    return names
+
+
 def _parse(path: Path) -> dict | None:
     """Imports, path-like strings and unresolved dynamic imports for one file."""
     try:
@@ -141,7 +174,13 @@ def _parse(path: Path) -> dict | None:
     strings: set[str] = set()
     unknown_dynamic_import = False
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            plugins = _pytest_plugin_names(node)
+            if plugins is None:
+                unknown_dynamic_import = True
+            else:
+                names.update(plugins)
+        elif isinstance(node, ast.Import):
             for a in node.names:
                 names.update((a.name.split(".")[0], a.name.split(".")[-1]))
         elif isinstance(node, ast.ImportFrom):
@@ -212,7 +251,8 @@ class Index:
                 # a test may load another test module, so that case includes
                 # the full indexed set.
                 deps.update(candidate for candidate in records
-                            if rel.startswith("tests/") or not _is_test(candidate))
+                            if Path(rel).name == "conftest.py" or rel.startswith("tests/")
+                            or not _is_test(candidate))
             deps -= {r for r in deps if Path(r).name == "conftest.py"}  # implicit: FULL_TRIGGERS
             deps.discard(rel)
             self._deps[rel] = deps
@@ -295,7 +335,7 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
     # Exact marker only; any other spelling of a trigger (e.g. the retired
     # "pyproject.toml#config") or an unknown "#" marker fails closed.
     trigger = [c for c in changed if c != PYPROJECT_CONFIG
-               and (Path(c).name in FULL_TRIGGERS or "#" in c
+               and (c in SHARED_TEST_DATA or Path(c).name in FULL_TRIGGERS or "#" in c
                     or any(Path(c).name.startswith(t) for t in FULL_TRIGGERS))]
     if trigger:
         return Selection(idx.tests, True, f"fail-closed: {trigger[0]} affects every test")

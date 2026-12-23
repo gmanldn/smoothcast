@@ -37,7 +37,8 @@ def context_fingerprint(root: Path) -> str:
                          sys.platform, platform.machine(), packages,
                          [(name, os.environ.get(name)) for name in TEST_ENV]],
                         separators=(",", ":")).encode())
-    paths = sorted(set(CONFIG_FILES) | {p.name for p in root.glob("requirements*.txt")})
+    paths = sorted(set(CONFIG_FILES) | set(imp.SHARED_TEST_DATA)
+                   | {p.name for p in root.glob("requirements*.txt")})
     for rel in paths:
         path = root / rel
         try:
