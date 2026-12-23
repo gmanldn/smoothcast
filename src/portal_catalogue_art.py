@@ -23,8 +23,14 @@ def _normal(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold())) if isinstance(value, str) else ""
 
 
+_EXACT_ART_PATHS = {
+    "static.tvmaze.com": r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/\d{1,10}/\d{1,12}\.jpg",
+    "image.tmdb.org": r"/t/p/w500/[A-Za-z0-9_-]{1,160}\.jpg",  # #8908 film posters
+}
+
+
 def image_url(value):
-    """Allow only public image paths emitted by the two catalogue providers."""
+    """Allow only public image paths emitted by the catalogue providers."""
     if not isinstance(value, str) or len(value) > 2048:
         return None
     try:
@@ -37,8 +43,8 @@ def image_url(value):
             and re.fullmatch(r"/image/thumb/(?:[A-Za-z0-9_-]+/){2,12}[A-Za-z0-9_.-]+\.(?:jpg|jpeg|png)/\d{2,4}x\d{2,4}bb(?:-\d+)?\.jpg", parts.path)
             and all(part not in {".", ".."} for part in parts.path.split("/"))):
         return "https://" + parts.netloc + parts.path.rsplit("/", 1)[0] + "/600x600bb.jpg"
-    if (parts.netloc == "static.tvmaze.com"
-            and re.fullmatch(r"/uploads/images/(?:medium_portrait|medium_landscape|original_untouched)/\d{1,10}/\d{1,12}\.jpg", parts.path)):
+    exact = _EXACT_ART_PATHS.get(parts.netloc)
+    if exact and re.fullmatch(exact, parts.path):
         return value
     return None
 

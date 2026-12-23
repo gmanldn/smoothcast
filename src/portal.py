@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from dataclasses import dataclass
-from functools import lru_cache, wraps
+from functools import lru_cache, partial, wraps
 from http.server import BaseHTTPRequestHandler
 import guest_messages
 import hashlib
@@ -2569,7 +2569,8 @@ class _Handler(BaseHTTPRequestHandler):
                             return find_classify.classify_with_works(
                                 query, once, body.get("kind"), coverage=coverage)[2]
                         lookup, finish = find_lookup.publish_early(
-                            lookup, classify, lambda data: send_event("works", data))
+                            lookup, classify, lambda data: send_event("works", data),
+                            partial(portal_find_watch.enrich_works, self.server, owner))
                     try:
                         payload = link_acquisition.magnet_discovery_response(
                             discover, query, body.get("kind"), lookup, cancelled)
@@ -2586,8 +2587,7 @@ class _Handler(BaseHTTPRequestHandler):
                     payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
-                if handler_name in {"search_magnets", "search_magnets_stream"} and portal_find_watch.available(self.server):
-                    payload["watch_available"] = True
+                portal_find_watch.decorate(self.server, owner, handler_name, payload)
                 if progressive:
                     self._send_sse_event("final", payload)
                     self._send_sse_event("done", {})

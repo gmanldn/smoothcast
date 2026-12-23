@@ -78,7 +78,8 @@ def get_art(handler, path):
         picked = (next((row for row in batch[1] if row.get("_art_token") == tokens[0]), None)
                   if batch and time.monotonic() < batch[4] else None)
     if picked is None:
-        return handler._error(404, "Artwork is no longer available.")
+        import portal_find_watch
+        return portal_find_watch.send_art(handler, key, tokens[0])
 
     def cancelled():
         with server.external_candidates_lock:

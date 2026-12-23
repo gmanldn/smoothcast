@@ -4288,7 +4288,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
+        // #8908: TMDB poster (same-origin receipt only) and synopsis.
+        if(typeof work.poster==="string"&&work.poster.startsWith("/api/external/artwork?token=")){
+          const poster=document.createElement("img");poster.alt="";poster.width=46;poster.height=69;poster.loading="lazy";
+          poster.addEventListener("error",()=>{poster.hidden=true});poster.src=work.poster;summary.append(poster," ");
+        }
         summary.append(title);details.append(summary,meta);
+        if(work.details_source==="TMDB"&&typeof work.description==="string"){
+          const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
+        }
         const page=workCataloguePage(work);
         if(page){
           const link=document.createElement("a");
@@ -4298,7 +4306,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         }
         item.append(details);list.append(item);
       }
-      group.append(head,list);sections.push(group);
+      group.append(head,list);
+      if(entries.some(w=>w.details_source==="TMDB")){
+        const credit=document.createElement("p");credit.className="muted";
+        credit.textContent="Posters and synopses from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.";
+        group.append(credit);
+      }
+      sections.push(group);
     }
     workBox.replaceChildren(...sections);applyWorkKind();
   }
