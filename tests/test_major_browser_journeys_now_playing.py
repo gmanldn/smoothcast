@@ -171,8 +171,10 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                         width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height};
                 });
             }""")
-            assert len(roles) == 8
-            assert {control["id"] for control in roles} >= {"previous", "play_pause", "next", "stop"}
+            assert [control["id"] for control in roles] == [
+                "previous", "play_pause", "next", "stop",
+                "seekBackThirty", "seekBackTen", "seekForwardTen", "seekForwardThirty",
+                "toggleMute", "pictureOpen"]
             for control in roles:
                 assert control["role"] == "true" and control["radius"] == "12px", control
                 assert control["height"] >= 44 and control["width"] >= 44, control
