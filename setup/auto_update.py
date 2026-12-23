@@ -1156,6 +1156,15 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             and f.get("activation_target") == tip):
         log("SmoothCast update: this build was rolled back; waiting for a newer revision.")
         return "none"
+    # A different updater may finish while this cycle is staging or validating.
+    # Do not repeat an already confirmed activation, or carry an ancestry
+    # precheck across a change of the live/applied generation pair.
+    if tip == f.get("running_commit") or tip == f.get("applied_commit"):
+        log(f"SmoothCast update: build {tip[:12]} is current.")
+        return "none"
+    if _precheck_key(tip, f) != key:
+        log("SmoothCast update: generation changed during preparation; rechecking next cycle.")
+        return "wait"
     if playback_handoff_blocks(f):
         log("SmoothCast update: staged; playback handoff is not committed, current build kept.")
         return "wait"
