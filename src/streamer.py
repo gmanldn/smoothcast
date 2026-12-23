@@ -2917,7 +2917,7 @@ class Session:
             self.receiver_ready_info = self._await_receiver(
                 device,
                 lambda info: playback_state.hls_start_confirmed(info, url, title),
-                cancel=cancel,
+                own_url=url, cancel=cancel,
             )
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled while waiting for receiver readiness")
@@ -3000,6 +3000,7 @@ class Session:
         timeout: float = 40.0, interval: float = 0.25,
         reject_repeated_idle: bool = False,
         own_load: Callable[[dict], bool] | None = None,
+        own_url: str = "",
         cancel: threading.Event | None = None,
     ) -> dict:
         """Confirm the receiver plays our media before a cast is treated as started.
@@ -3024,7 +3025,7 @@ class Session:
             return self._confirm_receiver(
                 device, matches, deadline, interval, None,
                 reject_repeated_idle=reject_repeated_idle,
-                own_load=own_load, cancel=cancel,
+                own_load=own_load, own_url=own_url, cancel=cancel,
             )
         updates = _ReceiverUpdates()
         watch = castctl.CastStatusWatch(updates.publish)
@@ -3036,7 +3037,7 @@ class Session:
             return self._confirm_receiver(device, matches, deadline, interval,
                                    updates if subscribed else None,
                                    reject_repeated_idle=reject_repeated_idle,
-                                   own_load=own_load, cancel=cancel)
+                                   own_load=own_load, own_url=own_url, cancel=cancel)
         finally:
             watch.close()
 
@@ -3045,6 +3046,7 @@ class Session:
         deadline: float, interval: float, updates: _ReceiverUpdates | None, *,
         reject_repeated_idle: bool = False,
         own_load: Callable[[dict], bool] | None = None,
+        own_url: str = "",
         cancel: threading.Event | None = None,
     ) -> dict:
         observed = False
@@ -3085,6 +3087,13 @@ class Session:
             if matches(info):
                 return dict(info or {})
             state = castctl.player_state(info)
+            # Only an error naming this generation's URL is authoritative (#4858).
+            if (own_url and state == "IDLE" and info.get("content_id") == own_url
+                    and str(info.get("idle_reason") or "").upper() == "ERROR"):
+                raise StreamPreparationError(
+                    "The receiver refused to load this media.",
+                    detail=self._caster_output("receiver reported a load error"),
+                    code="cast.command_failed")
             load_seen = load_seen or (
                 state == "BUFFERING" and (own_load is None or own_load(info or {})))
             idle_count = idle_count + 1 if state == "IDLE" and load_seen else 0
