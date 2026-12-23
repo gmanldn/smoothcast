@@ -1807,6 +1807,19 @@ class _Job:
     speculative: bool = False  # idle-time prefetch (#8193): never queued, yields to any user job
     byte_cap: int | None = None  # speculative transfer ceiling handed to the provider
     cancel: threading.Event = field(default_factory=threading.Event)
+    cast: dict | None = None  # "Cast now" intent (#8641): memory only, a restart drops it
+
+
+def cast_intent(value: object, owner: str) -> dict | None:
+    """Validate a "Cast now" request; ``owner`` is the session that clicked."""
+    if value is None:
+        return None
+    target, batch, rank = (value.get(k) for k in ("target", "batch", "rank")) \
+        if isinstance(value, dict) else (None, None, None)
+    if (not isinstance(target, str) or not SHA256.fullmatch(target) or not isinstance(batch, str)
+            or not REQUEST_ID.fullmatch(batch) or type(rank) is not int or not 0 <= rank < 100):
+        raise LinkError(400, "Cast now request is invalid.")
+    return {"owner": owner, "target": target, "batch": batch, "rank": rank}
 
 
 JOURNAL_SCHEMA = 1
@@ -2062,8 +2075,9 @@ class LinkJobs:
             self._journal = None
 
     @update_admission.shared.wrap(_update_draining)
-    def submit(self, owner: str, value: object, request: object) -> str:
+    def submit(self, owner: str, value: object, request: object, *, cast: object = None) -> str:
         source = parse_link(value)
+        intent = cast_intent(cast, owner)
         if not isinstance(request, str) or not REQUEST_ID.fullmatch(request):
             raise LinkError(400, "Submission identifier is invalid.")
         if not self.owner_active(owner):
@@ -2084,7 +2098,7 @@ class LinkJobs:
                     return job.id
             if not self.capabilities().get(source.kind):
                 raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
-            return self._enqueue(owner, source, request)
+            return self._enqueue(owner, source, request, cast=intent)
 
     @staticmethod
     def _shared_failed(job):
@@ -2192,7 +2206,8 @@ class LinkJobs:
         return count
 
     def _enqueue(self, owner: str, source: Source, request: str, *,
-                 speculative: bool = False, byte_cap: int | None = None) -> str:
+                 speculative: bool = False, byte_cap: int | None = None,
+                 cast: dict | None = None) -> str:
         """Caller holds _lock: create or join the one attempt for *source*."""
         same = [j for j in self._jobs.values() if j.source == source]
         for job in same:
@@ -2200,6 +2215,7 @@ class LinkJobs:
                 if job.speculative and not speculative:
                     job.speculative = False  # a user wants it: promote, keep the transfer
                     self._revision += 1
+                job.cast = cast or job.cast  # "Cast now" on a download already in flight
                 self._remember_request(owner, request, job.id)
                 return job.id  # still working: one external download per source
         retained = next((j for j in reversed(same) if j.stage == "ready" and j.digest), None)
@@ -2225,7 +2241,7 @@ class LinkJobs:
                 if value == expired.id:
                     self._requests.pop(key)
         job = _Job(secrets.token_hex(12), owner, request, source, title=source.label,
-                   speculative=speculative, byte_cap=byte_cap)
+                   speculative=speculative, byte_cap=byte_cap, cast=cast)
         if source.kind == "magnet":
             # Advisory display facts only: never trust them for worker admission,
             # file selection, progress denominators or playback eligibility.
@@ -2423,10 +2439,11 @@ class LinkJobs:
                     if not self._save():
                         raise LinkError(503, "Queue delivery receipt could not be saved.")
                     delivered = True
+                    intent = job.cast
                 # Keep the file if a dispatch may have happened. A lost
                 # response must not remove media already in the queue.
                 if not job.speculative:  # prefetch only retains the verified file
-                    self.deliver(job.owner, path)
+                    self.deliver(job.owner, path, **({"cast": intent} if intent else {}))
                 with self._lock:
                     self._change(job, stage="ready")
                     if not self._save():

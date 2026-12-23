@@ -267,6 +267,29 @@
       },
       "LinkStart": {
         "properties": {
+          "cast_when_ready": {
+            "properties": {
+              "batch": {
+                "maxLength": 80,
+                "type": "string"
+              },
+              "rank": {
+                "maximum": 99,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "target": {
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "batch",
+              "rank"
+            ],
+            "type": "object"
+          },
           "request_id": {
             "maxLength": 80,
             "type": "string"
