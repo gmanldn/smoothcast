@@ -178,7 +178,8 @@ class _MediaStatusListener:
         # An empty MEDIA_STATUS (no media session) is notified without being
         # applied: ``last_updated`` stands still and the old playback remains (#8664).
         applied = getattr(status, "last_updated", None)
-        ended = (applied is not None and applied == self._applied
+        # Identity, not equality: two applied updates can share one clock tick.
+        ended = (applied is not None and applied is self._applied
                  and str(getattr(status, "player_state", "")) in ("PLAYING", "PAUSED", "BUFFERING"))
         self._applied = applied
         with self.backend._lock:

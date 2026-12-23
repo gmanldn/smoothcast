@@ -1,6 +1,7 @@
 """GTK-free tests for the persistent Google Cast adapter."""
 from __future__ import annotations
 
+import datetime
 import sys
 import uuid
 import os
@@ -1689,5 +1690,21 @@ def test_empty_media_status_reply_keeps_the_finished_reason():
         reply()
         sample = backend.info("Living Room")
         assert (sample["player_state"], sample["idle_reason"]) == ("IDLE", "FINISHED")
+    finally:
+        backend.close()
+
+
+def test_status_updates_within_one_clock_tick_are_both_published():
+    # Equal ``last_updated`` values are not an unapplied reply (coarse clocks, #8664).
+    media = pytest.importorskip("pychromecast.controllers.media")
+    cast, _controller, reply = _real_media_cast()
+    backend, _ = discovered_backend([cast])
+    try:
+        backend.scan(timeout=0)
+        with mock.patch.object(media, "datetime") as clock:
+            clock.now.side_effect = lambda _zone: datetime.datetime(2026, 1, 1, tzinfo=_zone)
+            reply(_PAUSED_EPISODE)
+            reply({"mediaSessionId": 1, "playerState": "PLAYING"})
+        assert backend.info("Living Room")["player_state"] == "PLAYING"
     finally:
         backend.close()
