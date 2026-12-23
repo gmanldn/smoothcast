@@ -311,10 +311,14 @@ const event=type=>input.dispatchEvent(new Event(type));
   assert.deepEqual(calls,[["/api/search/youtube","Open film"],["/api/search/magnets","Open film"],["/api/search/magnets","Another film"],["/api/search/youtube","Another film"]]);
   linkCapabilities.youtube_search=false;mode="delayed-stream";event("sc-find-external");await tick();
   assert.equal(typeof staleSource,"function");
+  staleSource({results:[{id:"c".repeat(40),title:"First streamed result"}]});
+  assert.match($("magnetSearchStatus").textContent,/1 results found/,"progress is announced while later sources are still pending");
+  const progressiveList=created.find(element=>element.className.includes("find-progress-results"));
+  assert.equal(progressiveList.children.length,1);
   input.value="Replacement query";event("input");
   assert.equal(streamSignal.aborted,true,"superseded stream is cancelled");
   staleSource({results:[{id:"c".repeat(40),title:"Stale result"}]});
-  assert.equal(created.filter(element=>element.className==="find-progress-results").length,0,"old stream cannot paint into the replacement query");
+  assert.equal(progressiveList.children.length,0,"supersession clears partial results and the old stream cannot repaint them");
   resolveMagnetStream({results:[]});await tick();await tick();
 })().catch(err=>{console.error(err);process.exitCode=1});
 """
