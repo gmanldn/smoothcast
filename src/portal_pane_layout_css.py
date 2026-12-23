@@ -28,8 +28,9 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* On narrow phones the wordmark keeps its width and only the tagline wraps, so it cannot overlap the title. */
 @media(max-width:379px){#appBar .brand-text{flex-shrink:0}}
 /* Enlarged text can leave no room beside the wordmark: below a readable width the tagline takes its
-   own line instead of collapsing to one letter per line and painting past the screen (#8861). */
-@media(max-width:379px){#appBar .brand{flex-wrap:wrap}#appBar .site-tagline{min-width:6em}}
+   own line instead of collapsing to one letter per line and painting past the screen. The 6em basis
+   keeps it beside the wordmark whenever that much is free (#8861, #8890). */
+@media(max-width:379px){#appBar .brand{flex-wrap:wrap}#appBar .site-tagline{flex:1 1 6em;min-width:6em}}
 /* A two-line version at 361 px must still fit inside the bar (#7621). */
 @media(max-width:560px){#appBar .brand .sc-version{line-height:1.05}}
 /* Keep the visible now-playing control on its own row on narrow screens
