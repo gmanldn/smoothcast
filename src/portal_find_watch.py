@@ -36,7 +36,7 @@ def _title_lookup_allowed(server) -> bool:
 
 def enrich_works(server, owner: str, works: list) -> list:
     """Film works with TMDB synopsis and an opaque poster address; never a remote URL."""
-    if not _title_lookup_allowed(server) or not available(server):
+    if not available(server) or not _title_lookup_allowed(server):
         return works
     out = []
     for work in service(server).film_details(works):

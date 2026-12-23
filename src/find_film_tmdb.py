@@ -22,6 +22,7 @@ MAX_FILMS = 8
 BUDGET = 2.5
 DEADLINE = 6.0
 TTL = 3600.0
+FAULT_TTL = 60.0  # an unreachable TMDB or refused key is not asked again at once
 MAX_CACHE = 256
 ART_TTL = 1800.0
 MAX_RECEIPTS = 256
@@ -82,9 +83,8 @@ class FilmDetails:
         url = tmdb._url("/search/movie", key, query=title, primary_release_year=year)
         data = tmdb._get_json(http_get, url, tmdb.TIMEOUT)
         with self._lock:
-            if data is None:
-                return  # faults are not cached
-            self._cache[ident] = (self._clock() + TTL, _match(data, title, year))
+            ttl, found = (FAULT_TTL, {}) if data is None else (TTL, _match(data, title, year))
+            self._cache[ident] = (self._clock() + ttl, found)
             while len(self._cache) > MAX_CACHE:
                 self._cache.popitem(last=False)
 

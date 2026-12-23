@@ -5,11 +5,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+import headless_owner
+import headless_portal
+import find_film_tmdb
 import find_lookup
 import find_watch
 import portal_catalogue_art
 import portal_find_watch
 import task_runtime
+from test_portal import PIN, PortalRig
 
 KEY = "abcdef0123456789abcdef0123456789"
 WORKS = [{"kind": "film", "title": "Alien", "year": 1979, "match_rank": 2},
@@ -75,12 +79,47 @@ def test_doubtful_matches_fill_nothing(tmp_path, runtime, results):
     assert portal_find_watch.enrich_works(server, "me", WORKS) == WORKS
 
 
-def test_fault_leaves_works_alone_and_is_retried(tmp_path, runtime):
+def test_fault_leaves_works_alone_and_is_retried_only_after_a_cooldown(tmp_path, runtime, monkeypatch):
     get = Get(fail=True)
     server = host(tmp_path, runtime, get)
     assert portal_find_watch.enrich_works(server, "me", WORKS) == WORKS
     assert portal_find_watch.enrich_works(server, "me", WORKS) == WORKS
-    assert len(get.urls) == 2
+    assert len(get.urls) == 1
+    monkeypatch.setattr(find_film_tmdb, "FAULT_TTL", -1.0)
+    server.find_watch._films.clear()
+    portal_find_watch.enrich_works(server, "me", WORKS)
+    portal_find_watch.enrich_works(server, "me", WORKS)
+    assert len(get.urls) == 3
+
+
+def test_served_artwork_route_honours_the_session_receipt(tmp_path, runtime, monkeypatch):
+    rig = PortalRig()
+    try:
+        rig.server.find_title_lookup_allowed = lambda: True
+        rig.server.find_watch = host(tmp_path, runtime, Get()).find_watch
+        mine = rig.server.login("127.0.0.1", PIN, "Host")[0]
+        other = rig.server.login("127.0.0.2", PIN, "Guest")[0]
+        owner = rig.server._session_key(mine)
+        path = portal_find_watch.enrich_works(rig.server, owner, WORKS)[0]["poster"]
+        monkeypatch.setattr(portal_catalogue_art, "candidate_art",
+                            lambda *a: SimpleNamespace(data=b"img", mime="image/jpeg"))
+        status, body, _ = rig.request("GET", path, cookie=f"sc_portal_session={mine}")
+        assert (status, body) == (200, b"img")
+        assert rig.request("GET", path, cookie=f"sc_portal_session={other}")[0] == 404
+    finally:
+        rig.close()
+
+
+def test_the_hosted_portal_wires_the_online_title_lookup_switch():
+    cfg = {}
+    served = headless_portal.HostedPortal(headless_portal.HeadlessPortalHost(
+        headless_owner.HeadlessOwner(), cfg=cfg, save=lambda value: None), ("127.0.0.1", 0), "246810")
+    try:
+        assert served.server.find_title_lookup_allowed() is True
+        served.host.cfg["external_title_duration_lookup"] = False
+        assert served.server.find_title_lookup_allowed() is False
+    finally:
+        served.close()
 
 
 def test_poster_is_served_only_to_the_session_that_got_the_receipt(tmp_path, runtime, monkeypatch):
