@@ -9,10 +9,15 @@ engine routing before this contract can be enabled in the product.
 from __future__ import annotations
 
 from copy import deepcopy
+import json
+import os
+from pathlib import Path
 import re
+import stat
 import threading
 import uuid
 
+import cache_privacy
 import cast_agent_client as ipc
 
 
@@ -147,6 +152,48 @@ class AgentReceiverPort:
 
 _REAL_RECEIVER = re.compile(r"cast:[0-9a-f]{32}")
 _CHECKPOINT = frozenset({"agent", "seq", "receiver", "session", "generation", "stream_url"})
+_MAX_CHECKPOINT_BYTES = 16 * 1024
+
+
+def _fits_checkpoint(value: object) -> bool:
+    return isinstance(value, dict) and set(value) == _CHECKPOINT
+
+
+def save_checkpoint(path: Path, checkpoint: dict) -> None:
+    """Atomically keep one ``RealAgentReceiverPort.checkpoint()`` as a private file.
+
+    The stream URL carries the HLS generation token, so the file is 0600. A failed
+    write raises and leaves the previous file; the caller must not assume it saved.
+    """
+    if (not _fits_checkpoint(checkpoint)
+            or len(json.dumps(checkpoint, indent=2, sort_keys=True).encode()) > _MAX_CHECKPOINT_BYTES):
+        raise ValueError("not a reattach checkpoint")
+    cache_privacy.write_private_json_atomic(path, checkpoint)
+
+
+def load_checkpoint(path: Path) -> dict:
+    """Read a saved checkpoint whole or refuse it; never default, repair or trust it.
+
+    Only ``RealAgentReceiverPort`` decides whether it still matches the live agent.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            getuid = getattr(os, "getuid", None)
+            if (not stat.S_ISREG(info.st_mode)
+                    or (getuid is not None
+                        and (info.st_uid != getuid() or stat.S_IMODE(info.st_mode) & 0o077))):
+                raise ipc.AgentUnavailable("reattach checkpoint file is not private")
+            content = stream.read(_MAX_CHECKPOINT_BYTES + 1)
+        if len(content) > _MAX_CHECKPOINT_BYTES:
+            raise ipc.AgentUnavailable("oversized reattach checkpoint")
+        checkpoint = json.loads(content.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ipc.AgentUnavailable("reattach checkpoint unreadable") from exc
+    if not _fits_checkpoint(checkpoint):
+        raise ipc.AgentUnavailable("incomplete reattach checkpoint")
+    return checkpoint
 
 
 class RealAgentReceiverPort(AgentReceiverPort):
@@ -159,7 +206,7 @@ class RealAgentReceiverPort(AgentReceiverPort):
     """
 
     def __init__(self, checkpoint: dict, *, path=None, timeout=5.0):
-        if not isinstance(checkpoint, dict) or set(checkpoint) != _CHECKPOINT:
+        if not _fits_checkpoint(checkpoint):
             raise ipc.AgentUnavailable("incomplete reattach checkpoint")
         try:
             expected = ipc._observation(checkpoint["agent"], {"seq": checkpoint["seq"], "sessions": []})
