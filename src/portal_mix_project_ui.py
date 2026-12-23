@@ -59,6 +59,14 @@ CSS = '''
 #projectsPanel .project-media-list{display:grid;gap:var(--sc-space-xs);margin:var(--sc-space-sm) 0;padding-inline-start:1.4rem}
 #projectsPanel .actions{align-items:end}
 #projectsPanel input,#projectsPanel select{min-width:min(16rem,100%)}
+#projectHeaderControl{display:flex;align-items:center;gap:var(--sc-space-sm);min-width:0}
+#projectHeaderControl[hidden]{display:none}
+#projectHeaderSelect{width:auto;min-width:10rem;max-width:16rem;height:36px;margin:0;padding:0 var(--sc-space-sm);font-size:.82rem}
+#projectHeaderEdit{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-sm);color:var(--text);font-size:.8rem;font-weight:700;text-decoration:none}
+#projectHeaderEdit:hover{border-color:var(--accent)}
+#projectHeaderEdit .project-header-edit-compact{display:none}
+#projectHeaderStatus{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.72rem;color:var(--muted)}
+@media(max-width:1024px){#projectHeaderStatus,#projectHeaderSelect{display:none}#projectHeaderEdit{min-width:44px}#projectHeaderEdit .project-header-edit-full{display:none}#projectHeaderEdit .project-header-edit-compact{display:inline}}
 @media(max-width:640px){#projectsPanel .actions{align-items:stretch}#projectsPanel .actions>*{min-width:0}}
 '''
 
@@ -66,6 +74,7 @@ JS = r'''(()=>{
   const MIX_KEYS=__SC_MIX_KEYS__,SUBTITLE_KEYS=__SC_SUBTITLE_KEYS__;
   const $=id=>document.getElementById(id);
   const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton"),saveMedia=$("projectSaveMediaButton"),applyChoices=$("projectApplyChoicesButton");
+  const header=$("projectHeaderControl"),headerList=$("projectHeaderSelect"),headerStatus=$("projectHeaderStatus");
   const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),mediaList=$("projectMediaList"),retry=$("projectRetryButton");
   if(!list||!status||!open||!name||!save||!saveChoices||!saveMedia||!applyChoices||!mediaList)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
@@ -74,6 +83,7 @@ JS = r'''(()=>{
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
     list.replaceChildren(new Option("No saved projects",""));list.disabled=true;open.disabled=true;
+    if(header){header.hidden=true;headerList.replaceChildren(new Option("No saved projects",""));headerList.disabled=true;headerStatus.textContent=""}
     name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;saveMedia.disabled=true;applyChoices.disabled=true;details.hidden=true;missing.hidden=true;mediaList.replaceChildren();
     retry.hidden=true;status.textContent=message;
   }
@@ -82,9 +92,11 @@ JS = r'''(()=>{
     for(const p of projects){const option=new Option(p.name,p.id);if(p.id===currentId)option.selected=true;fragment.append(option)}
     if(!projects.length)fragment.append(new Option("No saved projects",""));
     list.replaceChildren(fragment);list.disabled=!projects.length;open.disabled=!projects.length;
+    if(headerList){headerList.replaceChildren(...projects.map(p=>new Option(p.name,p.id)));headerList.value=currentId||"";headerList.disabled=!projects.length}
   }
   function paint(project,availability){
     current=project;currentAvailability=availability||null;savedName=project.name;name.value=project.name;name.disabled=false;dirty();
+    if(headerList)headerList.value=project.id;
     details.hidden=false;
     const media=Array.isArray(project.media)?project.media:[];
     const mixCount=project.mix&&typeof project.mix==="object"?Object.keys(project.mix).length:0;
@@ -124,18 +136,19 @@ JS = r'''(()=>{
   }
   async function openProject(id,s=session,g=++generation,ask=true){
     if(!id||!s||csrf!==s||stalePage||loading)return;
-    if(ask&&current&&name.value.trim()!==savedName&&!confirm("Discard the unsaved project name before switching?")){list.value=current.id;return}
-    loading=true;open.disabled=true;list.disabled=true;status.textContent="Opening project…";
+    if(ask&&current&&name.value.trim()!==savedName&&!confirm("Discard the unsaved project name before switching?")){list.value=current.id;if(headerList)headerList.value=current.id;return}
+    loading=true;open.disabled=true;list.disabled=true;if(headerList)headerList.disabled=true;status.textContent="Opening project…";
     try{
       const d=await post("/api/mix-projects",{op:"get",id});if(!alive(s,g))return;
       if(HOST_CLIENT){const changed=await post("/api/mix-projects",{op:"switch",id,base_revision:d.project.revision});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
       paint(d.project,d.media);list.value=id;
       status.textContent=HOST_CLIENT?"Opened “"+d.project.name+"” · saved revision "+d.project.revision+". Playback was not changed.":"Opened “"+d.project.name+"” read-only. Only the room host can select a project for the room.";
-    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":error.status===409?"This project changed while opening. Reload the project list before retrying.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";retry.hidden=false}
-    finally{if(alive(s,g)){loading=false;open.disabled=!list.value;list.disabled=!list.options.length||!list.options[0].value}}
+    }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":error.status===409?"This project changed while opening. Reload the project list before retrying.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";if(headerList)headerList.value=list.value;retry.hidden=false}
+    finally{if(alive(s,g)){loading=false;open.disabled=!list.value;list.disabled=!list.options.length||!list.options[0].value;if(headerList)headerList.disabled=!list.options.length||!list.options[0].value}}
   }
   list.addEventListener("change",()=>{if(list.value)void openProject(list.value)});
   open.addEventListener("click",()=>void openProject(list.value));
+  headerList?.addEventListener("change",()=>{if(headerList.value){list.value=headerList.value;void openProject(headerList.value)}});
   name.addEventListener("input",()=>{dirty();if(current&&name.value.trim()!==savedName)status.textContent="Unsaved project name. Save it before switching."});
   $("projectRenameForm").addEventListener("submit",async event=>{
     event.preventDefault();if(!current||save.disabled||loading)return;
@@ -147,6 +160,7 @@ JS = r'''(()=>{
       if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
       current=check.project;savedName=current.name;name.value=savedName;
       const option=list.selectedOptions[0];if(option)option.textContent=savedName;
+      const headerOption=headerList?.selectedOptions[0];if(headerOption)headerOption.textContent=savedName;
       status.textContent="Saved “"+savedName+"” · revision "+d.revision+".";
     }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save projects.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
@@ -206,7 +220,8 @@ JS = r'''(()=>{
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;open.disabled=!list.value}}
   });
   retry.addEventListener("click",()=>void refreshList());
-  window.scProjectSessionReady=()=>{if(csrf&&csrf!==session){session=csrf;current=null;savedName="";void refreshList(session)}};
+  if(headerStatus&&typeof MutationObserver==="function")new MutationObserver(()=>{headerStatus.textContent=status.textContent}).observe(status,{childList:true,characterData:true,subtree:true});
+  window.scProjectSessionReady=()=>{if(csrf&&csrf!==session){session=csrf;current=null;savedName="";if(header)header.hidden=false;void refreshList(session)}};
   window.scProjectSessionEnded=()=>clear();
   if(csrf)window.scProjectSessionReady();
 })();'''
