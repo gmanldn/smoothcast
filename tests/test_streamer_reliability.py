@@ -961,6 +961,17 @@ def test_helper_output_never_blocks_on_a_live_helper_and_joins_split_lines():
         os.close(write_end)
 
 
+def test_helper_error_text_survives_where_the_pipe_cannot_be_made_non_blocking():
+    # Windows before Python 3.12 has no os.set_blocking for pipes.
+    session = streamer.Session()
+    session.caster = SimpleNamespace(
+        poll=lambda: 1, stdout=SimpleNamespace(fileno=lambda: 7, read=lambda: "Error: no route\n"))
+    with mock.patch.object(streamer.os, "set_blocking", side_effect=AttributeError):
+        session._helper_output = streamer._HelperOutput(session.caster)
+
+    assert session._caster_output("fallback") == "Error: no route"
+
+
 @pytest.mark.parametrize("foreign", [
     {"player_state": "BUFFERING", "title": "Other film"},
     {"player_state": "PLAYING", "title": "Other film"},
