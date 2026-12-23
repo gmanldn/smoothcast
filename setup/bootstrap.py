@@ -9,6 +9,7 @@ This is a bootstrapper, not a guarantee of cross-platform feature parity.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -815,50 +816,51 @@ def main(argv: list[str] | None = None) -> int:
                         install_location.remember_directory(args.target, destination)
                 say(f"SmoothCast location: {destination}")
                 return 0
-        if not args.check:
-            # Direct and delegated in-place provisioning must both honour
-            # durable playback protection before any runtime or package writes.
-            # This preflight is not a substitute for a lifetime admission lock.
-            install_location._refuse_pinned_runtime(ROOT)
-        install = {"linux": install_linux, "macos": install_macos,
-                   "windows": install_windows}[args.target]
-        python, env = install(check=args.check)
-        if args.link_tools:
-            install_link_tools(args.target, env, check=args.check)
-        if args.target == "linux" and not args.check:
-            try:
-                install_link_search_tools(env)
-            except SetupError as exc:
-                # Local casting remains usable on restricted/unsupported hosts.
-                say(f"External search prerequisites unavailable: {exc}")
-        isolated = ensure_venv(python, env, check=args.check)
-        if not args.check:
-            native_runtime.save(VENV, target=args.target, native_python=python, env=env)
-        if not args.check and not args.no_shortcuts:
-            checked_run([str(isolated), str(ROOT / "setup" / "shortcuts.py"),
-                         "--target", args.target], env=env)
-        say(f"Verified Python/catt/FFmpeg: {isolated}")
-        if not args.check:
-            initialize_install_state(isolated, env)
-            reconcile_managed_reference()
-            say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
-        if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
-            try:       # best effort: self-update every ~10 min while the node runs (#626)
-                deferred_timer = os.environ.get("SMOOTHCAST_CLEAN_MAINTENANCE") == "1"
-                written = auto_update.install_timer(ROOT, enable=not deferred_timer)
-                if written == []:
-                    say("Automatic updates: managed by the registered boot service; legacy timer not needed.")
-                elif deferred_timer:
-                    say("Automatic update timer prepared; clean installer will start it after live build verification.")
-                else:
-                    say("Automatic updates: checking develop about every 30 seconds after each completed check; switches only when playback and transfers are safe.")
-            except OSError as exc:
-                say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
-        if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
-            say("Application files and runtime prepared; live WebUI readiness has not yet been checked.")
-        else:
-            install_summary.report(ROOT, checked=args.check)
-        return 0
+        with (nullcontext() if args.check else install_location.bootstrap_runtime_lock(ROOT)):
+            if not args.check:
+                # Direct and delegated in-place provisioning must both honour
+                # durable playback protection before any runtime or package writes.
+                # The bootstrap owns the provisioning lock throughout these writes.
+                install_location._refuse_pinned_runtime(ROOT)
+            install = {"linux": install_linux, "macos": install_macos,
+                       "windows": install_windows}[args.target]
+            python, env = install(check=args.check)
+            if args.link_tools:
+                install_link_tools(args.target, env, check=args.check)
+            if args.target == "linux" and not args.check:
+                try:
+                    install_link_search_tools(env)
+                except SetupError as exc:
+                    # Local casting remains usable on restricted/unsupported hosts.
+                    say(f"External search prerequisites unavailable: {exc}")
+            isolated = ensure_venv(python, env, check=args.check)
+            if not args.check:
+                native_runtime.save(VENV, target=args.target, native_python=python, env=env)
+            if not args.check and not args.no_shortcuts:
+                checked_run([str(isolated), str(ROOT / "setup" / "shortcuts.py"),
+                             "--target", args.target], env=env)
+            say(f"Verified Python/catt/FFmpeg: {isolated}")
+            if not args.check:
+                initialize_install_state(isolated, env)
+                reconcile_managed_reference()
+                say(f"Installed. Launch with: {isolated} {ROOT / 'sc.py'}")
+            if args.target == "linux" and not args.check and not args.no_shortcuts and not (ROOT / ".git").exists():
+                try:       # best effort: self-update every ~10 min while the node runs (#626)
+                    deferred_timer = os.environ.get("SMOOTHCAST_CLEAN_MAINTENANCE") == "1"
+                    written = auto_update.install_timer(ROOT, enable=not deferred_timer)
+                    if written == []:
+                        say("Automatic updates: managed by the registered boot service; legacy timer not needed.")
+                    elif deferred_timer:
+                        say("Automatic update timer prepared; clean installer will start it after live build verification.")
+                    else:
+                        say("Automatic updates: checking develop about every 30 seconds after each completed check; switches only when playback and transfers are safe.")
+                except OSError as exc:
+                    say(f"Automatic update timer not installed ({exc}); update with bounce.py.")
+            if os.environ.get("SMOOTHCAST_INSTALL_PHASE") == "prepare" and not args.check:
+                say("Application files and runtime prepared; live WebUI readiness has not yet been checked.")
+            else:
+                install_summary.report(ROOT, checked=args.check)
+            return 0
     except (SetupError, ValueError, OSError) as exc:
         print(f"[SmoothCast setup] FAILED: {exc}", file=sys.stderr, flush=True)
         return 1
