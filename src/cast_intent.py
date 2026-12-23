@@ -179,6 +179,29 @@ class IntentReducer:
             self._complete_locked(target, intent, outcome)
             return True
 
+    def jump(self, intent: Intent) -> bool:
+        """Set aside a sent but unconfirmed Cast Now so a newer command can dispatch.
+
+        Only for the takeover policy (#8818): the exact dispatched cast, and
+        only while a newer Cast Now or Stop is pending. It frees the slot of an
+        UNCERTAIN cast too, without claiming any outcome. Afterwards
+        settled()/reconcile() refuse the jumped intent and it stays STALE.
+
+        This is NOT proof that the old LOAD cannot still land. The caller owns:
+        a receiver generation advanced before the next send, never a second
+        send of the jumped intent, and on a late landing re-reading the
+        receiver and restoring the newest admitted command.
+        """
+        with self._lock:
+            target = self._targets.get((intent.room_id, intent.target_id))
+            if (target is None or target.dispatched != intent or intent.kind != CAST_NOW
+                    or target.pending is None
+                    or target.pending.kind not in (CAST_NOW, STOP)):
+                return False
+            target.dispatched = None
+            target.uncertain = False
+            return True
+
     @staticmethod
     def _complete_locked(target: _Target, intent: Intent, outcome: str) -> None:
         target.dispatched = None
