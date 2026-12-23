@@ -141,12 +141,13 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 });
             }""")
             assert len(roles) == 8
+            assert {control["id"] for control in roles} >= {"previous", "play_pause", "next", "stop"}
             for control in roles:
                 assert control["role"] == "true" and control["radius"] == "12px", control
                 assert control["height"] >= 44 and control["width"] >= 44, control
                 if control["disabled"]:
                     assert control["gradient"] == "none" and control["shadow"] == "none", control
-                    assert control["fill"] == "rgb(64, 86, 107)", control
+                    assert control["fill"] == "rgb(40, 93, 140)", control
                 else:
                     assert "rgb(36, 227, 237)" in control["gradient"], control
                     assert "rgb(80, 173, 255)" in control["gradient"], control
