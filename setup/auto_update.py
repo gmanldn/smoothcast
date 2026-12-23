@@ -2125,6 +2125,19 @@ def install_build(installed: Path, stage: Path, tip: str, *, run=subprocess.run,
     if not is_forward(Path(stage), previous, tip):
         log("SmoothCast update: candidate is not a forward update of the installed build; refusing.")
         return False
+    # Bootstrap may repair/replace the shared Python runtime, unlike an
+    # immutable managed switch. A surviving or pending playback worker may
+    # still import from that runtime even after the core has exited.
+    import managed_activation
+    import managed_retire
+    try:
+        pinned = managed_retire.pinned_generations(Path(installed))
+    except (OSError, managed_activation.ActivationError):
+        log("SmoothCast update: playback runtime protection is unreadable; bootstrap deferred.")
+        return False
+    if pinned:
+        log("SmoothCast update: playback generation is pinned; shared runtime repair deferred.")
+        return False
     import sys
     try:
         cmd, extra = _lower([sys.executable, str(Path(stage) / "setup" / "bootstrap.py"), "--target", target,
