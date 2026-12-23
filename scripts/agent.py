@@ -398,7 +398,9 @@ def tests_for(changed: list[str], tests: dict[str, str]) -> list[str]:
         for name, text in tests.items():
             if Path(name).stem.startswith(f"test_{mod}"):
                 direct.add(name)
-            elif pat.search(text):
+            # Every alternative of pat holds one of these literals, and the regex costs
+            # seconds over the whole suite without this prefilter (#8841).
+            elif (mod in text or f in text) and pat.search(text):
                 importers.add(name)
     ordered: list[str] = []
     for group in (direct, ratchets, importers):
@@ -3495,6 +3497,7 @@ def requeue_rebased_head(task: dict, receipt: dict, head: str) -> dict | None:
 
 def resume_queued_shipment(task: dict) -> int:
     """Resume source-only submission; never allocate or rewrite after handoff."""
+    ship_telemetry.mark("handoff")
     receipt = queued_receipt(task)
     if receipt is None:
         return 7
@@ -3895,6 +3898,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             if result == 0:
                 release_after_merge(task)
             return result
+    ship_telemetry.mark("commit")
     result = commit_private_slice(a)
     if result:
         return result
@@ -3907,6 +3911,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
     unverified_checks: list[str] = []
     baseline_red: set[str] = set()  # proven at the exact base; recorded, nonblocking (#3449)
     for attempt in range(1, 6):
+        ship_telemetry.mark("recover")
         try:
             git("fetch", "-q", "origin", "develop")
         except SystemExit as exc:
@@ -3929,6 +3934,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if task is not None and not recover_pending_handover(task):
             print("previous pushed slice has an unrecorded handover; retry later")
             return 7
+        ship_telemetry.mark("lease_wait")
         if task is not None:
             # Fast feedback when an issue was closed while the agent worked.
             try:
@@ -3943,6 +3949,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             if not wait_for_ship_leases(task, diff) or not ensure_live_task_claim(task, diff):
                 print("worktree preserved; review current claims before shipping")
                 return 3
+        ship_telemetry.mark("branch_prep")
         branch = task.get("branch") if task else None
         if not task or not isinstance(branch, str) or not branch.startswith(f"sc/issue-{task['issue']}-"):
             print("ticket branch missing; refusing direct develop publication")
@@ -3992,6 +3999,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not changed:
             print("nothing to ship: HEAD equals origin/develop")
             return 0
+        ship_telemetry.mark("lease_claim")
         if task is not None and not ensure_task_scope(task, changed):
             return 3
         if task is not None and not (wait_for_ship_leases(task, changed)
@@ -4020,6 +4028,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                       "wait until develop reaches that version, then git fetch origin develop && "
                       "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
             return 6
+        ship_telemetry.mark("guards")
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -4049,6 +4058,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             print("CONFLICT MARKERS; refusing to ship. Resolve the merge in: " + conflict_markers.describe(marked))
             return abandon_generated(remote_before, 1)
         if not a.skip_checks and recheck:
+            ship_telemetry.mark("select_tests")
             tests = {_repo_rel(p): p.read_text(errors="replace")
                      for p in (ROOT / "tests").glob("test_*.py")}
             near, note = ship_impact.extra_tests(changed, tests_for(changed, tests))
@@ -4080,6 +4090,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                 print(f"  {reuse_note}")
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
+            ship_telemetry.mark("check_results")
             for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
@@ -4137,6 +4148,7 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             if skipped_doc_guards:
                 unverified_checks.extend(label for label, _cmd in skipped_doc_guards)
                 print("  documentation contract checks also skipped; CI owns follow-up")
+        ship_telemetry.mark("handoff")
         if a.dry_run:
             print(f"dry run ok: {len(changed)} files, rebased={rebased}")
             return 0
