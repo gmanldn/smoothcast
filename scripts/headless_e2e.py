@@ -37,11 +37,24 @@ PIN = "246810"
 BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run without GTK")\n'
 
 
+# Below the ephemeral range of Linux (32768), macOS and Windows (49152): the kernel never
+# hands these to another bind(0) or outgoing connection between the probe and the daemon's bind.
+PORT_RANGE = (20000, 32000)
+
+
 def free_port() -> int:
+    import random
     import socket
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+    chooser = random.SystemRandom()  # xdist workers must not walk one seeded sequence
+    for _ in range(50):
+        port = chooser.randrange(*PORT_RANGE)
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise RuntimeError(f"no free loopback port in {PORT_RANGE}")
 
 
 def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 48000) -> Path:

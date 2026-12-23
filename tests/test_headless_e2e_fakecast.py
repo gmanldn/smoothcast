@@ -464,7 +464,7 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     """#3764: the room page's volume slider and mute button work with no GTK window.
     A private daemon: the shared one may still be settling another scenario's LOAD."""
     main = auto_advance_service
-    assert main.play(main.media[0])["accepted"] is True
+    assert main.play(playable_clip(main))["accepted"] is True
     assert until(lambda: main.calls("LOAD"), LOAD_WAIT)
     client = main.client
     client.login()
@@ -479,6 +479,17 @@ def test_web_volume_and_mute_reach_the_fake_and_are_published_acknowledged(auto_
     client.action("mute")
     assert until(lambda: main.receiver._muted is False, TRANSPORT_WAIT)
     assert until(lambda: status().get("muted") is False, TRANSPORT_WAIT)
+
+
+def playable_clip(service) -> Path:
+    """Media of several HLS segments, so the fake stays PLAYING after its first one.
+
+    With a one-segment clip PLAYING is followed at once by FINISHED, and the daemon's
+    LOAD confirmation (latest status only) can miss it: the LOAD then stays unsettled
+    for its whole 40 s window. Short enough (under the 48 s HLS window) that the small
+    seeks stay in-stream.
+    """
+    return e2e.tiny_wav(service.sandbox.media / "playable.wav", 45.0)
 
 
 def _stream_facts(service) -> dict:
@@ -718,12 +729,14 @@ def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_servic
             return {}
 
     # Long enough that the encoder is still running when it is killed, so the exit is a
-    # death and not an ordinary finish.
-    long_clip = e2e.tiny_wav(service.sandbox.media / "long.wav", 3600.0, rate=8000)
+    # death and not an ordinary finish. 48 kHz: the dialogue and night compressors reject
+    # source rates of 40 kHz or less, and an encoder that dies by itself would prove nothing.
+    long_clip = e2e.tiny_wav(service.sandbox.media / "long.wav", 600.0)
     assert service.play(long_clip)["accepted"] is True
     assert until(lambda: own_processes(service.sandbox.root, "ffmpeg"), LOAD_WAIT, 0.2), \
-        "no encoder started"
+        f"no encoder started\nstatus={service.status()}\n{service.failure()}"
     assert until(lambda: portal_state().get("active"), LOAD_WAIT, 0.5)
+    killed = 0
     for process in psutil.process_iter(["cmdline"]):
         try:
             argv = process.info["cmdline"] or []
@@ -731,8 +744,10 @@ def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_servic
                     and any(os.path.normcase(str(service.sandbox.root)) in os.path.normcase(a)
                             for a in argv)):
                 process.kill()
+                killed += 1
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
+    assert killed, f"no live encoder to kill\n{service.failure()}"
     seen = []
 
     def settled():
@@ -962,7 +977,7 @@ def test_scenario9_mpris_controls_playback_on_the_private_bus(fleet):
                         + service.failure())
 
     service.receiver.slow_segments(30)
-    assert service.play(service.media[0])["accepted"] is True
+    assert service.play(playable_clip(service))["accepted"] is True
     assert until(lambda: service.calls("LOAD"), LOAD_WAIT), "fake never received LOAD"
     assert until(lambda: "boolean true" in property_value("CanSeek"), LOAD_WAIT), "loaded track cannot seek"
     command("Pause", "PAUSE")
