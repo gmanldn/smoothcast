@@ -278,3 +278,123 @@ def test_refuses_a_dirty_worktree(monkeypatch, tmp_path, capsys):
     task, _s, _e, worker, old, _new = queued(monkeypatch, tmp_path)
     (worker / "feature.txt").write_text("uncommitted\n")
     refused(task, old, capsys)
+
+
+# --- #8842: no force-push recoveries; only our own fast-forward or the coordinator's commits ---
+
+def follow_up(monkeypatch, tmp_path):
+    """PR #9 is queued at `source`; the remote branch still holds exactly that."""
+    remote, coordinator, worker, task, source, _patch, row = queued_coordinator_patch(
+        monkeypatch, tmp_path)
+    branch = task["branch"]
+    run(worker, "reset", "-q", "--hard", source)
+    run(coordinator, "push", "-q", "-f", "origin", f"{source}:refs/heads/{branch}")
+    run(coordinator, "reset", "-q", "--hard", "origin/develop")  # drop the fixture's local candidate
+    row["headRefOid"] = source
+    monkeypatch.setattr(agent, "gh", lambda *args: {"state": "open"})
+    for lease_step in ("ensure_task_scope", "wait_for_ship_leases", "begin_ship_lease"):
+        monkeypatch.setattr(agent, lease_step, lambda *_a, **_k: True)
+    return remote, coordinator, worker, task, source, row
+
+
+def ship_unchecked():
+    return agent.cmd_ship(agent.build_parser().parse_args(["ship", "--skip-checks"]))
+
+
+def test_develop_merge_and_fix_ship_again_by_plain_push(monkeypatch, tmp_path, capsys):
+    remote, _c, worker, task, source, _row = follow_up(monkeypatch, tmp_path)
+    run(worker, "fetch", "-q", "origin", "develop")
+    run(worker, "merge", "-q", "--no-ff", "-m", "Merge origin/develop into ticket", "origin/develop")
+    commit(worker, "fix.txt", "resolved\n")
+    head = run(worker, "rev-parse", "HEAD")
+
+    assert ship_unchecked() == 7
+
+    assert "handed to serial integration" in capsys.readouterr().out
+    assert run(remote, "rev-parse", task["branch"]) == head != source
+    assert task["pending_pr"]["sha"] == head and task["pending_pr"]["pr"] == 9
+
+
+def test_unknown_remote_commit_is_never_overwritten(monkeypatch, tmp_path, capsys):
+    remote, coordinator, worker, task, source, row = follow_up(monkeypatch, tmp_path)
+    run(coordinator, "checkout", "-q", "-B", "other", source)
+    commit(coordinator, "theirs.txt", "someone else\n")
+    theirs = run(coordinator, "rev-parse", "HEAD")
+    run(coordinator, "push", "-q", "origin", f"HEAD:{task['branch']}")
+    row["headRefOid"] = theirs
+    commit(worker, "fix.txt", "mine\n")
+    receipt = dict(task["pending_pr"])
+
+    assert ship_unchecked() == 7
+
+    assert "agent.py recover 584" in capsys.readouterr().out
+    assert run(remote, "rev-parse", task["branch"]) == theirs
+    assert task["pending_pr"] == receipt
+
+
+def coordinator_candidate(coordinator, worker, task, merges: int) -> str:
+    """The coordinator merges develop *merges* times onto the source, then allocates PATCH."""
+    branch = task["branch"]
+    run(coordinator, "fetch", "-q", "origin", branch)
+    run(coordinator, "checkout", "-q", "-B", "cand", f"origin/{branch}")
+    for n in range(merges):
+        run(coordinator, "checkout", "-q", "develop")
+        commit(coordinator, f"later{n}.txt", "unrelated\n")
+        run(coordinator, "push", "-q", "origin", "develop")
+        run(coordinator, "checkout", "-q", "cand")
+        run(coordinator, "merge", "-q", "--no-ff", "-m", agent.INTEGRATION_MERGE, "develop")
+    return add_coordinator_patch(coordinator, branch)
+
+
+@pytest.mark.parametrize("already_adopted", [False, True])
+def test_open_candidate_after_several_develop_merges_keeps_the_receipt(
+        monkeypatch, tmp_path, capsys, already_adopted):
+    _r, coordinator, worker, task, source, row = follow_up(monkeypatch, tmp_path)
+    tip = row["headRefOid"] = coordinator_candidate(coordinator, worker, task, 3)
+    if already_adopted:  # the state the old code left behind, refused forever
+        run(worker, "fetch", "-q", "origin", task["branch"])
+        run(worker, "merge", "-q", "--ff-only", tip)
+
+    assert ship_unchecked() == 7
+
+    assert "handed to serial integration" in capsys.readouterr().out
+    assert task["pending_pr"]["sha"] == source
+    assert run(worker, "rev-parse", "HEAD") == (tip if already_adopted else source)
+
+
+def test_conflict_on_a_candidate_is_repaired_by_recover_merge_and_ship(monkeypatch, tmp_path, capsys):
+    """The integration comment's steps: the published PATCH commit stays, nothing is forced."""
+    remote, coordinator, worker, task, _source, row = follow_up(monkeypatch, tmp_path)
+    tip = row["headRefOid"] = coordinator_candidate(coordinator, worker, task, 1)
+    run(coordinator, "checkout", "-q", "develop")
+    commit(coordinator, "src/version.py", "MAJOR = 1\nMINOR = 2\nPATCH = 53\n")
+    run(coordinator, "push", "-q", "origin", "develop")
+
+    assert agent.cmd_recover(agent.build_parser().parse_args(["recover", "584"])) == 0
+    run(worker, "fetch", "-q", "origin", "develop")
+    merged = subprocess.run(["git", "-C", str(worker), "merge", "--no-commit", "--no-ff",
+                             "origin/develop"], capture_output=True)
+    assert merged.returncode  # version.py conflicts: keep develop's
+    run(worker, "checkout", "origin/develop", "--", "src/version.py")
+    run(worker, "commit", "-qm", "Merge origin/develop")
+    head = run(worker, "rev-parse", "HEAD")
+    capsys.readouterr()
+
+    assert ship_unchecked() == 7
+
+    assert "handed to serial integration" in capsys.readouterr().out
+    assert run(remote, "rev-parse", task["branch"]) == head != tip
+    assert task["pending_pr"]["sha"] == head
+
+
+def test_fix_on_a_candidate_waits_for_develop_to_pass_its_patch(monkeypatch, tmp_path, capsys):
+    remote, coordinator, worker, task, _source, row = follow_up(monkeypatch, tmp_path)
+    tip = row["headRefOid"] = coordinator_candidate(coordinator, worker, task, 1)
+    run(worker, "fetch", "-q", "origin", task["branch"])
+    run(worker, "merge", "-q", "--ff-only", tip)
+    commit(worker, "fix.txt", "red check on the candidate\n")
+
+    assert ship_unchecked() == 6
+
+    assert "coordinator's unlanded PATCH" in capsys.readouterr().out
+    assert run(remote, "rev-parse", task["branch"]) == tip

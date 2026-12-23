@@ -253,13 +253,15 @@ def merge_tree(base, source):
 
 def rebase_comment(number, branch, head, paths):
     files = "\n".join(f"- `{p}`" for p in paths)
+    issue = branch.split("-")[1] if branch.startswith("sc/issue-") else "N"
     return (f"Integration conflict for PR #{number} at head `{head[:12]}`: develop changed the "
             f"same lines in\n{files}\n\nThe coordinator will not retry this head. In the ticket "
-            "worktree:\n```\ngit fetch origin && git rebase origin/develop\n"
-            f"git push --force-with-lease={branch}:{head} origin HEAD:{branch}\n"
+            "worktree (no rebase, no force-push):\n```\ngit fetch origin\n"
+            f"python3 scripts/agent.py recover {issue}\n"
+            "git merge origin/develop   # resolve, keep develop's src/version.py, git add, git commit\n"
             "python3 scripts/agent.py ship\n```\nThe next sweep picks up the new head. "
             "(GitHub's own CONFLICTING badge on a queued PR is expected noise; only this comment "
-            "asks for a rebase.)")
+            "asks for a repair.)")
 
 
 _advisory_deadline: ContextVar[float | None] = ContextVar("advisory_deadline", default=None)
