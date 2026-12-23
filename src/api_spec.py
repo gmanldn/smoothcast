@@ -379,6 +379,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/link-jobs/thumbnail", "get"): "room:read",
     ("/api/search/youtube", "post"): "link:search",
     ("/api/search/magnets", "post"): "link:search",
+    ("/api/search/magnets/stream", "post"): "link:search",
 }
 
 
