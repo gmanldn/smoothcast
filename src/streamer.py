@@ -20,7 +20,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import Future
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
 from fractions import Fraction
@@ -641,6 +641,58 @@ def effective_chain(path: str, profile: str, manual_gain_db: float = 0.0,
     autogain remains a separate explicit loudness-normalization feature.
     """
     return audio_filters(profile, manual_gain_db, loudness_mode)
+
+
+#: Only-IDLE time after catt announces its LOAD before a never-buffered cast is refused (#8816).
+DIRECT_IDLE_QUIET_SECONDS = 10.0
+
+
+class _HelperOutput:
+    """Read one load helper's output without ever blocking on a live helper.
+
+    No thread: the confirmation loop polls. Where the pipe cannot be made
+    non-blocking (Windows before Python 3.12) there is simply no evidence and
+    the full confirmation deadline applies.
+    """
+
+    def __init__(self, caster) -> None:
+        self.caster = caster
+        self.count = 0
+        self.load_sent = False
+        self._lines: deque[str] = deque(maxlen=20)
+        self._partial = b""
+        self._fd: int | None = None
+        try:
+            fd = caster.stdout.fileno()
+            if isinstance(fd, int):
+                os.set_blocking(fd, False)
+                self._fd = fd
+        except (AttributeError, OSError, ValueError):
+            self._fd = None
+
+    def poll(self) -> None:
+        if self._fd is None:
+            return
+        try:
+            for _ in range(16):  # bounded, even against a chattering helper
+                chunk = os.read(self._fd, 65536)
+                if not chunk:
+                    return
+                *lines, self._partial = (self._partial + chunk).split(b"\n")
+                for line in lines:
+                    self.feed(line.decode("utf-8", "replace").rstrip("\r") + "\n")
+        except OSError:
+            return  # nothing to read yet
+
+    def feed(self, line: str) -> None:
+        self._lines.append(line)
+        # catt echoes this immediately before it sends the media LOAD.
+        self.load_sent = self.load_sent or line.startswith(('Playing "', 'Showing "'))
+        self.count += 1
+
+    def text(self) -> str:
+        self.poll()
+        return "".join(self._lines) + self._partial.decode("utf-8", "replace")
 
 
 class DirectPlaybackRejected(StreamPreparationError):
@@ -1848,6 +1900,7 @@ class Session:
         self.ffmpeg = None
         self.server = None
         self.caster = None
+        self._helper_output: _HelperOutput | None = None  # direct casts only
         self.cancelled_load_stopped = False
         self.on_receiver_load: Callable[[str], bool] | None = None
         self._receiver_load_command: Callable[[list[str]], list[str]] | None = None
@@ -3056,6 +3109,11 @@ class Session:
         route_reset = False
         idle_count = 0
         load_seen = False  # an IDLE before our LOAD lands is the previous item, not a refusal
+        helper = getattr(self, "_helper_output", None)
+        if helper is not None and helper.caster is not self.caster:
+            helper = None  # an earlier helper's LOAD says nothing about this one
+        quiet_since: float | None = None
+        output_count = 0
         while True:
             if cancel is not None and cancel.is_set():
                 raise StreamError("Cast cancelled while waiting for receiver readiness")
@@ -3068,6 +3126,9 @@ class Session:
                 break
             # Read before this poll's status, so that status postdates the exit.
             load_seen = load_seen or (self.caster is not None and self.caster.poll() == 0)
+            if helper is not None:
+                helper.poll()
+            load_sent = helper is not None and helper.load_sent
             info = updates.take() if updates is not None else None
             if info is None:
                 try:
@@ -3097,7 +3158,15 @@ class Session:
             load_seen = load_seen or (
                 state == "BUFFERING" and (own_load is None or own_load(info or {})))
             idle_count = idle_count + 1 if state == "IDLE" and load_seen else 0
-            if reject_repeated_idle and idle_count >= 3:
+            # A refusal that never buffers: only IDLE since the LOAD, and a helper
+            # with nothing new to say (its HTTP log shows a TV still fetching).
+            if helper is None or not load_sent or state != "IDLE":
+                quiet_since = None
+            elif quiet_since is None or helper.count != output_count:
+                quiet_since, output_count = time.monotonic(), helper.count
+            if reject_repeated_idle and (idle_count >= 3 or (
+                    quiet_since is not None
+                    and time.monotonic() - quiet_since >= DIRECT_IDLE_QUIET_SECONDS)):
                 raise DirectPlaybackRejected()
             # An explicit UNKNOWN playback state can indicate a stale route.
             # App metadata alone is normal while the receiver loads media.
@@ -3142,7 +3211,9 @@ class Session:
         try:
             if (self.caster is not None and self.caster.stdout is not None
                     and self.caster.poll() is not None):
-                output = self.caster.stdout.read()
+                helper = getattr(self, "_helper_output", None)
+                output = (helper.text() if helper is not None and helper.caster is self.caster
+                          else self.caster.stdout.read())
         except Exception:  # noqa: BLE001 - best-effort diagnostics; a catt read must never break a cast
             pass
         return (output or fallback).strip()[-300:]
@@ -3242,6 +3313,7 @@ class Session:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             start_new_session=True, text=True,
         )
+        self._helper_output = _HelperOutput(self.caster)
         content_id = ""
 
         def confirmed(info):
