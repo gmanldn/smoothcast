@@ -30,8 +30,11 @@ def _fetcher(provider, cancelled, deadline):
             return None
         if isolated:
             from link_acquisition import _archive_fetch
+            # Wikimedia refuses anonymous clients.
+            options = ({"user_agent": catalogue_https.USER_AGENT}
+                       if url.startswith("https://www.wikidata.org/") else {})
             return json.loads(_archive_fetch(provider.launcher, curl, url,
-                                             catalogue_https.MAX_BYTES, cancelled, end))
+                                             catalogue_https.MAX_BYTES, cancelled, end, **options))
         return catalogue_https.shared_json(url, cancelled, end)
     return fetch
 

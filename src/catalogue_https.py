@@ -59,7 +59,15 @@ def endpoint(url):
                  and _integer(params["season"], 99) and _integer(params["number"], 999)
                  and int(params["number"]) > 0)
     elif host == "www.wikidata.org" and path == "/w/api.php":
-        if params.get("action") == "wbsearchentities":
+        if params.get("action") == "query":
+            valid = (set(params) == {"format", "action", "generator", "gsrsearch", "gsrlimit",
+                                     "prop", "wbetterms", "wbetlanguage"}
+                     and params["format"] == "json" and params["generator"] == "search"
+                     and params["gsrsearch"].endswith(" haswbstatement:P31=Q11424")
+                     and _title(params["gsrsearch"].removesuffix(" haswbstatement:P31=Q11424"))
+                     and params["gsrlimit"] == "20" and params["prop"] == "entityterms"
+                     and params["wbetterms"] == "label|description" and params["wbetlanguage"] in ("en", "mul"))
+        elif params.get("action") == "wbsearchentities":
             valid = (set(params) == {"format", "action", "search", "language", "type", "limit"}
                      and params["format"] == "json" and _title(params["search"])
                      and params["language"] == "en" and params["type"] == "item"
@@ -140,7 +148,9 @@ def fetch_json(url, cancelled, deadline):
                                        or int(length) > MAX_BYTES):
                 raise ValueError("catalogue response too large")
             data = bytearray()
-            while True:
+            # #8802: a reply with a Content-Length closes its socket once read.
+            drained = getattr(response, "isclosed", lambda: False)
+            while not drained():
                 sock.settimeout(_remaining(deadline, cancelled))
                 block = response.read1(min(65536, MAX_BYTES + 1 - len(data)))
                 if not block:
