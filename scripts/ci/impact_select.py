@@ -9,6 +9,15 @@ whose reach includes it. Parsing is cached by git blob SHA, so only edited files
 are re-parsed. Over-approximation costs speed only; anything the graph cannot
 reason about (conftest, pytest config, unparsable source) fails closed to the
 full suite, so a skip is always justified by the map.
+
+"Shared with every test" (#8840) is what conftest runs for every test: all of
+its module level, hooks and helpers with their import closures, the modules its
+autouse fixtures import, the closure of any it calls into, and any module those
+fixtures can load whose import changes state outside itself. What a fixture
+merely imports to patch is not followed further, and an opt-in fixture's imports
+become dependencies of the files that name that fixture. Any Python change also
+selects the early-warning guards and every test that walks the checkout, since
+those observe files they never import.
 """
 from __future__ import annotations
 
@@ -23,10 +32,13 @@ import subprocess
 import sys
 from typing import NamedTuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # fast_gate, when loaded by path
+
 ROOT = Path(__file__).resolve().parents[2]
 SCAN_DIRS = ("src", "scripts", "setup", "tests", "fakecast")
 SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".venv", "venv", "build", "dist"}
-CACHE_VERSION = 3  # AST records now include declarative pytest plugin dependencies
+CACHE_VERSION = 7  # AST records include pytest plugin declarations and selection facts
+_UNBOUNDED = 10_000  # selected, but farther than any import distance ``max_depth`` runs locally
 FULL_TRIGGERS = ("conftest.py", "pyproject.toml", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini")
 # Collection and regression-attribution policy consumed outside the Python graph.
 SHARED_TEST_DATA = ("tests/quarantine.json",)
@@ -126,11 +138,125 @@ def _is_test(rel: str) -> bool:
 
 
 _DYNAMIC_IMPORTS = {"import_module", "__import__", "reload"}
+_STDLIB = frozenset(getattr(sys, "stdlib_module_names", ()))  # empty on 3.9: over-selects
+# Decorator roots that only wrap what they decorate.
+_INERT_DECORATORS = {"dataclass", "dataclasses", "functools", "contextlib", "contextmanager", "lru_cache",
+                     "cache", "cached_property", "wraps", "total_ordering", "abc", "abstractmethod",
+                     "enum", "unique", "typing", "runtime_checkable", "final", "overload", "pytest"}
+_TABLE_READS = {"items", "keys", "values", "get"}
+_TREE_WALKS = {"glob", "rglob", "walk", "iterdir", "listdir", "scandir", "walk_packages", "iter_modules"}
+
+
+def _import_names(node: ast.Import | ast.ImportFrom) -> set[str]:
+    """Module stems an import statement can load. ``import http.server`` can never load
+    ``src/server.py``, so only the root of a standard-library import counts."""
+    names: set[str] = set()
+    if isinstance(node, ast.Import):
+        for a in node.names:
+            parts = a.name.split(".")
+            names.update((parts[0],) if parts[0] in _STDLIB else (parts[0], parts[-1]))
+        return names
+    parts = node.module.split(".") if node.module else []
+    if parts and not node.level and parts[0] in _STDLIB:
+        return {parts[0]}
+    if parts:
+        names.update((parts[0], parts[-1]))
+    names.update(a.name for a in node.names if a.name != "*")
+    return names
+
+
+def _constant_table(tree: ast.Module, name: str) -> set[str] | None:
+    """Every string in the module-level table *name*, or None unless it is provably constant:
+    assigned once from literals (and ``dict.fromkeys``), and only ever read."""
+    values = [n.value for n in tree.body if isinstance(n, ast.Assign)
+              and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+    if len(values) != 1:
+        return None
+    for node in ast.walk(values[0]):
+        if isinstance(node, ast.Name) and node.id != "dict":
+            return None
+        if isinstance(node, ast.Call) and ast.unparse(node.func) != "dict.fromkeys":
+            return None
+        if not isinstance(node, (ast.Dict, ast.Tuple, ast.List, ast.Set, ast.Constant,
+                                 ast.Call, ast.Name, ast.Attribute, ast.Load)):
+            return None
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    stores = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Global) and name in node.names:
+            return None
+        if not (isinstance(node, ast.Name) and node.id == name):
+            continue
+        use = parents[node]
+        if isinstance(node.ctx, ast.Store):
+            stores += 1
+        elif not ((isinstance(use, ast.Subscript) and use.value is node and isinstance(use.ctx, ast.Load))
+                  or (isinstance(use, ast.Attribute) and use.attr in _TABLE_READS)
+                  or (isinstance(use, ast.Compare) and node in use.comparators)
+                  or (isinstance(use, (ast.For, ast.comprehension)) and use.iter is node)):
+            return None
+    if stores != 1:
+        return None
+    return {n.value for n in ast.walk(values[0]) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+def _table_targets(tree: ast.Module, call: ast.Call, arg: ast.expr) -> set[str] | None:
+    """Module names a lazy re-export can load: ``import_module(TABLE[x])``, or the loop
+    variable of ``for module, names in TABLE.items()``. None when it cannot be bounded."""
+    if isinstance(arg, ast.Subscript) and isinstance(arg.value, ast.Name):
+        return _constant_table(tree, arg.value.id)
+    if not isinstance(arg, ast.Name):
+        return None
+    for loop in ast.walk(tree):
+        if not (isinstance(loop, ast.For) and any(n is call for n in ast.walk(loop))):
+            continue
+        first = loop.target.elts[0] if isinstance(loop.target, ast.Tuple) else loop.target
+        source = loop.iter
+        if (isinstance(source, ast.Call) and isinstance(source.func, ast.Attribute)
+                and source.func.attr == "items" and isinstance(loop.target, ast.Tuple)):
+            source = source.func.value
+        rebound = sum(isinstance(n, ast.Name) and n.id == arg.id and isinstance(n.ctx, ast.Store)
+                      for n in ast.walk(loop))
+        if isinstance(first, ast.Name) and first.id == arg.id and rebound == 1 and isinstance(source, ast.Name):
+            return _constant_table(tree, source.id)
+    return None
 
 
 def _call_name(node: ast.Call) -> str:
     f = node.func
     return f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+
+
+def _changes_others_on_import(tree: ast.Module) -> bool:
+    """True when importing the module calls into, or assigns onto, something it imported
+    (``atexit.register``, ``os.environ[...] =``): any test importing it may observe that."""
+    imported = {(a.asname or a.name).split(".")[0] for n in ast.walk(tree)
+                if isinstance(n, (ast.Import, ast.ImportFrom)) for a in n.names}
+    pending: list[ast.AST] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for deco in node.decorator_list:  # ``@atexit.register`` runs at import
+                while isinstance(deco, (ast.Attribute, ast.Subscript, ast.Call)):
+                    deco = deco.func if isinstance(deco, ast.Call) else deco.value
+                if isinstance(deco, ast.Name) and deco.id in imported - _INERT_DECORATORS:
+                    return True
+            continue
+        if isinstance(node, ast.If) and "__name__" in ast.unparse(node.test):
+            continue
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+            targets = [node.value.func]
+        elif isinstance(node, (ast.Assign, ast.AugAssign)):
+            targets = [t for t in getattr(node, "targets", None) or [node.target]
+                       if isinstance(t, (ast.Attribute, ast.Subscript))]
+        for target in targets:
+            while isinstance(target, (ast.Attribute, ast.Subscript, ast.Call)):
+                target = target.func if isinstance(target, ast.Call) else target.value
+            if isinstance(target, ast.Name) and target.id in imported:
+                return True
+        pending.extend(c for c in ast.iter_child_nodes(node) if isinstance(c, (ast.stmt, ast.excepthandler)))
+    return False
 
 
 def _pytest_plugin_names(node: ast.AST) -> set[str] | None:
@@ -172,26 +298,32 @@ def _parse(path: Path) -> dict | None:
         return None
     names: set[str] = set()
     strings: set[str] = set()
-    unknown_dynamic_import = False
+    unknown_dynamic_import = dynamic_fixture = scans = rooted = False
+    requests: set[str] = set()  # parameter names: how a file asks for a fixture
     for node in ast.walk(tree):
+        rooted |= isinstance(node, ast.Name) and node.id == "__file__"
+        scans |= isinstance(node, ast.Call) and _call_name(node) in _TREE_WALKS
+        scans |= isinstance(node, ast.Constant) and node.value in ("ls-files", "ls-tree")
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             plugins = _pytest_plugin_names(node)
             if plugins is None:
                 unknown_dynamic_import = True
             else:
                 names.update(plugins)
-        elif isinstance(node, ast.Import):
-            for a in node.names:
-                names.update((a.name.split(".")[0], a.name.split(".")[-1]))
-        elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                names.update((node.module.split(".")[0], node.module.split(".")[-1]))
-            names.update(a.name for a in node.names if a.name != "*")
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names |= _import_names(node)
+        elif isinstance(node, ast.arg):
+            requests.add(node.arg)
+        elif isinstance(node, ast.Call) and _call_name(node) == "getfixturevalue":
+            dynamic_fixture |= not (node.args and isinstance(node.args[0], ast.Constant))
         elif isinstance(node, ast.Call) and _call_name(node) in _DYNAMIC_IMPORTS:
             arg = node.args[0] if node.args else next(
                 (kw.value for kw in node.keywords if kw.arg in ("name", "module")), None)
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 names.update((arg.value.split(".")[0], arg.value.split(".")[-1]))
+            elif arg is not None and (table := _table_targets(tree, node, arg)) is not None:
+                for target in table:
+                    names.update((target.split(".")[0], target.split(".")[-1]))
             else:
                 # A computed module name can load any project module. Preserve
                 # selection safety by conservatively linking this file to the
@@ -199,8 +331,65 @@ def _parse(path: Path) -> dict | None:
                 unknown_dynamic_import = True
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _STR_OK.match(node.value):
             strings.add(node.value)
-    return {"names": sorted(names), "strings": sorted(strings),
-            "unknown_dynamic_import": unknown_dynamic_import}
+    return {"names": sorted(names), "strings": sorted(strings), "requests": sorted(requests),
+            "unknown_dynamic_import": unknown_dynamic_import, "dynamic_fixture": dynamic_fixture,
+            "import_effects": _changes_others_on_import(tree), "scans": scans, "rooted": rooted}
+
+
+def _fixture_kind(node: ast.stmt) -> str | None:
+    """"autouse"/"optin" for a plain ``@pytest.fixture`` function. Anything else (renamed,
+    parametrised, extra decorators) is None and treated as always executed."""
+    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or len(node.decorator_list) != 1:
+        return None
+    deco = node.decorator_list[0]
+    if ast.unparse(deco) in ("pytest.fixture", "pytest.fixture()", "pytest.fixture(autouse=False)"):
+        return "optin"
+    return "autouse" if ast.unparse(deco) == "pytest.fixture(autouse=True)" else None
+
+
+class _Conftest(NamedTuple):
+    eager: set[str]               # stems run for every test: follow their whole closure
+    patched: set[str]             # stems an autouse fixture imports: the module itself only
+    optin: dict[str, set[str]]    # opt-in fixture name -> stems it imports
+    strings: set[str]             # literals, for data files conftest reads
+
+
+def _split_conftest(path: Path) -> _Conftest | None:
+    """What one conftest runs for every test, and what only a fixture reaches."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return None
+    out = _Conftest(set(), set(), {}, {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                                       and isinstance(n.value, str) and _STR_OK.match(n.value)})
+    fixtures = {n.name: n for n in tree.body if _fixture_kind(n)}
+    requested = {a.arg for f in fixtures.values() for a in f.args.args}
+    for node in tree.body:
+        kind = _fixture_kind(node)
+        imported: dict[str, set[str]] = {}  # local name -> stems
+        for sub in ast.walk(node):
+            if isinstance(sub, (ast.Import, ast.ImportFrom)):
+                stems = _import_names(sub)
+                for alias in sub.names:
+                    imported.setdefault((alias.asname or alias.name).split(".")[0], set()).update(stems)
+        stems = set().union(*imported.values()) if imported else set()
+        if kind is None or node.name in requested:  # fixtures built on fixtures: no narrowing
+            out.eager.update(stems)
+        elif kind == "optin":
+            out.optin[node.name] = stems
+        else:  # autouse
+            out.patched.update(stems)
+            for sub in ast.walk(node):  # calling into a module runs it for every test
+                if isinstance(sub, ast.Call):
+                    root = sub.func
+                    while isinstance(root, ast.Attribute):
+                        root = root.value
+                    if isinstance(root, ast.Name):
+                        out.eager.update(imported.get(root.id, ()))
+        for sub in ast.walk(node):  # an uncertain declaration is handled by the record itself
+            if isinstance(sub, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+                out.eager.update(_pytest_plugin_names(sub) or ())
+    return out
 
 
 def _walk(root: Path):
@@ -220,7 +409,7 @@ def default_cache_path(root: Path = ROOT) -> Path | None:
                              text=True, timeout=20, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
-    return (root / out).resolve() / "sc-impact-index.json"
+    return (root / out).resolve() / f"sc-impact-index-v{CACHE_VERSION}.json"
 
 
 class Index:
@@ -233,6 +422,12 @@ class Index:
         for rel in records:
             stems.setdefault(Path(rel).stem, set()).add(rel)
             names.setdefault(Path(rel).name, set()).add(rel)
+        confs = {r: _split_conftest(root / r) for r in records if Path(r).name == "conftest.py"}
+        self.broken = sorted({*self.broken, *(r for r, c in confs.items() if c is None)})
+        optin: dict[str, set[str]] = {}
+        for conf in filter(None, confs.values()):
+            for name, wanted in conf.optin.items():
+                optin.setdefault(name, set()).update(*(stems.get(n, set()) for n in wanted))
         self._deps: dict[str, set[str]] = {}
         for rel, rec in records.items():
             deps: set[str] = set()
@@ -243,6 +438,11 @@ class Index:
                     deps.add(s)
                 if s.endswith(".py"):  # "src/x.py" or Path(...) / "x.py"
                     deps |= names.get(s.rsplit("/", 1)[-1], set())
+            if Path(rel).name != "conftest.py":
+                asked = {*(rec.get("requests") or ()), *(rec.get("strings") or ())}
+                for fixture, files in optin.items():
+                    if fixture in asked or rec.get("dynamic_fixture"):
+                        deps |= files
             if rec.get("unknown_dynamic_import"):
                 # A dynamic import in production code can resolve to any
                 # indexed production module. Keep this edge local to tests
@@ -268,6 +468,20 @@ class Index:
         self.shared = {rel for rel in records if Path(rel).name == "conftest.py"}
         for rel in tuple(self.shared):
             self.shared.update(self.dependencies(rel))
+        # ``shared`` stays the whole closure: the pass cache keys on it. Selection
+        # fails closed on ``core``, what conftest actually runs for every test.
+        self.core = set(confs)
+        self.conftest_strings: set[str] = set()
+        for conf in filter(None, confs.values()):
+            self.conftest_strings |= conf.strings
+            for stem in conf.patched:
+                self.core |= stems.get(stem, set())
+            for stem in conf.eager:
+                for rel in stems.get(stem, set()):
+                    self.core |= {rel, *self.dependencies(rel)}
+        self.core |= {rel for rel in self.shared if records[rel].get("import_effects", True)}
+        if any(records[rel].get("unknown_dynamic_import") for rel in confs):
+            self.core = set(records)  # conftest can load anything
 
     def dependencies(self, rel: str) -> set[str]:
         """Every repo file reachable from *rel* through imports (transitive, excludes itself)."""
@@ -282,6 +496,18 @@ class Index:
             seen.discard(rel)
             self._reach[rel] = seen
         return self._reach[rel]
+
+    def watches_tree(self, test: str) -> bool:
+        """A test that can observe files it never imports (ratchets, lints, inventories): it,
+        or a helper or script it loads directly, walks a directory from the checkout."""
+        near = [self.records[r] for r in (test, *self._deps.get(test, ()))
+                if not r.startswith("src/")]
+        return any(r.get("scans") for r in near) and any(r.get("rooted") for r in near)
+
+    def always_owed(self, test: str) -> bool:
+        """Owed for any Python change: an early-warning guard or a tree-walking test."""
+        from fast_gate import EARLY_WARNING_TESTS
+        return test in EARLY_WARNING_TESTS or self.watches_tree(test)
 
     def blob_of(self, rel: str) -> str:
         return self.records[rel]["sha"]
@@ -343,8 +569,11 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
         print(f"WARNING: impact_select cannot parse {', '.join(idx.broken[:5])}; selecting the FULL suite "
               "(unresolved conflict markers or a syntax error?)", file=sys.stderr)
         return Selection(idx.tests, True, f"fail-closed: cannot parse {idx.broken[0]}")
-    if idx.shared.intersection(changed):
+    if idx.core.intersection(changed):
         return Selection(idx.tests, True, "fail-closed: shared fixture dependency changed")
+    for rel in changed:
+        if not rel.endswith(".py") and any(Path(rel).name in s for s in idx.conftest_strings):
+            return Selection(idx.tests, True, f"fail-closed: conftest reads {rel}")
     stamp = stamp_only and changed == ["src/version.py"]
     if stamp:  # generated stamp: only the version-history gate and integrity test can observe it
         changed = [f for f in VERSION_SCRIPTS if f in idx.records]
@@ -383,6 +612,13 @@ def select(changed: list[str], root: Path = ROOT, cache_path: Path | None = None
     for t in VERSION_TESTS if stamp else ():
         if t in idx.records:
             dist[t] = 1
+    if idx.shared.intersection(changed) and not any(t in dist for t in idx.tests):
+        return Selection(idx.tests, True, "fail-closed: fixture import with no test reaching it")
+    if not stamp and any(c.endswith(".py") or c == PYPROJECT_CONFIG for c in changed):
+        # The import graph cannot say what a ratchet or lint observes: always owe them.
+        for t in idx.tests:
+            if idx.always_owed(t):
+                dist.setdefault(t, _UNBOUNDED)
     hit = sorted((dist[t], t) for t in idx.tests if t in dist)
     near = [t for d, t in hit if max_depth is None or d <= max_depth]
     far = [t for d, t in hit if max_depth is not None and d > max_depth]
