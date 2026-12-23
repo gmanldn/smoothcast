@@ -86,6 +86,22 @@
         ],
         "type": "object"
       },
+      "FindSuggest": {
+        "properties": {
+          "online": {
+            "type": "boolean"
+          },
+          "q": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "type": "object"
+      },
       "FindWatch": {
         "properties": {
           "kind": {
@@ -1412,6 +1428,50 @@
         "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/find/suggest": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindSuggest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Find search completion from local titles; online asks Wikidata if title lookup is on",
+        "tags": [
+          "search"
         ]
       }
     },

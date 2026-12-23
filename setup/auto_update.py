@@ -1493,12 +1493,17 @@ def activate_service_stage(installed: Path, *, log=print) -> bool:
             return _refuse_activation(log, "stage_unverified")
         if not setting_enabled(installed) or launch.gui_instances(all_installations=True):
             return _refuse_activation(log, "state_changed")
-        if not install_generation(installed, stage, tip, log=log):
+        # Either mutation boundary may raise after changing the active reference
+        # or its journal. Reconcile that exact candidate before returning to boot.
+        try:
+            installed_ok = install_generation(installed, stage, tip, log=log)
+            deferred = installed_ok and defer_managed_switch(installed, tip, log=log) is True
+        except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):
             rollback_managed_switch(installed, tip, log=log)
-            return _refuse_activation(log, "install_failed")
-        if defer_managed_switch(installed, tip, log=log) is not True:
+            raise
+        if not deferred:
             rollback_managed_switch(installed, tip, log=log)
-            return _refuse_activation(log, "switch_deferred")
+            return _refuse_activation(log, "switch_deferred" if installed_ok else "install_failed")
         log("SmoothCast update: service candidate selected; awaiting exact daemon readiness.")
         return True
     except (OSError, RuntimeError, ValueError, ImportError, subprocess.SubprocessError):

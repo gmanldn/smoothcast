@@ -30,7 +30,7 @@ def _art_state(server):
 
 def _title_lookup_allowed(server) -> bool:
     """The owner's online title lookup switch; a host that cannot say means off."""
-    allowed = getattr(server, "find_title_lookup_allowed", None)
+    allowed = getattr(server, "title_lookup_enabled", None)
     return callable(allowed) and allowed() is True
 
 

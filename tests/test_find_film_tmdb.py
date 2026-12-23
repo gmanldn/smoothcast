@@ -44,7 +44,7 @@ def host(tmp_path, runtime, get, *, key=KEY, allowed=True):
     service = find_watch.WatchService(tmp_path / "k.json", http_get=get, runtime=runtime)
     if key:
         service.set_key(key)
-    return SimpleNamespace(find_watch=service, find_title_lookup_allowed=lambda: allowed,
+    return SimpleNamespace(find_watch=service, title_lookup_enabled=lambda: allowed,
                            session_key_active=lambda owner: True)
 
 
@@ -67,7 +67,7 @@ def test_no_key_or_lookup_off_makes_no_request(tmp_path, runtime, key, allowed):
     get = Get()
     server = host(tmp_path, runtime, get, key=key, allowed=allowed)
     assert portal_find_watch.enrich_works(server, "me", WORKS) == WORKS
-    del server.find_title_lookup_allowed
+    del server.title_lookup_enabled
     assert portal_find_watch.enrich_works(server, "me", WORKS) == WORKS
     assert get.urls == []
 
@@ -95,7 +95,7 @@ def test_fault_leaves_works_alone_and_is_retried_only_after_a_cooldown(tmp_path,
 def test_served_artwork_route_honours_the_session_receipt(tmp_path, runtime, monkeypatch):
     rig = PortalRig()
     try:
-        rig.server.find_title_lookup_allowed = lambda: True
+        rig.server.title_lookup_enabled = lambda: True
         rig.server.find_watch = host(tmp_path, runtime, Get()).find_watch
         mine = rig.server.login("127.0.0.1", PIN, "Host")[0]
         other = rig.server.login("127.0.0.2", PIN, "Guest")[0]
@@ -115,9 +115,9 @@ def test_the_hosted_portal_wires_the_online_title_lookup_switch():
     served = headless_portal.HostedPortal(headless_portal.HeadlessPortalHost(
         headless_owner.HeadlessOwner(), cfg=cfg, save=lambda value: None), ("127.0.0.1", 0), "246810")
     try:
-        assert served.server.find_title_lookup_allowed() is True
+        assert served.server.title_lookup_enabled() is True
         served.host.cfg["external_title_duration_lookup"] = False
-        assert served.server.find_title_lookup_allowed() is False
+        assert served.server.title_lookup_enabled() is False
     finally:
         served.close()
 
@@ -137,7 +137,7 @@ def test_poster_is_served_only_to_the_session_that_got_the_receipt(tmp_path, run
     portal_find_watch.send_art(handler, "me", token)
     portal_find_watch.send_art(handler, "me", token)
     portal_find_watch.send_art(handler, "someone else", token)
-    server.find_title_lookup_allowed = lambda: False
+    server.title_lookup_enabled = lambda: False
     portal_find_watch.send_art(handler, "me", token)
     assert sent == [200, 200, 404, 404]
     assert fetched == ["https://image.tmdb.org/t/p/w500/abc_1.jpg"]

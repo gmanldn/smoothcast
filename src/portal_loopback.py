@@ -17,6 +17,8 @@ import socket
 import socketserver
 import sys
 
+import task_runtime
+
 LOOPBACK_ADDRESSES = ("127.0.0.1", "::1")
 # Windows reports a held port as WSAEACCES or WSAEADDRINUSE (same set as portal.bind_room_server).
 _WINDOWS_PORT_TAKEN = frozenset({10013, 10048})
@@ -85,8 +87,11 @@ def open_mirrors(room, *, addresses=LOOPBACK_ADDRESSES,
 
 
 def close_mirrors(mirrors) -> None:
-    for mirror in mirrors:
-        try:
-            mirror.shutdown()
-        finally:
+    """Stop every mirror at once: each ``shutdown`` waits out its serve loop's poll."""
+    stopped = [task_runtime.alongside("loopback-close", mirror.shutdown) for mirror in mirrors]
+    try:
+        for wait in stopped:
+            wait()
+    finally:
+        for mirror in mirrors:
             mirror.server_close()

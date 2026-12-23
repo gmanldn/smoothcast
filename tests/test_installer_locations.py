@@ -314,6 +314,45 @@ class InstallLocationTests(unittest.TestCase):
                     save.assert_not_called()
 
 
+    def test_registered_boot_service_refuses_direct_and_implicit_provisioning(self):
+        for explicit in (True, False):
+            for marker_bytes in (b"smoothcast-core-service-v1\n", b"malformed"):
+                with self.subTest(explicit=explicit, marker=marker_bytes), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory).resolve()
+                    (root / "setup").mkdir()
+                    (root / "setup/bootstrap.py").touch()
+                    (root / "pyproject.toml").write_text('name = "smoothcast"', encoding="utf-8")
+                    marker = root / install_location.BOOT_SERVICE_MARKER
+                    marker.write_bytes(marker_bytes)
+                    args = ["--target", "linux", "--yes", "--no-shortcuts"]
+                    if explicit:
+                        args.append("--in-place")
+                    with mock.patch.object(bootstrap, "ROOT", root), \
+                         mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                         mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                         mock.patch.object(install_location, "select_directory", return_value=root), \
+                         mock.patch.object(install_location, "previous_directory", return_value=root), \
+                         mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                         mock.patch.object(bootstrap, "install_link_search_tools"), \
+                         mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                         mock.patch.object(bootstrap, "initialize_install_state") as initialise, \
+                         mock.patch.object(bootstrap, "reconcile_managed_reference") as reconcile, \
+                         mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                         mock.patch.object(bootstrap.install_summary, "report"):
+                        self.assertEqual(bootstrap.main(args), 1)
+                        provision.assert_not_called()
+                        runtime.assert_not_called()
+                        self.assertEqual(bootstrap.main([*args, "--check"]), 0)
+                        provision.assert_called_once_with(check=True)
+                        runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                        initialise.assert_not_called()
+                        reconcile.assert_not_called()
+                        save.assert_not_called()
+                    self.assertEqual(marker.read_bytes(), marker_bytes)
+                    with install_location.bootstrap_runtime_lock(root):
+                        pass
+
+
 class VirginEntrypointTests(unittest.TestCase):
     def test_shell_scripts_are_bash_syntax_valid(self):
         if os.name == "nt":

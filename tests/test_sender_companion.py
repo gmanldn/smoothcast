@@ -298,7 +298,7 @@ def test_film_tab_shows_title_length_and_position_then_stops_when_the_cast_chang
     room.model.observe("Living Room TV", MIRROR, ours=False)
     live.evaluate("refresh()")
     expect(live.locator("#title")).to_have_text("External Stream")  # web wording (#7929)
-    expect(live.locator("#sourceTabText")).to_have_text("Chrome tab mirroring does not tell the TV what is playing.")
+    expect(live.locator("#sourceTabText")).to_have_text("Share the source tab for its real title and timeline.")
     expect(live.locator("#sourceTabLink")).to_be_visible()
     live.evaluate("window.companionJourney = document.querySelector('#playback')")
 
@@ -318,8 +318,7 @@ def test_film_tab_shows_title_length_and_position_then_stops_when_the_cast_chang
     expect(live.locator("#title")).to_have_text("Field of Dreams (1989)")
     expect(live.locator("#duration")).to_have_text("10:00")
     expect(live.locator("#duration")).to_have_attribute("title", "Duration reported by the paired source tab")
-    expect(live.locator("#sourceTabText")).to_have_text(
-        "Title and time come from the tab you shared with SmoothCast Companion.")
+    expect(live.locator("#sourceTabText")).to_have_text("Source time from SmoothCast Companion.")
     expect(live.locator("#sourceTabLink")).to_be_hidden()
     assert live.locator("#seek").is_hidden()  # a source clock never grants seeking
     assert room.model.snapshot()["catalogue_identity"] == ("film", "field of dreams", 1989, 0)

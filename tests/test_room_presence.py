@@ -3,13 +3,16 @@
 No real zeroconf: every test injects fakes, so nothing reaches the LAN.
 """
 import sys
+import threading
 import types
 
 import pytest
 
 import headless_owner
 import headless_portal as hp
+import entry_name
 import portal
+import portal_loopback
 import portal_uploads
 import room_presence
 
@@ -177,3 +180,73 @@ def test_daemon_room_starts_and_withdraws_its_presence(tmp_path, monkeypatch):
     assert calls[2:] == [("entry.close",), ("peers.close",), "unadvertise"]
     assert served.server.peer_directory is None
     assert served.host._entry_name is None
+
+
+def test_entry_name_closes_alongside_the_room_goodbye_and_close_waits_for_it():
+    calls, server = [], Server()
+    room_withdrawn = threading.Event()
+
+    class SlowEntry(Entry):
+        def begin_close(self):
+            calls.append(("entry.goodbye",))
+
+            def finish():
+                # Only an overlapping close lets the room's goodbye happen meanwhile.
+                calls.append(("entry.overlapped", room_withdrawn.wait(2.0)))
+
+            return finish
+
+    def unadvertise(zc, info):
+        calls.append(("unadvertise", zc, info))
+        room_withdrawn.set()
+
+    room = presence(server, "192.168.1.20", calls, unadvertise_fn=unadvertise,
+                    entry_factory=lambda ip, port: SlowEntry(calls))
+    room.start()
+    calls.clear()
+    room.close()
+    assert ("entry.overlapped", True) in calls  # finished before close() returned
+    ordered = [c for c in calls if c[0] != "entry.overlapped"]
+    assert ordered == [("entry.goodbye",), ("peers.close",), ("unadvertise", "zc", "info")]
+
+
+def test_entry_name_sends_its_goodbye_before_the_blocking_close():
+    calls = []
+
+    class Zeroconf:
+        def __init__(self, ip):
+            pass
+
+        def register_service(self, info):
+            calls.append("register")
+
+        def unregister_service(self, info):
+            calls.append("goodbye")
+
+        def close(self):
+            calls.append("close")
+
+    entry = entry_name.EntryName("192.168.1.20", 8000, zeroconf_factory=Zeroconf,
+                                 info_factory=lambda *a, **k: object())
+    entry.apply(True)
+    finish = entry.begin_close()
+    assert calls == ["register", "goodbye"] and entry.name is None
+    finish()
+    assert calls == ["register", "goodbye", "close"]
+
+
+def test_loopback_mirrors_stop_together_then_close():
+    together = threading.Barrier(2)
+    stopped, closed = [], []
+
+    class Mirror:
+        def shutdown(self):
+            together.wait(2.0)  # one-at-a-time shutdowns would break the barrier
+            stopped.append(self)
+
+        def server_close(self):
+            closed.append((self, len(stopped)))
+
+    mirrors = [Mirror(), Mirror()]
+    portal_loopback.close_mirrors(mirrors)
+    assert closed == [(mirrors[0], 2), (mirrors[1], 2)]

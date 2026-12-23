@@ -324,7 +324,7 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     finally:
         sock.close()
         srv.close()
-    assert received.endswith(body)
+    assert received.endswith(body), f"body cut off: received {len(received)} of {len(body)} bytes"
 
 
 def test_reader_that_stops_reading_is_still_dropped_and_releases_its_slot(

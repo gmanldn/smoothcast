@@ -400,3 +400,44 @@ def test_unavailable_log_never_changes_the_bounce_decision(gate, monkeypatch):
     monkeypatch.setattr(error_log, "log", broken)
     runner = _runner(Clock(), busy=lambda: True)
     assert runner.check()["bounce_blocked"] == "admission_busy"
+
+
+@pytest.mark.parametrize("phase", ["install", "defer"])
+@pytest.mark.parametrize("failure", [OSError("disk"), RuntimeError("journal"),
+                                     subprocess.TimeoutExpired("probe", 1)])
+def test_activation_exception_reconciles_exact_candidate_before_return(stage_world, monkeypatch, phase, failure):
+    calls = []
+
+    def install(root, stage, tip, *, log):
+        calls.append(("install", root, tip))
+        if phase == "install":
+            raise failure
+        return True
+
+    def defer(root, tip, *, log):
+        calls.append(("defer", root, tip))
+        raise failure
+
+    def rollback(root, tip, *, log):
+        calls.append(("rollback", root, tip))
+        return True
+
+    monkeypatch.setattr(updater, "install_generation", install)
+    monkeypatch.setattr(updater, "defer_managed_switch", defer)
+    monkeypatch.setattr(updater, "rollback_managed_switch", rollback)
+    lines = []
+    assert updater.activate_service_stage(stage_world.root, log=lines.append) is False
+    expected = ["install", "rollback"] if phase == "install" else ["install", "defer", "rollback"]
+    assert calls == [(action, stage_world.root, TIP) for action in expected]
+    assert _reasons(lines) == ["error"]
+
+
+def test_pre_admission_exception_never_requests_rollback(stage_world, monkeypatch):
+    def fail(*args):
+        raise OSError("admission evidence unavailable")
+
+    monkeypatch.setattr(updater, "latest_tip", fail)
+    lines = []
+    assert updater.activate_service_stage(stage_world.root, log=lines.append) is False
+    assert stage_world.events == []
+    assert _reasons(lines) == ["error"]

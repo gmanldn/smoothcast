@@ -821,6 +821,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Direct and delegated in-place provisioning must both honour
                 # durable playback protection before any runtime or package writes.
                 # The bootstrap owns the provisioning lock throughout these writes.
+                install_location._refuse_service_maintenance(ROOT)
                 install_location._refuse_pinned_runtime(ROOT)
             install = {"linux": install_linux, "macos": install_macos,
                        "windows": install_windows}[args.target]
