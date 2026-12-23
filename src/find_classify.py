@@ -197,8 +197,13 @@ def matching_works(name, candidates):
     return output
 
 
-def classify_with_works(query, lookup=None, override=None, *, coverage=None):
-    """One bounded metadata lookup; legacy classifier plus independent works."""
+def classify_with_works(query, lookup=None, override=None, *, coverage=None, vetted=()):
+    """One bounded metadata lookup; legacy classifier plus independent works.
+
+    ``vetted`` holds reviewed-catalogue ``kind``/``title`` matches from discovery.
+    An exact title may settle a query with no other signal, never one that is
+    overridden or ambiguous.
+    """
     candidates = []
     attempted = False
 
@@ -226,6 +231,12 @@ def classify_with_works(query, lookup=None, override=None, *, coverage=None):
     if parsed is None:
         return classification, work, []
     name = parsed[0]
+    if classification["reason"] == "no signal":
+        wanted = external_identify._normal(name)
+        kinds = {row.get("kind") for row in vetted
+                 if external_identify._normal(row.get("title")) == wanted}
+        if len(kinds) == 1 and kinds <= set(MEDIA_KINDS):
+            classification = _result(kinds.pop(), 0.85, "exact title match in reviewed catalogue")
     # A classifier shortcut or manual kind override must not erase the
     # independent catalogue categories.
     if callable(lookup) and not attempted:
