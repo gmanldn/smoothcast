@@ -2,13 +2,14 @@
 
 The existing engine performs LOAD and confirmation. One serial dispatch lane,
 separate from the agent's event/hello lock, owns all receiver effects. Only
-local files, first/replacement-after-confirmed-stop LOAD, pause/resume and
-explicit STOP are admitted. No fake buffer readiness, orphan takeover,
+local files, first LOAD, replacement LOAD after a confirmed STOP or natural
+finish, pause/resume and explicit STOP are admitted. No fake buffer readiness, orphan takeover,
 automatic queue advancement or production routing.
 """
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import suppress
 from copy import deepcopy
 import hashlib
 import ipaddress
@@ -35,6 +36,13 @@ def _identity(info, url):
     if not isinstance(app, str) or not app or type(media) is not int or media <= 0:
         return None
     return url, app, media
+
+
+def _finished(info):
+    """A natural end only: the receiver says FINISHED and nothing suggests a takeover."""
+    return (str(info.get("player_state", "")).upper() == "IDLE"
+            and str(info.get("idle_reason", "")).upper() == "FINISHED"
+            and info.get("is_stand_by") is not True and info.get("is_active_input") is not False)
 
 
 def _refusal(code, message):
@@ -104,19 +112,19 @@ class RealWorker:
         if self.uncertain:
             raise proto.ProtocolError("busy", "Real worker requires explicit reconciliation.")
         if command == "sessions":
-            self._observe()
+            self._observe(agent)
             return {"sessions": [dict(self.row)], "seq": agent.seq}
         if command == "open":
             if args["receiver"] != self.row["receiver"] or args.get("cfg"):
                 raise proto.ProtocolError("bad_arguments", "Worker is reserved for one exact target.")
-            self._observe()
+            self._observe(agent)
             return dict(self.row)
         if command not in {"status", "load", "pause", "resume", "stop"}:
             raise proto.ProtocolError("busy", "Command not qualified on real worker.")
         if args.get("session") != self.row["session"]:
             raise proto.ProtocolError("unknown_session", "No such reserved session.")
         if command == "status":
-            self._observe()
+            self._observe(agent)
             return dict(self.row)
         generation = args.get("expected_generation")
         if type(generation) is not int or generation != self.row["generation"]:
@@ -125,16 +133,34 @@ class RealWorker:
             return self._load(agent, args)
         return self._transport(agent, command, args)
 
-    def _observe(self, expected=None):
+    def _observe(self, agent=None):
         if self.row["state"] not in {"playing", "paused"}:
             return
         self._fence()
-        self._readback(expected)
+        info = self._current_info()
+        if agent is None or not _finished(info):  # only a caller that can emit settles
+            self._readback(info=info)
+            return
+        self._fence()
+        self._end(agent, "finished")
 
-    def _readback(self, expected=None):
+    def _end(self, agent, reason):
+        self.row["state"] = "ended"
+        self.row.pop("position", None)
+        self.row.pop("duration", None)
+        self.identity = None
+        agent.emit("ended", {"session": "s1", "reason": reason})
+
+    def _current_info(self):
+        """One receiver sample, only if it still names exactly our loaded media."""
         info = self.port.external_info()
         if _identity(info, self.row["stream_url"]) != self.identity or self.identity is None:
             raise OSError("Exact receiver media identity unconfirmed")
+        return info
+
+    def _readback(self, expected=None, *, info=None):
+        if info is None:
+            info = self._current_info()
         state = str(info.get("player_state", "")).upper()
         if state not in {"PLAYING", "PAUSED"} or (expected is not None and state != expected):
             raise OSError("Receiver state unconfirmed")
@@ -155,6 +181,10 @@ class RealWorker:
                 self.row.pop(key, None)
 
     def _load(self, agent, args):
+        if self.row["state"] in {"playing", "paused"}:
+            # A natural finish nobody has polled yet; anything else keeps the refusal below.
+            with suppress(OSError):
+                self._observe(agent)
         if self.row["state"] not in {"open", "ended"}:
             raise proto.ProtocolError("busy", "Explicit confirmed STOP required before replacement.")
         media = Path(args["media"])
@@ -178,7 +208,8 @@ class RealWorker:
         self.row = {"session": self.row["session"], "receiver": self.row["receiver"],
                     "generation": self.row["generation"] + 1,
                     "stream_url": url, "state": info["player_state"].lower()}
-        self._observe()
+        self._fence()
+        self._readback()  # a LOAD confirmation never settles as a finish
         self.uncertain = False
         agent.emit("loaded", {"session": "s1", "generation": self.row["generation"],
                               "stream_url": url})
@@ -202,7 +233,9 @@ class RealWorker:
             raise proto.ProtocolError("bad_arguments", "Only explicit STOP is qualified.")
         if self.row["state"] not in {"playing", "paused"}:
             raise proto.ProtocolError("bad_arguments", "No confirmed live receiver media.")
-        self._observe()
+        self._observe(agent)
+        if self.row["state"] == "ended":
+            raise proto.ProtocolError("bad_arguments", "No confirmed live receiver media.")
         self.uncertain = True
         if getattr(self.port, command)() is not True:
             raise OSError("Receiver command unconfirmed")
@@ -213,11 +246,7 @@ class RealWorker:
                     raise OSError("STOP unconfirmed")
             self._await(stopped)
             self._fence()
-            self.row["state"] = "ended"
-            self.row.pop("position", None)
-            self.row.pop("duration", None)
-            self.identity = None
-            agent.emit("ended", {"session": "s1", "reason": "stopped"})
+            self._end(agent, "stopped")
         else:
             expected = "PAUSED" if command == "pause" else "PLAYING"
             self._await(lambda: self._readback(expected))
