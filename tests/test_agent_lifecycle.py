@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -597,17 +598,29 @@ def test_pytest_batching_stall_is_unverified_not_a_pass(monkeypatch):
     assert "1 of 4 test files unresolved" in reason
 
 
+def _open_gate_when_phase_budget_is_spent(monkeypatch, gate):
+    original = agent._finish_ring1
+
+    def finish(*args):
+        gate.set()
+        return original(*args)
+
+    monkeypatch.setattr(agent, "_finish_ring1", finish)
+
+
 @pytest.mark.parametrize("own", [False, True], ids=["static-guard", "author-test"])
 def test_ring1_files_outlast_the_phase_budget_while_permits_are_free(monkeypatch, own):
     """#7691: the phase clock alone never leaves a Ring1 file UNVERIFIED."""
+    spent = threading.Event()
     ran = []
 
-    def slow(cmd, timeout):
-        time.sleep(0.4)
+    def held(cmd, timeout):
+        spent.wait(10)      # no file can resolve until both phase windows have expired
         ran.append(cmd[-1])
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
 
-    monkeypatch.setattr(agent, "_run_once", slow)
+    _open_gate_when_phase_budget_is_spent(monkeypatch, spent)
+    monkeypatch.setattr(agent, "_run_once", held)
     monkeypatch.setattr(agent, "pytest_workers", lambda files: 1)
     monkeypatch.setattr(agent, "PRIORITY_FILES", 1)
     files = [f"tests/test_{letter}.py" for letter in "abcdefgh"]
@@ -621,19 +634,26 @@ def test_ring1_files_outlast_the_phase_budget_while_permits_are_free(monkeypatch
 
 
 def test_ring1_wait_ends_when_the_permit_is_refused(monkeypatch):
-    def busy(cmd, timeout):
-        time.sleep(0.6)
-        return None, "pytest shared process budget unavailable: none free"
+    spent, hold = threading.Event(), threading.Event()
+    files = [f"tests/test_{letter}.py" for letter in "abcdefgh"]
 
+    def busy(cmd, timeout):
+        if cmd[-1] == files[0]:
+            spent.wait(10)
+            return None, "pytest shared process budget unavailable: none free"
+        hold.wait(10)       # would pass if the wait went on after the refusal
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""), ""
+
+    _open_gate_when_phase_budget_is_spent(monkeypatch, spent)
     monkeypatch.setattr(agent, "_run_once", busy)
     monkeypatch.setattr(agent, "pytest_workers", lambda files: 1)
     monkeypatch.setattr(agent, "PRIORITY_FILES", 1)
-    files = [f"tests/test_{letter}.py" for letter in "abcdefgh"]
     monkeypatch.setattr(agent, "STATIC_GUARDS", tuple(files))
-    started = time.monotonic()
-    res, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", *files], timeout=1)
+    try:
+        res, reason = agent.run_headless_check([sys.executable, "-m", "pytest", "-q", *files], timeout=1)
+    finally:
+        hold.set()
     assert res is None and "8 of 8 test files unresolved" in reason
-    assert time.monotonic() - started < 3
 
 
 def test_pytest_phase_is_bounded_and_reports_stragglers(monkeypatch):

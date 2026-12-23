@@ -158,4 +158,5 @@ assert.ok(first.meta.textContent.includes("9"+counted),"a later pass must not st
 assert.equal(timers.length,0,"no polling once everything has expired");
 assert.ok(metaText(row("a",4,70)).includes("4"+counted),"a new measurement is shown");
 """ % find_schema.FRESH_SECONDS
-    subprocess.run(["node", "-"], input=harness + helpers + checks, text=True, check=True, timeout=10)
+    ran = subprocess.run(["node", "-"], input=harness + helpers + checks, text=True, capture_output=True, timeout=10)
+    assert ran.returncode == 0, ran.stderr
