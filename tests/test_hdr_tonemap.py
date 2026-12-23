@@ -77,6 +77,22 @@ def test_ffmpeg_filter_detection_rejects_unrelated_filter_names():
     hdr_tonemap.filters_available.cache_clear()
 
 
+def test_transient_filter_probe_failure_is_not_remembered():
+    good = subprocess.CompletedProcess([], 0, " .S. tonemap V->V\n .SC zscale V->V\n", "")
+    for failure in (subprocess.TimeoutExpired(["ffmpeg"], 8), OSError("busy"),
+                    subprocess.CompletedProcess([], 1, "", "")):
+        hdr_tonemap.filters_available.cache_clear()
+        kwargs = ({"return_value": failure} if isinstance(failure, subprocess.CompletedProcess)
+                  else {"side_effect": failure})
+        with patch.object(hdr_tonemap.subprocess, "run", **kwargs):
+            assert not hdr_tonemap.filters_available()
+        with patch.object(hdr_tonemap.subprocess, "run", return_value=good) as probe:
+            assert hdr_tonemap.filters_available()
+            assert hdr_tonemap.filters_available()
+        assert probe.call_count == 1  # a completed listing is cached
+    hdr_tonemap.filters_available.cache_clear()
+
+
 def test_ffprobe_uses_only_selected_motion_video_colour_metadata():
     item = streamer.MediaInfo(Path("film.mkv"))
     streamer._read_probe(item, {"format": {}, "streams": [
