@@ -1515,6 +1515,7 @@ def test_smartfind_repeat_preserves_magnet_rows_only_for_same_query_and_session(
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="paired",generation=0,pending=null,busy=false,staleNote="";
+let activeMagnetController=null,progressBox=null;const progressRows=new Map();
 const input={value:"Sintel",focus(){}},panel={hidden:false},status={textContent:""};
 const out={clears:0,replaceChildren(){this.clears++}};
 const linkCapabilities={magnet_search:true};
