@@ -206,6 +206,62 @@ class InstallLocationTests(unittest.TestCase):
             runner.assert_not_called()
 
 
+    def test_pinned_in_place_bootstrap_refuses_before_native_provisioning(self):
+        import managed_retire
+
+        for explicit in (True, False):
+            for malformed in (True, False):
+                with self.subTest(explicit=explicit, malformed=malformed), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / "setup").mkdir()
+                    (root / "setup/bootstrap.py").touch()
+                    (root / "pyproject.toml").write_text('name = "smoothcast"', encoding="utf-8")
+                    pins = root / managed_retire.PIN_DIRECTORY
+                    pins.mkdir()
+                    marker = pins / ("a" * 40)
+                    marker.write_text("invalid" if malformed else "", encoding="utf-8")
+                    args = ["--target", "linux", "--yes", "--no-shortcuts"]
+                    if explicit:
+                        args.append("--in-place")
+                    with mock.patch.object(bootstrap, "ROOT", root), \
+                         mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                         mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                         mock.patch.object(install_location, "select_directory", return_value=root), \
+                         mock.patch.object(install_location, "previous_directory", return_value=root), \
+                         mock.patch.object(bootstrap, "install_linux") as provision, \
+                         mock.patch.object(bootstrap, "ensure_venv") as runtime:
+                        self.assertEqual(bootstrap.main(args), 1)
+                        provision.assert_not_called()
+                        runtime.assert_not_called()
+                    self.assertTrue(marker.is_file())
+
+    def test_pinned_in_place_check_remains_read_only(self):
+        import managed_retire
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pins = root / managed_retire.PIN_DIRECTORY
+            pins.mkdir()
+            marker = pins / ("a" * 40)
+            marker.touch()
+            with mock.patch.object(bootstrap, "ROOT", root), \
+                 mock.patch.object(bootstrap, "VENV", root / ".venv"), \
+                 mock.patch.object(bootstrap.platform, "system", return_value="Linux"), \
+                 mock.patch.object(bootstrap, "install_linux", return_value=(Path(sys.executable), {})) as provision, \
+                 mock.patch.object(bootstrap, "ensure_venv", return_value=root / ".venv/bin/python") as runtime, \
+                 mock.patch.object(bootstrap, "initialize_install_state") as initialise, \
+                 mock.patch.object(bootstrap, "reconcile_managed_reference") as reconcile, \
+                 mock.patch.object(bootstrap.native_runtime, "save") as save, \
+                 mock.patch.object(bootstrap.install_summary, "report"):
+                self.assertEqual(bootstrap.main(["--target", "linux", "--in-place", "--check", "--no-shortcuts"]), 0)
+                provision.assert_called_once_with(check=True)
+                runtime.assert_called_once_with(Path(sys.executable), {}, check=True)
+                initialise.assert_not_called()
+                reconcile.assert_not_called()
+                save.assert_not_called()
+            self.assertTrue(marker.is_file())
+
+
 class VirginEntrypointTests(unittest.TestCase):
     def test_shell_scripts_are_bash_syntax_valid(self):
         if os.name == "nt":
