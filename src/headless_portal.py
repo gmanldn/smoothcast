@@ -511,6 +511,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
     if not hermetic:
         from media_knowledge import MediaKnowledge
+        owner.external.remember_pauses(paths.state_dir() / "external-paused.json")
         owner.external.duration_cache = MediaKnowledge(
             paths.data_dir() / "media-knowledge" / "metadata.sqlite3")
     hosted = HostedPortal(host, address,
