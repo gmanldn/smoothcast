@@ -64,7 +64,10 @@ HANDOFF = MediaHandoff(SHA, "nonce-1", "mesh", "load-7-seek-2", "worker-42")
 READY = MediaReady(HANDOFF, True, 100.0, 120.0, 20.0)
 
 
-def prepared(ack=READY, step=BASE, **changes):
+PREPARED_BASE = replace(BASE, service="mesh")
+
+
+def prepared(ack=READY, step=PREPARED_BASE, **changes):
     args = dict(expected=HANDOFF, ack=ack, now=101.0, handoff_budget_s=8.0)
     args.update(changes)
     return admit_prepared_service(step, **args)
@@ -102,7 +105,29 @@ def test_receipt_covers_fresh_buffer_and_rollback_window(changes, code):
 
 
 def test_readiness_does_not_override_casting_or_isolation():
-    assert prepared(step=replace(BASE, role="casting")).code == "casting_not_idle"
-    assert prepared(step=replace(BASE, isolated=False)).code == "service_not_isolated"
-    assert prepared(step=replace(BASE, compatible=False)).code == "service_incompatible"
-    assert prepared(step=replace(BASE, continuity=False)).code == "continuity_unproven"
+    cast = replace(HANDOFF, service="cast-agent")
+    assert prepared(replace(READY, handoff=cast), expected=cast,
+                    step=replace(PREPARED_BASE, role="casting", service="cast-agent")).code == "casting_not_idle"
+    assert prepared(step=replace(PREPARED_BASE, isolated=False)).code == "service_not_isolated"
+    assert prepared(step=replace(PREPARED_BASE, compatible=False)).code == "service_incompatible"
+    assert prepared(step=replace(PREPARED_BASE, continuity=False)).code == "continuity_unproven"
+
+
+@pytest.mark.parametrize("name", [None, "portal", "core", "unknown"])
+def test_prepared_readiness_cannot_authorise_another_service(name):
+    assert prepared(step=replace(PREPARED_BASE, service=name)).code == "handoff_identity_changed"
+
+
+@pytest.mark.parametrize("role", ["control", "background"])
+def test_named_cast_agent_cannot_evade_idle_fence_by_changing_role(role):
+    cast = replace(HANDOFF, service="cast-agent")
+    step = replace(BASE, service="cast-agent", role=role)
+    assert admit_service_step(step, expected_sha=SHA).code == "invalid_service_view"
+    assert prepared(replace(READY, handoff=cast), expected=cast,
+                    step=step).code == "invalid_service_view"
+
+
+def test_matching_but_unknown_service_is_not_restart_authority():
+    unknown = replace(HANDOFF, service="unknown")
+    assert prepared(replace(READY, handoff=unknown), expected=unknown,
+                    step=replace(BASE, service="unknown")).code == "handoff_identity_changed"

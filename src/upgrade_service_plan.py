@@ -30,6 +30,9 @@ def _result(code: str, *, allowed: bool = False) -> Admission:
     return Admission(allowed, code, _MESSAGES[code])
 
 
+RESTART_SERVICES = frozenset({"portal", "mesh", "discovery", "updater", "core", "cast-agent"})
+
+
 # A service restart is distinct from the node drain above. Never call admit_step
 # with a fictional idle node to authorise a partial service replacement.
 @dataclass(frozen=True)
@@ -54,6 +57,7 @@ class ServiceStep:
     buffered_s: float | None = None
     buffer_age_s: float | None = None
     handoff_budget_s: float | None = None
+    service: str | None = None  # mandatory for prepared, service-specific admission
 
 
 def _finite_seconds(value: object) -> bool:
@@ -79,6 +83,10 @@ def admit_service_step(step: ServiceStep, *, expected_sha: str) -> Admission:
                 step.changed, step.isolated, step.compatible, step.continuity,
                 step.requires_buffer))
             or (step.casting_idle is not None and type(step.casting_idle) is not bool)):
+        return _result("invalid_service_view")
+    if step.service is not None and (
+            not isinstance(step.service, str) or step.service not in RESTART_SERVICES
+            or (step.service == "cast-agent") != (step.role == "casting")):
         return _result("invalid_service_view")
     if not _valid_sha(expected_sha) or step.candidate_sha != expected_sha:
         return _result("sha_not_verified")
@@ -144,6 +152,8 @@ def admit_prepared_service(step: ServiceStep, *, expected: MediaHandoff,
         return _result("handoff_identity_changed")
     if not isinstance(step, ServiceStep) or type(step.requires_buffer) is not bool:
         return _result("invalid_service_view")
+    if (expected.service not in RESTART_SERVICES or step.service != expected.service):
+        return _result("handoff_identity_changed")
     # Preserve every existing structural fence; buffering is now sourced
     # solely from the acknowledged reservation, not the caller's estimate.
     base = admit_service_step(replace(step, requires_buffer=False),
@@ -198,6 +208,7 @@ class MediaReservation:
                 or request.media_epoch != live_epoch
                 or not all(isinstance(x, str) and 0 < len(x) <= 256 for x in
                            (request.worker_instance, request.media_epoch, request.service))
+                or request.service not in RESTART_SERVICES
                 or not _valid_sha(request.candidate_sha) or not _valid_sha(previous_sha)
                 or previous_sha == request.candidate_sha
                 or not all(_finite_seconds(x) for x in (now, ttl_s, budget_s))
