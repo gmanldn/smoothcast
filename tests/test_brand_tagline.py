@@ -241,7 +241,7 @@ def test_room_receiver_dialog_and_desktop_wordmark_layout_contract(assembled_pag
     assert '#receiverMenu{position:absolute' not in finish
     slim = finish.split('@media(min-width:761px){')
     assert any('--bar-h:55px' in block and
-               'font-size:clamp(1.55rem,2.6vw,2.1rem)' in block.split('/*', 1)[0]
+               'font-size:clamp(1.55rem,2.8vw,2.35rem)' in block.split('/*', 1)[0]
                for block in slim[1:])
 
 

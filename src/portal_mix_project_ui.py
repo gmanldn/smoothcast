@@ -61,12 +61,13 @@ CSS = '''
 #projectsPanel input,#projectsPanel select{min-width:min(16rem,100%)}
 #projectHeaderControl{display:flex;align-items:center;gap:var(--sc-space-sm);min-width:0}
 #projectHeaderControl[hidden]{display:none}
-#projectHeaderSelect{width:auto;min-width:10rem;max-width:16rem;height:36px;margin:0;padding:0 var(--sc-space-sm);font-size:.82rem}
-#projectHeaderEdit{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-sm);color:var(--text);font-size:.8rem;font-weight:700;text-decoration:none}
+#projectHeaderSelect{width:clamp(7rem,12vw,12rem);min-width:0;height:36px;margin:0;padding:0 var(--sc-space-sm);font-size:.82rem}
+#projectHeaderSelect[hidden]{display:none}
+#projectHeaderEdit{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 var(--sc-space-sm);border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.8rem;font-weight:700;text-decoration:none;white-space:nowrap}
 #projectHeaderEdit:hover{border-color:var(--accent)}
 #projectHeaderEdit .project-header-edit-compact{display:none}
-#projectHeaderStatus{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.72rem;color:var(--muted)}
-@media(max-width:1024px){#projectHeaderStatus,#projectHeaderSelect{display:none}#projectHeaderEdit{min-width:44px}#projectHeaderEdit .project-header-edit-full{display:none}#projectHeaderEdit .project-header-edit-compact{display:inline}}
+#projectHeaderStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:1024px){#projectHeaderSelect{display:none}#projectHeaderEdit{min-width:44px}#projectHeaderEdit .project-header-edit-full{display:none}#projectHeaderEdit .project-header-edit-compact{display:inline}}
 @media(max-width:640px){#projectsPanel .actions{align-items:stretch}#projectsPanel .actions>*{min-width:0}}
 '''
 
@@ -75,6 +76,7 @@ JS = r'''(()=>{
   const $=id=>document.getElementById(id);
   const list=$("projectSelect"),open=$("projectOpenButton"),name=$("projectRenameName"),save=$("projectSaveButton"),saveChoices=$("projectSaveChoicesButton"),saveMedia=$("projectSaveMediaButton"),applyChoices=$("projectApplyChoicesButton");
   const header=$("projectHeaderControl"),headerList=$("projectHeaderSelect"),headerStatus=$("projectHeaderStatus");
+  const headerLabel=header?.querySelector(".project-header-edit-full");
   const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),mediaList=$("projectMediaList"),retry=$("projectRetryButton");
   if(!list||!status||!open||!name||!save||!saveChoices||!saveMedia||!applyChoices||!mediaList)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
@@ -83,7 +85,7 @@ JS = r'''(()=>{
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
     list.replaceChildren(new Option("No saved projects",""));list.disabled=true;open.disabled=true;
-    if(header){header.hidden=true;headerList.replaceChildren(new Option("No saved projects",""));headerList.disabled=true;headerStatus.textContent=""}
+    if(header){header.hidden=true;headerList.replaceChildren(new Option("No saved projects",""));headerList.disabled=true;headerList.hidden=true;headerStatus.textContent="";if(headerLabel)headerLabel.textContent="Projects"}
     name.value="";name.disabled=true;save.disabled=true;saveChoices.disabled=true;saveMedia.disabled=true;applyChoices.disabled=true;details.hidden=true;missing.hidden=true;mediaList.replaceChildren();
     retry.hidden=true;status.textContent=message;
   }
@@ -92,7 +94,8 @@ JS = r'''(()=>{
     for(const p of projects){const option=new Option(p.name,p.id);if(p.id===currentId)option.selected=true;fragment.append(option)}
     if(!projects.length)fragment.append(new Option("No saved projects",""));
     list.replaceChildren(fragment);list.disabled=!projects.length;open.disabled=!projects.length;
-    if(headerList){headerList.replaceChildren(...projects.map(p=>new Option(p.name,p.id)));headerList.value=currentId||"";headerList.disabled=!projects.length}
+    if(headerList){headerList.replaceChildren(new Option("Choose project",""),...projects.map(p=>new Option(p.name,p.id)));headerList.options[0].disabled=true;headerList.value=currentId||"";headerList.disabled=!projects.length;headerList.hidden=!projects.length}
+    if(headerLabel)headerLabel.textContent=projects.length||!HOST_CLIENT?"Projects":"New project"
   }
   const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
   const matchesSnapshot=(project,snapshot)=>["media","mix","subtitle","presentation"].every(key=>JSON.stringify(stable(project?.[key]??(key==="media"?[]:{})))===JSON.stringify(stable(snapshot[key])));
