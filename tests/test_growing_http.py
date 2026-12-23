@@ -287,6 +287,75 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
         session.close()
 
 
+def _raw_get(url, *, rcvbuf=32 * 1024):
+    import socket
+    from urllib.parse import urlsplit
+
+    target = urlsplit(url)
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+    sock.settimeout(10)
+    sock.connect((target.hostname, target.port))
+    sock.sendall(f"GET {target.path} HTTP/1.1\r\nHost: x\r\n"
+                 "Connection: close\r\n\r\n".encode())
+    return sock
+
+
+def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
+    # A reader that keeps consuming, just slower than CHUNK per read-wait
+    # (low-bitrate media under -readrate), must not be cut off mid-body (#3042).
+    import os
+
+    body = os.urandom(3 * 1024 * 1024)
+    g = Growing(str(tmp_path / "slow.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=0.5)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url)
+    received = bytearray()
+    try:
+        while True:  # ~1 MiB/s: each 1 MiB chunk takes about 2 read-waits
+            data = sock.recv(16 * 1024)
+            if not data:
+                break
+            received += data
+            time.sleep(0.016)
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body)
+
+
+def test_reader_that_stops_reading_is_still_dropped_and_releases_its_slot(
+        monkeypatch, tmp_path):
+    import os
+
+    import growing_http
+
+    monkeypatch.setattr(growing_http, "MAX_READERS", 1)
+    body = os.urandom(8 * 1024 * 1024)
+    g = Growing(str(tmp_path / "idle.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=0.5)
+    url = srv.add(g)
+    srv.start()
+    idle = _raw_get(url)
+    try:
+        deadline = time.monotonic() + 8
+        while True:  # the idle reader's slot frees within about one read-wait
+            try:
+                with _get(url, "bytes=0-9") as response:
+                    assert response.read() == body[:10]
+                break
+            except (urllib.error.URLError, ConnectionError, http.client.HTTPException):
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
+    finally:
+        idle.close()
+        srv.close()
+
+
 @pytest.mark.parametrize("header,start,end", [
     ("bytes=-20", len(DATA) - 20, len(DATA) - 1),
     ("bytes=-9999999", 0, len(DATA) - 1),

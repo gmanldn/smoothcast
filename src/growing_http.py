@@ -10,6 +10,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler
 import re
 import secrets
+import socket
 import threading
 
 from growing_file import Cancelled, Stalled, Superseded
@@ -18,6 +19,12 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
+# The accepted socket's timeout bounds one blocking send, and Python applies it
+# to a whole ``sendall``. Write small slices through a small send buffer so the
+# read wait bounds a reader that stopped, not one that is merely slower than
+# CHUNK per wait (low-bitrate media under ``-readrate``) (#3042).
+SEND_SLICE = 64 * 1024
+SEND_BUFFER = 128 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
@@ -115,7 +122,9 @@ class _Handler(BaseHTTPRequestHandler):
                     # waiting for bytes (or lets another response corrupt it).
                     self.close_connection = True
                     return
-                self.wfile.write(data)
+                view = memoryview(data)
+                for at in range(0, len(view), SEND_SLICE):
+                    self.wfile.write(view[at:at + SEND_SLICE])
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
             # Short body with a fixed Content-Length: the client sees a clean
@@ -139,6 +148,7 @@ class GrowingServer(ThreadingHTTPServer):
             return
         try:
             request.settimeout(self.wait)
+            request.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
             super().process_request(request, client_address)
         except BaseException:  # noqa: BLE001 - release reader capacity, then preserve the admission failure
             self._readers.release()
