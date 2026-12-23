@@ -94,15 +94,8 @@ JS = r'''(()=>{
     list.replaceChildren(fragment);list.disabled=!projects.length;open.disabled=!projects.length;
     if(headerList){headerList.replaceChildren(...projects.map(p=>new Option(p.name,p.id)));headerList.value=currentId||"";headerList.disabled=!projects.length}
   }
-  function stable(value){
-    if(Array.isArray(value))return value.map(stable);
-    if(value&&typeof value==="object")return Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])]));
-    return value;
-  }
-  function matchesSnapshot(project,snapshot){
-    return ["media","mix","subtitle","presentation"].every(key=>
-      JSON.stringify(stable(project?.[key]??(key==="media"?[]:{})))===JSON.stringify(stable(snapshot[key])));
-  }
+  const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
+  const matchesSnapshot=(project,snapshot)=>["media","mix","subtitle","presentation"].every(key=>JSON.stringify(stable(project?.[key]??(key==="media"?[]:{})))===JSON.stringify(stable(snapshot[key])));
   function paint(project,availability){
     current=project;currentAvailability=availability||null;savedName=project.name;name.value=project.name;name.disabled=false;dirty();
     if(headerList)headerList.value=project.id;
