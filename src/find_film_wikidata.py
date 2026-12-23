@@ -6,6 +6,7 @@ name that are not part of the title. Titles only: no availability claim.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from urllib.parse import urlencode
 
@@ -48,7 +49,13 @@ def _search(text: str, fetch) -> dict:
     return pages
 
 
-def _rows(pages: dict, wanted: list[str]) -> list[dict]:
+def _close(word: str, other: str) -> bool:
+    """The same word, or one long enough to judge that differs by a typing slip."""
+    return word == other or (len(word) > 2 and difflib.SequenceMatcher(
+        None, word, other).ratio() >= 0.75)
+
+
+def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
     ranked, named = [], set(wanted) - _FILLER or set(wanted)
     for page in pages.values():
         terms = page.get("entityterms") if isinstance(page, dict) else None
@@ -62,7 +69,8 @@ def _rows(pages: dict, wanted: list[str]) -> list[dict]:
         title = " ".join(title.split())[:160]
         # The title itself must carry the search; other words may name people.
         if (not year or not title.isprintable() or _ADULT.search(description)
-                or len(named & set(_words(title))) < min(2, len(named))):
+                or sum(any(same(word, other) for other in _words(title))
+                       for word in named) < min(2, len(named))):
             continue
         index = page.get("index")
         ranked.append((index if type(index) is int else len(pages), {
@@ -82,4 +90,15 @@ def find_films(name: str, fetch, cancelled) -> list[dict]:
         rows = _rows(_search(" ".join(words), fetch), wanted)
         if rows:
             return rows
-    return []
+    if cancelled():
+        return []
+    # Nothing matched as typed: ask for near spellings of the longer words.
+    fuzzy = " ".join(word + "~" if len(word) > 2 and word not in _FILLER else word
+                     for word in wanted)
+    rows = _rows(_search(fuzzy, fetch), wanted, _close)
+    # A plain misspelling of one title should name that title alone.
+    typed = [word for word in wanted if word not in _FILLER]
+    whole = [row for row in rows if len(found := [
+        word for word in _words(row["title"]) if word not in _FILLER]) == len(typed)
+        and all(map(_close, typed, found))]
+    return whole or rows
