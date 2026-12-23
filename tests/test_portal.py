@@ -451,7 +451,8 @@ const fetch = (_url, {signal}) => {
   assert.equal(deadline.delay, 5000);
   deadline.callback();
   await first;
-  assert.match(element("errorDash").textContent, /timed out/);
+  assert.equal(element("errorDash").textContent, "");
+  assert.match(element("recoveryDetail").textContent, /timed out/);
   assert.equal(timers.size, 1);
   const retry = [...timers.values()][0];
   assert.ok(retry.delay >= 4000 && retry.delay <= 4500);

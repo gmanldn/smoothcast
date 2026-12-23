@@ -874,13 +874,6 @@ CSS += r"""
 #appBar .brand .site-mark svg{width:34px;height:34px}
 #appBar .brand h1{font-size:1.35rem}
 #appBar .brand .sc-version{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere}
-#appBar #updateBtn{order:4;flex:0 1 auto;margin:0;min-width:44px;max-width:12rem;min-height:44px;padding:var(--sc-space-xs) 10px;font-size:.76rem;font-weight:650;line-height:1.2;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:var(--sc-radius-sm);background:transparent;color:var(--muted)}
-/* issue 3987: small top-right control; a downloaded update glows orange (--warn). */
-#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn);box-shadow:0 0 0 1px var(--warn),0 0 10px color-mix(in srgb,var(--warn) 45%,transparent);animation:scUpdateGlow 2.4s ease-in-out infinite alternate}
-@keyframes scUpdateGlow{from{box-shadow:0 0 0 1px var(--warn),0 0 4px color-mix(in srgb,var(--warn) 25%,transparent)}to{box-shadow:0 0 0 1px var(--warn),0 0 14px color-mix(in srgb,var(--warn) 60%,transparent)}}
-@media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}
-@media(prefers-contrast:more){#appBar #updateBtn[data-update-ready]:not(:disabled){animation:none;box-shadow:none;border-width:2px;color:var(--text)}}
-#appBar #updateBtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #appBar .home-btn{flex:none}
 @media(max-width:560px){
   #appBar .brand{gap:6px;min-width:0}
@@ -888,7 +881,6 @@ CSS += r"""
   #appBar .brand .site-mark svg{width:28px;height:28px}
   #appBar .brand h1{font-size:1.12rem}
   #appBar .brand .sc-version{font-size:.69rem;line-height:1.2}
-  #appBar #updateBtn{max-width:34%;padding-inline:7px;font-size:.72rem}
   #appBar:has(#updateBtn:not([hidden])) .bar-now{display:none}
 }
 #queuePanel #queue{gap:0;border-block:var(--hair)}
@@ -926,14 +918,6 @@ CSS += r"""
 #playback .np-timeline{margin:var(--sc-space-md) 0}
 #playback .np-more>.help-body{display:grid;gap:var(--sc-space-xs)}
 #playback .np-more .np-diagnostics{margin-top:0}
-/* issue 3932: while the room is unreachable the splash covers it; this strip on the splash says
-   why (update restart or unreachable), for how long, and offers retry and the direct address. */
-.recovery-strip{width:min(90vw,30rem);margin:var(--sc-space-lg) auto 0;padding:var(--sc-space-xs) var(--sc-space-md);border:1px solid var(--warn);border-radius:var(--r-md);background:var(--card);color:var(--text);text-align:left}
-.recovery-strip[hidden]{display:none}
-.recovery-strip .recovery-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);justify-content:space-between}
-.recovery-strip #recoveryLine{flex:1 1 12rem;margin:0;font-size:.88rem;font-weight:650}
-.recovery-strip button,.recovery-strip a{min-height:44px;display:inline-flex;align-items:center}
-.recovery-strip details{margin:0}
 """
 
 # Update details panel (#5487): before the Live and finish layers, which stay last.
