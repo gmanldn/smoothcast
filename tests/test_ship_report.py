@@ -3,13 +3,16 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "scripts"))
-import agent  # noqa: E402
-import ship_report  # noqa: E402
-import ship_telemetry as tel  # noqa: E402
+import agent
+import ship_report
+import ship_telemetry as tel
 
 
 def test_session_records_phases_retries_and_scrubbed_refusal(tmp_path, capsys):
@@ -95,13 +98,14 @@ def test_session_records_lease_stats_in_the_ring(tmp_path):
     assert row["lease"] == {"attempts": 2, "conflicts": 1, "waited": 15.0, "acquired": True}
 
 
-def test_phases_are_exclusive_and_cover_the_whole_session(tmp_path):
+def test_phases_are_exclusive_and_cover_the_whole_session(tmp_path, monkeypatch):
     ring = tmp_path / "ring.jsonl"
+    clock, main = [100.0], threading.current_thread()
+    monkeypatch.setattr(tel, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
 
     def spin(seconds=0.05):
-        until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            time.sleep(0.005)
+        if threading.current_thread() is main:  # overlapping threads cost no wall time
+            clock[0] += seconds
 
     class Slots:
         @staticmethod
@@ -123,7 +127,8 @@ def test_phases_are_exclusive_and_cover_the_whole_session(tmp_path):
     assert {"slot_wait", "preflight", "guards", "checks", "fetch"} <= set(phases)
     assert "after" not in phases and row["calls"]["fetch"] == 1  # the worker thread is not counted
     assert abs(sum(phases.values()) - row["total"]) < 0.02  # no gap and nothing counted twice
-    assert phases["fetch"] >= 0.05 and phases["checks"] < 0.1  # nested time is taken out
+    # One spin each: the fetch nested inside the check is taken out of "checks".
+    assert phases["fetch"] == pytest.approx(0.05) and phases["checks"] == pytest.approx(0.05)
     assert ship_report.summarize([row, {"cmd": "ship", "total": 99, "phases": {}}])["coverage"] >= 0.95
 
 
