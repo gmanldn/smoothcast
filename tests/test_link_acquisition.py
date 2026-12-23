@@ -1157,6 +1157,7 @@ def test_archive_result_derives_exact_infohash_and_discards_tracker_metadata():
     result = acquisition.archive_torrent_result(
         {"archive_id": "demo", "title": "Demo", "downloads": 15}, raw)
     assert result["id"] == digest and result["size"] == 8
+    assert result["format"] == "MP4"  # read from verified torrent metadata, not the upload listing
     assert "127.0.0.1" not in str(result) and "localhost" not in str(result)
     unsafe, _, _ = _torrent(_info([{b"length": 8, b"path": [b"../escape.mp4"]}]))
     with pytest.raises(acquisition.LinkError):
