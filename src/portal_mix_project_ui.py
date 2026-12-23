@@ -94,6 +94,8 @@ JS = r'''(()=>{
     list.replaceChildren(fragment);list.disabled=!projects.length;open.disabled=!projects.length;
     if(headerList){headerList.replaceChildren(...projects.map(p=>new Option(p.name,p.id)));headerList.value=currentId||"";headerList.disabled=!projects.length}
   }
+  const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
+  const matchesSnapshot=(project,snapshot)=>["media","mix","subtitle","presentation"].every(key=>JSON.stringify(stable(project?.[key]??(key==="media"?[]:{})))===JSON.stringify(stable(snapshot[key])));
   function paint(project,availability){
     current=project;currentAvailability=availability||null;savedName=project.name;name.value=project.name;name.disabled=false;dirty();
     if(headerList)headerList.value=project.id;
@@ -168,14 +170,29 @@ JS = r'''(()=>{
   saveChoices.addEventListener("click",async()=>{
     if(!current||loading||!HOST_CLIENT)return;
     let choices;try{choices=currentChoices()}catch(error){status.textContent=error.message==="settings_not_ready"?"Host Audio and Captions settings are not ready yet. Retry in a moment.":"Current choices could not be read. Reload host settings and retry.";return}
-    const s=session,g=++generation,previous=current,revision=current.revision;loading=true;list.disabled=true;saveChoices.disabled=true;status.textContent="Saving current choices…";
+    const s=session,g=++generation,previous=current,revision=current.revision;
+    const snapshot={media:current.media||[],mix:choices.mix,subtitle:choices.subtitle,presentation:current.presentation||{}};
+    loading=true;list.disabled=true;saveChoices.disabled=true;status.textContent="Saving current choices…";
     try{
-      const d=await post("/api/mix-projects",{op:"save",id:current.id,base_revision:revision,media:current.media||[],mix:choices.mix,subtitle:choices.subtitle,presentation:current.presentation||{}});if(!alive(s,g))return;
+      const d=await post("/api/mix-projects",{op:"save",id:current.id,base_revision:revision,...snapshot});if(!alive(s,g))return;
       if(!d.ok||!Number.isInteger(d.revision))throw Error("save_unconfirmed");
       const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
-      if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
+      if(!check.ok||check.project?.revision!==d.revision||!matchesSnapshot(check.project,snapshot))throw Object.assign(Error("save_readback_mismatch"),{status:409});
       paint(check.project,currentAvailability);status.textContent="Saved current Audio and Captions choices · revision "+d.revision+". Playback was not changed.";
-    }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
+    }catch(error){
+      if(!alive(s,g))return;
+      if(!error.status){
+        try{
+          const check=await post("/api/mix-projects",{op:"get",id:previous.id});if(!alive(s,g))return;
+          if(check.ok&&check.project?.revision>revision&&matchesSnapshot(check.project,snapshot)){
+            paint(check.project,currentAvailability);
+            status.textContent="Saved current Audio and Captions choices · revision "+check.project.revision+". Delayed reply confirmed; playback was not changed.";
+            return;
+          }
+        }catch(readError){if(!alive(s,g))return}
+      }
+      current=previous;status.textContent=error.status===403?"Only the room host can save project choices.":error.status===409?"This project changed on another device. Reload the project list before retrying.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."
+    }
     finally{if(alive(s,g)){loading=false;list.disabled=!list.options.length||!list.options[0].value;dirty()}}
   });
   applyChoices.addEventListener("click",async()=>{
