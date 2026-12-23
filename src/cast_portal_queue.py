@@ -301,6 +301,72 @@ class PortalQueueController:
         w = self.w
         return [dict(row) for row in getattr(w, "_portal_copy_receipts", {}).values()]
 
+    def _portal_link_tv_free(self) -> bool:
+        """Nothing of ours or anyone else's is on the TV; an unreadable TV is not free."""
+        w = self.w
+        if w.busy or w.now_playing is not None:
+            return False
+        owner = getattr(w, "owner", None)
+        room = getattr(owner, "room", None)
+        if room is not None and room.snapshot()["playback"]["status"] != "idle":
+            return False
+        loading = getattr(owner, "loading", None)
+        if callable(loading) and loading():
+            return False
+        external = getattr(w, "_external_status", None)
+        if callable(external) and external(False) is not None:
+            return False
+        view = getattr(owner, "receiver_view", None)
+        if callable(view) and not view()["has_info"]:
+            return False
+        return not w._portal_upload_target()["active"]
+
+    def _portal_link_cast_now(self, path: str, intent: dict) -> None:
+        """Cast now on a magnet (#8641): top of Up Next, then cast only if the TV is free.
+
+        A batch keeps its selection order and only its first item may cast. Never
+        raises: the download is already queued, whatever happens to the cast.
+        """
+        w = self.w
+        try:
+            server = getattr(getattr(w, "_portal", None), "server", None)
+            if server is None or not server.session_key_active(intent["owner"]) or path not in w.queue:
+                return
+            ranks = w.__dict__.setdefault("_portal_link_top", {})
+            ranks[path] = (intent["batch"], intent["rank"])
+            while len(ranks) > 64:
+                ranks.pop(next(iter(ranks)))
+            current = w.now_playing or getattr(w, "_local_video_path", None)
+            if path == current:
+                return
+            others = [item for item in w.queue if item != path]
+            position = others.index(current) + 1 if current in others else 0
+            while position < len(others):
+                batch, rank = ranks.get(others[position], (None, 0))
+                if batch != intent["batch"] or rank >= intent["rank"]:
+                    break
+                position += 1
+            if w.queue.index(path) != position:
+                self._portal_queue_action("queue_move", {
+                    "id": portal_queue_id(path), "position": position,
+                    "queue_revision": w._portal_observe_queue()})
+            if intent["rank"]:
+                return
+            delivery = getattr(w, "on_queue_delivery", None)
+            if delivery is not None and not delivery(path):
+                return
+            if not self._portal_link_tv_free():
+                w.toast("Downloaded and queued first; the TV was not free, so press Play to cast it.")
+                return
+            require_cast_target(w, {"_portal_auth_key": intent["owner"], "cast_target": intent["target"]})
+            reason = w._cast_path(pathlib.Path(path), 0.0)
+            if reason is not None:
+                w.toast(reason, error=True)
+        except PortalRequestError as exc:
+            w.toast(f"Downloaded and queued, not cast: {exc}", error=True)
+        except Exception:  # noqa: BLE001 - the delivery already succeeded; never report it as uncertain
+            w.toast("Downloaded and queued; SmoothCast could not start it.", error=True)
+
     def _portal_cast_fetched_now(self, path, receipt: dict) -> None:
         """Cast Now for a peer-only item: top of the queue, then cast once the copy is local (#7893)."""
         w = self.w
@@ -523,6 +589,12 @@ class PortalQueueController:
                 w.clear_queue()
             w._portal_observe_queue()
             return "Up Next cleared. Current playback is unchanged."
+        if operation == "queue_add" and payload.get("_portal_link_cast") is not None:
+            plain = {k: v for k, v in payload.items() if k != "_portal_link_cast"}
+            result = self._portal_queue_action(operation, plain)
+            if payload.get("_portal_source") == "link":
+                self._portal_link_cast_now(str(w._portal_upload_path(plain)), payload["_portal_link_cast"])
+            return result
         if operation == "queue_add":
             path = w._portal_upload_path(payload)
             # Queue-only contributions do not own or mutate the receiver.

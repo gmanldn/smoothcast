@@ -491,7 +491,10 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
-        "request_id": {"type": "string", "maxLength": 80}}},
+        "request_id": {"type": "string", "maxLength": 80},
+        "cast_when_ready": {"type": "object", "required": ["target", "batch", "rank"], "properties": {
+            "target": {"type": "string", "maxLength": 64}, "batch": {"type": "string", "maxLength": 80},
+            "rank": {"type": "integer", "minimum": 0, "maximum": 99}}}}},
     "YouTubeQueue": {"type": "object", "required": ["request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
         "id": {"type": "string"},
