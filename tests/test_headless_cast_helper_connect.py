@@ -318,6 +318,7 @@ def test_target_uuid_uses_read_only_device_identity(monkeypatch, observed):
 def test_helper_fails_at_once_only_on_an_explicit_load_refusal(monkeypatch, replies, expected):
     from types import SimpleNamespace
     import sys
+    import cast_connect_retry
     import headless_cast_helper as h
 
     def play_media(*_args, callback_function, **_kwargs):
@@ -330,7 +331,7 @@ def test_helper_fails_at_once_only_on_an_explicit_load_refusal(monkeypatch, repl
         media_controller=SimpleNamespace(play_media=play_media,
                                          block_until_active=lambda **kw: None))
     monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
-    monkeypatch.setattr(h, "LOAD_REPLY_TIMEOUT", 0.01)
+    monkeypatch.setattr(cast_connect_retry, "LOAD_REPLY_TIMEOUT", 0.01)
     monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
         get_chromecast_from_host=lambda *a, **kw: cast))
     monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
