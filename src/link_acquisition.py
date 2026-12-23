@@ -828,7 +828,7 @@ def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
         for title, _slug, digest in _WEBTORRENT_FILMS:
             if scope.cancelled or not enabled() or time.monotonic() >= deadline:
                 return
-            fresh = magnet_catalogue.has_fresh_observation(
+            fresh = magnet_catalogue.has_observation(
                 "webtorrent", digest, max_age=_WEBTORRENT_OBSERVATION_MAX_AGE)
             if fresh is None:
                 return

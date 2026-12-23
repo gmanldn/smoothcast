@@ -1,7 +1,7 @@
 """Durable public magnet catalogue storage, using no network."""
 import base64
 
-from magnet_catalogue import Catalogue, has_fresh_observation, identity
+from magnet_catalogue import Catalogue, has_observation, identity
 
 
 def test_identity_deduplicates_v1_encodings():
@@ -327,8 +327,8 @@ def test_reviewed_publisher_observation_expires_and_future_timestamps_refuse_fre
            "license": "https://creativecommons.org/licenses/by/3.0/"}
     db = Catalogue(tmp_path / "magnet-catalogue" / "catalogue.sqlite", clock=lambda: 1000)
     assert db.observe("webtorrent", [row]) == 1
-    assert has_fresh_observation("webtorrent", row["id"], max_age=100, now=1000)
-    assert has_fresh_observation("webtorrent", row["id"], max_age=100, now=1100)
-    assert not has_fresh_observation("webtorrent", row["id"], max_age=100, now=1101)
-    assert not has_fresh_observation("webtorrent", row["id"], max_age=100, now=999)
-    assert not has_fresh_observation("webtorrent", "cd" * 20, max_age=100, now=1000)
+    assert has_observation("webtorrent", row["id"], max_age=100, now=1000)
+    assert has_observation("webtorrent", row["id"], max_age=100, now=1100)
+    assert not has_observation("webtorrent", row["id"], max_age=100, now=1101)
+    assert not has_observation("webtorrent", row["id"], max_age=100, now=999)
+    assert not has_observation("webtorrent", "cd" * 20, max_age=100, now=1000)

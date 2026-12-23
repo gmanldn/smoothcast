@@ -1697,7 +1697,7 @@ def test_reviewed_catalogue_prewarm_is_missing_only_and_bounded(monkeypatch):
     fetched, written = [], []
     monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
-    monkeypatch.setattr(acquisition.magnet_catalogue, "has_fresh_observation",
+    monkeypatch.setattr(acquisition.magnet_catalogue, "has_observation",
                         lambda provider, digest, **_kw: digest in known)
 
     def search(launcher, curl, title, cancelled, deadline):
@@ -1933,7 +1933,7 @@ def test_catalogue_prewarm_revalidates_expired_receipts_and_keeps_last_good(
                         lambda *_args: [])
     assert run()
     assert stored() == [True, True]
-    assert not acquisition.magnet_catalogue.has_fresh_observation(
+    assert not acquisition.magnet_catalogue.has_observation(
         "webtorrent", first[2], max_age=acquisition._WEBTORRENT_OBSERVATION_MAX_AGE)
 
 

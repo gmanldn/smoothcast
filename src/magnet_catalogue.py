@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import math
 import re
 import sqlite3
 import time
@@ -340,44 +339,22 @@ def cached_results(text: str, policy: dict) -> list[dict]:
         return []
 
 
-def has_fresh_observation(provider: str, digest: str, *, max_age: float,
-                          now: float | None = None) -> bool | None:
-    """Whether a reviewed publisher receipt is fresh enough to skip revalidation.
+def has_observation(provider: str, digest: str, *, max_age: float | None = None,
+                    now: float | None = None) -> bool | None:
+    """Exact durable publisher receipt; None means storage could not be checked.
 
-    A missing, expired, future-dated or malformed receipt returns False so the
-    bounded catalogue worker can refresh it. None means storage or clock
-    evidence could not be read; callers must not treat that as permission to
-    replace the last-good row.
+    With ``max_age``, an expired or future-dated receipt is False, so the bounded
+    catalogue worker revalidates it; the last-good row stays until that succeeds.
     """
-    if (provider not in _PROVIDERS or identity(digest) is None
-            or type(max_age) not in (int, float) or max_age < 0):
-        return None
-    observed_now = time.time() if now is None else now
-    if type(observed_now) not in (int, float) or not math.isfinite(observed_now):
-        return None
-    try:
-        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
-                              timeout=0.15)
-        rows = catalogue.lookup(digest)
-        row = next((item for item in rows if item.get("provider") == provider), None)
-        if row is None:
-            return False
-        last_seen = row.get("last_seen")
-        if type(last_seen) is not int:
-            return False
-        age = observed_now - last_seen
-        return 0 <= age <= max_age
-    except (OSError, sqlite3.Error):
-        return None
-
-
-def has_observation(provider: str, digest: str) -> bool | None:
-    """Exact durable publisher receipt; None means storage could not be checked."""
     if provider not in _PROVIDERS or identity(digest) is None:
         return None
     try:
         catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
                               timeout=0.15)
-        return any(row["provider"] == provider for row in catalogue.lookup(digest))
+        seen = [row["last_seen"] for row in catalogue.lookup(digest) if row["provider"] == provider]
     except (OSError, sqlite3.Error):
         return None
+    if max_age is None:
+        return bool(seen)
+    now = time.time() if now is None else now
+    return any(type(value) is int and 0 <= now - value <= max_age for value in seen)
