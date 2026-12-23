@@ -6,7 +6,7 @@ re-enters this path. Do not install from the invoking checkout, even on failure.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 import shutil
 import tempfile
@@ -84,7 +84,24 @@ def cleanup_python(installed: Path, *previous_roots: Path, stage: Path | None = 
 
 
 def _stop(installed: Path, stage: Path, *previous_roots: Path, maintenance: bool = False) -> bool:
-    """Stop verified same-user primaries and helpers; refuse surviving ownership."""
+    """Exclude independent playback admission before any destructive cleanup."""
+    import install_location
+
+    try:
+        roots = sorted({root.resolve() for root in (installed, *previous_roots)})
+        with ExitStack() as locks:
+            for root in roots:
+                locks.enter_context(install_location.playback_runtime_lock(root))
+                install_location._refuse_pinned_runtime(root)
+            return _stop_unpinned(installed, stage, *previous_roots, maintenance=maintenance)
+    except (OSError, ValueError) as exc:
+        _say(f"Process cleanup deferred ({exc})")
+        return False
+
+
+def _stop_unpinned(installed: Path, stage: Path, *previous_roots: Path,
+                   maintenance: bool = False) -> bool:
+    """Stop verified same-user primaries and helpers; caller holds runtime locks."""
     python = cleanup_python(installed, *previous_roots, stage=stage)
     if python is None:
         _say("cannot safely enumerate old processes: runtime unavailable")
