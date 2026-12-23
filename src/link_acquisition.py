@@ -1521,7 +1521,7 @@ class CommandProvider:
                     return None
                 return count, time.time()
 
-            return runtime.submit("catalogue", scope, work)
+            return runtime.submit("magnet_seed_probe", scope, work)
 
         futures = {}
         try:
