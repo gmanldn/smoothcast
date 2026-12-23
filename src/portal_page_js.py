@@ -168,7 +168,7 @@ async function postMagnetStream(body,signal,onSource){
     }
     if(!data)return;
     const payload=JSON.parse(data);
-    if(event==="source"){onSource(payload);return}
+    if(event==="source"||event==="works"){onSource(payload);return}
     if(event==="final"){final=payload;return}
     if(event==="error")throw Object.assign(Error(payload.error||FAILED_REQUEST_COPY),{status:payload.status});
     if(event==="done")finished=true;
@@ -4042,7 +4042,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const input=$("findInput"),button=$("magnetSearch"),panel=$("magnetResultsPanel"),
     status=$("magnetSearchStatus"),out=$("magnetResults");
   if(!input||!button||!panel||!status||!out)return;
-  let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="";
+  let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="",corrected=null;
   const progressRows=new Map();
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
@@ -4469,7 +4469,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       applyKind();
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
-        if(!current()||!payload||!Array.isArray(payload.results))return;
+        if(!current()||!payload)return;
+        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);return}
+        if(!Array.isArray(payload.results))return;
         if(!progressBox){
           progressBox=document.createElement("ul");
           progressBox.className="find-list find-progress-results";
@@ -4497,6 +4499,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       rejoinedFor="";
       if(!current())return;
       if(progressBox)progressBox.hidden=true;
+      // #8820: the typed words named one film but no download; search its title.
+      const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
+      if(named.length===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
+        corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
+      }
       const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       const results=boundedMagnetRows(response).map((r,i)=>{
@@ -4555,7 +4562,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const shown=out.querySelectorAll(".queue-item").length;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
-      status.textContent=lastStatus=workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
+      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){

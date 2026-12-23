@@ -164,6 +164,39 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 _KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in _FIND_KINDS}
 
 
+def publish_early(lookup, classify, publish):
+    """#8820: publish identified works while downloads are still being searched.
+
+    ``classify(lookup, coverage)`` returns the works. The returned lookup answers
+    each name once, so the final reply reuses this observation. ``finish`` waits
+    for the early publication; nothing is published after it returns.
+    """
+    seen, once_lock, send_lock, closed = {}, threading.Lock(), threading.Lock(), [False]
+
+    def once(name):
+        with once_lock:
+            if name not in seen:
+                seen[name] = lookup(name)
+            return seen[name]
+
+    def work():
+        coverage = {}
+        works = classify(once, coverage)
+        with send_lock:
+            if works and not closed[0]:
+                publish({"works": works, "metadata_coverage": coverage})
+
+    thread = threading.Thread(target=work, name="find-early-works", daemon=True)
+
+    def finish():
+        thread.join(LIVE_SECONDS + 1)
+        with send_lock:
+            closed[0] = True
+
+    thread.start()
+    return once, finish
+
+
 def live_candidates(name, fetch, cancelled, deadline):
     """Fan out independent metadata lanes; only publish completed observations."""
     runtime = task_runtime.shared()
