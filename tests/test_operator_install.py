@@ -383,3 +383,13 @@ def test_declined_clean_persistent_maintenance_does_not_quiesce(world, monkeypat
                         lambda *args: pytest.fail("quiesce ran before consent"))
     assert operator_install.run("linux", world.source, yes=True, clean=True) == 1
     assert world.events == ["verify"]
+
+
+def test_multi_root_admission_releases_earlier_lock_on_contention(tmp_path):
+    first, second = (tmp_path / name for name in ("a", "b"))
+    with install_location.playback_runtime_lock(second):
+        with pytest.raises(install_location.InstallBusy):
+            with install_location.unpinned_playback_runtimes(first, second):
+                pytest.fail("maintenance admitted despite conflicting runtime lock")
+        with install_location.playback_runtime_lock(first):
+            pass
