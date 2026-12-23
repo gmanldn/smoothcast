@@ -176,7 +176,8 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
             for control in roles:
                 assert control["role"] == "true" and control["radius"] == "12px", control
                 assert control["height"] >= 44 and control["width"] >= 44, control
-                if control["disabled"]:
+                persistent = control["id"] in {"previous", "play_pause", "next", "stop"}
+                if control["disabled"] and not persistent:
                     assert control["gradient"] == "none" and control["shadow"] == "none", control
                     assert control["fill"] == "rgb(40, 93, 140)", control
                 else:
@@ -230,6 +231,49 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 cdp.detach()
             page.evaluate("document.getElementById('themeMotionProbe').remove()")
             assert room.app.now_playing == RELEASE and room.app.state == "PLAYING"
+            guest.assert_clean()
+    finally:
+        room.close()
+
+@pytest.mark.parametrize("viewport", [(320, 800), (1440, 900)])
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_idle_transport_stays_primary_without_enabling_unavailable_commands(viewport, scheme):
+    """Actual idle status as in the owner screenshot; no fake enabled buttons."""
+    from playwright.sync_api import expect
+
+    room = Room([])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Idle transport", viewport)
+            guest.open("homePanel")
+            page = guest.page
+            page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+            page.wait_for_function("() => document.getElementById('title').textContent === 'Nothing playing'")
+            controls = page.locator("#playback .np-transport button")
+            expect(controls).to_have_count(4)
+            for button in controls.all():
+                expect(button).to_be_disabled()
+            expect(page.locator("#identifyExternal")).to_be_disabled()
+            page.mouse.move(0, 0)
+            paint = page.evaluate("""() => {
+                const read = el => {
+                    const s = getComputedStyle(el);
+                    return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
+                            s.borderRadius,s.boxShadow,s.opacity];
+                };
+                return {primary:read(document.getElementById('uploadCastNow')),
+                        transport:[...document.querySelectorAll('#playback .np-transport button')].map(read),
+                        identify:read(document.getElementById('identifyExternal'))};
+            }""")
+            assert "rgb(36, 227, 237)" in paint["primary"][0]
+            assert "rgb(80, 173, 255)" in paint["primary"][0]
+            assert paint["primary"][5] != "none"
+            assert all(style == paint["primary"] for style in paint["transport"]), paint
+            assert paint["identify"][0] == "none" and paint["identify"][5] == "none", paint
+            before = list(room.app.actions)
+            controls.evaluate_all("buttons => buttons.forEach(b => b.click())")
+            assert not any(a in {"previous", "play_pause", "next", "stop"}
+                           for a in room.app.actions[len(before):])
             guest.assert_clean()
     finally:
         room.close()

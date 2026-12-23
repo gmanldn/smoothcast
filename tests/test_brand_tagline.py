@@ -431,9 +431,15 @@ def _assert_live_action_membership(html):
             assert row.get("data-entry-action") == "true", f'{row[key]}: missing canonical action hook'
             if group == "actions np-transport":
                 assert "secondary" not in (row.get("class") or "").split(), f'{row[key]}: secondary role'
+                assert row.get("data-entry-paint") == "persistent", f'{row[key]}: persistent primary paint'
+            else:
+                assert "data-entry-paint" not in row, f'{row[key]}: unexpected persistent paint'
     subtitles = doc.nodes[doc.one(id="subtitlesOpen")]["attrs"]
     assert subtitles.get("data-entry-action") == "true", "subtitlesOpen: missing canonical action hook"
     assert "disabled" in doc.nodes[doc.one(id="identifyExternal")]["attrs"], "ID unavailable initially"
+    persistent = [node["attrs"].get("data-action") for node in doc.nodes
+                  if "data-entry-paint" in node["attrs"]]
+    assert persistent == ["previous", "play_pause", "next", "stop"], "persistent primary inventory"
 
 
 def _assert_live_button_palette(palette):
@@ -543,3 +549,30 @@ def test_transport_paint_guard_rejects_legacy_override(declaration):
     with pytest.raises(AssertionError, match="transport paint override"):
         _assert_transport_layout_does_not_own_primary_paint(
             CSS + "#dashboard #playback .np-transport button{" + declaration + "}")
+
+@pytest.mark.parametrize("action", ["previous", "play_pause", "next", "stop"])
+def test_transport_primary_paint_cannot_be_removed(assembled_page, action):
+    original = f'data-action="{action}" data-entry-paint="persistent"'
+    assert original in assembled_page
+    with pytest.raises(AssertionError, match=f"{action}: persistent primary paint"):
+        _assert_live_action_membership(assembled_page.replace(original, f'data-action="{action}"', 1))
+
+
+def test_identify_cannot_acquire_persistent_primary_paint(assembled_page):
+    wrong = assembled_page.replace('id="identifyExternal"', 'id="identifyExternal" data-entry-paint="persistent"', 1)
+    with pytest.raises(AssertionError, match="identifyExternal: unexpected persistent paint"):
+        _assert_live_action_membership(wrong)
+
+
+def test_shared_disabled_paint_excludes_persistent_primary_role():
+    from portal_page_finish_css import CSS
+
+    import re
+
+    # Both ordinary and enhanced-contrast disabled paint must exclude the
+    # persistent role; the shared component still owns its actual colours.
+    dim_rules = [selector for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", CSS)
+                 if "[data-entry-action]" in selector and "background:var(--button-disabled)" in body]
+    assert len(dim_rules) == 2
+    for selector in dim_rules:
+        assert selector.count(':not([data-entry-paint="persistent"])') == 2, selector
