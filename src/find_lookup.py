@@ -161,7 +161,41 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
-_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in _FIND_KINDS}
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact")}
+
+
+def _exact_film(name, fetch, cancelled):
+    """Reuse the independently reviewed exact-entity resolver for Find only."""
+    from wikimedia_duration import film_metadata
+
+    parsed = external_identify.parse(name)
+    if parsed is None or parsed[2] is not None or parsed[3] is not None or cancelled():
+        return []
+    title, year, _, _ = parsed
+    row = film_metadata(title, year, lambda url: external_identify._get(fetch, url), cancelled)
+    return [row] if row is not None and not cancelled() else []
+
+
+def _merge_film_observations(primary, exact):
+    """Never substitute anonymous fallback facts for an identified edition."""
+    rows, status = primary
+    other, other_status = exact
+    seen = {(external_identify._normal(row.get("title")), row.get("year"))
+            for row in rows if isinstance(row, dict)}
+    additions = [row for row in other if isinstance(row, dict)
+                 and (external_identify._normal(row.get("title")), row.get("year")) not in seen]
+    # Keep the independent exact observation within the bounded film budget,
+    # even if a broad title query filled the entire primary result list.
+    merged = [*additions, *rows][:20]
+    if other_status == "not_searched":
+        return merged, status
+    if status == "not_searched":
+        return merged, "partial" if other_status in ("searched", "partial") else other_status
+    if status == other_status == "searched":
+        return merged, "searched"
+    if status in ("searched", "partial") or other_status in ("searched", "partial"):
+        return merged, "partial"
+    return merged, "unavailable"
 
 
 def publish_early(lookup, classify, publish):
@@ -236,7 +270,10 @@ def live_candidates(name, fetch, cancelled, deadline):
                     succeeded = succeeded or valid
                     failed = failed or not valid
 
-            found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
+            if kind == "film_exact":
+                found = _exact_film(name, observed_fetch, stopped)
+            else:
+                found = external_identify.find_title_candidates(name, kind, observed_fetch, stopped)
             if stopped():
                 return [], "unavailable"
             status = ("partial" if failed else "searched") if succeeded else (
@@ -245,7 +282,10 @@ def live_candidates(name, fetch, cancelled, deadline):
 
         future = None
         try:
-            future = runtime.submit("find_metadata", scope, work)
+            # A blocked storefront must not occupy the independent exact
+            # identity slot. Both pools have bounded admission and the same
+            # absolute request deadline.
+            future = runtime.submit("catalogue" if kind == "film_exact" else "find_metadata", scope, work)
             if future is not None:
                 future.add_done_callback(lambda _: slot.release())
             return future
@@ -258,26 +298,36 @@ def live_candidates(name, fetch, cancelled, deadline):
             future = submit(kind)
             if future is not None:
                 futures[kind] = future
+        if callable(fetch):
+            parsed = external_identify.parse(name)
+            if parsed is not None and parsed[2] is None and parsed[3] is None:
+                future = submit("film_exact")
+                if future is not None:
+                    futures["film_exact"] = future
         # Reserve a small return margin within the caller's absolute budget.
         done, _ = wait(futures.values(), timeout=max(0.0, deadline - time.monotonic() - 0.1))
         if cancelled():
             return []
+        def observation(kind):
+            future = futures.get(kind)
+            if future is None:
+                return [], "not_searched"
+            if future not in done or future.cancelled():
+                return [], "unavailable"
+            outcome = future.result()
+            if outcome is None:
+                return [], "unavailable"
+            found, status = outcome
+            return (found if isinstance(found, list) else []), status
+
         rows = []
         coverage = {}
         for kind in _FIND_KINDS:
-            future = futures.get(kind)
-            if future is None:
-                continue
-            if future not in done or future.cancelled():
-                coverage[kind] = "unavailable"
-                continue
-            outcome = future.result()
-            if outcome is None:
-                coverage[kind] = "unavailable"
-                continue
-            found, coverage[kind] = outcome
-            if isinstance(found, list):
-                rows.extend(found[:20])
+            found, status = observation(kind)
+            if kind == "film":
+                found, status = _merge_film_observations((found, status), observation("film_exact"))
+            coverage[kind] = status
+            rows.extend(found[:20])
         return MetadataMatches(rows, coverage)
     finally:
         scope.cancel()
