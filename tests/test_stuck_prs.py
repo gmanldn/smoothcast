@@ -19,14 +19,14 @@ HEAD = "a" * 40
 NOW = 100_000.0
 
 
-def check(age=3 * 3600, conflicts=None, approvals=None, seen=None):
+def check(age=3 * 3600, conflicts=None, approvals=None, seen=None, labels=({"name": "ready"},)):
     calls, told = [], []
     created = datetime.fromtimestamp(NOW - age, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def gh(*args):
         calls.append(args)
         return json.dumps([{"number": 7, "headRefOid": HEAD, "createdAt": created,
-                            "headRefName": "sc/issue-12-abc"}]) if args[:2] == ("pr", "list") else ""
+                            "headRefName": "sc/issue-12-abc", "labels": list(labels)}]) if args[:2] == ("pr", "list") else ""
 
     kept = stuck_prs.check(gh=gh, repo="o/r", label="ready", conflicts=conflicts or {},
                            approvals=approvals or {}, seen=seen or {}, now=NOW,
@@ -39,6 +39,11 @@ def test_stuck_pr_is_announced_once_per_head_and_reason():
     kept, _calls, told = check()
     assert len(told) == 1
     assert not check(seen=kept)[2]
+
+
+def test_unlabelled_pr_is_flagged_too():
+    _kept, calls, told = check(labels=())
+    assert "never merge by itself" in told[0][1] and len(calls) == 1
 
 
 def test_only_a_long_conflict_is_closed_and_the_branch_is_kept():
