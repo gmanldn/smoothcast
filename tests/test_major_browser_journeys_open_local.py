@@ -437,10 +437,11 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                   const identify = document.getElementById('identifyExternal');
                   const wasDisabled = identify.disabled;
                   const disabled = getComputedStyle(identify);
-                  const disabledAppearance = [disabled.boxShadow, disabled.opacity];
+                  const disabledAppearance = [disabled.boxShadow, disabled.opacity, disabled.backgroundColor, disabled.backgroundImage];
                   identify.disabled = false;
                   const styles = ids.map(id => {
                     const node = document.getElementById(id), s = getComputedStyle(node);
+                    if (node.dataset.entryAction !== "true") throw new Error("Missing primary role: " + id);
                     return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
                             s.borderRadius,s.boxShadow,s.fontWeight,s.fontSize];
                   });
@@ -453,7 +454,9 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
-                assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "0.55"]
+                assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "1", "rgb(40, 93, 140)", "none"]
+                assert "rgb(36, 227, 237)" in first[0] and "rgb(80, 173, 255)" in first[0]
+                assert first[1] == "rgb(7, 27, 45)"
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")

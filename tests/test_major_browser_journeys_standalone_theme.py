@@ -49,7 +49,7 @@ def test_standalone_button_roles_and_accessibility(width, scheme):
                     assert "rgb(36, 227, 237)" in primary.evaluate("e => getComputedStyle(e).backgroundImage")
                     assert primary.evaluate("e => getComputedStyle(e).color") == "rgb(7, 27, 45)"
                     primary.evaluate("e => e.disabled = true")
-                    assert primary.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(64, 86, 107)"
+                    assert primary.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(40, 93, 140)"
                     assert primary.evaluate("e => getComputedStyle(e).boxShadow") == "none"
                     primary.evaluate("e => e.disabled = false")
                 page.keyboard.press("Tab")

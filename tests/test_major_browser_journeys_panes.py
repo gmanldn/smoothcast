@@ -139,7 +139,7 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                     assert state["radius"] == "12px", (pane, state)
                     if state["disabled"]:
                         assert state["bg"] == "none" and state["shadow"] == "none", (pane, state)
-                        assert state["fill"] == "rgb(64, 86, 107)", (pane, state)
+                        assert state["fill"] == "rgb(40, 93, 140)", (pane, state)
                     else:
                         assert "linear-gradient(135deg" in state["bg"], (pane, state)
                         assert "rgb(36, 227, 237)" in state["bg"], (pane, state)

@@ -486,7 +486,7 @@ def test_home_and_native_picker_share_electric_glass(server, scheme):
                     assert style[1:] == ["rgb(255, 255, 255)", "12px"], (selector, style)
                 page.locator("#themeFileProbe").evaluate("el => el.disabled=true")
                 assert page.locator("#themeFileProbe").evaluate(
-                    "el => getComputedStyle(el,'::file-selector-button').backgroundColor") == "rgb(64, 86, 107)"
+                    "el => getComputedStyle(el,'::file-selector-button').backgroundColor") == "rgb(40, 93, 140)"
                 page.locator("#themeFileProbe").evaluate("el => el.disabled=false")
                 assert page.locator("#videoFile").evaluate(
                     "el => getComputedStyle(el,'::file-selector-button').display") == "none"

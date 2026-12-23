@@ -131,7 +131,7 @@ _CINEMATIC.update(scene_wordmark=_ROOM_GLOW["dark"], scene_wordmark_halo=DARK["e
 _ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
                  "entry_text": "#071B2D", "button_glass_from": "#102D49",
                  "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
-                 "button_glow": "#2685F3", "button_disabled": "#40566B",
+                 "button_glow": "#2685F3", "button_disabled": "#285D8C",
                  "button_disabled_text": "#F4F7FB"}
 for _palette in (DARK, LIGHT):
     _palette.update(_ENTRY_ACTION)
