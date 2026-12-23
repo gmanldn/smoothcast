@@ -193,3 +193,16 @@ def test_combobox_keyboard_and_pointer_choose_a_title_and_search(browser, width)
     finally:
         context.close()
         room.close()
+
+
+def test_cached_uploads_of_one_film_do_not_crowd_out_the_real_one():
+    """#8924: five torrent-derived years of one film became five suggestions."""
+    def row(title, year, source):
+        return {"title": title, "year": year, "kind": "film", "source": source}
+
+    local = [row("Robin Hood Prince of Thieves", 2012, "catalogue"),
+             row("Robin Hood, Prince of Thieves", 2010, "catalogue"),
+             row("Robin Hood - Prince of Thieves", 2026, "catalogue")]
+    online = [row("Robin Hood: Prince of Thieves", 1991, "wikidata")]
+    assert [r["year"] for r in find_suggest.merge(local, online)] == [1991]
+    assert [r["year"] for r in find_suggest.merge(local, [])] == [2012]
