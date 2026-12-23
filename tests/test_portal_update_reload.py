@@ -19,10 +19,10 @@ async function fetch(){const step=steps[calls++];if(step==="down")throw new Erro
 """
 
 
-def _run(scenario: str) -> None:
+def _run(scenario: str, *, matcher: str = "") -> None:
     if not shutil.which("node"):
         pytest.skip("Node.js required to run the page script")
-    subprocess.run(["node", "-"], input=HARNESS + portal_update_reload.SCRIPT + scenario,
+    subprocess.run(["node", "-"], input=HARNESS + matcher + portal_update_reload.SCRIPT + scenario,
                    check=True, text=True, timeout=60)
 
 
@@ -171,3 +171,53 @@ function reloadForChangedBuild(){return false}
   assert.equal(scReloadWhenBack.pending,null);
 })().catch(e=>{console.error(e);process.exitCode=1});
 """)
+
+
+
+def test_compatible_release_rolls_reconcile_immediately_without_reload():
+    from portal_page_build_js import SCRIPT
+
+    matcher = r"""
+const PAGE_BUILD="2.9.1-aaaaaaaaaaaa",CLIENT_SCHEMA=1;
+const paneUnchanged=()=>false,rollSilently=()=>{reloads++},showUpdateNotice=()=>{reloads++};
+""" + SCRIPT
+    _run(r"""
+(async()=>{
+  // The document remains v2.9.1; the host was observed at v2.9.2 earlier.
+  const b=v=>({build:"2.9."+v+"-aaaaaaaaaaaa",client_schema:1});
+  assert.equal(reloadForChangedBuild(b(2)),false);
+  const replies=[b(2),{},b(3),b(3),b(4),b(4),b(2)];
+  fetch=async()=>({ok:true,json:async()=>replies[calls++]});
+  const settled=[];
+  await Promise.all([scReloadWhenBack(()=>settled.push("header")),
+                     scReloadWhenBack(()=>settled.push("settings"))]);
+  assert.equal(calls,3);assert.equal(reloads,0);
+  assert.deepEqual(settled.sort(),["header","settings"]);
+  assert.equal(lastCompatiblePageBuild,b(3).build);
+  await scReloadWhenBack(()=>settled.push("next"));
+  assert.equal(calls,5);assert.equal(lastCompatiblePageBuild,b(4).build);
+  // A rollback also reconciles: it does not assert successful activation.
+  await scReloadWhenBack(()=>settled.push("rollback"));
+  assert.equal(calls,7);assert.equal(lastCompatiblePageBuild,b(2).build);
+  assert.equal(PAGE_BUILD,b(1).build);assert.equal(reloads,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""", matcher=matcher)
+
+
+def test_compatible_release_already_observed_is_not_a_new_transition():
+    from portal_page_build_js import SCRIPT
+
+    matcher = r"""
+const PAGE_BUILD="2.9.1-aaaaaaaaaaaa",CLIENT_SCHEMA=1;
+const paneUnchanged=()=>false,rollSilently=()=>{reloads++},showUpdateNotice=()=>{reloads++};
+""" + SCRIPT
+    _run(r"""
+(async()=>{
+  const current={build:"2.9.2-aaaaaaaaaaaa",client_schema:1};
+  reloadForChangedBuild(current);
+  fetch=async()=>{calls++;return {ok:true,json:async()=>current}};
+  let settled=0;
+  await scReloadWhenBack(()=>settled++);
+  assert.equal(calls,42);assert.equal(settled,1);assert.equal(reloads,0);
+})().catch(e=>{console.error(e);process.exitCode=1});
+""", matcher=matcher)
