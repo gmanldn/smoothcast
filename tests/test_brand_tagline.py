@@ -429,6 +429,8 @@ def _assert_live_action_membership(html):
         assert tuple(row.get(key) for row in controls) == expected, f"{group}: inventory"
         for row in controls:
             assert row.get("data-entry-action") == "true", f'{row[key]}: missing canonical action hook'
+            if group == "actions np-transport":
+                assert "secondary" not in (row.get("class") or "").split(), f'{row[key]}: secondary role'
     subtitles = doc.nodes[doc.one(id="subtitlesOpen")]["attrs"]
     assert subtitles.get("data-entry-action") == "true", "subtitlesOpen: missing canonical action hook"
     assert "disabled" in doc.nodes[doc.one(id="identifyExternal")]["attrs"], "ID unavailable initially"
@@ -445,8 +447,7 @@ def test_live_action_category_inventory_including_unavailable_and_disclosed_cont
 
 @pytest.mark.parametrize(("old", "replacement", "reason"), [
     ('id="identifyExternal" data-entry-action="true"', 'id="identifyExternal"', "identifyExternal"),
-    ('data-entry-action="true" class="secondary" data-action="previous"',
-     'class="secondary" data-action="previous"', "previous"),
+    ('data-entry-action="true" data-action="previous"', 'data-action="previous"', "previous"),
     ('data-entry-action="true" id="seekBackTen"', 'id="seekBackTen"', "seekBackTen"),
     ('id="subtitlesOpen" data-entry-action="true"', 'id="subtitlesOpen"', "subtitlesOpen"),
 ])
@@ -501,3 +502,44 @@ def test_button_palette_changes_executable_build_but_not_pane_content(monkeypatc
     assert new_build.rsplit("-", 1)[1] != old_build.rsplit("-", 1)[1], role
     assert not portal._same_page_build(old_build, new_build), role
     assert portal_pane_builds.pane_builds.__wrapped__() == old_panes, role
+
+@pytest.mark.parametrize("action", ["previous", "play_pause", "next", "stop"])
+def test_transport_category_rejects_conflicting_secondary_role(assembled_page, action):
+    original = f'<button data-entry-action="true" data-action="{action}"'
+    assert original in assembled_page
+    wrong = original.replace('data-action=', 'class="secondary" data-action=')
+    with pytest.raises(AssertionError, match=f"{action}: secondary role"):
+        _assert_live_action_membership(assembled_page.replace(original, wrong, 1))
+
+def _assert_transport_layout_does_not_own_primary_paint(css):
+    import re
+
+    # Inspect the generated stylesheet, not source files. Only geometry and
+    # icon pseudo-elements belong to a transport-specific selector.
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+    paint_properties = {"background", "background-color", "background-image", "color",
+                        "border", "border-color", "border-width", "border-radius",
+                        "box-shadow", "font-weight", "filter", "opacity"}
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        transport = ".np-transport" in selector or ('[data-action="play_pause"]' in selector
+                                                   and "#playback" in selector)
+        if not transport or "::before" in selector:
+            continue
+        properties = set(re.findall(r"(?:^|;)\s*([\w-]+)\s*:", body))
+        conflict = properties & paint_properties
+        assert not conflict, f"transport paint override: {selector.strip()}: {sorted(conflict)}"
+
+
+def test_transport_scoped_css_is_geometry_only():
+    from portal_page_css import CSS
+
+    _assert_transport_layout_does_not_own_primary_paint(CSS)
+
+
+@pytest.mark.parametrize("declaration", ["box-shadow:none", "border-radius:4px", "background:green"])
+def test_transport_paint_guard_rejects_legacy_override(declaration):
+    from portal_page_css import CSS
+
+    with pytest.raises(AssertionError, match="transport paint override"):
+        _assert_transport_layout_does_not_own_primary_paint(
+            CSS + "#dashboard #playback .np-transport button{" + declaration + "}")

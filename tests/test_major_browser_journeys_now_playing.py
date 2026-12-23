@@ -130,6 +130,37 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
             page.wait_for_function("() => document.getElementById('state').textContent.trim() === 'Playing'")
             page.emulate_media(color_scheme=scheme, reduced_motion="no-preference")
             page.locator("#npFine summary").click()
+            # Exact full paint parity with the ordinary primary action, not
+            # just a matching gradient. Force availability only inside this
+            # synchronous style probe; never send a playback command.
+            page.mouse.move(0, 0)
+            page.emulate_media(reduced_motion="reduce")
+            transport = page.evaluate("""() => {
+                const paint = el => {
+                    const s = getComputedStyle(el);
+                    return [s.backgroundImage,s.color,s.borderTopColor,s.borderTopWidth,
+                            s.borderRadius,s.boxShadow,s.fontWeight];
+                };
+                const reference = document.getElementById('uploadCastNow');
+                const original = reference.disabled;
+                reference.disabled = false;
+                const expected = paint(reference);
+                reference.disabled = original;
+                return [...document.querySelectorAll('#playback .np-transport button')].map(el => {
+                    const disabled = el.disabled;
+                    try {
+                        el.disabled = false;
+                        return {id:el.dataset.action, secondary:el.classList.contains('secondary'),
+                                actual:paint(el), expected};
+                    } finally { el.disabled = disabled; }
+                });
+            }""")
+            assert [row["id"] for row in transport] == ["previous", "play_pause", "next", "stop"]
+            for row in transport:
+                assert not row["secondary"], row
+                assert row["actual"] == row["expected"], row
+                assert row["actual"][3] == "2px" and row["actual"][5] != "none", row
+            page.emulate_media(reduced_motion="no-preference")
             roles = page.evaluate("""() => {
                 const controls = [...document.querySelectorAll('#playback .np-transport button, #playback .np-secondary button')];
                 return controls.map(el => {
