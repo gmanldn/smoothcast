@@ -1697,8 +1697,8 @@ def test_reviewed_catalogue_prewarm_is_missing_only_and_bounded(monkeypatch):
     fetched, written = [], []
     monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
-    monkeypatch.setattr(acquisition.magnet_catalogue, "has_observation",
-                        lambda provider, digest: digest in known)
+    monkeypatch.setattr(acquisition.magnet_catalogue, "has_fresh_observation",
+                        lambda provider, digest, **_kw: digest in known)
 
     def search(launcher, curl, title, cancelled, deadline):
         assert not cancelled()
@@ -1905,6 +1905,36 @@ def test_catalogue_prewarm_persists_and_then_fetches_only_what_is_missing(monkey
     assert stored() == [True, True] and len(fetched) == 2
     assert run()
     assert len(fetched) == 2
+
+
+def test_catalogue_prewarm_revalidates_expired_receipts_and_keeps_last_good(
+        monkeypatch, tmp_path):
+    import sqlite3
+
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+    assert run()
+    assert stored() == [True, True]
+    fetched.clear()
+
+    path = tmp_path / "magnet-catalogue" / "catalogue.sqlite"
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE observations SET last_seen=0 WHERE infohash=?",
+                   (acquisition.magnet_catalogue.identity(first[2]),))
+    assert run()
+    assert fetched == [first[0]]
+    assert stored() == [True, True]
+
+    # A failed refresh cannot erase the durable last-good publisher row.
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE observations SET last_seen=0 WHERE infohash=?",
+                   (acquisition.magnet_catalogue.identity(first[2]),))
+    monkeypatch.setattr(acquisition, "_webtorrent_results",
+                        lambda *_args: [])
+    assert run()
+    assert stored() == [True, True]
+    assert not acquisition.magnet_catalogue.has_fresh_observation(
+        "webtorrent", first[2], max_age=acquisition._WEBTORRENT_OBSERVATION_MAX_AGE)
 
 
 def test_catalogue_prewarm_opt_out_blocks_admission_without_cooldown(monkeypatch, tmp_path):
