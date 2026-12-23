@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
-from concurrent.futures import wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
@@ -926,8 +926,9 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
 
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
-                            policy: dict | None = None, *, observe=None, cached=None) -> list[dict]:
-    """Search applicable catalogues concurrently, under one admission and deadline."""
+                            policy: dict | None = None, *, observe=None, cached=None,
+                            on_source=None) -> list[dict]:
+    """Search concurrently, optionally reporting bounded rows on the request thread."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
     scope = None
@@ -978,38 +979,39 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 futures[provider] = future
 
         pending = set(futures.values())
-        # Keep one absolute deadline. A stalled adapter cannot delay a healthy
-        # one indefinitely; cooperative cancellation stops its subprocess.
         while pending and not cancelled() and not scope.revoked:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            _, pending = wait(pending, timeout=min(0.1, remaining))
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-
-        for provider, future in futures.items():
-            if not future.done() or future.cancelled():
-                failures[provider] = LinkError(504, "Magnet search timed out.")
-                continue
-            outcome = future.result()
-            if outcome is None:  # runtime declined expired work before entry
-                failures[provider] = LinkError(504, "Magnet search timed out.")
-                continue
-            rows, error = outcome
-            if error is None:
-                results[provider] = rows
-            elif isinstance(error, LinkError):
-                if error.status not in (413, 422, 502, 503, 504):
+            done, pending = wait(pending, timeout=min(0.1, remaining), return_when=FIRST_COMPLETED)
+            for provider, future in futures.items():
+                if future not in done:
+                    continue
+                if cancelled() or scope.revoked:
+                    raise LinkError(403, guest_messages.ACCESS_REMOVED)
+                outcome = None if future.cancelled() else future.result()
+                if outcome is None:  # runtime declined expired work before entry
+                    failures[provider] = LinkError(504, "Magnet search timed out.")
+                    continue
+                rows, error = outcome
+                if error is None:
+                    results[provider] = rows
+                    if on_source is not None and rows:
+                        on_source(provider, [row.copy() for row in rows[:policy["result_limit"]]])
+                elif isinstance(error, LinkError):
+                    if error.status not in (413, 422, 502, 503, 504):
+                        raise error
+                    failures[provider] = error
+                elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
+                    failures[provider] = LinkError(503, "Magnet source unavailable.")
+                else:
                     raise error
-                failures[provider] = error
-            elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
-                failures[provider] = LinkError(503, "Magnet source unavailable.")
-            else:
-                raise error
 
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        for provider, future in futures.items():
+            if future in pending:
+                failures[provider] = LinkError(504, "Magnet search timed out.")
         unique = {}
         partial_sources = set()
         failure = None
