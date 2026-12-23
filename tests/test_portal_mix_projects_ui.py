@@ -37,6 +37,12 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
     assert "compressor_preset" in portal_mix_project_ui.JS
     assert "No replacement was selected" in portal_mix_project_ui.JS
     assert "Playback was not changed" in portal_mix_project_ui.JS
+    assert 'id="projectHeaderControl"' in portal._page_template()
+    assert 'id="projectHeaderSelect"' in portal._page_template()
+    assert 'id="projectHeaderEdit"' in portal._page_template()
+    assert 'headerList?.addEventListener("change"' in portal_mix_project_ui.JS
+    assert 'new MutationObserver' in portal_mix_project_ui.JS
+    assert ".project-header-edit-compact{display:inline}" in portal_mix_project_ui.CSS
 
 
 @pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
@@ -68,39 +74,45 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 page.locator("#loginForm button").click()
                 page.locator("#dashboard").wait_for(state="visible")
                 page.locator('nav a[href="#projectsPanel"]').click()
-                page.get_by_text("No projects saved yet.").wait_for()
+                page.locator("#projectStatus").get_by_text("No projects saved yet.").wait_for()
                 page.wait_for_function("document.getElementById('hostSettingsStatus')?.textContent.includes('Saved on this computer')")
                 page.locator("#projectCreateName").fill("Night Mix")
                 page.locator("#projectCreateButton").click()
-                page.get_by_text("Saved “Night Mix” · revision 1.").wait_for()
+                page.locator("#projectStatus").get_by_text("Saved “Night Mix” · revision 1.").wait_for()
                 page.locator("#projectRenameName").fill("Late Night")
                 page.locator("#projectSaveButton").click()
-                page.get_by_text("Saved “Late Night” · revision 2.").wait_for()
+                page.locator("#projectStatus").get_by_text("Saved “Late Night” · revision 2.").wait_for()
                 page.locator("#projectCreateName").fill("Morning Mix")
                 page.locator("#projectCreateButton").click()
-                page.get_by_text("Saved “Morning Mix” · revision 1.").wait_for()
+                page.locator("#projectStatus").get_by_text("Saved “Morning Mix” · revision 1.").wait_for()
                 page.reload(wait_until="domcontentloaded")
                 page.locator("#dashboard").wait_for(state="visible")
                 page.locator('nav a[href="#projectsPanel"]').click()
                 page.locator("#projectStatus").get_by_text("Opened “Morning Mix”", exact=False).wait_for()
                 assert page.locator("#projectSelect option").filter(has_text="Late Night").count() == 1
+                assert page.locator("#projectHeaderControl").is_visible()
+                assert page.locator("#projectHeaderSelect option").filter(has_text="Late Night").count() == 1
                 assert page.locator("#projectContents").inner_text().startswith("0 saved media references")
                 assert "saved audio choices" in page.locator("#projectContents").inner_text()
                 assert "saved caption choices" in page.locator("#projectContents").inner_text()
-                page.locator("#projectSelect").select_option(label="Late Night")
+                page.locator("#projectHeaderSelect").select_option(label="Late Night")
                 page.locator("#projectStatus").get_by_text("Opened “Late Night”", exact=False).wait_for()
                 assert "revision 2" in page.locator("#projectStatus").inner_text()
+                assert page.locator("#projectSelect").input_value() == page.locator("#projectHeaderSelect").input_value()
+                assert "revision 2" in page.locator("#projectHeaderStatus").inner_text()
+                page.locator("#projectHeaderEdit").click()
+                page.locator("#projectsPanel").wait_for(state="visible")
                 page.locator('nav a[href="#queuePanel"]').click()
                 page.get_by_label("Select Short film for queue management").check()
                 page.locator('nav a[href="#projectsPanel"]').click()
                 page.locator("#projectSaveMediaButton").click()
-                page.get_by_text("Saved 1 selected media reference · revision 3.").wait_for()
+                page.locator("#projectStatus").get_by_text("Saved 1 selected media reference · revision 3.").wait_for()
                 assert page.locator("#projectMediaList").get_by_text(
                     "Short film · available in Up Next").is_visible()
                 page.locator("#projectSaveChoicesButton").click()
-                page.get_by_text("Saved current Audio and Captions choices · revision 4.").wait_for()
+                page.locator("#projectStatus").get_by_text("Saved current Audio and Captions choices · revision 4.").wait_for()
                 page.locator("#projectApplyChoicesButton").click()
-                page.get_by_text("Applied saved Audio and Captions choices · revision 4.").wait_for()
+                page.locator("#projectStatus").get_by_text("Applied saved Audio and Captions choices · revision 4.").wait_for()
                 page.locator("#projectRenameName").fill("Unsaved name")
                 page.once("dialog", lambda dialog: dialog.accept())
                 page.locator("#projectSelect").select_option(label="Morning Mix")

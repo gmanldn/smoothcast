@@ -64,6 +64,9 @@ def test_wide_rail_is_136px_column_beside_the_pane(room_page, width, height):
     assert nav["left"] <= 0.5 and nav["top"] >= bar["bottom"] - 1, seen
     assert pane["left"] >= nav["right"] - 1, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0 and seen["sideways"] <= 0, seen
+    assert page.locator("#projectHeaderControl").is_visible()
+    assert page.locator("#projectHeaderSelect").is_visible()
+    assert page.locator("#projectHeaderEdit .project-header-edit-full").is_visible()
 
     toggle = page.locator("#roomRailToggle")
     assert toggle.get_attribute("aria-expanded") == "true"
@@ -89,3 +92,8 @@ def test_narrow_widths_keep_every_link_without_sideways_scroll(room_page, width,
     assert seen["position"] != "fixed" and seen["sideways"] <= 0, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0, seen
     assert page.locator("#roomRailToggle").is_hidden()
+    assert page.locator("#projectHeaderControl").is_visible()
+    assert page.locator("#projectHeaderSelect").is_hidden()
+    assert page.locator("#projectHeaderEdit").is_visible()
+    assert page.locator("#projectHeaderEdit .project-header-edit-full").is_hidden()
+    assert page.locator("#projectHeaderEdit .project-header-edit-compact").is_visible()
