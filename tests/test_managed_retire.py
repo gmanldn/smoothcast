@@ -214,3 +214,53 @@ def test_hidden_cwd_of_a_possible_smoothcast_process_stays_unknowable(tmp_path, 
         _hidden_cwd(monkeypatch, entry)
         assert mr.live_generations(root, proc) is None
         shutil.rmtree(entry)
+
+
+def test_skipped_scan_never_retires_newly_eligible_live_generation(tmp_path, monkeypatch):
+    root = make(tmp_path, count=3, current=C[0])
+    candidates = mr.retirement_candidates
+    scans = []
+    moved = False
+
+    def preflight(*args, **kwargs):
+        nonlocal moved
+        result = candidates(*args, **kwargs)
+        if not moved:
+            assert result == []
+            moved = True
+            # A worker still uses C[0], but a concurrent activation moves
+            # the current pointer beyond it just after the preliminary check.
+            (root / "active.json").write_text(json.dumps({
+                "current": C[2], "previous": None, "seq": 2, "runtime": None}))
+        return result
+
+    def scan(_root):
+        scans.append(_root)
+        return {C[0]}
+
+    monkeypatch.setattr(mr, "retirement_candidates", preflight)
+    monkeypatch.setattr(mr, "live_generations", scan)
+    assert mr.retire_generations(root, keep=0, clock=lambda: 1008) == []
+    assert scans == []
+    assert (root / "releases" / C[0] / "f").is_file()
+    # On the next cycle candidates exist, so real live-set evidence is needed.
+    assert mr.retire_generations(root, keep=0, clock=lambda: 1008) == [C[1]]
+    assert scans == [root]
+    assert (root / "releases" / C[0] / "f").is_file()
+
+
+def test_no_new_candidates_still_cleans_crash_residue_with_evidence(tmp_path, monkeypatch):
+    root = make(tmp_path, count=1, current=C[0])
+    stale = root / "releases" / (".retired-" + "a" * 40)
+    stale.mkdir()
+    scans = []
+
+    def scan(_root):
+        scans.append(_root)
+        return {C[0]}
+
+    monkeypatch.setattr(mr, "live_generations", scan)
+    assert mr.retire_generations(root, keep=0, clock=lambda: 1008) == []
+    assert scans == [root]
+    assert not stale.exists()
+    assert (root / "releases" / C[0] / "f").is_file()
