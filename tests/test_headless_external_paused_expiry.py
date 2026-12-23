@@ -48,3 +48,12 @@ def test_other_media_gets_its_own_timer_and_bad_file_is_ignored(tmp_path):
     see(made)
     now[0] += PAUSED_TTL
     assert see(made, content_id="spotify:episode:2") is not None
+
+def test_deeply_nested_pause_history_is_ignored_and_replaced_with_valid_history(tmp_path):
+    now, path = [1000.0], tmp_path / "paused.json"
+    path.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    made = model(now, path)
+    assert see(made)["paused"]
+    now[0] += PAUSED_TTL
+    assert see(model(now, path)) is None
+    assert see(made, player_state="PLAYING") is not None

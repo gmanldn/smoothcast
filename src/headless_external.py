@@ -321,7 +321,7 @@ class ExternalPlayback:
         try:
             saved = json.loads(path.read_text(encoding="utf-8"))
             self._paused = {str(k): [str(v[0]), float(v[1])] for k, v in saved.items()}
-        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, RecursionError):
             self._paused = {}
 
     def _pause_expired(self, receiver: str, state: str, info: dict) -> bool:
