@@ -75,7 +75,7 @@ class InstallInterlockTests(unittest.TestCase):
 
     def test_missing_lock_preflight_is_read_only(self):
         install_location.check_install_idle(self.destination)
-        self.assertFalse(install_location._lock_path(self.destination).exists())
+        self.assertEqual(list(self.root.iterdir()), [])  # no source, update or provisioning inode
 
     def test_launcher_waits_for_setup_then_proceeds(self):
         now = [0.0]
@@ -201,6 +201,10 @@ class InstallInterlockTests(unittest.TestCase):
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(.01)
             # Parent no longer owns runtime; the actual child still owns provisioning.
+            for allow_update in (False, True):
+                with self.subTest(allow_update=allow_update):
+                    with self.assertRaises(install_location.InstallBusy):
+                        install_location.check_install_idle(self.destination, allow_update=allow_update)
             with self.assertRaises(install_location.InstallBusy):
                 with install_location.playback_admission_lock(self.destination):
                     self.fail("worker admitted after parent released runtime lock")
@@ -208,6 +212,7 @@ class InstallInterlockTests(unittest.TestCase):
                 pass
             release.touch()
             self.assertEqual(child.wait(timeout=10), 0)
+            install_location.check_install_idle(self.destination, allow_update=True)
             with install_location.playback_admission_lock(self.destination):
                 pass
         finally:
@@ -228,6 +233,34 @@ class InstallInterlockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 17)
         with install_location.playback_admission_lock(self.destination):
             pass
+
+
+    def test_launcher_never_bypasses_provisioning_even_when_update_is_allowed(self):
+        with install_location.bootstrap_runtime_lock(self.destination):
+            for allow_update in (False, True):
+                with self.subTest(allow_update=allow_update):
+                    with self.assertRaises(install_location.InstallBusy):
+                        install_location.check_install_idle(self.destination, allow_update=allow_update)
+            install_location.check_install_idle(self.root / "other", allow_update=True)
+        for allow_update in (False, True):
+            install_location.check_install_idle(self.destination, allow_update=allow_update)
+
+    def test_launcher_waits_for_provisioning_with_bounded_timeout(self):
+        now = [0.0]
+        notices = []
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with install_location.bootstrap_runtime_lock(self.destination):
+            with self.assertRaises(install_location.InstallBusy):
+                install_location.wait_install_idle(
+                    self.destination, allow_update=True, timeout=0.5,
+                    poll_interval=0.25, sleep=sleep, clock=lambda: now[0],
+                    on_wait=lambda: notices.append("wait"))
+        self.assertEqual(now, [0.5])
+        self.assertEqual(notices, ["wait"])
+        install_location.wait_install_idle(self.destination, allow_update=True)
 
 
 if __name__ == "__main__":
