@@ -100,11 +100,19 @@ class EntryName:
                 self.apply(wanted)
 
     def close(self) -> None:
+        self.begin_close()()
+
+    def begin_close(self) -> Callable[[], None]:
+        """Send the name's goodbye now; return the blocking rest of the close.
+
+        ``zeroconf.close`` waits out the spaced goodbye packets (about 250 ms), so
+        a caller closing several instances runs the returned call alongside them.
+        """
         with self._queue_lock:
             self._wanted = None
         with self._lock:
             self._primary = False
-            self._release()
+            return self._withdraw()
 
     @property
     def url(self) -> str | None:
@@ -225,30 +233,38 @@ class EntryName:
             self._retry_scope = None
 
     def _release(self) -> None:
+        self._withdraw()()
+
+    def _withdraw(self) -> Callable[[], None]:
+        """Called under the name lock: unregister, and hand back the blocking cleanup."""
         scope, self._retry_scope = self._retry_scope, None
         if scope is not None:
             scope.cancel()
         redirect, self._redirect = self._redirect, None
-        if redirect is not None:
-            try:
-                redirect.close()
-            except (OSError, RuntimeError):
-                error_log.log("Entry redirect close failed", exc_info=True,
-                              code="discovery.cleanup_failed")
         zeroconf, info = self._zc, self._info
         self._zc = self._info = None
         self.name = None
         self._claim_failure = None
-        if zeroconf is None:
-            return
         try:
-            if info is not None:
+            if zeroconf is not None and info is not None:
                 zeroconf.unregister_service(info)           # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - best-effort unregister during shutdown
             error_log.log("Entry name unregister failed", exc_info=True,
                           code="discovery.cleanup_failed")
-        try:
-            zeroconf.close()                                # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 - best-effort close during shutdown
-            error_log.log("Entry name zeroconf close failed", exc_info=True,
-                          code="discovery.cleanup_failed")
+
+        def finish() -> None:
+            if redirect is not None:
+                try:
+                    redirect.close()
+                except (OSError, RuntimeError):
+                    error_log.log("Entry redirect close failed", exc_info=True,
+                                  code="discovery.cleanup_failed")
+            if zeroconf is None:
+                return
+            try:
+                zeroconf.close()                            # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - best-effort close during shutdown
+                error_log.log("Entry name zeroconf close failed", exc_info=True,
+                              code="discovery.cleanup_failed")
+
+        return finish
