@@ -1,6 +1,7 @@
 """The qualifier must catch an unsafe launcher and pass a real isolating one (#588)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import stat
@@ -50,12 +51,16 @@ def test_canary_is_removed_even_when_the_probe_leaks_it(tmp_path):
 
 @pytest.mark.skipif(not Path("/proc").is_dir(), reason="needs a /proc process inventory")
 def test_leaked_child_process_is_cleaned_up_after_detection(tmp_path):
-    result = probe.qualify(script(tmp_path, 'exec "$@"'))
+    # Record this run's probe spec: other workers' qualifications run in parallel.
+    spec = tmp_path / "spec.json"
+    result = probe.qualify(script(
+        tmp_path, f'for arg; do last="$arg"; done; printf %s "$last" > "{spec}"; exec "$@"'))
     assert result.checks["process_tree_terminated"] == "FAIL"
+    mine = f"time.sleep(60)  # {json.loads(spec.read_text())['tag']}".encode()
     time.sleep(0.1)
     # nothing the probe spawned survives the qualifier
     left = [p for p in Path("/proc").iterdir() if p.name.isdigit()
-            and b"time.sleep(60)  # smoothcast-qualify-" in _cmdline(p)
+            and mine in _cmdline(p)
             and b"python" in _cmdline(p).split(b"\0")[0]]
     assert not left
 

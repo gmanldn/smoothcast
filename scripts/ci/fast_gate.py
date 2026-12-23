@@ -74,6 +74,12 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #8460: compact offline matrix for cast, upload and Find.
     "test_ring1_core_functionality.py"))
 MAX_EARLY_WARNING_TESTS = 44
+# #8882: the quick guards any src/ change can break. Ship runs them first, in one
+# process: as separate files they queued for test slots and a busy host ran none.
+SOURCE_GUARDS = tuple("tests/" + name for name in (
+    "test_raw_threads.py", "test_no_raw_replace.py", "test_request_path_file_openers_ratchet.py",
+    "test_no_hardcoded_paths.py", "test_windows_portability_lint.py",
+    "test_broad_except_ratchet.py", "test_settings_key_literals.py"))
 REQUIRED_HOSTED_CHECKS = ("Fresh develop and release identity",)
 REQUIRED_CHECK_MAX_MINUTES = 5
 _PROMOTION_WORDS = ("qualify", "promot", "reserv", "ci_blocked")
