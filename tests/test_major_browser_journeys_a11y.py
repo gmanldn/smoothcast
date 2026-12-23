@@ -368,7 +368,7 @@ class _Provider:
     def magnet_search_available(self) -> bool:
         return True
 
-    def search_magnets(self, value, cancelled) -> list[dict]:
+    def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         rows = [("film", 40), ("show", None), ("music", 0), ("book", 3)]
         return [{"id": f"{n + 1:040x}", "title": f"Sherlock Holmes {kind}", "kind": kind,
                  "source": "Fixture catalogue", "seeders": seeds,

@@ -7,6 +7,7 @@ fixture, so no catalogue, peer, tracker or download is ever contacted. Run throu
 """
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -53,9 +54,15 @@ class FixtureProvider:
     def magnet_search_available(self) -> bool:
         return True
 
-    def search_magnets(self, value, cancelled) -> list[dict]:
+    def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         self.queries.append(value)
         return [dict(row) for row in FIXTURE]
+
+
+def _final_event(route, payload: dict) -> None:
+    """Answer the progressive search (#8679) with one final result."""
+    route.fulfill(content_type="text/event-stream",
+                  body=f"event: final\ndata: {json.dumps(payload)}\n\nevent: done\ndata: {{}}\n\n")
 
 
 def _heads(page) -> list[str]:
@@ -124,8 +131,11 @@ def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
             assert films_box.evaluate("el => el.open") is False
             assert not films.first.is_visible()
             page.keyboard.press("Tab")
+            assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "Select all Films"
+            page.keyboard.press("Tab")
             assert page.evaluate("document.activeElement.textContent") == "Music (1)", \
                 "a collapsed group's rows must leave the tab order"
+            page.keyboard.press("Shift+Tab")
             page.keyboard.press("Shift+Tab")
             page.keyboard.press("Space")
             assert films_box.evaluate("el => el.open") is True
@@ -214,7 +224,7 @@ class SlowFixtureProvider(FixtureProvider):
         self.hold = False
         self.release = threading.Event()
 
-    def search_magnets(self, value, cancelled) -> list[dict]:
+    def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         self.queries.append(value)
         if self.hold:
             assert self.release.wait(10), "test never released the provider"
@@ -305,7 +315,7 @@ def test_repeat_search_updates_seed_counts_in_place_without_losing_focus_or_stat
 class FailingRefreshProvider(FixtureProvider):
     """Answers the first search, then fails: a refresh that never measured anything."""
 
-    def search_magnets(self, value, cancelled) -> list[dict]:
+    def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         self.queries.append(value)
         if len(self.queries) > 1:
             raise RuntimeError("provider timed out")
@@ -338,9 +348,9 @@ def test_failed_refresh_marks_kept_counts_as_old_and_a_filter_never_hides_it(sea
             page.locator("#findChips button[data-kind='film']").click()
             assert "Seed counts could not be refreshed" in status.inner_text()
             assert provider.queries == ["sherlock homes", "sherlock homes"]
-            # Exactly the injected provider failure, and nothing else, may have failed.
-            assert ann.http_errors == ["POST /api/search/magnets -> 500"]
-            ann.http_errors.clear()
+            # #8679: the progressive stream has already answered 200 when the provider
+            # fails, so the failure arrives in-band (asserted above). No request may fail.
+            assert ann.http_errors == []
             ann.assert_clean()
     finally:
         room.close()
@@ -393,7 +403,7 @@ def test_find_work_categories_stay_visible_and_compact_when_film_lookup_fails(vi
             ann.open("findPanel")
             page = ann.page
             works = [{"kind": "show", "title": "Example series " + str(n)} for n in range(3)]
-            page.route("**/api/search/magnets", lambda route: route.fulfill(json={
+            page.route("**/api/search/magnets/stream", lambda route: _final_event(route, {
                 "results": FIXTURE, "works": works,
                 "metadata_coverage": {"film": "unavailable", "show": "searched",
                                       "music": "partial", "book": "not_searched"},
@@ -435,7 +445,7 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             ann.open("findPanel")
             page = ann.page
             works = [{"kind": "film", "title": "Example film", "year": 1999}]
-            page.route("**/api/search/magnets", lambda route: route.fulfill(json={
+            page.route("**/api/search/magnets/stream", lambda route: _final_event(route, {
                 "results": FIXTURE, "works": works,
                 "metadata_coverage": {k: "searched" for k in ("film", "show", "music", "book")},
             }))
