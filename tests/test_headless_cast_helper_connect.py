@@ -263,7 +263,8 @@ def test_scoped_real_helper_checks_target_at_dispatch(monkeypatch, identities, e
         wait=lambda **kw: None,
         start_app=lambda *a: seen.append("app"),
         media_controller=SimpleNamespace(
-            play_media=lambda *a, **kw: seen.append("load"),
+            play_media=lambda *a, **kw: (seen.append("load"),
+                                         kw["callback_function"](True, {"type": "MEDIA_STATUS"})),
             block_until_active=lambda **kw: seen.append("active")))
     monkeypatch.setattr(h, "verify_target_uuid", verify)
     monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
@@ -301,3 +302,57 @@ def test_target_uuid_uses_read_only_device_identity(monkeypatch, observed):
     else:
         h.verify_target_uuid("127.0.0.1", target)
     assert calls == [("127.0.0.1", 2.0)]
+
+
+@pytest.mark.parametrize("replies,expected", [
+    ([(True, {"type": "LOAD_FAILED"})], 1),
+    ([(True, {"type": "INVALID_REQUEST"})], 1),
+    ([(True, {"type": "ERROR", "reason": "refused"})], 1),
+    ([({"type": "LOAD_FAILED"},)], 1),  # PyChromecast 13 callback shape
+    ([(True, {"type": "MEDIA_STATUS"})], 0),
+    ([(True, {"type": "LOAD_CANCELLED"})], 0),  # superseded, not refused
+    ([(False, None), (True, {"type": "LOAD_FAILED"})], 1),  # unsent report is not an answer
+    ([(False, None)], 0),
+    ([], 0),  # silence is left to the streamer's confirmation window
+])
+def test_helper_fails_at_once_only_on_an_explicit_load_refusal(monkeypatch, replies, expected):
+    from types import SimpleNamespace
+    import sys
+    import cast_connect_retry
+    import headless_cast_helper as h
+
+    def play_media(*_args, callback_function, **_kwargs):
+        for reply in replies:
+            callback_function(*reply)
+
+    cast = SimpleNamespace(
+        wait=lambda **kw: None,
+        start_app=lambda *a: None,
+        media_controller=SimpleNamespace(play_media=play_media,
+                                         block_until_active=lambda **kw: None))
+    monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
+    monkeypatch.setattr(cast_connect_retry, "LOAD_REPLY_TIMEOUT", 0.01)
+    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
+        get_chromecast_from_host=lambda *a, **kw: cast))
+    monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
+    assert h.main(["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]) == expected
+
+
+@pytest.mark.parametrize("refused,expected", [(True, 1), (False, 0)])
+def test_real_library_reply_from_fake_receiver_decides_exit_status(monkeypatch, capsys, refused, expected):
+    """The refusal reaches the helper through PyChromecast's own request correlation (#4858)."""
+    import headless_cast_helper as h
+    from fakecast import FakeCastReceiver
+
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
+    receiver = FakeCastReceiver().start()
+    try:
+        if refused:
+            receiver.error_command("LOAD", "fake refusal")
+        rc = h.main([f"127.0.0.1:{receiver.port}", "-d", "TV", "cast",
+                     "http://127.0.0.1:9/movie.mp4"])
+    finally:
+        receiver.stop()
+    assert rc == expected
+    assert ("receiver refused the LOAD" in capsys.readouterr().err) is refused
