@@ -21,3 +21,5 @@ tests/test_no_source_text_tests.py
 tests/test_actions_sha_pinning.py
 tests/test_agent_context.py
 tests/test_weak_test_delta.py
+tests/test_no_silent_swallow.py
+tests/test_broad_except_ratchet.py
