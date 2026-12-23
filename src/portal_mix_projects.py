@@ -30,7 +30,7 @@ def shared_store() -> MixProjects:
         _STORE[key] = MixProjects(path)
     return _STORE[key]
 
-_WRITES = {"create", "save", "rename", "switch", "apply"}
+_WRITES = {"create", "save", "save_media", "rename", "switch", "apply"}
 _STATUS = {"saved": 200, "conflict": 409, "refused": 409, "missing": 404, "failed": 503}
 
 
@@ -63,6 +63,7 @@ def _report(result: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 
 def handle(store: MixProjects, payload: object, *, host: bool,
            available: Iterable[str] | None = None,
+           queue_revision: int | None = None,
            apply_choices: Callable[[dict[str, Any]], object] | None = None
            ) -> tuple[int, dict[str, Any]]:
     if not isinstance(payload, dict) or not isinstance(payload.get("op"), str):
@@ -87,6 +88,20 @@ def handle(store: MixProjects, payload: object, *, host: bool,
         if op == "save":
             media, sections = _content(payload)
             return _report(store.save(_text(payload, "id"), _revision(payload), media, **sections))
+        if op == "save_media":
+            if available is None or queue_revision is None:
+                return _fail(503, "queue_unavailable")
+            observed_queue = payload.get("queue_revision")
+            if type(observed_queue) is not int or observed_queue < 0:
+                return _fail(400, "bad_queue_revision")
+            if observed_queue != queue_revision:
+                return _fail(409, "queue_changed")
+            media, _sections = _content(payload)
+            present = set(available)
+            missing = [item for item in media if item not in present]
+            if missing:
+                return 409, {"ok": False, "error": "media_changed", "missing": missing}
+            return _report(store.save_media(_text(payload, "id"), _revision(payload), media))
         if op == "rename":
             return _report(store.rename(_text(payload, "id"), _revision(payload), payload.get("name")))
         if op == "switch":

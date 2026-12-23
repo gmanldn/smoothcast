@@ -134,6 +134,22 @@ class MixProjects:
 
         return self._mutate(change)
 
+    def save_media(self, project_id: str, base_revision: int,
+                   media: Iterable[str]) -> dict[str, Any]:
+        """Replace only the saved media references at the observed revision."""
+        content = _content(media, {})
+
+        def change(data: dict[str, Any]) -> dict[str, Any]:
+            project = data["projects"].get(project_id)
+            if project is None:
+                return {"status": "missing"}
+            if project["revision"] != base_revision:
+                return {"status": "conflict", "revision": project["revision"]}
+            project.update(media=content["media"], revision=project["revision"] + 1)
+            return {"status": "saved", "revision": project["revision"]}
+
+        return self._mutate(change)
+
     def rename(self, project_id: str, base_revision: int, name: object) -> dict[str, Any]:
         clean = clean_name(name)
 

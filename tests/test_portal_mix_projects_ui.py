@@ -26,6 +26,11 @@ def test_project_pane_is_in_shared_navigation_and_uses_confirmed_api_states():
         assert operation in portal_mix_project_ui.JS
     assert 'op:"switch",id,base_revision:d.project.revision' in portal_mix_project_ui.JS
     assert "This project changed while opening" in portal_mix_project_ui.JS
+    assert 'op:"save_media"' in portal_mix_project_ui.JS
+    assert 'id="projectSaveMediaButton"' in portal_mix_project_ui.HTML
+    assert 'id="projectMediaList"' in portal_mix_project_ui.HTML
+    assert 'queue_revision:observedQueue' in portal_mix_project_ui.JS
+    assert "Select items in Up Next first" in portal_mix_project_ui.HTML
     assert "projectApplyChoicesButton" in portal_mix_project_ui.HTML
     assert "in one save" in portal_mix_project_ui.HTML
     assert "preferred_subtitle_languages" in portal_mix_project_ui.JS
@@ -43,6 +48,10 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
     rig = PortalRig()
     rig.server.pin_required = False
     rig.server.is_host_client = lambda _address: True
+    rig.server.status_snapshot = lambda: {
+        "queue": [{"id": "project-media", "title": "Short film", "duration": 60}],
+        "queue_revision": 1,
+    }
     origin = f"http://{rig.host}"
     try:
         with sync_playwright() as playwright:
@@ -81,10 +90,17 @@ def test_host_can_create_rename_and_reopen_a_project_without_playback(tmp_path, 
                 page.locator("#projectSelect").select_option(label="Late Night")
                 page.locator("#projectStatus").get_by_text("Opened “Late Night”", exact=False).wait_for()
                 assert "revision 2" in page.locator("#projectStatus").inner_text()
+                page.locator('nav a[href="#queuePanel"]').click()
+                page.get_by_label("Select Short film for queue management").check()
+                page.locator('nav a[href="#projectsPanel"]').click()
+                page.locator("#projectSaveMediaButton").click()
+                page.get_by_text("Saved 1 selected media reference · revision 3.").wait_for()
+                assert page.locator("#projectMediaList").get_by_text(
+                    "Short film · available in Up Next").is_visible()
                 page.locator("#projectSaveChoicesButton").click()
-                page.get_by_text("Saved current Audio and Captions choices · revision 3.").wait_for()
+                page.get_by_text("Saved current Audio and Captions choices · revision 4.").wait_for()
                 page.locator("#projectApplyChoicesButton").click()
-                page.get_by_text("Applied saved Audio and Captions choices · revision 3.").wait_for()
+                page.get_by_text("Applied saved Audio and Captions choices · revision 4.").wait_for()
                 page.locator("#projectRenameName").fill("Unsaved name")
                 page.once("dialog", lambda dialog: dialog.accept())
                 page.locator("#projectSelect").select_option(label="Morning Mix")
