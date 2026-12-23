@@ -115,7 +115,7 @@ def test_stale_or_future_receipts_rejected():
 
 def test_collect_evidence_fails_closed_and_commits_only_with_real_buffer():
     kw = dict(process_id=10, source_lease="lease-a", candidate="cand-1", worker="w1", epoch=3,
-              endpoint="http://h:1/m", expires_at=100.0)
+              endpoint="http://h:1/m", expires_at=100.0, max_playback_rate=1.0)
     rx = {"owner": "rx-1", "position": 10.0, "ranges": [(0, 25), (25, 45)], "received_at": 9.0}
     ev = uh.collect_evidence(rx, 10.0, **kw)
     assert ev is not None and ev.contiguous_buffer_s == 35.0
@@ -132,13 +132,13 @@ def test_collect_evidence_fails_closed_and_commits_only_with_real_buffer():
     assert uh.prepare(uh.Handoff(), bad, 10.0, 20.0).reason == "invalid_prepare"
 
 
-def _receipt_evidence(received_at, now, *, max_age_s=5.0, expires_at=100.0):
+def _receipt_evidence(received_at, now, *, max_age_s=5.0, expires_at=100.0, max_playback_rate=1.0):
     receipt = {"owner": "rx-1", "position": 10.0, "ranges": [(0, 45)],
                "received_at": received_at}
     return uh.collect_evidence(receipt, now, process_id=10, source_lease="lease-a",
                                candidate="cand-1", worker="w1", epoch=3,
                                endpoint="http://h:1/m", expires_at=expires_at,
-                               max_age_s=max_age_s)
+                               max_age_s=max_age_s, max_playback_rate=max_playback_rate)
 
 
 @pytest.mark.parametrize("phase", ["ready", "commit"])
@@ -172,7 +172,7 @@ def test_receipt_downgrade_regression_and_deadline_extension_refused():
     ev = _receipt_evidence(9.0, 10.0)
     h = uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 20.0), ev, 11.0)
     assert h.state == uh.READY
-    assert uh.commit(h, replace(ev, receipt_at=None, receipt_deadline=None), 11.0).reason == "receipt_missing"
+    assert uh.commit(h, replace(ev, receipt_at=None, receipt_deadline=None, max_playback_rate=None), 11.0).reason == "receipt_missing"
     assert uh.commit(h, _receipt_evidence(8.0, 11.0), 11.0).reason == "receipt_regressed"
     assert uh.commit(h, _receipt_evidence(9.0, 11.0, max_age_s=30.0), 11.0).reason == "receipt_deadline_extended"
 
@@ -191,3 +191,39 @@ def test_same_clock_ready_retry_records_newer_receipt():
     assert refreshed.bound.receipt_at == 10.0
     assert uh.ready(refreshed, fresh, 11.0) is refreshed
     assert uh.commit(refreshed, ev, 11.0).reason == "receipt_regressed"
+
+
+@pytest.mark.parametrize("rate", [None, False, 0, 0.5, -1, float("nan"), float("inf"), "2"])
+def test_receipt_requires_verified_playback_rate_bound(rate):
+    assert _receipt_evidence(9.0, 10.0, max_playback_rate=rate) is None
+
+
+@pytest.mark.parametrize("rate", [1.0, 2.0])
+def test_ready_and_commit_deduct_receipt_age_from_wall_time_buffer(rate):
+    ev = _receipt_evidence(10.0, 10.0, max_playback_rate=rate)
+    budget = ev.contiguous_buffer_s / rate - 2.0
+    p = uh.prepare(uh.Handoff(), ev, 10.0, budget)
+    assert uh.ready(p, ev, 12.0).state == uh.READY  # exact boundary
+    assert uh.ready(p, ev, 12.01).reason == "buffer_short"
+    h = uh.ready(p, ev, 11.0)
+    assert uh.commit(h, ev, 12.01).reason == "buffer_short"
+    fresh = _receipt_evidence(12.0, 12.0, max_playback_rate=rate)
+    assert uh.commit(h, fresh, 12.01).state == uh.COMMITTED
+
+
+def test_rate_bound_change_and_same_receipt_inflation_require_reprepare():
+    ev = _receipt_evidence(10.0, 10.0, max_playback_rate=2.0)
+    h = uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 10.0), ev, 11.0)
+    assert h.state == uh.READY
+    changed = _receipt_evidence(11.0, 11.0, max_playback_rate=1.0)
+    assert uh.commit(h, changed, 11.0).reason == "playback_rate_bound_changed"
+    assert uh.commit(h, replace(ev, contiguous_buffer_s=100.0), 11.0).reason == "receipt_buffer_increased"
+    assert uh.interrupt(h, "rate_change").reason == "rate_change"
+
+
+def test_commit_never_extends_original_authority_deadline():
+    ev = _receipt_evidence(10.0, 10.0, expires_at=20.0)
+    h = uh.ready(uh.prepare(uh.Handoff(), ev, 10.0, 10.0), ev, 11.0)
+    fresh = _receipt_evidence(12.0, 12.0, expires_at=100.0)
+    committed = uh.commit(h, fresh, 12.0)
+    assert committed.state == uh.COMMITTED and committed.bound.expires_at == 20.0
