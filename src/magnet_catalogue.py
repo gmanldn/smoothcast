@@ -15,7 +15,10 @@ import paths
 import task_runtime
 from cache_privacy import ensure_private_directory
 
-_PROVIDERS = frozenset(("archive", "webtorrent"))
+_PROVIDERS = frozenset(("archive", "archive_texts", "webtorrent"))
+# Cached rows keep their reviewed origin name; historical rows never claim a swarm.
+_CACHED_LABELS = {"archive": "Cached archive", "archive_texts": "Cached Internet Archive books",
+                  "webtorrent": "Cached webtorrent"}
 # sqlite3.SQLITE_* constants exist only on Python 3.11+; fall back to the stable C codes.
 _TRANSIENT_CODES = (getattr(sqlite3, "SQLITE_BUSY", 5), getattr(sqlite3, "SQLITE_LOCKED", 6))
 _KINDS = frozenset(("book", "film", "music", "show"))
@@ -87,7 +90,7 @@ class Catalogue:
             clean.append((digest, provider, title, license_url, size, now, now))
             kind, archive_id = row.get("kind"), row.get("archive_id")
             kind = kind if isinstance(kind, str) and kind in _KINDS else "unknown"
-            archive_id = (archive_id if provider == "archive" and isinstance(archive_id, str)
+            archive_id = (archive_id if provider in ("archive", "archive_texts") and isinstance(archive_id, str)
                           and _ARCHIVE_ID.fullmatch(archive_id) else "")
             details.append((digest, provider, title, license_url, size, now, kind, archive_id))
         if not clean:
@@ -180,9 +183,9 @@ class Catalogue:
                 result = dict(row)
                 kind = result.pop("kind", None)
                 archive_id = result.pop("archive_id", None)
-                result.update(source="Cached " + result["provider"], seeders=None,
-                              seed_provenance="unknown", kind=kind if kind in _KINDS else "unknown")
-                if (result["provider"] == "archive" and isinstance(archive_id, str)
+                result.update(source=_CACHED_LABELS.get(result["provider"], "Cached " + result["provider"]),
+                              seeders=None, seed_provenance="unknown", kind=kind if kind in _KINDS else "unknown")
+                if (result["provider"] in ("archive", "archive_texts") and isinstance(archive_id, str)
                         and _ARCHIVE_ID.fullmatch(archive_id)):
                     result["archive_id"] = archive_id
                 found.setdefault(result["id"], result)

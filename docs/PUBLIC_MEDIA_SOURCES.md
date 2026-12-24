@@ -4,7 +4,7 @@ Reviewed 2026-12-05. This registry separates title search from BitTorrent peer d
 
 | Source | Discovery interface | Status |
 | --- | --- | --- |
-| Internet Archive | https://archive.org/advancedsearch.php and canonical item torrent metadata | Shipped. Explicit recognised licence URL, bounded results, authenticated infohash and safe media selection. |
+| Internet Archive | https://archive.org/advancedsearch.php and canonical item torrent metadata | Shipped. Explicit recognised licence URL, bounded results, authenticated infohash and safe media selection. Public-domain/CC books are additionally offered as copy-only discovery rows from the reviewed texts catalogue (#7985): lending-restricted items are excluded and documents never enter the queue or playback. |
 | WebTorrent | https://webtorrent.io/free-torrents; upstream https://github.com/webtorrent/webtorrent/blob/master/docs/free-torrents.md | Shipped pinned Blender film titles and hashes. Include all four films. The WIRED compilation is excluded: different licences and multi-track semantics need separate support. |
 | Public Domain Torrents | https://www.publicdomaintorrents.info/nshowcat.html?category=ALL | Candidate. The catalogue was reachable, but a linked HTTPS download endpoint could not be verified. Rights claims vary by jurisdiction. Require qualified fetch, explicit rights provenance, and actual torrent fixture before enabling. |
 | Wikimedia Commons | https://commons.wikimedia.org/wiki/Commons:Video | Candidate for direct media acquisition, not a magnet index. Require fixed-origin MediaWiki API search, per-file licence and verified download origin. |

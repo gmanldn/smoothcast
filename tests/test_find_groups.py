@@ -14,9 +14,10 @@ def _raw(*rows):
 def test_archive_candidates_map_mediatype_to_kind():
     raw = _raw({"identifier": "film-a", "title": "Open film", "licenseurl": LICENCE, "mediatype": "movies"},
                {"identifier": "song-a", "title": "Open film song", "licenseurl": LICENCE, "mediatype": "audio"},
-               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "texts"})
+               {"identifier": "book-a", "title": "Open film book", "licenseurl": LICENCE, "mediatype": "texts"},
+               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "software"})
     kinds = {row["archive_id"]: row["kind"] for row in links.archive_candidates(raw, "open film")}
-    assert kinds == {"film-a": "film", "song-a": "music", "odd-a": "unknown"}
+    assert kinds == {"film-a": "film", "song-a": "music", "book-a": "book", "odd-a": "unknown"}
 
 
 def test_archive_result_never_claims_a_seed_count():

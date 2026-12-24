@@ -2750,7 +2750,7 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == policy
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
-    assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    assert set(decode(body)["health"]) == {"archive", "archive_texts", "webtorrent"}
     # The dedicated host route accepts the entire bounded tracker list, even
     # when its JSON exceeds the generic action body limit.
     many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
