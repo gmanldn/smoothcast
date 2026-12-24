@@ -7,13 +7,16 @@ fixture, so no catalogue, peer, tracker or download is ever contacted. Run throu
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 import re
 import time
 
 import pytest
 
+import magnet_sources
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from store import Store
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -490,3 +493,98 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             ann.assert_clean()
     finally:
         room.close()
+
+
+class YouTubeFixtureProvider(FixtureProvider):
+    """Also answers YouTube search with one video per title; nothing leaves the host."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.youtube: list[str] = []
+
+    def search_youtube(self, value, cancelled) -> list[dict]:
+        self.youtube.append(value)
+        return [{"id": f"video{len(self.youtube):06d}", "title": f"{value} (top)"}]
+
+
+@contextmanager
+def _host_lists(tmp_path, monkeypatch, releases=()):
+    """A host at 320 px with the Find list tools open and a native YouTube TV."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    if releases:
+        Store(tmp_path / "find-daily.json").write({"releases": list(releases)})
+    room, provider = Room([]), YouTubeFixtureProvider()
+    room.server.link_readiness_provider = provider
+    room.server.is_host_client = lambda client: True
+    room.server.youtube_queue_enabled = lambda: True
+    added: list[tuple[str, str]] = []
+    dispatch = room.server.dispatch
+
+    def record(action, *args, **kwargs):
+        if action != "queue_youtube":
+            return dispatch(action, *args, **kwargs)
+        added.append((args[0]["url"], args[0]["title"]))
+        return "Added to Up Next"
+
+    room.server.dispatch = record
+    try:
+        with chromium() as browser:
+            host = Guest(browser, room, "Host", (320, 640))
+            host.open("findPanel")
+            host.page.locator("#findLists > summary").click()
+            yield host, provider, added
+            assert host.page.evaluate("document.documentElement.scrollWidth") <= 320
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+def _list_done(page, text: str) -> None:
+    page.wait_for_function("text => document.getElementById('findListStatus').textContent === text",
+                           arg=text, timeout=20000)
+
+
+def test_season_search_asks_for_each_episode_in_turn(tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+        page = host.page
+        page.locator("#findSeasonShow").fill("Sherlock")
+        page.locator("#findSeasonNumber").fill("2")
+        page.locator("#findSeasonEpisodes").fill("2")
+        page.locator("#findSeasonSearch").click()
+        _list_done(page, "2 of 2 titles searched.")
+        assert provider.queries == ["Sherlock S02E01", "Sherlock S02E02"]
+        assert page.locator("#findListRows .queue-item strong").all_inner_texts() == provider.queries
+        assert added == []
+
+
+def test_new_releases_from_the_daily_check_are_searched(tmp_path, monkeypatch):
+    rows = [{"title": "Fixture Release", "date": "2026-12-01"}]
+    with _host_lists(tmp_path, monkeypatch, rows) as (host, provider, added):
+        page = host.page
+        page.locator("#findReleasesSearch").click()
+        _list_done(page, "1 of 1 titles searched.")
+        assert provider.queries == ["Fixture Release"]
+        assert added == []
+
+
+def test_song_list_adds_the_top_youtube_result_of_each_song(tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+        page = host.page
+        page.locator("#findListText").fill("#EXTM3U\n#EXTINF:1,First Song\na.mp3\n#EXTINF:2,Second Song\nb.mp3")
+        page.locator("#findListSongs").click()
+        _list_done(page, "2 of 2 songs handled.")
+        assert provider.youtube == ["First Song", "Second Song"] and provider.queries == []
+        assert added == [("https://www.youtube.com/watch?v=video000001", "First Song (top)"),
+                         ("https://www.youtube.com/watch?v=video000002", "Second Song (top)")]
+
+
+def test_a_listed_title_adds_its_top_youtube_result_on_request(tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+        page = host.page
+        page.locator("#findListText").fill("Nosferatu")
+        page.locator("#findListSearch").click()
+        _list_done(page, "1 of 1 titles searched.")
+        assert added == [], "searching a list adds nothing by itself"
+        page.get_by_role("button", name="Add top YouTube result for Nosferatu").click()
+        page.locator("#findListRows").get_by_text("Added to Up Next: Nosferatu (top)").wait_for(timeout=8000)
+        assert added == [("https://www.youtube.com/watch?v=video000001", "Nosferatu (top)")]
