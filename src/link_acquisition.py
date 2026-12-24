@@ -1205,7 +1205,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
-        for provider, _, _ in providers:
+        for provider in futures:
             if provider in results:
                 partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
