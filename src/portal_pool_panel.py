@@ -197,7 +197,8 @@ _PANEL = STYLE + r"""
     const descending=direction==="desc";
     const numeric=field==="size"||field==="duration";
     const byTitle=(a,b)=>String(a.title||"").localeCompare(String(b.title||""),undefined,{numeric:true,sensitivity:"base"});
-    return loaded.filter(item=>(origin==="all"||item.source===origin)&&
+    // Magnet downloads are this room's files, so "Uploads" lists them too (#9122).
+    return loaded.filter(item=>(origin==="all"||item.source===origin||(origin==="shared"&&item.source==="magnet"))&&
       (state==="all"||(state==="unavailable"?item.state!=="ready":state==="receiving"?["receiving","waiting","downloading"].includes(item.state):item.state===state))).sort((a,b)=>{
       const av=a[field],bv=b[field];
       if(numeric){
