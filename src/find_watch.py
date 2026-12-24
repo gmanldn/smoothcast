@@ -18,6 +18,7 @@ import catalogue_https
 import external_identify
 import find_availability
 import find_availability_tmdb as tmdb
+import find_film_tmdb
 import paths
 import task_runtime
 from store import Store
@@ -71,6 +72,7 @@ class WatchService:
         self._country = country
         self._lock = threading.Lock()
         self._cache: dict = {}
+        self._films = find_film_tmdb.FilmDetails(clock)
 
     def _store(self) -> Store:
         return Store(self._path if self._path is not None else paths.state_dir() / "tmdb-key.json",
@@ -92,7 +94,15 @@ class WatchService:
         cache_privacy.write_private_json_atomic(path, {"api_key": text} if text else {})
         with self._lock:
             self._cache.clear()
+        self._films.clear()
         return bool(text)
+
+    def film_details(self, works: list) -> list:
+        """Posters and synopses for film works; unchanged, and no request, with no key."""
+        key = self._key()
+        if not key:
+            return works
+        return self._films.enrich(works, key, self._http_get, self._runtime or task_runtime.shared())
 
     def providers(self, query, kind) -> list[dict]:
         """Provider chips ``[{provider, offer_type, link}]``; ``[]`` with no key or on any fault."""
