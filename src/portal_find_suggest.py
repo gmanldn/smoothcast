@@ -25,7 +25,9 @@ def _library(server, query: str) -> dict:
             try:
                 return next(events)[1]  # yielded before any peer is asked
             finally:
-                events.close()
+                close = getattr(events, "close", None)  # only a generator has anything to release
+                if close is not None:
+                    close()
         engine = getattr(server, "library_search", None)
         return engine(query, 20, None) if engine is not None else {}
     except _LOCAL_FAULTS:
