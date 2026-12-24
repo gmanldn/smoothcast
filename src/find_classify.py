@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 
-from find_query import release_mark, work_order
+from find_query import listed_once, release_mark, work_order
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
 import find_seasons
@@ -198,7 +198,7 @@ def matching_works(name, candidates, *, this_year=None):
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
                          key=work_order(candidates[:MAX_WORK_CANDIDATES]))
-        output.extend(ordered[:MAX_WORKS_PER_KIND])
+        output.extend(listed_once(ordered)[:MAX_WORKS_PER_KIND])
     return output
 
 
@@ -242,8 +242,7 @@ def classify_with_works(query, lookup=None, override=None, *, coverage=None, vet
                  if external_identify._normal(row.get("title")) == wanted}
         if len(kinds) == 1 and kinds <= set(MEDIA_KINDS):
             classification = _result(kinds.pop(), 0.85, "exact title match in reviewed catalogue")
-    # A classifier shortcut or manual kind override must not erase the
-    # independent catalogue categories.
+    # A shortcut or manual kind override must still list the other categories.
     if callable(lookup) and not attempted:
         observe(name)
     return classification, work, matching_works(name, candidates)
