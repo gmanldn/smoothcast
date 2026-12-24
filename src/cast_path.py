@@ -189,8 +189,10 @@ class CastPathMixin:
         if not getattr(self, "_retry_in_flight", False):
             self._cast_tried = []  # a fresh user-initiated cast starts a new attempt history
         self._retry_in_flight = False
+        lost_previous = False
+
         def work():
-            nonlocal resolved_subs
+            nonlocal resolved_subs, lost_previous
             if cancel.is_set():
                 raise streamer.StreamError("Cast cancelled before handoff to the TV or speaker")
             enhancement_filters: tuple[str, ...] = ()
@@ -343,7 +345,12 @@ class CastPathMixin:
                     queue_metadata.file_fingerprint(path) != prewarm_fingerprint):
                 raise UserFacingError("The queued film changed. Try casting it again.", code="media.changed")
             trace_stage("fenced")  # media and target checks completed before handoff
-            if previous is not None:
+            # Direct playback needs its original caster until the next LOAD wins.
+            defer_direct = (
+                previous is not None and renderer is None and previous.mode == "direct"
+                and previous.state is not None and previous.state.device == device
+            )
+            if previous is not None and not defer_direct:
                 previous_state = previous.state
                 if (previous.mode == "transcode" and previous_state is not None
                         and previous_state.device == device):
@@ -357,6 +364,8 @@ class CastPathMixin:
             title = queue_metadata.media_title(path, media, display_name, fallback=pretty_title(path))
 
             def stop_if_cancelled_after_start():
+                if defer_direct:
+                    previous.stop(device, send_stop=False, replaced=True)
                 if cancel.is_set():
                     send_stop = renderer is not None
                     if renderer is None and session.mode == "transcode":
@@ -506,6 +515,10 @@ class CastPathMixin:
                         session.stop(device, send_stop=False)
                     except Exception:  # noqa: BLE001 - cleanup cannot mask startup failure
                         pass
+                if defer_direct and previous is self.session and previous.active():
+                    if not previous.retain_direct_after_failed_load(device):
+                        lost_previous = True
+                        previous.stop(device, send_stop=False)
                 raise
 
         def done(result):
@@ -663,6 +676,10 @@ class CastPathMixin:
                 self.busy = False
                 self._finish_delayed_close()
                 return
+            if lost_previous and previous is self.session:
+                self.now_playing = None
+                self.media = None
+                self._rebuild_queue()
             # Preserve the prior session on preflight failure.
             if previous is not None and previous is self.session and previous.active():
                 self.busy = False
