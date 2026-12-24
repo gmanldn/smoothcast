@@ -68,6 +68,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_web_controls_browser.py",
     "tests/test_portal_blade_rail_browser.py",
     "tests/test_portal_local_preview_first_frame_4410.py",
+    "tests/test_update_restart_now_9048.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
