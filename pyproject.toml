@@ -776,6 +776,7 @@ py-modules = [
     "torrent_metadata_cache",
     "torrent_requests",
     "torrent_swarm_sim",
+    "torznab_caps",
     "track_choices",
     "tracker_book",
     "tracker_probe",
