@@ -8,16 +8,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import selective_mutation as sm
 
 
-def test_the_unmutated_tree_passes():
-    assert sm.run_tests(None) == []
-
-
-# One test per mutant: each is a whole run of the git-backed cases, and all of them
-# in one test outran the 180 s per-test limit on hosted macOS (run 51594839167).
-@pytest.mark.parametrize(("old", "new"), [m[1:] for m in sm.MUTANTS],
-                         ids=[m[0] for m in sm.MUTANTS])
-def test_every_mutant_is_killed(old, new):
-    mutated = sm.mutate(sm.SOURCE.read_text(encoding="utf-8"), old, new)
+# The unmutated tree, then one case per mutant. Each is a whole run of the git-backed
+# cases; all of them in one case outran the 180 s limit on hosted macOS (run 51594839167).
+@pytest.mark.parametrize("mutant", [None, *sm.MUTANTS],
+                         ids=["unmutated", *(m[0] for m in sm.MUTANTS)])
+def test_baseline_passes_and_every_mutant_is_killed(mutant):
+    if mutant is None:
+        assert sm.run_tests(None) == []
+        return
+    mutated = sm.mutate(sm.SOURCE.read_text(encoding="utf-8"), *mutant[1:])
     assert sm.run_tests(mutated, first_failure=True), (
         "a guard in selective_tree.py has no test; add one that fails without it")
 
