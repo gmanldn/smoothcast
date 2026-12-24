@@ -117,6 +117,7 @@ def test_write_retry_only_retries_lock_contention():
                 error = sqlite3.OperationalError("locked")
                 error.sqlite_errorcode = getattr(sqlite3, "SQLITE_BUSY", 5)
                 raise error
+            return len(rows)
 
     calls, waits = [], []
     batch = ({"id": "ab" * 20},)
