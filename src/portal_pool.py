@@ -167,7 +167,13 @@ def _magnet_rows(server) -> list[dict]:
         return []
     rows: dict[object, dict] = {}
     held = jobs.retained()
-    for job in jobs.snapshot():
+    listed = jobs.snapshot()
+    live = {job["id"] for job in listed}
+    # Finished magnets whose receipt was evicted: listed only while the file is here.
+    older = [{"id": ident, "kind": "magnet", "stage": "ready", "title": "", "total": None,
+              "catalogue_size": None, "speculative": False, "superseded": False,
+              "interrupted": False} for ident in held if ident not in live]
+    for job in older + listed:
         if (job["kind"] != "magnet" or job["speculative"] or job["superseded"]
                 or (job["stage"] == "cancelled" and not job["interrupted"])):
             continue
