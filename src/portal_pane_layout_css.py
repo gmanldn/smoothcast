@@ -4,7 +4,7 @@
 # header, navigation, notices and scroll offsets) share --bar-h. Desktop
 # does not grow to accommodate a branding or status-control change.
 MASTHEAD_HEIGHT_CSS = r"""
-:root:has(#appBar){--bar-h:55px}
+:root:has(#appBar){--bar-h:92px}
 @media(max-width:760px){:root:has(#appBar){--bar-h:92px}}
 @media(max-width:560px){:root:has(#appBar){--bar-h:76px}}
 @media(max-width:960px){
@@ -86,12 +86,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 #appBar .site-tagline::before{content:"-";flex:none}
 #appBar .brand .site-mark{width:75px;height:75px}
 #appBar .brand .site-mark svg{width:51px;height:51px}
-/* The room shell uses the compact reference masthead at desktop widths (#6850).
-   Keep the large brand mark for tablet and phone layouts. */
-@media(min-width:761px){
- #appBar .brand .site-mark{width:40px;height:40px}
- #appBar .brand .site-mark svg{width:32px;height:32px}
-}
+/* #9017 (owner, 24 Dec): desktop keeps the tall 92px masthead and the 75px mark. Do not slim it. */
 @media(max-width:560px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 /* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark. */
 @media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:1.15rem}}
