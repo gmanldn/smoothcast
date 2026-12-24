@@ -25,6 +25,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+import catalogue_maintenance
 import link_acquisition
 import mesh_upload_cache
 import settings
@@ -62,6 +63,7 @@ class DaemonLinks:
         self._log = log
         self._lock = threading.Lock()
         self._closed = False
+        self._catalogue_scope = None
         self.provider: Any = None
 
     def attach(self) -> None:
@@ -77,6 +79,31 @@ class DaemonLinks:
             self._report("SmoothCast link acquisition unavailable: " + type(exc).__name__)
             return
         self._start_search(provider)
+        self._start_catalogue_maintenance()
+
+    def _current_catalogue_provider(self):
+        with self._lock:
+            stopping = getattr(self.server, "stopping", None)
+            if self._closed or (stopping is not None and stopping.is_set()):
+                return None
+            return self.provider
+
+    def _start_catalogue_maintenance(self) -> None:
+        if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            return
+        with self._lock:
+            if (self._closed or self._catalogue_scope is not None
+                    or "magnet" not in getattr(self.provider, "kinds", ())):
+                return
+            runtime = task_runtime.shared()
+            scope = runtime.scope()
+            self._catalogue_scope = scope
+            thread = runtime.spawn_daemon(
+                "room-catalogue-maintenance", scope,
+                lambda worker_scope: catalogue_maintenance.run(worker_scope, self._current_catalogue_provider))
+            if thread is None:
+                scope.cancel()
+                self._catalogue_scope = None
 
     def _start_search(self, provider) -> None:
         prepare = self._prepare
@@ -154,6 +181,8 @@ class DaemonLinks:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            if self._catalogue_scope is not None:
+                self._catalogue_scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
             jobs.close()
