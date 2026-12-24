@@ -4273,30 +4273,44 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
-  // #8747: a measured count also expires while the page stays open. It ages from first
-  // display (no guest/host clock comparison); repeating one measurement keeps its deadline.
+  // #8747: age measurements on the host clock, then use a local monotonic deadline.
   const SEED_FRESH_MS=__SC_SEED_FRESH_SECONDS__*1000,seedSeen=new Map();
-  let seedTimer=0;
-  function seedText(result){
-    if(!(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seeders_observed_at))return "Seeds not measured";
+  let seedTimer=0,seedTimerAt=Infinity;
+  function scheduleSeedExpiry(now,until){
+    if(until>=seedTimerAt)return;
+    if(seedTimer)clearTimeout(seedTimer);
+    seedTimerAt=until;seedTimer=setTimeout(expireSeeds,Math.max(0,until-now));
+  }
+  const seedRank=result=>{
+    if(!(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seed_provenance==="observed"&&
+      Number.isFinite(result.seeders_observed_at)&&result.seeders_observed_at>0&&Number.isFinite(result.seed_clock)))return -1;
+    const age=(result.seed_clock-result.seeders_observed_at)*1000;
+    if(age<0||age>=SEED_FRESH_MS)return -1;
+    const now=performance.now(),until=now+SEED_FRESH_MS-age;
     let seen=seedSeen.get(result.id);
     if(!seen||seen.at!==result.seeders_observed_at){
-      seen={at:result.seeders_observed_at,until:Date.now()+SEED_FRESH_MS};
+      seen={at:result.seeders_observed_at,until};
       seedSeen.delete(result.id);seedSeen.set(result.id,seen);
       if(seedSeen.size>500)seedSeen.delete(seedSeen.keys().next().value);
-      if(!seedTimer)seedTimer=setTimeout(expireSeeds,SEED_FRESH_MS);
-    }
-    return Date.now()<seen.until?result.seeders+" seeds (tracker-reported)":"Seeds not measured";
+    }else seen.until=Math.min(seen.until,until);
+    if(now>=seen.until)return -1;
+    scheduleSeedExpiry(now,seen.until);
+    return result.seeders;
+  };
+  function seedText(result){
+    const count=seedRank(result);
+    return count>=0?count+" seeds (tracker-reported)":"Seeds not measured";
   }
   function expireSeeds(){
-    const now=Date.now(),due=new Set([...seedSeen].filter(([,seen])=>!seen.stripped&&seen.until<=now).map(([id])=>id));
+    seedTimer=0;seedTimerAt=Infinity;
+    const now=performance.now(),due=new Set([...seedSeen].filter(([,seen])=>!seen.stripped&&seen.until<=now).map(([id])=>id));
     // Only the last match is the seed segment; a title or creator may look like one.
     const strip=text=>text.replace(/\d+ seeds \(tracker-reported\)(?![^]*seeds \(tracker-reported\))/,"Seeds not measured");
     for(const [id,entry] of rows)if(due.has(id)){entry.meta.textContent=strip(entry.meta.textContent);entry.freshMeta=strip(entry.freshMeta)}
     for(const [id,row] of progressRows)if(due.has(id))row._meta.textContent=strip(row._meta.textContent);
     for(const id of due)seedSeen.get(id).stripped=true;
     const next=Math.min(...[...seedSeen.values()].map(seen=>seen.until).filter(until=>until>now));
-    seedTimer=Number.isFinite(next)?setTimeout(expireSeeds,next-now):0;
+    if(Number.isFinite(next))scheduleSeedExpiry(now,next);
   }
   function metaText(result){
     const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
@@ -4713,7 +4727,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
             progressRows.set(result.id,row);progressBox.append(row);
           }
           row._title.textContent=result.title||"Open media";
-          row._meta.textContent=metaText(result);
+          row._meta.textContent=metaText({...result,seed_clock:payload.seed_clock});
         }
         searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
         applyKind();
@@ -4729,11 +4743,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
       }
-      const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
-        return [r&&[0,1,2].includes(rank)?{...r,title_match_rank:rank}:r,i];
+        const row=r?{...r,seed_clock:response.seed_clock}:r;
+        return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();

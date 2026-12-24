@@ -2564,7 +2564,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 def on_source(source, rows):
                     if not cancelled():
-                        send_event("source", {"source": source, "results": rows})
+                        send_event("source", {"source": source, "results": rows, "seed_clock": time.time()})
 
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
@@ -2614,6 +2614,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 portal_find_watch.decorate(self.server, owner, handler_name, payload)
+                if handler_name in {"search_magnets", "search_magnets_stream"}:
+                    payload["seed_clock"] = time.time()
                 if progressive:
                     self._send_sse_event("final", payload)
                     self._send_sse_event("done", {})
