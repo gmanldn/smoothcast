@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections import deque
 import threading
+from threading import current_thread
 import time
 import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -251,7 +252,10 @@ class Runtime:
                 clean = False
                 overdue.append(f"pool:{labels.get(future, 'unknown')}")
         for thread in threads:
-            thread.join(max(0.0, end - time.monotonic()))
+            # A managed daemon may itself initiate shutdown. It cannot join
+            # itself, and remains overdue until it returns to its caller.
+            if thread is not current_thread():
+                thread.join(max(0.0, end - time.monotonic()))
             if thread.is_alive():
                 clean = False
                 overdue.append(f"thread:{thread.name}")
