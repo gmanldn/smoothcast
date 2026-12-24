@@ -1,6 +1,8 @@
 """Pure presentation of the host magnet discovery settings."""
 from __future__ import annotations
 
+import torrent_search_links_view
+
 
 def panel_html() -> str:
     return """
@@ -8,6 +10,8 @@ def panel_html() -> str:
 <h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
 <p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
 <form id="magnetSettingsForm">
+<!--SC_SEARCH_LINKS-->
+<h5>Catalogues and peer discovery</h5>
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingArchive"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox" aria-describedby="magnetArchiveHelp"><span id="magnetArchiveHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds public-domain and openly licensed films held by the Internet Archive. <span id="magnetHealthArchive"></span></span></label>
 <label class="host-setting" for="magnetSettingWebtorrent"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox" aria-describedby="magnetWebtorrentHelp"><span id="magnetWebtorrentHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds the reviewed WebTorrent open-film catalogue to Find results. <span id="magnetHealthWebtorrent"></span></span></label>
@@ -16,7 +20,7 @@ def panel_html() -> str:
 <label class="host-setting" for="magnetSettingDht"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox" aria-describedby="magnetDhtHelp"><span id="magnetDhtHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds peers without any tracker, so downloads still start when trackers are down. Default on; needs a qualified peer-capable worker.</span></label>
 </div>
 <div class="tracker-manager">
-<div class="tracker-heading"><h5>My trackers</h5><span id="magnetTrackerCount" class="field-hint"></span></div>
+<div class="tracker-heading"><h6>My trackers, in priority order</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
 <p class="field-hint">Your priority list. New authorised downloads try these before the managed list. Trackers are public announce endpoints, not title catalogues.</p>
 <ul id="magnetTrackerRows" aria-label="My trackers in priority order"></ul>
 <label class="host-setting" for="magnetTrackerImport"><strong>Add trackers</strong>
@@ -32,12 +36,12 @@ def panel_html() -> str:
 </div>
 <div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
-</form></section>"""
+</form></section>""".replace("<!--SC_SEARCH_LINKS-->\n", torrent_search_links_view.SETTINGS_HTML)
 
 
 def settings_script() -> str:
     """Host Settings script for the magnet panel, spliced into the room page's main script scope."""
-    return _SETTINGS_SCRIPT.rstrip("\n")
+    return (torrent_search_links_view.script() + _SETTINGS_SCRIPT).rstrip("\n")
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
@@ -65,8 +69,12 @@ function mergeTrackerDraft(current, additions, limit){
   if(entries.length>limit)return {error:"Maximum "+limit+" distinct trackers. Remove an entry first.",entries:current};
   return {entries,error:null};
 }
-function setTrackerDraft(entries){$("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers()}
+function setTrackerDraft(entries){
+  for(const value of entries){const url=trackerCandidate(value);if(url)magnetCatalogue.add(url)}
+  $("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers();
+}
 function paintMagnetTrackers(){
+  paintTrackerTicks();
   const list=$("magnetTrackerRows"),count=$("magnetTrackerCount");if(!list||!count)return;
   const entries=trackerDraft();count.textContent=entries.length+" / "+magnetTrackerLimit;
   list.replaceChildren();
@@ -132,7 +140,14 @@ function renderMagnetSettings(data){
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
   if(Number.isSafeInteger(data.tracker_limit)&&data.tracker_limit>0)magnetTrackerLimit=data.tracker_limit;
+  if(Number.isSafeInteger(data.search_link_limit)&&data.search_link_limit>0)magnetLinkLimit=data.search_link_limit;
+  if(data.search_links){
+    magnetSavedLinks=data.search_links.map(l=>({...l}));magnetLinkDraft=data.search_links.map(l=>({...l}));
+    resetMagnetLinkEditor();paintMagnetLinks();
+  }
   setTrackerDraft(policy.trackers);
+  for(const url of data.tracker_catalogue||[])magnetCatalogue.add(url);
+  paintTrackerTicks();
   if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;renderManagedTrackers(data.tracker_book);renderTrackerLists(data.tracker_book)}
   renderMagnetHealth(health);
 }
@@ -192,6 +207,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
     trackers:merged.entries,
     use_harvested_trackers:$("magnetSettingHarvested").checked};
   if(Object.keys(lists).length)policy.tracker_lists=lists;
+  policy.search_links=magnetLinkDraft;
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
