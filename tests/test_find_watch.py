@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -57,7 +58,8 @@ def test_key_returns_deduped_chips_caches_and_never_leaks_the_key(service, tmp_p
     calls = len(service.getter.urls)
     assert service.providers("alien (1979)", "film") == rows and len(service.getter.urls) == calls
     assert service.providers("Alien (1979)", "music") == [] and len(service.getter.urls) == calls
-    assert oct((tmp_path / "tmdb.json").stat().st_mode & 0o777) == "0o600"
+    if os.name != "nt":  # Windows has no POSIX mode bits; the per-user profile ACL is the boundary
+        assert oct((tmp_path / "tmdb.json").stat().st_mode & 0o777) == "0o600"
 
 
 def test_bad_key_shape_is_refused_and_empty_clears(service):

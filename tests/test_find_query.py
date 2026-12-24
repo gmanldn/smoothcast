@@ -89,12 +89,13 @@ def test_archive_failure_names_its_cause():
 
 
 def test_archive_fetch_error_carries_the_cause(tmp_path):
-    import stat
+    import sys
     import time
     import pytest
-    script = tmp_path / "launcher"
-    script.write_text("#!/bin/sh\nexit 6\n")
-    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    # A portable stand-in: Python is the launcher and runs a "curl" that exits 6.
+    script = tmp_path / "curl.py"
+    script.write_text("raise SystemExit(6)\n")
     with pytest.raises(links.LinkError) as caught:
-        links._archive_fetch(str(script), "curl", "https://archive.org/x", 1000, lambda: False, time.monotonic() + 5)
+        links._archive_fetch(sys.executable, str(script), "https://archive.org/x", 1000, lambda: False,
+                             time.monotonic() + 5)
     assert "could not resolve archive.org" in str(caught.value)
