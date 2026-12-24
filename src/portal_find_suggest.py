@@ -63,7 +63,7 @@ def _remote(handler, query: str) -> list[dict]:
             getattr(server, "link_readiness_provider", None),
             lambda: superseded() or not server.session_key_active(key), deadline)
 
-    return _lookups(server).search(key, url, fetch_for)
+    return _lookups(server).search(key, url, fetch_for, query)
 
 
 def post(handler, body: dict) -> None:
