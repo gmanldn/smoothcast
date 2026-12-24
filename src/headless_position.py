@@ -48,20 +48,18 @@ class StreamClock:
                 seconds = None if isinstance(current, bool) else float(current) if isinstance(current, (int, float)) else None
             except OverflowError:
                 seconds = None
-            if seconds is None:
+            if seconds is None or not math.isfinite(seconds) or seconds < 0:
                 self._set_display_state(state)
                 return
             position = playback_state.absolute_encoded_position(
                 self._offset, seconds, self._duration or 0.0, speed=self._speed)
             if position is not None:
-                # Cast can report a transient zero while the existing HLS
-                # session re-buffers. Do not rewind recovery or the UI to its
-                # original offset on that placeholder. An acknowledged seek
-                # updates the display base, and a PLAYING sample is authoritative.
-                if (state == "BUFFERING" and current == 0
-                        and self._position > self._offset + 1
+                # A buffering receiver can briefly reset its transport clock.
+                # A backward sample must not rewind either anchor until a
+                # confirmed PLAYING/PAUSED sample or acknowledged seek agrees.
+                if (state == "BUFFERING" and position < self._position
                         and self._display_base is not None
-                        and self._display_base > self._offset + 1):
+                        and position < self._display_base):
                     self._set_display_state("BUFFERING")
                     return
                 self._position = position
