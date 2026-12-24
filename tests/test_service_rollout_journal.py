@@ -68,6 +68,20 @@ def test_wrong_owner_and_future_schema_refused(journal):
         assert db.execute("PRAGMA user_version").fetchone() == (2,)
 
 
+def test_garbage_bytes_journal_fails_closed_and_is_preserved(journal):
+    """A corrupt file is never read as idle, written through or re-enrolled (#8929)."""
+    garbage = bytes(range(256)) * 16
+    journal.path.write_bytes(garbage)
+    proof = RecoveryProof(1, "mesh", NEW, "new-birth", True, True, True)
+    for operation in (journal.read, lambda: journal.record(FIRST, "intent"),
+                      lambda: journal.reconcile(FIRST, proof)):
+        with pytest.raises(sqlite3.DatabaseError, match="not a database"):
+            operation()
+    with pytest.raises(FileExistsError):
+        journal.initialise()
+    assert journal.path.read_bytes() == garbage
+
+
 @pytest.mark.parametrize("change", [{"owned": False}, {"healthy": 1}, {"continuity": None},
                                       {"serial": True}, {"serial": 2}, {"service": "portal"},
                                       {"sha": NEXT}, {"instance": "old-birth"}])
