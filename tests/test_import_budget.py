@@ -69,6 +69,19 @@ def test_deferred_modules_are_lazy_in_source():
         assert needle not in top, f"{name} imports {needle.strip()} at module level"
 
 
+def test_occasional_features_are_not_loaded_at_daemon_import():
+    """Headroom under MAX_MODULES came from loading these on first use (#9302)."""
+    deferred = ("activity_feed", "catalogue_maintenance", "delivery_path", "find_lookup", "library_replication",
+                "magnet_index_migration", "matroska_index", "mesh_files", "photo_slideshow", "playlist_formats",
+                "portal_browser_ranges", "portal_route_label", "portal_share_files", "torrent_intake", "upload_probe")
+    script = ("import sys\nimport sc_core_daemon\n"
+              f"print([m for m in {deferred!r} if m in sys.modules])\n")
+    result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT / "src",
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[]"
+
+
 def test_peer_discovery_still_works_with_lazy_zeroconf(monkeypatch):
     import peer_discovery
     assert peer_discovery.Zeroconf is None                       # nothing resolved at import

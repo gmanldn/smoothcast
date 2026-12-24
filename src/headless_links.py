@@ -25,7 +25,6 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-import catalogue_maintenance
 import link_acquisition
 import mesh_upload_cache
 import settings
@@ -98,6 +97,7 @@ class DaemonLinks:
             runtime = task_runtime.shared()
             scope = runtime.scope()
             self._catalogue_scope = scope
+            import catalogue_maintenance
             thread = runtime.spawn_daemon(
                 "room-catalogue-maintenance", scope,
                 lambda worker_scope: catalogue_maintenance.run(

@@ -10,7 +10,6 @@ from contextlib import closing
 from pathlib import Path
 
 import error_log
-import magnet_index_migration
 import paths
 import search_query
 import task_runtime
@@ -363,6 +362,7 @@ def commit_observations(provider: str, rows) -> bool:
 
 def cached_results(text: str, policy: dict) -> list[dict]:
     """Advisory retained results; live provider policy remains authoritative."""
+    import magnet_index_migration
     providers = tuple(name for name in _PROVIDERS if policy.get(name) is True)
     try:
         catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
