@@ -53,6 +53,7 @@ smoothcast-gui = "cli:main"
 [tool.setuptools]
 packages = ["smoothcast_assets"]
 py-modules = [
+    "service_lifecycle_fence",
     "a11y_audit",
     "a11y_prefs",
     "ab_repeat",
