@@ -19,7 +19,8 @@ HEAD = "a" * 40
 NOW = 100_000.0
 
 
-def check(age=3 * 3600, conflicts=None, approvals=None, seen=None, labels=({"name": "ready"},)):
+def check(age=3 * 3600, conflicts=None, approvals=None, seen=None, labels=({"name": "ready"},),
+          holds=None):
     calls, told = [], []
     created = datetime.fromtimestamp(NOW - age, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -29,7 +30,7 @@ def check(age=3 * 3600, conflicts=None, approvals=None, seen=None, labels=({"nam
                             "headRefName": "sc/issue-12-abc", "labels": list(labels)}]) if args[:2] == ("pr", "list") else ""
 
     kept = stuck_prs.check(gh=gh, repo="o/r", label="ready", conflicts=conflicts or {},
-                           approvals=approvals or {}, seen=seen or {}, now=NOW,
+                           approvals=approvals or {}, seen=seen or {}, now=NOW, holds=holds,
                            tell=lambda *a: told.append(a), log=lambda *a: None)
     return kept, calls, told
 
@@ -39,6 +40,11 @@ def test_stuck_pr_is_announced_once_per_head_and_reason():
     kept, _calls, told = check()
     assert len(told) == 1
     assert not check(seen=kept)[2]
+
+
+def test_a_held_pr_is_announced_with_the_reason_it_is_held():
+    told = check(holds={"7": {"head": HEAD, "reason": "Debt ratchets failed: x"}})[2]
+    assert told[0][1] == "held: Debt ratchets failed: x"
 
 
 def test_unlabelled_pr_is_flagged_too():
