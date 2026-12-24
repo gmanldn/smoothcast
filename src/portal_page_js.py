@@ -3939,7 +3939,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const q=input.value.trim();
     // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
     // Launch both independently; local search and either provider may stall.
-    if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
+    if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
     run();
   }
@@ -4134,17 +4134,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(!linkCapabilities.magnet_search){
-      panel.hidden=false;
-      const message=$("magnetAvailability").textContent;
-      status.textContent=message;
-      if(rows.size){
-        staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";
-        applyKind();
-        if(!status.textContent.includes(staleNote))status.textContent=staleNote;
-      }
-      return;
-    }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
@@ -4520,7 +4509,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
     const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;

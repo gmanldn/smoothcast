@@ -201,13 +201,19 @@ function run(){events.push("local");local++}
 submitFind();
 assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
 events=[];submitFind();assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
-for(const q of ["", "ab", "artist:local"]){
+for(const q of ["Open film: The sequel","A second: An example: Part two","The Artist: A story"]){
   input.value=q;events=[];submitFind();
-  assert.deepEqual(events,["sc-find-submit","local"]);
+  assert.deepEqual(events,["sc-find-submit","sc-find-external","local"],q);
+}
+for(const q of ["", "ab", "artist:local","Kind:film Open film",'artist:"Local person"',
+  "album:private","year:1990s","on:bedroom","creator:local","https://example.invalid/private",
+  "C:\\private\\film.mkv","magnet:?xt=urn:btih:example","mailto:name@example.invalid"]){
+  input.value=q;events=[];submitFind();
+  assert.deepEqual(events,["sc-find-submit","local"],q);
 }
 input.value="Other film";csrf="";events=[];submitFind();
 assert.deepEqual(events,["sc-find-submit","local"]);
-assert.equal(local,6);
+assert.equal(local,19);
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
