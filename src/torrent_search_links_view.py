@@ -77,6 +77,8 @@ async function loadSharedFind(){
   findSharedAfter=Date.now()+60000;const session=csrf;
   try{
     const response=await fetch("/api/find/links",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    // Busy or restarting is no answer: keep what is shown. A refusal (403) withdraws it.
+    if(!response.ok&&response.status!==403){findSharedAfter=Date.now()+10000;return}
     const data=response.ok?await response.json():{};
     if(session!==csrf||lastRoom?.can_rename===true)return;
     magnetSavedLinks=data.search_links||[];paintMagnetSearchLinks(findShownQuery);
