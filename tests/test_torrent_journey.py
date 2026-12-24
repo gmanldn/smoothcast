@@ -1,0 +1,348 @@
+"""Offline torrent journey: pasted magnet to verified queue delivery (#9126, parent #9122).
+
+The real LinkJobs drives the real CommandProvider. Only aria2c and ffprobe are
+faked: no network, processes or receivers. Torrents are synthetic; public-domain
+titles are used as ordinary file names. The single-file happy path and worker
+failures are in test_ring1_mock_torrent.py; this covers the rest of the journey.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+import headless_links
+import link_acquisition as acquisition
+import magnet_cache
+import magnet_sources
+import tracker_book
+
+OWNER = "k" * 64
+BUNNY = "Big Buck Bunny.mp4"
+
+
+def _bencode(value):
+    if isinstance(value, int):
+        return b"i" + str(value).encode() + b"e"
+    if isinstance(value, bytes):
+        return str(len(value)).encode() + b":" + value
+    if isinstance(value, list):
+        return b"l" + b"".join(map(_bencode, value)) + b"e"
+    return b"d" + b"".join(_bencode(k) + _bencode(v) for k, v in sorted(value.items())) + b"e"
+
+
+def _torrent(name, files=None, *, size=None):
+    """(metadata, magnet, info) for one file, or ``files`` as (path parts, bytes[, extra])."""
+    info = {b"name": name.encode()}
+    if files is None:
+        total = info[b"length"] = len(_content(name)) if size is None else size
+    else:
+        info[b"files"] = [{b"length": len(data), b"path": [p if isinstance(p, bytes) else p.encode()
+                           for p in parts], **(extra[0] if extra else {})}
+                          for parts, data, *extra in files]
+        total = sum(len(item[1]) for item in files)
+    piece = 1024 * 1024  # keeps an over-limit torrent's hash list under the metadata cap
+    info[b"piece length"], info[b"pieces"] = piece, b"x" * (20 * ((total + piece - 1) // piece))
+    raw = _bencode(info)
+    magnet = "magnet:?xt=urn:btih:" + hashlib.sha1(raw).hexdigest()
+    return b"d4:info" + raw + b"e", magnet, raw
+
+
+def _content(name):
+    return b"synthetic media: " + name.encode()
+
+
+class Swarm:
+    """Fake aria2c: answers metadata requests and writes only the selected file."""
+
+    def __init__(self):
+        self.torrents = {}
+        self.commands = []
+        self.selected = []
+        self.hold = threading.Event()      # set to stall the payload download
+        self.stalled = threading.Event()
+
+    def add(self, name, files=None, **kw):
+        raw, magnet, info = _torrent(name, files, **kw)
+        self.torrents[magnet] = (raw, info, name, files)
+        return magnet
+
+    def run(self, tool, args, directory, cancelled, progress, deadline, watch=None):
+        if "--bt-metadata-only=true" in args:
+            self.commands.append("metadata")
+            raw = self.torrents[args[-1]][0]
+            (directory / (args[-1].rsplit(":", 1)[1] + ".torrent")).write_bytes(raw)
+            return
+        self.commands.append("payload")
+        clean = Path(args[-1]).read_bytes()
+        _raw, _info, name, files = next(t for t in self.torrents.values() if clean == b"d4:info" + t[1] + b"e")
+        index = int(next(a for a in args if a.startswith("--select-file=")).split("=")[1])
+        self.selected.append(index)
+        if files is None:
+            relative, data = Path(name), _content(name)
+        else:
+            parts, data = files[index - 1][:2]
+            relative = Path(name, *parts)
+        target = Path(next(a for a in args if a.startswith("--dir="))[len("--dir="):]) / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data[:4])
+        progress(4, len(data))
+        self.stalled.set()
+        end = time.monotonic() + 30
+        while self.hold.is_set():
+            if cancelled():
+                raise acquisition.LinkError(409, "cancelled")
+            assert time.monotonic() < end, "stalled download was never released"
+            time.sleep(0.01)
+        target.write_bytes(data)
+        progress(len(data), len(data))
+
+
+@pytest.fixture
+def room(monkeypatch, tmp_path):
+    swarm = Swarm()
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
+    book = tracker_book.Book(tmp_path / "trackers.json")
+    assert book.set_enabled(False)
+    monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
+    monkeypatch.setattr(tracker_book, "Book", lambda: book)
+    monkeypatch.setattr(acquisition, "_MAGNET_CACHE", magnet_cache.Cache())
+
+    provider = acquisition.CommandProvider(("magnet",))
+    provider.launcher, provider.probe = "/fixture/sandbox", "/fixture/ffprobe"
+    provider.tools["magnet"] = "/fixture/aria2c"
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
+    monkeypatch.setattr(provider, "_run", swarm.run)
+    monkeypatch.setattr(acquisition.subprocess, "run",
+                        lambda *args, **kw: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    spawned = []  # a failure raised on the job thread would only fail the job
+
+    def popen(*args, **kw):
+        spawned.append(args)
+        raise OSError("the offline journey started a process")
+
+    monkeypatch.setattr(acquisition.subprocess, "Popen", popen)
+
+    opened, delivered = [], []
+
+    def open_jobs(root=tmp_path / "jobs", deliver=None):
+        jobs = acquisition.LinkJobs(root, provider, deliver or (lambda owner, path: delivered.append(path)),
+                                    lambda owner: True)
+        opened.append(jobs)
+        return jobs
+
+    yield SimpleNamespace(swarm=swarm, provider=provider, open=open_jobs, delivered=delivered,
+                          root=tmp_path / "jobs", tmp=tmp_path)
+    swarm.hold.clear()
+    for jobs in opened:
+        _close(jobs)
+    assert not spawned
+
+
+def _wait(predicate, seconds=30):
+    end = time.monotonic() + seconds
+    while not predicate():
+        assert time.monotonic() < end, "acquisition did not reach the expected state"
+        time.sleep(0.01)
+
+
+def _close(jobs):
+    worker = jobs._worker  # it holds the journal lock until it exits
+    jobs.close()
+    if worker is not None:
+        worker.join(30)
+        assert not worker.is_alive()
+
+
+def _row(jobs, ident):
+    return next(row for row in jobs.snapshot(OWNER) if row["id"] == ident)
+
+
+def _finish(jobs, ident):
+    _wait(lambda: _row(jobs, ident)["stage"] in acquisition.TERMINAL)
+    return _row(jobs, ident)
+
+
+def _journal(root):
+    return json.loads((root / "acquisition-journal.json").read_text())["jobs"]
+
+
+@pytest.mark.parametrize("name, files, selected, expected", [
+    (BUNNY, None, 1, BUNNY),
+    ("Sintel", [(["Sintel.en.srt"], b"subtitle"), (["Sintel.mp4"], b"the film itself, largest"),
+                (["poster.jpg"], b"p" * 200)], 2, "Sintel.mp4"),
+    ("Blender Open Movies", [(["trailers", "Tears of Steel teaser.mp4"], b"teaser"),
+                             (["films", "Elephants Dream (2006).mkv"], b"the whole feature")],
+     2, "Elephants Dream (2006).mkv"),
+])
+def test_pasted_magnet_delivers_one_well_formed_queue_entry(room, name, files, selected, expected):
+    """Single and multi-file torrents queue the chosen media under its own name."""
+    magnet = room.swarm.add(name, files)
+    dispatched = []
+    server = SimpleNamespace(link_jobs=None, link_readiness_provider=None, stopping=threading.Event(),
+                             dispatch=lambda action, payload: dispatched.append((action, payload)),
+                             session_key_active=lambda key: key == OWNER)
+    links = headless_links.DaemonLinks(server, room.tmp, {"portal_link_magnet": True},
+                                       provider_factory=lambda kinds: room.provider,
+                                      spawn=lambda name, work: None)  # no search qualification
+    links.attach()
+    jobs = server.link_jobs
+    try:
+        pasted = "  " + magnet + "&dn=ignored&tr=http%3A%2F%2F127.0.0.1%2F  "
+        ident = jobs.submit(OWNER, pasted, "paste-1")
+        row = _finish(jobs, ident)
+        assert row["stage"] == "ready" and row["title"] == expected
+        assert jobs.submit(OWNER, pasted, "paste-1") == ident  # a lost response adds nothing
+    finally:
+        _close(jobs)
+        links.close()
+    assert room.swarm.commands == ["metadata", "payload"] and room.swarm.selected == [selected]
+    [(action, entry)] = dispatched
+    path = Path(entry["path"])
+    assert action == "queue_add" and entry["name"] == expected == path.name
+    assert entry["_portal_source"] == "link" and entry["_portal_auth_key"] == OWNER
+    assert path.is_absolute() and path.resolve().is_relative_to((jobs.root / ident).resolve())
+    size = path.stat().st_size
+    assert row["received"] == row["total"] == size
+    [receipt] = _journal(jobs.root)
+    assert receipt["kind"] == "magnet" and magnet.endswith(receipt["identity"])
+    assert receipt["stage"] == "ready" and receipt["size"] == size
+    assert receipt["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert expected not in json.dumps(receipt)
+
+
+def _refused(room, jobs, ident):
+    row = _finish(jobs, ident)
+    assert row["stage"] == "failed" and row["can_retry"]
+    assert room.swarm.commands == ["metadata"], "payload download must never start"
+    assert not room.delivered and not (room.root / ident).exists()
+    assert _journal(room.root)[-1]["stage"] == "failed"
+    return row
+
+
+@pytest.mark.parametrize("hostile", [
+    (["..", "escape.mp4"], b"media"), (["/etc", "passwd.mp4"], b"media"), (["CON.mp4"], b"media"),
+    (["bidi\u202e4pm.mp4"], b"media"), (["sintel.MP4"], b"media"),
+    (["link.mp4"], b"media", {b"attr": b"l"}), ([b"bad\xff.mp4"], b"media"),
+], ids=["traversal", "absolute", "device", "bidi", "case-duplicate", "symlink", "not-utf8"])
+def test_hostile_file_name_in_a_multi_file_torrent_downloads_nothing(room, hostile):
+    magnet = room.swarm.add("Sintel", [(["Sintel.mp4"], b"the film itself"), hostile])
+    jobs = room.open()
+    row = _refused(room, jobs, jobs.submit(OWNER, magnet, "hostile"))
+    assert str(room.tmp) not in row["error"] and "passwd" not in row["error"]
+
+
+@pytest.mark.parametrize("name", ["../escape.mp4", "CON.mp4", "bidi\u202e4pm.mp4"],
+                         ids=["traversal", "device", "bidi"])
+def test_hostile_name_on_a_single_file_torrent_downloads_nothing(room, name):
+    magnet = room.swarm.add(name)
+    jobs = room.open()
+    _refused(room, jobs, jobs.submit(OWNER, magnet, "hostile"))
+
+
+@pytest.mark.parametrize("name, files, kwargs, reason", [
+    (BUNNY, None, {"size": acquisition.MAX_BYTES + 1}, "2 GiB"),
+    ("Sintel", [([f"{n}.mp4"], b"x") for n in range(acquisition.MAX_FILES + 1)], {}, "metadata is invalid"),
+    ("Sintel", [(["readme.txt"], b"text"), (["setup.exe"], b"binary")], {}, "no supported audio or video"),
+], ids=["over-size", "over-file-count", "no-media"])
+def test_over_limit_or_unplayable_torrent_is_refused_from_metadata(room, name, files, kwargs, reason):
+    magnet = room.swarm.add(name, files, **kwargs)
+    jobs = room.open()
+    assert reason in _refused(room, jobs, jobs.submit(OWNER, magnet, "limit"))["error"]
+
+
+def test_speculative_prefetch_over_its_byte_cap_downloads_no_payload(room):
+    magnet = room.swarm.add(BUNNY)
+    jobs = room.open()
+    row = _finish(jobs, jobs.submit_speculative(OWNER, magnet, len(_content(BUNNY)) - 1))
+    assert row["stage"] == "failed" and "allowance" in row["error"]
+    assert room.swarm.commands == ["metadata"] and not room.delivered
+
+
+def test_cancel_mid_download_queues_nothing_and_retry_completes_once(room):
+    magnet = room.swarm.add(BUNNY)
+    room.swarm.hold.set()
+    jobs = room.open()
+    ident = jobs.submit(OWNER, magnet, "first")
+    assert room.swarm.stalled.wait(30)
+    assert _row(jobs, ident)["received"] == 4
+    jobs.cancel(OWNER, ident)
+    assert _finish(jobs, ident)["stage"] == "cancelled"
+    _wait(lambda: not (room.root / ident).exists())
+    assert not room.delivered
+    room.swarm.hold.clear()
+    again = jobs.retry(OWNER, ident)
+    assert _finish(jobs, again)["stage"] == "ready"
+    assert [path.name for path in room.delivered] == [BUNNY]
+
+
+def test_room_restart_mid_download_waits_for_an_explicit_retry(room):
+    magnet = room.swarm.add(BUNNY)
+    room.swarm.hold.set()
+    first = room.open()
+    ident = first.submit(OWNER, magnet, "first")
+    assert room.swarm.stalled.wait(30)
+    _close(first)
+    room.swarm.hold.clear()
+
+    jobs = room.open()
+    row = _row(jobs, ident)
+    assert row["stage"] == "cancelled" and row["interrupted"] and row["can_retry"]
+    assert room.swarm.commands == ["metadata", "payload"] and not room.delivered
+    again = jobs.retry(OWNER, ident)
+    assert _finish(jobs, again)["stage"] == "ready"
+    assert [path.read_bytes() for path in room.delivered] == [_content(BUNNY)]
+
+
+def test_crash_mid_download_never_resumes_or_queues_partial_bytes(room):
+    magnet = room.swarm.add(BUNNY)
+    room.swarm.hold.set()
+    live = room.open()
+    ident = live.submit(OWNER, magnet, "first")
+    assert room.swarm.stalled.wait(30)
+    crashed = room.tmp / "crashed"  # exactly what a killed process leaves on disk
+    shutil.copytree(room.root, crashed, ignore=shutil.ignore_patterns(".acquisition.lock"))
+    _close(live)
+    room.swarm.hold.clear()
+
+    jobs = room.open(crashed)
+    assert _row(jobs, ident)["stage"] == "failed"
+    assert room.swarm.commands == ["metadata", "payload"] and not room.delivered
+    again = jobs.retry(OWNER, ident)
+    assert again != ident and _finish(jobs, again)["stage"] == "ready"
+    [path] = room.delivered
+    assert path.read_bytes() == _content(BUNNY) and path.is_relative_to(crashed / again)
+
+
+def test_finished_magnet_is_requeued_after_restart_without_downloading_again(room):
+    magnet = room.swarm.add(BUNNY)
+    first = room.open()
+    assert _finish(first, first.submit(OWNER, magnet, "first"))["stage"] == "ready"
+    _close(first)
+    jobs = room.open()
+    assert _finish(jobs, jobs.submit(OWNER, magnet, "later"))["stage"] == "ready"
+    assert room.swarm.commands == ["metadata", "payload"]
+    assert len(room.delivered) == 2 and room.delivered[0] == room.delivered[1]
+
+
+def test_retained_file_that_no_longer_matches_its_hash_is_downloaded_again(room):
+    magnet = room.swarm.add(BUNNY)
+    first = room.open()
+    assert _finish(first, first.submit(OWNER, magnet, "first"))["stage"] == "ready"
+    _close(first)
+    [kept] = room.delivered
+    kept.write_bytes(bytes(len(_content(BUNNY))))  # same size, different bytes
+    room.delivered.clear()
+
+    jobs = room.open()
+    assert _finish(jobs, jobs.submit(OWNER, magnet, "later"))["stage"] == "ready"
+    assert room.swarm.commands == ["metadata", "payload"] * 2
+    [path] = room.delivered
+    assert path != kept and path.read_bytes() == _content(BUNNY)
