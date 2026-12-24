@@ -88,3 +88,70 @@ def test_clean_title_falls_back_to_the_original_name_when_nothing_is_left():
 def test_only_the_final_extension_is_dropped_from_dotted_names():
     assert parse_year("Movie.Name.2020.mkv") == 2020
     assert clean_title("Movie.Name.Here.mkv") == "Movie Name Here"
+
+
+# ---- #9270: a year-like number inside the title is part of the title ----------
+@pytest.mark.parametrize("name,title", [
+    ("Blade Runner 2049 (2017).mkv", "Blade Runner 2049"),
+    ("Blade.Runner.2049.2017.1080p.BluRay.x264.mkv", "Blade Runner 2049"),
+    ("2001.A.Space.Odyssey.1968.mkv", "2001 A Space Odyssey"),
+    ("Wonder Woman 1984 (2020).mkv", "Wonder Woman 1984"),
+    ("Death Race 2000 (1975).mkv", "Death Race 2000"),
+    ("Movie 1999 Remake 2005.mkv", "Movie 1999 Remake"),
+    ("1917 (2019).mkv", "1917"),
+    ("1917.2019.1080p.mkv", "1917"),
+    ("2012 (2009).mkv", "2012"),
+])
+def test_only_the_release_year_is_removed_from_a_title(name, title):
+    assert clean_title(name) == title
+
+
+@pytest.mark.parametrize("name,title", [
+    ("1984.mkv", "1984"), ("2012.mkv", "2012"), ("2012 720p.mkv", "2012"), ("2020.mkv", "2020"),
+])
+def test_a_name_that_is_only_a_year_like_number_is_the_title(name, title):
+    assert clean_title(name) == title
+
+
+@pytest.mark.parametrize("name,title", [
+    ("The.Matrix.1999.REMASTERED.1080p.mkv", "The Matrix"),
+    ("Movie.2020.MULTi.TRUEFRENCH.1080p.mkv", "Movie"),
+    ("Movie.Title.2020.HDR.DV.Atmos.mkv", "Movie Title"),
+    ("Movie.Title.2020.PROPER.REPACK.WEB.H264-GROUP.mkv", "Movie Title"),
+    ("Movie (2020) [1080p] [YTS].mkv", "Movie"),
+    ("Film - 2019 - 1080p.mkv", "Film"),
+    ("Movie.Title.UHD.HDR.mkv", "Movie Title"),       # no year: cut at the first tag
+    ("Movie.Title.10bit.XviD.mkv", "Movie Title"),
+])
+def test_release_tags_after_the_year_do_not_leak_into_the_title(name, title):
+    assert clean_title(name) == title
+
+
+def test_a_leading_year_before_the_title_is_still_dropped():
+    assert clean_title("2020 - The Film.mkv") == "The Film"
+    assert clean_title("2020.The.Film.mkv") == "The Film"
+
+
+def test_episode_names_keep_their_words_and_lose_only_years_and_tags():
+    assert clean_title("Show.Name.2019.S01E02.Pilot.720p.mkv") == "Show Name S01E02 Pilot"
+    assert clean_title("Show_Name_2019_1x05_Title.mkv") == "Show Name 1x05 Title"
+
+
+def test_two_films_no_longer_collapse_into_one_title():
+    assert clean_title("Blade Runner (1982).mkv") != clean_title("Blade Runner 2049 (2017).mkv")
+
+
+@pytest.mark.parametrize("name,expected", [
+    ("Show_Name_S01E02_720p.mkv", ("Show Name", 1, 2)),
+    ("Show_Name_1x05.mkv", ("Show Name", 1, 5)),
+    ("Show.Name.Season.1.Episode.2.mkv", ("Show Name", 1, 2)),
+    ("Show Name Season 2 Episode 10 Title.mkv", ("Show Name", 2, 10)),
+])
+def test_underscore_and_spelled_out_episode_markers(name, expected):
+    assert parse_episode(name) == expected
+
+
+@pytest.mark.parametrize("name", ["Movie 1920x1080.mkv", "Season of the Witch.mkv",
+                                  "My_Sx_Tape.mkv", "Seasons 1 Episodes.mkv"])
+def test_look_alike_names_are_still_not_episodes(name):
+    assert parse_episode(name) is None
