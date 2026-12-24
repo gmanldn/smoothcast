@@ -130,3 +130,20 @@ def test_only_listed_reads_leave_the_change_budget_alone(tmp_path, monkeypatch, 
         assert untouched == 0
     finally:
         rig.close()
+
+
+def test_pane_reads_never_share_the_status_poll_budget(tmp_path, monkeypatch):
+    """Pane browsing drained the 4/s status bucket and got 429 (hosted run 51619641762)."""
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix.json")
+    rig = PortalRig()
+    try:
+        rig.server.request_limiter = portal_commands.ParticipantRateLimiter(clock=lambda: 0.0)
+        token, csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+        participant = rig.server.session_participant(token)
+        for _ in range(16):
+            rig.request("POST", "/api/update", {"action": "threads"}, cookie=f"sc_portal_session={token}",
+                        csrf=csrf, origin=f"http://{rig.host}")
+        limiter = rig.server.request_limiter
+        assert [limiter.retry_after(participant, "read") for _ in range(16)] == [0] * 16
+    finally:
+        rig.close()
