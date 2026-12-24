@@ -9,6 +9,9 @@ CONNECT_DEADLINE_S = 20.0  # under the streamer's 30 s catt-style confirmation
 CONNECT_POLL_S = 0.2
 CONNECT_WAIT_S = 5.0
 CONNECT_RETRY_PAUSE_S = 0.5
+# A slower first failure has spent the streamer's window: a second attempt could not
+# finish inside it, or would LOAD just as the streamer gives the cast up.
+CONNECT_RETRY_WITHIN_S = 10.0
 # Ends the helper's error line when no connection was made, so nothing was sent to the
 # receiver. The port reads it from the streamer's error detail, which keeps the tail.
 CONNECT_FAILED_MARK = "[sc-connect-failed]"
@@ -38,11 +41,11 @@ def retry_while_connecting(call, *, not_connected, deadline_s=CONNECT_DEADLINE_S
 
 
 def connect_with_one_retry(build, *, clock=None, sleep=None):
-    """Return ``(cast, lost_s)``: a connected ``build()``, given one more attempt.
+    """Return ``(cast, lost_s)``: a connected ``build()``, retried once after a quick failure.
 
     Only the connection is repeated; no app launch or LOAD happens here. ``lost_s`` is
     the time the failed attempt cost, for the caller to take out of its later budget.
-    The second failure raises ``ConnectionError`` ending in ``CONNECT_FAILED_MARK``.
+    Giving up raises ``ConnectionError`` ending in ``CONNECT_FAILED_MARK``.
     """
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
@@ -57,7 +60,7 @@ def connect_with_one_retry(build, *, clock=None, sleep=None):
             if cast is not None:
                 with contextlib.suppress(Exception):
                     cast.disconnect(timeout=0)
-            if last:
+            if last or clock() - started > CONNECT_RETRY_WITHIN_S:
                 raise ConnectionError(f"{exc} {CONNECT_FAILED_MARK}") from exc
         sleep(CONNECT_RETRY_PAUSE_S)
         attempt_started = clock()

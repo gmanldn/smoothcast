@@ -7,6 +7,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -97,12 +98,40 @@ def test_a_refused_load_is_neither_resent_nor_called_a_connection_failure(monkey
 @pytest.mark.parametrize("waits,attempt_s,expected", [
     ([True], 5.0, 20.0),
     ([False, True], 5.0, 14.5),   # 5 s attempt plus the 0.5 s pause
-    ([False, True], 30.0, 0.0),
+    ([False, True], 10.0, 9.5),
 ])
 def test_the_retry_spends_from_the_start_up_budget(monkeypatch, waits, attempt_s, expected):
     fake = Helper(monkeypatch, waits, attempt_s=attempt_s)
     assert headless_cast_helper.main(ARGS) == 0
     assert fake.deadlines == [expected]
+
+
+def test_a_slow_first_failure_is_not_retried(monkeypatch, capsys):
+    """An unanswered device probe can hold the constructor for most of the window."""
+    fake = Helper(monkeypatch, [False, True], attempt_s=35.0)
+    assert headless_cast_helper.main(ARGS) == 1
+    assert fake.events == ["connect", "disconnect"]
+    assert capsys.readouterr().err.rstrip().endswith(cast_connect_retry.CONNECT_FAILED_MARK)
+
+
+@pytest.mark.parametrize("last_line,unreachable", [
+    (f"headless cast helper failed: timed out {cast_connect_retry.CONNECT_FAILED_MARK}", True),
+    ("headless cast helper failed: receiver refused the LOAD (LOAD_FAILED)", False),
+])
+def test_the_mark_survives_the_streamers_helper_output_tail(last_line, unreachable):
+    transcript = "[TV(127.0.0.1):8009] Failed to connect. No retries.\n" * 12 + last_line
+    caster = subprocess.Popen(
+        [sys.executable, "-c", "import sys; print(sys.argv[1]); sys.exit(1)", transcript],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    session = streamer.Session.__new__(streamer.Session)
+    session.caster, session._helper_output = caster, streamer._HelperOutput(caster)
+    try:
+        caster.wait(timeout=10)
+        with pytest.raises(streamer.StreamPreparationError) as raised:
+            session._confirm_receiver("TV", lambda info: False, time.monotonic() + 5, 0.1, None)
+    finally:
+        caster.stdout.close()
+    assert cast_receiver_port._is_connection_failure(raised.value) is unreachable
 
 
 def test_stopping_the_helper_ends_the_retry_with_no_further_connection():
