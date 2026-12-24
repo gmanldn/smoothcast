@@ -1911,25 +1911,37 @@ def _ffmpeg_log_tail() -> bytes:
 
 
 class _ReceiverUpdates:
-    """Keep the latest push status and wake the confirmation worker."""
+    """Keep the latest push status and wake the confirmation worker.
 
-    def __init__(self) -> None:
+    The first status that ``matches`` is also kept: a short item can report
+    PLAYING and IDLE before the worker reads either (#8904).
+    """
+
+    def __init__(self, matches: Callable[[dict | None], bool]) -> None:
         self._changed = threading.Condition()
         self._latest: progress_model.ReceiverInfo | None = None
+        self._matches = matches
+        self._matched: progress_model.ReceiverInfo | None = None
 
     def publish(self, info: progress_model.ReceiverInfo) -> None:
+        matched = self._matched is None and self._matches(info)
         with self._changed:
+            if matched:
+                self._matched = info
             self._latest = info
             self._changed.notify()
 
     def take(self) -> progress_model.ReceiverInfo | None:
         with self._changed:
+            if self._matched is not None:
+                status, self._matched = self._matched, None
+                return status
             status, self._latest = self._latest, None
             return status
 
     def wait(self, timeout: float) -> None:
         with self._changed:
-            if self._latest is None:
+            if self._latest is None and self._matched is None:
                 self._changed.wait(timeout)
 
 
@@ -1953,6 +1965,9 @@ class Session:
         self._helper_output: _HelperOutput | None = None  # direct casts only
         self.cancelled_load_stopped = False
         self.on_receiver_load: Callable[[str], bool] | None = None
+        # Called once, from the sampler thread, if a confirmed cast's encoder dies.
+        self.on_encoder_death: Callable[[], None] | None = None
+        self._confirmed_encoder = None
         self._receiver_load_command: Callable[[list[str]], list[str]] | None = None
         self.receiver_ready_info: dict | None = None
         # Let the HardwareEncoder port report platform/device availability;
@@ -2130,6 +2145,7 @@ class Session:
 
         def pump():
             while not stop.is_set() and not scope.cancelled:
+                self._check_encoder(stop, root / playlist)
                 progress = self._read_progress(progress_path)
                 if stop.is_set() or scope.cancelled:
                     return
@@ -2149,7 +2165,19 @@ class Session:
         if self._sampler is None:
             scope.cancel()
 
+    def _check_encoder(self, stop: threading.Event, playlist: pathlib.Path) -> None:
+        """Report a confirmed encoder that died before finishing its stream (#8904)."""
+        encoder = self._confirmed_encoder
+        if (encoder is None or encoder.poll() in (None, 0) or stop.is_set()
+                or self._playlist_is_complete(playlist)):
+            return
+        self._confirmed_encoder = None
+        notify = self.on_encoder_death
+        if notify is not None:
+            notify()
+
     def _stop_sampler(self) -> None:
+        self._confirmed_encoder = None
         self._sampler_stop.set()
         scope = self._sampler_scope
         self._sampler_scope = None
@@ -2157,7 +2185,7 @@ class Session:
             scope.cancel()
         thread = self._sampler
         self._sampler = None
-        if thread is not None:
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
 
     _attempt = None  # per-attempt artifact folder for the encoder start in flight (#698)
@@ -3065,6 +3093,7 @@ class Session:
             stream_url=url,
         )
         _save_session(self.state)
+        self._confirmed_encoder = self.ffmpeg  # its exit is now news (#8904)
         self._end_attempt("started", plan_reason)
 
     def _wait_for_segments(self, timeout: float, *, max_wait: float = 120.0,
@@ -3132,7 +3161,7 @@ class Session:
                 reject_repeated_idle=reject_repeated_idle,
                 own_load=own_load, own_url=own_url, cancel=cancel,
             )
-        updates = _ReceiverUpdates()
+        updates = _ReceiverUpdates(matches)
         watch = castctl.CastStatusWatch(updates.publish)
         try:
             try:
