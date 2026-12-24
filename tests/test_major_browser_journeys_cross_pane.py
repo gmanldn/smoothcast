@@ -383,7 +383,8 @@ def test_host_down_mid_journey_shows_the_strip_leaves_the_cast_alone_and_recover
             ann.page.route(api, refuse)
             room.server.stopping.set()
             strip.wait_for(state="visible", timeout=30000)
-            assert "Can't reach SmoothCast" in ann.page.locator("#recoveryLine").inner_text()
+            assert "Reconnecting to SmoothCast" in ann.page.locator("#recoveryLine").inner_text()
+            assert ann.page.locator("#errorDash").inner_text().strip() == ""
             assert ann.blocked_by_outage, "the outage must have been exercised"
             # The last snapshot stays on screen, and the host never saw a command.
             chip.wait_for()
