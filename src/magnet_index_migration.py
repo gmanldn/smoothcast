@@ -6,6 +6,8 @@ scheduling or network I/O here; caller supplies lock and progress budgets.
 from __future__ import annotations
 
 import sqlite3
+import threading
+from contextlib import closing
 
 MAX_BATCH = 256
 _PREFIX = "sc_title_stage"
@@ -93,3 +95,42 @@ def advance(db: sqlite3.Connection, *, batch: int = MAX_BATCH) -> bool:
             return True
         db.execute("UPDATE sc_title_stage_cursor SET infohash=?, provider=?", tuple(rows[-1][:2]))
         return False
+
+
+_SLICE_SLOT = threading.BoundedSemaphore(1)
+
+
+def run_slice(connect, scope) -> bool:
+    """Do at most eight committed pages on a dedicated maintenance connection."""
+    if scope.cancelled:
+        return False
+    try:
+        with closing(connect()) as db:
+            db.set_progress_handler(lambda: int(scope.cancelled), 1000)
+            for _ in range(8):
+                if scope.cancelled:
+                    return False
+                if advance(db):
+                    return True
+    except (OSError, sqlite3.Error):
+        return False  # advisory maintenance; durable cursor survives rollback
+    return False
+
+
+def schedule(connect, runtime) -> bool:
+    """Admit at most one query-triggered slice; never wait for its completion."""
+    if not _SLICE_SLOT.acquire(blocking=False):
+        return False
+    future = None
+    try:
+        future = runtime.submit("disk", runtime.scope(deadline=1.0),
+                                lambda scope: run_slice(connect, scope))
+        if future is None:
+            return False
+        future.add_done_callback(lambda _future: _SLICE_SLOT.release())
+        return True
+    except (OSError, RuntimeError):
+        return False
+    finally:
+        if future is None:
+            _SLICE_SLOT.release()
