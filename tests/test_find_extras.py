@@ -36,8 +36,9 @@ def test_switches_default_on_persist_and_refuse_junk(tmp_path):
             magnet_sources.save_settings({**magnet_sources.DEFAULT_POLICY, "find_features": bad}, **stores)
 
 
-def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(tmp_path):
+def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(tmp_path, monkeypatch):
     path, asked = tmp_path / "daily.json", []
+    monkeypatch.setattr(find_extras.paths, "state_dir", lambda: tmp_path)
 
     def fetch(url, limit):
         asked.append(url)
@@ -89,7 +90,7 @@ def test_check_runs_at_most_daily_and_only_while_switched_on(tmp_path, monkeypat
     start = lambda: find_extras.refresh_in_background(None, path=path, clock=lambda: clock[0])  # noqa: E731
     assert start() and not start()
     clock[0] += find_extras.DAY
-    find_extras.Features().save({"health": False})
+    find_extras.Features().save({"health": False, "new_releases": False})
     assert not start()
     find_extras.Features().save({"health": True})
     assert start() and len(runs) == 2

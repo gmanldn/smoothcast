@@ -109,6 +109,7 @@ def parse_upstream(raw: bytes) -> dict | None:
 def run(fetch, *, path: Path | None = None, clock=time.time) -> None:
     """One bounded pass. A failed request keeps the last good releases and notice."""
     store, now = _state(path), clock()
+    switches = Features().read()
     found: dict = {}
 
     def ask(url):
@@ -118,14 +119,16 @@ def run(fetch, *, path: Path | None = None, clock=time.time) -> None:
         return raw
 
     sources = {}
-    for name, url in SOURCES.items():
+    for name, url in (SOURCES.items() if switches["health"] else ()):
         try:
             ask(url)
             sources[name] = True
         except Exception:  # noqa: BLE001 - any failure is the status being measured
             sources[name] = False
-    for key, url, parse in (("releases", releases_url(now), parse_releases),
-                            ("upstream", UPSTREAM_URL, parse_upstream)):
+    for key, switch, url, parse in (("releases", "new_releases", releases_url(now), parse_releases),
+                                    ("upstream", "health", UPSTREAM_URL, parse_upstream)):
+        if not switches[switch]:
+            continue
         try:
             found[key] = parse(ask(url))
             ok = True
@@ -148,7 +151,8 @@ def refresh_in_background(fetch, *, path: Path | None = None, clock=time.time) -
     """Start at most one check a day; the attempt is stamped first so failures wait too."""
     store, now = _state(path), clock()
     last = store.read().get("attempt", 0)
-    if (not Features().read()["health"] or (type(last) in (int, float) and 0 <= now - last < DAY)
+    switches = Features().read()
+    if (not (switches["health"] or switches["new_releases"]) or (type(last) in (int, float) and 0 <= now - last < DAY)
             or not _LOCK.acquire(blocking=False)):
         return False
     try:
