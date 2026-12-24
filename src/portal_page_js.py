@@ -1733,12 +1733,22 @@ function quickCastDestinationCopy(receiver){
   return receiver?"Selected screen: "+receiver+". SmoothCast checks availability before sending any file.":
     "No screen selected. Choose one before casting, or add your file to Up Next instead.";
 }
+// Owned cast only: R is the requested source start, never derived from the position.
+function roomTimelineCopy(s){
+  if(!s.active||s.external_view||s.state==="EXTERNAL")return "";
+  const known=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0,length=known(s.duration)&&s.duration>0?s.duration:0,parts=[];
+  if(known(s.source_start)&&s.source_start>0&&(!length||s.source_start<=length))parts.push("Resume from "+clock(s.source_start));
+  if(known(s.position))parts.push("Position "+clock(s.position));
+  if(length)parts.push("Length "+clock(length)+(s.duration_provisional?" (estimated)":""));
+  return parts.join(" · ");
+}
 function renderQueueDestination(state){
   const quickStatus=$("quickCastStatus"),quickCopy=quickCastDestinationCopy(state.receiver);
   if(quickStatus&&quickStatus.textContent!==quickCopy)quickStatus.textContent=quickCopy;
   const mesh=$("queueMeshLink");
   const target=state.receiver||"No casting target selected";
-  const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"");
+  const timeline=roomTimelineCopy(state);
+  const playing=playbackFeedback(state)||(state.state_label||"Playback state unavailable")+(state.active&&state.title?" · "+state.title:"")+(timeline?" · "+timeline:"");
   const liveTarget=$("liveRoomTarget"),livePlayback=$("liveRoomPlayback");
   if(liveTarget&&liveTarget.textContent!==target)liveTarget.textContent=target;
   if(livePlayback&&livePlayback.textContent!==playing)livePlayback.textContent=playing;

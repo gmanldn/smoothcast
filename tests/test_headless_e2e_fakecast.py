@@ -593,7 +593,9 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
                                                            "duration", "can_seek", "last_error")})
             return (doc.get("state") in ("PLAYING", "BUFFERING") and not doc.get("starting")
                     and abs(doc.get("position", -99.0) - value) < 20
-                    and doc.get("can_seek") and doc.get("duration", 0) > 80)
+                    # A restarted stream keeps the whole 90 s axis and names its origin.
+                    and doc.get("source_start") == value
+                    and doc.get("can_seek") and abs(doc.get("duration", 0) - 90.0) < 1)
 
         assert until(settled, LOAD_WAIT), (value, seen[-3:])
 
