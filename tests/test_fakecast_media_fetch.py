@@ -255,7 +255,10 @@ def test_cast_backend_load_fetches_hls_and_emits_buffering_progress_and_finished
     reason="catt discovery contract runs only in its isolated Linux CI job",
 )
 def test_catt_backend_contract_uses_only_the_loopback_fake(media_endpoint):
-    receiver = FakeCastReceiver(port=8009, profile="chromecast-gen2", advertise=True)
+    # catt selects by friendly name; a fake advertised by another test worker with
+    # the default name would otherwise answer in this receiver's place.
+    receiver = FakeCastReceiver(port=8009, profile="chromecast-gen2", advertise=True,
+                                name=f"SmoothCast Contract {uuid.uuid4().hex[:8]}")
     receiver.slow_segments(1)
     try:
         receiver.start()
@@ -278,6 +281,7 @@ def test_catt_backend_contract_uses_only_the_loopback_fake(media_endpoint):
             pytest.skip("catt could not discover the loopback fake over mDNS")
         target = fake[0].name
         assert backend.info(target, timeout=8) is not None
+        assert receiver.calls, "catt info was answered by another receiver"
         cast_ok, cast_why = backend.command(target, "cast", media_endpoint, timeout=15)
         assert cast_ok, f"catt cast refused: {cast_why!r}; fake saw {[d.get('type') for _n, d in receiver.calls]}"
         assert wait_for(

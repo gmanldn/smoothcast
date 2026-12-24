@@ -282,8 +282,15 @@ def test_deadline_cancels_cooperatively():
 
 def test_shutdown_returns_within_budget_even_with_a_hung_task():
     rt = tr.Runtime()
-    release = threading.Event()
-    rt.submit("media", rt.scope(), lambda s: release.wait(30))
+    release, started = threading.Event(), threading.Event()
+
+    def hang(_scope):
+        started.set()
+        release.wait(30)
+
+    rt.submit("media", rt.scope(), hang)
+    # Shutdown cancels a task that has not begun, so it is only "hung" once running.
+    assert started.wait(10)
     began = time.monotonic()
     assert rt.shutdown(budget=0.2) is False
     assert time.monotonic() - began < 10.0  # waiting the task out costs 30 s
