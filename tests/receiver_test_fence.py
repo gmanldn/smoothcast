@@ -6,11 +6,15 @@ defence in depth, not an OS network namespace or a hostile-code sandbox.
 """
 from __future__ import annotations
 
-import ipaddress
+# Every test child runs this at interpreter start, so only builtins are imported
+# here; a ``-O`` child compiles anything else from source on a cold cache.
+import _socket
 import os
-import socket
 import sys
-from pathlib import Path
+
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _INSTALLED = False
 
@@ -20,6 +24,7 @@ def _loopback(host):
         return True
     if not isinstance(host, str):
         return False
+    import ipaddress
     try:
         address = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
@@ -55,8 +60,8 @@ def _hosted_catt_contract():
 def guard(event, args):
     if event == "socket.connect":
         sock, address = args[:2]
-        if (sock.family in (socket.AF_INET, socket.AF_INET6)
-                and sock.type & socket.SOCK_STREAM
+        if (sock.family in (_socket.AF_INET, _socket.AF_INET6)
+                and sock.type & _socket.SOCK_STREAM
                 and isinstance(address, tuple) and not _loopback(address[0])):
             raise PermissionError("hermetic test guard: real receiver/network TCP connection refused")
     elif event == "subprocess.Popen":
@@ -76,6 +81,7 @@ def install_child(directory: Path):
     """Prepare a private sitecustomize before launching a Python test child."""
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / "receiver_test_fence.py"
-    target.write_bytes(Path(__file__).read_bytes())
+    with open(__file__, "rb") as source:
+        target.write_bytes(source.read())
     site = directory / "sitecustomize.py"
     site.write_text("from receiver_test_fence import install\ninstall()\n", encoding="utf-8")
