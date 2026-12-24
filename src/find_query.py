@@ -13,6 +13,8 @@ from catalogue_fields import _normal
 
 MIN_FUZZY_LEN = 5
 _OPERATORS = {"and", "or", "not", "to"}
+_FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
+_BRITISH = re.compile(r"(?<=\w{3})is(e|es|ed|er|ing|ation|ations)$")
 
 
 def within_one_edit(a: str, b: str) -> bool:
@@ -102,3 +104,56 @@ def work_order(rows):
                 title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
 
     return key
+
+
+def _work_words(value: str) -> list[str]:
+    """Words with initials joined ("B.I.G." is "big") and one -ise/-ize spelling."""
+    return [_BRITISH.sub(r"iz\1", word)
+            for word in join_initials(re.findall(r"[^\W_]+", value.casefold()))]
+
+
+def join_initials(words: list[str]) -> list[str]:
+    """Runs of single letters are one word: "b", "i", "g" is "big", not three hits."""
+    joined, initials = [], ""
+    for word in [*words, ""]:
+        if len(word) == 1 and word.isalpha():
+            initials += word
+            continue
+        if initials:
+            joined.append(initials)
+            initials = ""
+        if word:
+            joined.append(word)
+    return joined
+
+
+def names_work(query: str, title: str, creator: str, about: str = "") -> bool:
+    """True when ``query`` names this work by its whole title plus words about it.
+
+    "big hypnotise" is Hypnotize by The Notorious B.I.G.; edition notes in brackets
+    are not part of the title. Words found only in the description ("strike running
+    grave") count for titles of two or more words, never a single common one.
+    """
+    heading = set(_work_words(re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title))) - _FILLER
+    named = set(_work_words(query)) - _FILLER
+    if not heading or not heading <= named:
+        return False
+    known = set(_work_words(creator))
+    if len(heading) > 1:  # short words such as "uk" appear in almost any description
+        known |= {word for word in _work_words(about) if len(word) > 3}
+    return named - heading <= known
+
+
+def listed_once(works: list[dict]) -> list[dict]:
+    """A store lists one song or book under several IDs: rows that read alike are one.
+
+    Films and shows stay distinct by catalogue ID.
+    """
+    once: dict[object, dict] = {}
+    for index, work in enumerate(works):
+        key: object = index
+        if work["kind"] in ("music", "book"):
+            creator = work.get("artist") or work.get("author") or ""
+            key = (work["title"].casefold(), work.get("year"), creator.casefold())
+        once.setdefault(key, work)
+    return list(once.values())

@@ -12,6 +12,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import find_query
 import task_runtime
 
 _FILM = "haswbstatement:P31=Q11424"
@@ -105,7 +106,7 @@ def _close(word: str, other: str) -> bool:
 
 def _names_film(named: set, title: str, description: str, same) -> bool:
     """The title carries the search, or the whole title plus words that describe it."""
-    heading = _words(title)
+    heading = find_query.join_initials(_words(title))
     found = {word for word in named if any(same(word, other) for other in heading)}
     if len(found) >= min(2, len(named)):
         return True
@@ -118,7 +119,8 @@ def _names_film(named: set, title: str, description: str, same) -> bool:
 
 
 def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
-    ranked, named = [], set(wanted) - _FILLER or set(wanted)
+    typed = set(find_query.join_initials(wanted))
+    ranked, named = [], typed - _FILLER or typed
     for page in pages.values():
         terms = page.get("entityterms") if isinstance(page, dict) else None
         if not isinstance(terms, dict):
