@@ -136,9 +136,11 @@ async function post(path,body){
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
     // Never replay an action here: recover the room and let the person decide to repeat it.
-    if(r.status===401&&!joining&&d.error==="Session expired"){
+    // A dead session refuses a change with 403 (and some routes with 401).
+    const ended=r.status===401?d.error==="Session expired":r.status===403&&/^Your session has ended/.test(d.error);
+    if(ended&&!joining){
       if(typeof refresh==="function")setTimeout(refresh,0);
-      throw Object.assign(Error("Reconnecting to the room. Try that again in a moment."),{status:401});
+      throw Object.assign(Error("Reconnecting to the room. Try that again in a moment."),{status:r.status});
     }
     if(!r.ok)throw Object.assign(Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY),{status:r.status});
     return d;

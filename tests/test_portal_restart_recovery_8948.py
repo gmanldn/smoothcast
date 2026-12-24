@@ -3,11 +3,13 @@
 Runs the served page's own functions in Node against a fake clock and a scripted host.
 """
 
+import json
 import shutil
 import subprocess
 
 import pytest
 
+import guest_messages
 import portal
 import portal_pool_panel
 import portal_survey_panel
@@ -36,7 +38,7 @@ def _between(start, end):
     return PAGE[at:PAGE.index(end, at)]
 
 
-def _node(source):
+def _check_node(source):
     if not shutil.which("node"):
         pytest.skip("Node.js required to run the page script")
     subprocess.run(["node", "-"], input=source, check=True, text=True, timeout=30)
@@ -105,8 +107,8 @@ function expireSession(){expired++;csrf="";roomEvents.stop()}
 """
 
 
-def _room(scenario):
-    _node(CLOCK + ROOM
+def _check_room(scenario):
+    _check_node(CLOCK + ROOM
           + _line("let statusRequest=null") + _fn("scheduleRefresh") + _fn("makeRoomEvents")
           + _between("const roomEvents=makeRoomEvents(", "// Raw markup is also executed")
           + _fn("rejoinName") + _fn("rejoinAfterRestart", "async function") + _fn("refresh", "async function")
@@ -117,7 +119,7 @@ def _room(scenario):
 def test_long_restart_outage_still_rejoins_instead_of_starving_the_status_poll():
     # Event-stream retries (every 15 s at most) kept re-arming the backed-off (30 s) status
     # poll, so it never fired again and the tab stayed on 401 for good.
-    _room("""
+    _check_room("""
 restart();await advance(180000);server.up=true;await advance(35000);
 assert.equal(csrf,"new","the tab rejoined by itself, within one backoff");
 assert.equal(statusFailures,0,"no leftover backoff after the rejoin");
@@ -130,7 +132,7 @@ assert.equal(expired,0,"no join panel");
 def test_poll_dropped_while_another_request_is_probing_is_re_armed():
     # Find rejoins outside the status poll. While its probe holds a blank token, the poll and the
     # event retry both bail out; if the probe then fails, something still has to poll again.
-    _room("""
+    _check_room("""
 const probe=fetchSession;
 fetchSession=async()=>{await new Promise(r=>setTimeout(r,40000));throw new TypeError("slow host")};
 restart();await advance(100);server.up=true;
@@ -143,7 +145,7 @@ assert.equal(csrf,"new","still recovers after the failed probe");
 
 @pytest.mark.parametrize("setup", ["PIN_REQUIRED=true", "server.epoch='aaaa';server.revoked=true"])
 def test_pin_room_and_revoked_guest_are_still_asked_to_log_in(setup):
-    _room(f"""
+    _check_room(f"""
 restart();await advance(180000);{setup};server.up=true;await advance(60000);
 assert.equal(expired,1,"the join panel is shown");
 assert.deepEqual(logins,[],"never logged in silently");
@@ -151,20 +153,24 @@ assert.equal(rejoined,0);
 """)
 
 
-def test_action_refused_for_a_lost_session_is_sent_once_and_starts_recovery():
-    _node(CLOCK + r"""
+@pytest.mark.parametrize("status,error", [(403, guest_messages.SESSION_ENDED), (401, "Session expired")])
+def test_action_refused_for_a_lost_session_is_sent_once_and_starts_recovery(status, error):
+    _check_node(CLOCK + r"""
 let stalePage=false,csrf="old",rateDelayUntil=0,refreshes=0,sent=0;const clientHeaders={};
 const FAILED_REQUEST_COPY="failed";function refresh(){refreshes++}
-global.fetch=async()=>{sent++;return {ok:false,status:401,json:async()=>({error:"Session expired"})}};
-""" + _fn("post", "async function") + r"""
+let status=%d,error=%s;
+global.fetch=async()=>{sent++;return {ok:false,status,json:async()=>({error})}};
+""" % (status, json.dumps(error)) + _fn("post", "async function") + r"""
 (async()=>{
-  await assert.rejects(post("/api/action",{action:"play_key"}),e=>e.status===401&&/Reconnecting/.test(e.message));
+  await assert.rejects(post("/api/action",{action:"play_key"}),e=>e.status===status&&/Reconnecting/.test(e.message));
   await advance(10);
   assert.equal(sent,1,"a cast is never replayed");
   assert.equal(refreshes,1,"recovery starts at once");
-  await assert.rejects(post("/api/login",{pin:"0"}),/Session expired/);
+  await assert.rejects(post("/api/login",{pin:"0"}));
+  status=403;error="Only the host can do that.";
+  await assert.rejects(post("/api/action",{}),/Only the host/);
   await advance(10);
-  assert.equal(refreshes,1,"a refused login is not a lost session");
+  assert.equal(refreshes,1,"neither a refused login nor a permission refusal is a lost session");
 })().catch(e=>{console.error(e);process.exit(1)});
 """)
 
@@ -191,15 +197,15 @@ const rejoin=()=>{csrf="new";live=true;window.dispatchEvent(new Event("sc-rejoin
 """
 
 
-def _panel(html, scenario):
+def _check_panel(html, scenario):
     script = html.split("<script>", 1)[1].split("</script>", 1)[0]
-    _node(CLOCK + DOM + scenario[0] + script
+    _check_node(CLOCK + DOM + scenario[0] + script
           + "\n(async()=>{await advance(10);\n" + scenario[1]
           + "\n})().catch(e=>{console.error(e);process.exit(1)});")
 
 
 def test_media_pane_reloads_as_soon_as_the_room_is_rejoined():
-    _panel(portal_pool_panel.panel_html(), (
+    _check_panel(portal_pool_panel.panel_html(), (
         """document.getElementById("dashboard").setAttribute("data-room-blade","mediaPanel");
 answer={counts:{video:3},items:[],nodes:[],asks:[],next:null};""",
         """const status=document.getElementById("mediaStatus");
@@ -210,7 +216,7 @@ assert.notEqual(status.textContent,"Session expired");"""))
 
 
 def test_room_survey_reloads_without_waiting_out_its_backoff():
-    _panel(portal_survey_panel.panel_html(), (
+    _check_panel(portal_survey_panel.panel_html(), (
         """answer={role:"guest",groups:[],notices:["Fresh survey"]};""",
         """const slot=document.getElementById("roomSurvey");
 assert.match(slot.textContent,/could not be loaded/);
@@ -221,7 +227,7 @@ assert.doesNotMatch(slot.textContent,/could not be loaded/);"""))
 
 def test_open_folder_list_that_failed_is_reloaded_after_rejoin():
     block = _between("  let libLoaded=false", '  input.addEventListener("input"')
-    _node(CLOCK + DOM + r"""
+    _check_node(CLOCK + DOM + r"""
 const $=id=>document.getElementById(id),lib={open:true,addEventListener(){}},body=new El();
 const FAILED_REQUEST_COPY="failed";answer={origins:[]};
 """ + block + r"""
