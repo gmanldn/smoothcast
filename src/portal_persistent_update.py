@@ -208,16 +208,17 @@ class PersistentStageRunner:
         # A click asks for the restart, so only the automatic one waits for pages to close.
         if not asked and self._page_holds():
             return self._refuse("page_open")
-        if not update_admission.shared.reserve(self._casting):
+        gate = update_admission.shared
+        if not gate.reserve(self._casting):
             return self._refuse("admission_busy")
         claimed = False
         try:
             if self._casting() or not self._preparation_current(tip, proof_key):
                 return self._refuse("admission_changed")
-            if not self._bounce(tip):
+            if self._bounce(tip) is not True:
                 return self._refuse("claim_refused")
             claimed = True
-            if self._casting() or not self._preparation_current(tip, proof_key):
+            if not self._preparation_current(tip, proof_key) or not gate.revalidate(self._casting):
                 return self._refuse("admission_changed")
             self._refuse.reason, self._restarting = None, True
             self._quit()
@@ -232,7 +233,7 @@ class PersistentStageRunner:
                 except OSError as exc:
                     self._step_diagnostic_failed = not update_admission.log_failure("update_release_claim", exc)
                 finally:
-                    update_admission.shared.release()
+                    gate.release()
 
     def apply(self, *, confirmed=False):
         """A click asks for the same gated bounce now; it never overrides a live cast (#3987, #3989)."""
