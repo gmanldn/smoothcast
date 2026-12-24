@@ -90,9 +90,10 @@ def test_cache_bounded_and_expiring(monkeypatch):
     calls = []
     def fetch(url, cancelled, deadline):
         calls.append(url)
-        return [1]
+        return {"results": []}
     def get(url):
-        return shared.get(url, lambda: False, now[0] + 2, fetch)
+        return shared.get(URL.replace("term=Film", "term=Film" + url),
+                          lambda: False, now[0] + 2, fetch)
     for i in range(17):
         get(str(i))
     assert len(shared._cache) == 16
@@ -101,3 +102,50 @@ def test_cache_bounded_and_expiring(monkeypatch):
     now[0] += 15
     get("0")
     assert len(calls) == 19
+
+
+@pytest.mark.parametrize("url,bad,good", [
+    (URL, {"errorMessage": "temporarily unavailable"}, {"results": []}),
+    (URL, {}, {"results": []}),
+    (URL, [], {"results": []}),
+    (URL, {"results": {}}, {"results": []}),
+    ("https://api.tvmaze.com/search/shows?q=Film", {"error": "busy"}, []),
+    ("https://api.tvmaze.com/search/shows?q=Film", {}, []),
+    ("https://api.tvmaze.com/shows/10/episodebynumber?season=1&number=1", {}, {"id": 123}),
+    ("https://www.wikidata.org/w/api.php?action=wbsearchentities", {"error": {}}, {"search": []}),
+    ("https://www.wikidata.org/w/api.php?action=wbsearchentities", {"search": {}}, {"search": []}),
+    ("https://www.wikidata.org/w/api.php?action=wbgetentities", {"entities": []}, {"entities": {}}),
+    ("https://www.wikidata.org/w/api.php?action=query", {"query": {}}, {"batchcomplete": ""}),
+    ("https://www.wikidata.org/w/api.php?action=query", {"batchcomplete": "", "continue": {}},
+     {"query": {"pages": {}}}),
+    ("https://commons.wikimedia.org/w/api.php?action=query", {"error": {}}, {"query": {"pages": {}}}),
+])
+def test_failed_envelope_is_not_replayed_but_valid_empty_result_is(url, bad, good):
+    shared = transport._SharedCatalogue()
+    calls = []
+
+    def fetch(url, cancelled, deadline):
+        calls.append(url)
+        return bad if len(calls) == 1 else good
+
+    def get():
+        return shared.get(url, lambda: False, time.monotonic() + 2, fetch)
+
+    assert get() == bad
+    assert not shared._cache
+    assert get() == good
+    assert get() == good
+    assert len(calls) == 2
+
+
+def test_optional_serialisation_failure_does_not_discard_live_result(monkeypatch):
+    shared = transport._SharedCatalogue()
+    response = {"results": []}
+
+    def fail(*args, **kwargs):
+        raise RecursionError("simulated encoder depth limit")
+
+    monkeypatch.setattr(transport.json, "dumps", fail)
+    assert shared.get(URL, lambda: False, time.monotonic() + 2,
+                      lambda *args: response) is response
+    assert not shared._cache and not shared._active
