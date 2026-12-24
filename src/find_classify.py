@@ -150,15 +150,10 @@ def matching_works(name, candidates):
         if kind not in MEDIA_KINDS or title is None:
             continue
         actual = external_identify._normal(title)
-        relevance = (title_relevance_rank(name, title) if kind in ("film", "show")
-                     else 0)
-        if wanted == actual:
-            rank = 2
-        elif f" {wanted} " in f" {actual} " or relevance:
-            rank = 1
-        elif row.get("query_match") is True:  # #8802: the catalogue matched on more than the title
-            rank = 0
-        else:
+        relevant = f" {wanted} " in f" {actual} " or (
+            kind in ("film", "show") and title_relevance_rank(name, title) > 0)
+        rank = 2 if wanted == actual else int(relevant)
+        if not rank and row.get("query_match") is not True:
             continue
         year = row.get("year")
         year = year if type(year) is int and 1800 <= year <= 2199 else None
