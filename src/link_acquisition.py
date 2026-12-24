@@ -2458,7 +2458,7 @@ class LinkJobs:
             raise LinkError(429, "The download queue is full. Try again when one of the current downloads finishes.")
         previous_jobs = self._jobs.copy()
         previous_requests = self._requests.copy()
-        history = self._journal.history if self._journal is not None else []
+        history = getattr(self._journal, "history", [])  # optional listing data
         previous_history = list(history)
         while len(self._jobs) >= MAX_RECORDS:
             # Never forget an ambiguous dispatch merely to free a slot.
@@ -2774,7 +2774,7 @@ class LinkJobs:
         """
         with self._lock:
             done = [(row["id"], row["home"], row["size"], Source("magnet", row["identity"]))
-                    for row in (self._journal.history if self._journal is not None else [])]
+                    for row in getattr(self._journal, "history", [])]
             done += [(j.id, j.home or j.id, j.size, j.source) for j in self._jobs.values()
                      if j.source.kind == "magnet" and j.stage in {"ready", "delivery_uncertain"}]
         found = {}
