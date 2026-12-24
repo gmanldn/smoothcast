@@ -162,7 +162,8 @@ def test_export_counts_slow_steps_and_job_sites_by_closed_labels_only():
     ]
     detail = telemetry._error_detail(records)
     assert detail == {
-        CODE: {"other": 2, "over_budget": 1, "over_budget_only": 2, "portals": 1, "settings": 1},
+        CODE: {"longest_portals": 1, "other": 2, "over_budget": 1, "over_budget_only": 1,
+               "portals": 1, "settings": 1},
         error_log.BACKGROUND_CODE: {"other": 1, "ui_async": 2, "unlabelled": 1},
     }
     assert telemetry._valid_error_detail(detail)
@@ -187,6 +188,34 @@ def test_snapshot_carries_detail_only_for_the_window_and_only_when_present(tmp_p
     assert telemetry.valid_snapshot(result)
     monkeypatch.setattr(telemetry.error_tail, "read_records", lambda _log: [])
     assert "error_detail" not in telemetry.snapshot(db=tmp_path / "install-state.sqlite3")
+
+
+@pytest.mark.parametrize("line,key", [
+    ("Shutdown took 1400 ms (budget 1000 ms); slow steps: none; longest: receiver_stop", "longest_receiver_stop"),
+    ("Shutdown took 1400 ms (budget 1000 ms); slow steps: none; longest: portals", "longest_portals"),
+    ("Shutdown took 1400 ms (budget 1000 ms); slow steps: none; longest: none", "over_budget_only"),
+    ("Shutdown took 1400 ms (budget 1000 ms); slow steps: none; longest: alice_laptop", "over_budget_only"),
+    ("Shutdown took 1400 ms (budget 1000 ms); slow steps: none", "over_budget_only"),
+    ("Shutdown took 2400 ms (budget 1000 ms); slow steps: portals; longest: portals", "over_budget"),
+])
+def test_an_over_budget_exit_is_exported_by_its_longest_closed_set_step(line, key):
+    # Evidence from an enrolled host: every slow exit was "no step overran", one opaque label.
+    detail = telemetry._error_detail([_record(line)])
+    assert detail == {CODE: {key: 1}}
+    assert telemetry.valid_snapshot(_entry(error_detail=detail))
+    assert not telemetry.valid_snapshot(_entry(error_detail={CODE: {"longest_alice_laptop": 1}}))
+
+
+def test_the_real_over_budget_line_is_the_one_the_export_reads():
+    plan, clock, _said = _plan()
+    plan.measure("receiver_stop", clock.spend(1.3), deadline=5.0)
+    host = mock.Mock()
+    host.__dict__["_shutdown_plan_obj"] = plan
+    with mock.patch.object(error_log, "log") as log, \
+            mock.patch.object(shutdown_plan.ShutdownLedger, "end"), \
+            mock.patch.object(portal_host_core.latency_stats, "record_shutdown"):
+        portal_host_core.finish_shutdown(host)
+    assert telemetry._error_detail([_record(log.call_args[0][0])]) == {CODE: {"longest_receiver_stop": 1}}
 
 
 def _entry(**extra):

@@ -105,12 +105,15 @@ def _control_timing(db, *, observed_at=None):
 SHUTDOWN_CODE = "runtime.shutdown_slow"
 # Shutdown detail keys: a step name, or how the whole exit ended.
 SHUTDOWN_OVER_BUDGET = "over_budget"            # total over budget, a step named above
-SHUTDOWN_OVER_BUDGET_ONLY = "over_budget_only"  # total over budget, no step overran
+SHUTDOWN_OVER_BUDGET_ONLY = "over_budget_only"  # total over budget, no step overran, stage unknown
+SHUTDOWN_LONGEST = "longest_"                    # ... and this step took longest (prefix + step name)
 DETAIL_OTHER = "other"
 _SHUTDOWN_STEP = re.compile(r"Shutdown step '([a-z0-9_]{1,32})' (?:took|failed)")
-_SHUTDOWN_TOTAL = re.compile(r"Shutdown took \d+ ms \(budget \d+ ms\); slow steps: (none)?")
+_SHUTDOWN_TOTAL = re.compile(r"Shutdown took \d+ ms \(budget \d+ ms\); slow steps: (none)?"
+                             r"(?:; longest: ([a-z0-9_]{1,32}))?")
 DETAIL_KEYS = {
-    SHUTDOWN_CODE: shutdown_plan.STEPS | {SHUTDOWN_OVER_BUDGET, SHUTDOWN_OVER_BUDGET_ONLY, DETAIL_OTHER},
+    SHUTDOWN_CODE: shutdown_plan.STEPS | {SHUTDOWN_LONGEST + step for step in shutdown_plan.STEPS}
+    | {SHUTDOWN_OVER_BUDGET, SHUTDOWN_OVER_BUDGET_ONLY, DETAIL_OTHER},
     error_log.BACKGROUND_CODE: error_log.BACKGROUND_SITES | {error_log.SITE_UNLABELLED},
 }
 
@@ -124,8 +127,11 @@ def _error_detail(records):
         step, total = _SHUTDOWN_STEP.search(record), _SHUTDOWN_TOTAL.search(record)
         if step is not None:
             key = step.group(1) if step.group(1) in shutdown_plan.STEPS else DETAIL_OTHER
-        elif total is not None:
-            key = SHUTDOWN_OVER_BUDGET_ONLY if total.group(1) else SHUTDOWN_OVER_BUDGET
+        elif total is not None and not total.group(1):
+            key = SHUTDOWN_OVER_BUDGET
+        elif total is not None:  # no step over its own limit: name the longest when the build logs it
+            key = (SHUTDOWN_LONGEST + total.group(2) if total.group(2) in shutdown_plan.STEPS
+                   else SHUTDOWN_OVER_BUDGET_ONLY)
         else:
             key = DETAIL_OTHER
         steps[key] = steps.get(key, 0) + 1
