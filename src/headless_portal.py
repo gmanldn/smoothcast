@@ -268,6 +268,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
+        source_start = self.owner.source_start(item) if active else None
+        if starting and source_start is not None:
+            position = source_start  # pending target, never elapsed receiver time
         # #4000 rulings 1/3: until the LOAD reports a length, show the one we already
         # know (host probe first, the browser's provisional length last); never seekable.
         duration, provisional = (confirmed, False) if confirmed > 0 or not active else (
@@ -301,6 +304,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "cast_takeover": self.owner.takeover_view(),
                 "cast_takeover_in": self.owner.takeover_in(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
+                "source_start": source_start,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
