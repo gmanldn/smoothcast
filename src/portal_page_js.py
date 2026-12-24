@@ -1915,6 +1915,7 @@ function applyStatus(d){
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
+    {const w=$("takeoverWaiting"),box=$("takeoverRemembered"),t=s.cast_takeover||{},r=t.remembered;if(w){w.textContent=t.waiting||"";w.hidden=!t.waiting}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     const appPresence=externalAppPresenceText(s);
     monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
@@ -3278,6 +3279,7 @@ async function saveRoomName(event){
   finally{if(roomRenameEdit===request){roomRenameEdit=null;button.disabled=false}}
 }
 $("roomNameForm").addEventListener("submit",saveRoomName);
+$("takeoverPlayNow").addEventListener("click",()=>{const token=Number($("takeoverPlayNow").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("recoverCast").addEventListener("click",()=>{const token=Number($("recoverCast").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("musicAutogain").addEventListener("change",()=>act("music_autogain",$("musicAutogain").checked));
 """ + UPLOAD_JS + r"""// Smart Upload is storage-only; never fall through to the room uploader.

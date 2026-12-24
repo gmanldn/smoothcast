@@ -16,6 +16,7 @@ import error_log
 import headless_recovery
 import native_youtube
 import web_recovery
+from headless_takeover import PLAY_NOW
 
 OWNER_ID = "core"
 
@@ -120,7 +121,11 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
-            if event.kind == receiver_watch.FINISHED:
+            if self._outcome_locked(port):
+                port = None  # a waiting cast owns the stream now: nothing to retire
+                if event.kind == receiver_watch.FAILED:
+                    _record_failure()
+            elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
                 following = receiver_watch.next_item(
                     event.item, items, self.settings(),
@@ -225,7 +230,10 @@ class ReceiverStatusMixin:
         return self.recovery.offer(self._recovery_facts(closing))
 
     def recover(self, token: object, *, closing: bool = False) -> str | None:
-        """Run the offered recovery for ``token`` once; a refusal message, or None."""
+        """Run the offered recovery for ``token`` once; a refusal message, or None.
+        The remembered cast's Play now (#8818) shares this action with its own token range."""
+        if type(token) is int and token >= PLAY_NOW:
+            return self.takeover_play_now(token - PLAY_NOW)
         with self._lock:
             pending, refused = self.recovery.take(token, self._recovery_facts(closing))
             if refused is not None:

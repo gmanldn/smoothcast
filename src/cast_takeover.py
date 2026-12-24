@@ -5,8 +5,9 @@ must carry out, in order; ``tick`` applies the deadlines ``next_deadline`` names
 
 Rules:
   * a second cast is never refused: it waits as "next up" (newest wins);
+  * the current caster casting again replaces their own cast at once (``recast``);
   * a cast not confirmed PLAYING STUCK_AFTER s after it took the TV is stuck; the
-    waiting cast takes over and the stuck one is primed (preparation continues);
+    waiting cast takes over and the stuck one is primed (remembered by the caller);
   * replacing any current cast is a takeover and starts that TV's cooldown;
   * the primed cast takes the TV by itself only if the cast that holds it fails
     or is stopped. ``stop`` (the Stop control) clears everything instead.
@@ -126,6 +127,35 @@ class TakeoverPolicy:
             tv.waiting = _Slot(self._new_cast(intent))
 
         return self._event(intent.room_id, intent.target_id, apply, create=True)
+
+    def recast(self, intent: Intent) -> tuple[Effect, ...]:
+        """The current caster casts again: no wait and no cooldown. A waiting cast keeps
+        its deadline, so recasting an unconfirmed cast cannot starve it."""
+        def apply(tv: _Tv, now: float, out: list[Effect]) -> None:
+            old = tv.current
+            slot = _Slot(self._new_cast(intent))
+            since = now if old is None or old.playing else old.since
+            _drop(old, out)
+            self._start(tv, slot, now, out, displaced=old.cast if old else None)
+            slot.since = since
+
+        return self._event(intent.room_id, intent.target_id, apply, create=True)
+
+    def release(self, room_id: str, target_id: str) -> tuple[Effect, ...]:
+        """Something outside the policy took the TV: forget current and waiting only."""
+        def apply(tv: _Tv, now: float, out: list[Effect]) -> None:
+            _drop(tv.current, out)
+            _drop(tv.waiting, out)
+            tv.current = tv.waiting = None
+
+        return self._event(room_id, target_id, apply)
+
+    def discard_primed(self, room_id: str, target_id: str) -> tuple[Effect, ...]:
+        def apply(tv: _Tv, now: float, out: list[Effect]) -> None:
+            _drop(tv.primed, out)
+            tv.primed = None
+
+        return self._event(room_id, target_id, apply)
 
     def tick(self, room_id: str, target_id: str) -> tuple[Effect, ...]:
         return self._event(room_id, target_id, lambda tv, now, out: None)
