@@ -17,9 +17,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import developer_command_telemetry  # noqa: E402
+import error_log
 import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
+import shutdown_plan
 import store  # noqa: E402
 import version  # noqa: E402
 
@@ -100,6 +102,45 @@ def _control_timing(db, *, observed_at=None):
     return result
 
 
+SHUTDOWN_CODE = "runtime.shutdown_slow"
+# Shutdown detail keys: a step name, or how the whole exit ended.
+SHUTDOWN_OVER_BUDGET = "over_budget"            # total over budget, a step named above
+SHUTDOWN_OVER_BUDGET_ONLY = "over_budget_only"  # total over budget, no step overran
+DETAIL_OTHER = "other"
+_SHUTDOWN_STEP = re.compile(r"Shutdown step '([a-z0-9_]{1,32})' (?:took|failed)")
+_SHUTDOWN_TOTAL = re.compile(r"Shutdown took \d+ ms \(budget \d+ ms\); slow steps: (none)?")
+DETAIL_KEYS = {
+    SHUTDOWN_CODE: shutdown_plan.STEPS | {SHUTDOWN_OVER_BUDGET, SHUTDOWN_OVER_BUDGET_ONLY, DETAIL_OTHER},
+    error_log.BACKGROUND_CODE: error_log.BACKGROUND_SITES | {error_log.SITE_UNLABELLED},
+}
+
+
+def _error_detail(records):
+    """Closed-set breakdown of the two codes many places emit; labels only, never log text."""
+    steps = {}
+    for record in records:
+        if SHUTDOWN_CODE not in error_tail._codes_in(record):
+            continue
+        step, total = _SHUTDOWN_STEP.search(record), _SHUTDOWN_TOTAL.search(record)
+        if step is not None:
+            key = step.group(1) if step.group(1) in shutdown_plan.STEPS else DETAIL_OTHER
+        elif total is not None:
+            key = SHUTDOWN_OVER_BUDGET_ONLY if total.group(1) else SHUTDOWN_OVER_BUDGET
+        else:
+            key = DETAIL_OTHER
+        steps[key] = steps.get(key, 0) + 1
+    detail = {SHUTDOWN_CODE: steps, error_log.BACKGROUND_CODE: error_log.group_by_site(records)}
+    return {code: dict(sorted(counts.items())) for code, counts in detail.items() if counts}
+
+
+def _valid_error_detail(detail):
+    return (isinstance(detail, dict) and bool(detail) and all(
+        code in DETAIL_KEYS and isinstance(counts, dict) and counts and all(
+            key in DETAIL_KEYS[code] and type(count) is int and 0 < count <= 262144
+            for key, count in counts.items())
+        for code, counts in detail.items()))
+
+
 def _activity_start(db, now):
     """Epoch second from which the retained activity counts were collected."""
     floor = now - install_store.ACTIVITY_MAX_AGE_S
@@ -132,9 +173,8 @@ def snapshot(db=None, log=None):
     # The log tail can reach back far past the activity table: count errors only
     # over the period the activity counts cover, so the two compare (#8844).
     start = _activity_start(db, now)
+    records = [record for record in records if not _logged_before(record, start)]
     for record in records:
-        if _logged_before(record, start):
-            continue
         for code in set(error_tail._codes_in(record)):
             codes[code] = codes.get(code, 0) + 1
     # Attribute telemetry to the code this process loaded at startup. The
@@ -150,6 +190,9 @@ def snapshot(db=None, log=None):
     correlation = developer_command_telemetry.install_correlation(target)
     if correlation is not None:
         result["install_correlation"] = correlation
+    detail = _error_detail(records)
+    if detail:
+        result["error_detail"] = detail
     return result
 
 
@@ -162,7 +205,9 @@ def valid_snapshot(value, *, historical=False):
     required = {"observed_at", "build_sha", "activity", "errors"}
     if (not isinstance(value, dict) or not required <= set(value)
             or not set(value) <= required | {"control_timing", "command_timing",
-                                           "install_correlation"}):
+                                           "install_correlation", "error_detail"}):
+        return False
+    if "error_detail" in value and not _valid_error_detail(value["error_detail"]):
         return False
     if type(value["observed_at"]) is not int or not 0 <= value["observed_at"] < 2**53:
         return False
