@@ -113,13 +113,6 @@ async function copyField(field){
   field.hidden=false;field.focus();field.select();
   try{return document.execCommand("copy")===true}catch(_){return false}
 }
-// #8950: the queue may have changed while Find was away, so a finished add is offered again.
-addEventListener("hashchange",()=>{
-  if(location.hash!=="#findPanel")return;
-  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
-    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
-  }
-});
 $("roomLinkCopy").addEventListener("click",async()=>{
   $("roomLinkStatus").textContent=await copyField($("roomLinkText"))
     ?"Room link copied. Share it with someone on the same Wi-Fi."
@@ -1167,6 +1160,13 @@ if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcqu
     if(event.key==="Escape"&&!group.hidden&&!$("queueAddDialog")?.open){event.preventDefault();setOpen(false,true)}
   });
 })();
+// #8950: the queue may have changed while Find was away, so a finished add is offered again.
+window.addEventListener("hashchange",()=>{
+  if(location.hash!=="#findPanel")return;
+  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
+    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
+  }
+});
 window.addEventListener("hashchange",()=>{if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")openLinkAcquisition()});
 let externalAcquire=null,externalAcquireAttempt=null,externalAcquireBusy=false;
 function externalAcquireIdentity(state){

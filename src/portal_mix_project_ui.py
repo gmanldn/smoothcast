@@ -81,6 +81,18 @@ JS = r'''(()=>{
   if(!list||!status||!open||!name||!save||!saveChoices||!saveMedia||!applyChoices||!mediaList)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
   const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g;
+  // A 429 is refused before the server reads the request, so one retry after
+  // Retry-After is safe for writes too. Never resend into a later session.
+  async function projectPost(body){
+    const s=csrf,g=generation;
+    try{return await post("/api/mix-projects",body)}
+    catch(error){
+      if(error.status!==429)throw error;
+      await new Promise(resolve=>setTimeout(resolve,(error.retryAfter||1)*1000));
+      if(!alive(s,g))throw error;
+      return post("/api/mix-projects",body);
+    }
+  }
   function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;saveMedia.disabled=!current||!HOST_CLIENT;}
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
@@ -131,7 +143,7 @@ JS = r'''(()=>{
     if(!s||csrf!==s||stalePage)return;
     const g=++generation;loading=true;status.textContent="Loading saved projects…";retry.hidden=true;
     try{
-      const d=await post("/api/mix-projects",{op:"list"});if(!alive(s,g))return;
+      const d=await projectPost({op:"list"});if(!alive(s,g))return;
       rows(d.projects||[],d.current||"");
       const active=(d.projects||[]).find(p=>p.id===d.current);
       if(active){loading=false;await openProject(active.id,s,g,false)}
@@ -139,13 +151,14 @@ JS = r'''(()=>{
     }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can view saved projects.":"Project list could not be loaded. Check the connection and retry.";retry.hidden=false}
     finally{if(alive(s,g))loading=false}
   }
-  async function openProject(id,s=session,g=++generation,ask=true){
+  async function openProject(id,s=session,g,ask=true){
     if(!id||!s||csrf!==s||stalePage||loading)return;
+    g??=++generation;
     if(ask&&current&&name.value.trim()!==savedName&&!confirm("Discard the unsaved project name before switching?")){list.value=current.id;if(headerList)headerList.value=current.id;return}
     loading=true;open.disabled=true;list.disabled=true;if(headerList)headerList.disabled=true;status.textContent="Opening project…";
     try{
-      const d=await post("/api/mix-projects",{op:"get",id});if(!alive(s,g))return;
-      if(HOST_CLIENT){const changed=await post("/api/mix-projects",{op:"switch",id,base_revision:d.project.revision});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
+      const d=await projectPost({op:"get",id});if(!alive(s,g))return;
+      if(HOST_CLIENT){const changed=await projectPost({op:"switch",id,base_revision:d.project.revision});if(!alive(s,g))return;if(!changed.ok)throw Error("switch_failed")}
       paint(d.project,d.media);list.value=id;
       status.textContent=HOST_CLIENT?"Opened “"+d.project.name+"” · saved revision "+d.project.revision+". Playback was not changed.":"Opened “"+d.project.name+"” read-only. Only the room host can select a project for the room.";
     }catch(error){if(!alive(s,g))return;status.textContent=error.status===403?"Only the room host can open a project.":error.status===409?"This project changed while opening. Reload the project list before retrying.":"Project could not be opened. Your current project remains selected; retry.";list.value=current?.id||"";if(headerList)headerList.value=list.value;retry.hidden=false}
@@ -159,9 +172,9 @@ JS = r'''(()=>{
     event.preventDefault();if(!current||save.disabled||loading)return;
     const s=session,g=++generation,previous=current;loading=true;list.disabled=true;save.disabled=true;status.textContent="Saving project name…";
     try{
-      const d=await post("/api/mix-projects",{op:"rename",id:current.id,base_revision:current.revision,name:name.value});if(!alive(s,g))return;
+      const d=await projectPost({op:"rename",id:current.id,base_revision:current.revision,name:name.value});if(!alive(s,g))return;
       if(!d.ok||!Number.isInteger(d.revision))throw Error("save_unconfirmed");
-      const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
+      const check=await projectPost({op:"get",id:current.id});if(!alive(s,g))return;
       if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
       current=check.project;savedName=current.name;name.value=savedName;
       const option=list.selectedOptions[0];if(option)option.textContent=savedName;
@@ -177,16 +190,16 @@ JS = r'''(()=>{
     const snapshot={media:current.media||[],mix:choices.mix,subtitle:choices.subtitle,presentation:current.presentation||{}};
     loading=true;list.disabled=true;saveChoices.disabled=true;status.textContent="Saving current choices…";
     try{
-      const d=await post("/api/mix-projects",{op:"save",id:current.id,base_revision:revision,...snapshot});if(!alive(s,g))return;
+      const d=await projectPost({op:"save",id:current.id,base_revision:revision,...snapshot});if(!alive(s,g))return;
       if(!d.ok||!Number.isInteger(d.revision))throw Error("save_unconfirmed");
-      const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
+      const check=await projectPost({op:"get",id:current.id});if(!alive(s,g))return;
       if(!check.ok||check.project?.revision!==d.revision||!matchesSnapshot(check.project,snapshot))throw Object.assign(Error("save_readback_mismatch"),{status:409});
       paint(check.project,currentAvailability);status.textContent="Saved current Audio and Captions choices · revision "+d.revision+". Playback was not changed.";
     }catch(error){
       if(!alive(s,g))return;
       if(!error.status){
         try{
-          const check=await post("/api/mix-projects",{op:"get",id:previous.id});if(!alive(s,g))return;
+          const check=await projectPost({op:"get",id:previous.id});if(!alive(s,g))return;
           if(check.ok&&check.project?.revision>revision&&matchesSnapshot(check.project,snapshot)){
             paint(check.project,currentAvailability);
             status.textContent="Saved current Audio and Captions choices · revision "+check.project.revision+". Delayed reply confirmed; playback was not changed.";
@@ -204,7 +217,7 @@ JS = r'''(()=>{
     loading=true;list.disabled=true;save.disabled=true;saveChoices.disabled=true;applyChoices.disabled=true;
     status.textContent="Applying saved Audio and Captions choices…";
     try{
-      const d=await post("/api/mix-projects",{op:"apply",id,base_revision:revision});if(!alive(s,g))return;
+      const d=await projectPost({op:"apply",id,base_revision:revision});if(!alive(s,g))return;
       if(!d.ok||d.revision!==revision||!d.settings||typeof d.settings!=="object")throw Error("apply_unconfirmed");
       if(typeof renderHostSettings==="function")renderHostSettings(d.settings);
       status.textContent="Applied saved Audio and Captions choices · revision "+revision+". Current playback was not changed.";
@@ -218,9 +231,9 @@ JS = r'''(()=>{
     const s=session,g=++generation,previous=current,revision=current.revision,observedQueue=queueRevision;
     loading=true;list.disabled=true;saveMedia.disabled=true;status.textContent="Saving selected media references…";
     try{
-      const d=await post("/api/mix-projects",{op:"save_media",id:current.id,base_revision:revision,queue_revision:observedQueue,media});if(!alive(s,g))return;
+      const d=await projectPost({op:"save_media",id:current.id,base_revision:revision,queue_revision:observedQueue,media});if(!alive(s,g))return;
       if(!d.ok||!Number.isInteger(d.revision))throw Object.assign(Error("save_unconfirmed"),{status:d.status});
-      const check=await post("/api/mix-projects",{op:"get",id:current.id});if(!alive(s,g))return;
+      const check=await projectPost({op:"get",id:current.id});if(!alive(s,g))return;
       if(!check.ok||check.project?.revision!==d.revision)throw Object.assign(Error("save_readback_mismatch"),{status:409});
       paint(check.project,check.media);status.textContent="Saved "+media.length+" selected media reference"+(media.length===1?"":"s")+" · revision "+d.revision+".";
     }catch(error){if(!alive(s,g))return;current=previous;status.textContent=error.status===403?"Only the room host can save project media.":error.status===409?"The project or Up Next changed before the save. Reload the project and reselect the current items before retrying.":error.status===503?"Up Next is not available right now. Check the connection and retry.":"Save not confirmed. Check the connection and retry; the previous saved revision is unchanged."}
@@ -232,7 +245,7 @@ JS = r'''(()=>{
     try{
       if(!HOST_CLIENT)throw Object.assign(Error("host_only"),{status:403});
       const choices=currentChoices();
-      const d=await post("/api/mix-projects",{op:"create",name:projectName,media:[],mix:choices.mix,subtitle:choices.subtitle,presentation:{}});if(!alive(s,g))return;
+      const d=await projectPost({op:"create",name:projectName,media:[],mix:choices.mix,subtitle:choices.subtitle,presentation:{}});if(!alive(s,g))return;
       if(!d.ok||!d.project)throw Error("create_unconfirmed");
       field.value="";rows([...(Array.from(list.options).filter(option=>option.value).map(option=>({id:option.value,name:option.textContent}))),{id:d.project.id,name:d.project.name}],d.project.id);
       paint(d.project,{present:[],missing:[]});status.textContent="Saved “"+d.project.name+"” · revision "+d.project.revision+".";
