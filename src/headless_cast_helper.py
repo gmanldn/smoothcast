@@ -16,7 +16,8 @@ import sys
 import threading
 import time
 
-from cast_connect_retry import load_and_await, reply_data, retry_while_connecting
+from cast_connect_retry import (CONNECT_DEADLINE_S, connect_with_one_retry, load_and_await,
+                                reply_data, retry_while_connecting)
 from media_worker_reservation import canonical_cast_uuid
 import paths
 
@@ -213,10 +214,9 @@ def main(argv: list[str]) -> int:
                 raise PermissionError("scoped recovery LOAD is not qualified")
             verify_target_uuid(host, target)
         import pychromecast
-        cast = pychromecast.get_chromecast_from_host(
-            (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5)
         from pychromecast.error import NotConnected
-        cast.wait(timeout=5)
+        cast, lost = connect_with_one_retry(lambda: pychromecast.get_chromecast_from_host(
+            (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5))
         if guard is not None:
             conditional_load(cast, guard, url, title, stream_type)
             return 0
@@ -225,7 +225,9 @@ def main(argv: list[str]) -> int:
                 verify_target_uuid(host, target)
             return cast.start_app(DEFAULT_APP)
 
-        retry_while_connecting(start_app, not_connected=NotConnected)
+        # A second connection attempt spends from the same window the streamer allows.
+        retry_while_connecting(start_app, not_connected=NotConnected,
+                               deadline_s=max(0.0, CONNECT_DEADLINE_S - lost))
         controller = cast.media_controller
         content_type = "application/vnd.apple.mpegurl" if ".m3u8" in url else "video/mp4"
 

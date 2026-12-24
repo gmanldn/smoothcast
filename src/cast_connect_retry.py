@@ -1,11 +1,17 @@
-"""PyChromecast LOAD transport: reconnect retry (#7584, #7480) and the reply (#4858)."""
+"""PyChromecast LOAD transport: connect retry (#8996, #7584, #7480) and the reply (#4858)."""
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 
 CONNECT_DEADLINE_S = 20.0  # under the streamer's 30 s catt-style confirmation
 CONNECT_POLL_S = 0.2
+CONNECT_WAIT_S = 5.0
+CONNECT_RETRY_PAUSE_S = 0.5
+# Ends the helper's error line when no connection was made, so nothing was sent to the
+# receiver. The port reads it from the streamer's error detail, which keeps the tail.
+CONNECT_FAILED_MARK = "[sc-connect-failed]"
 LOAD_REPLY_TIMEOUT = 10.0
 REFUSED_REPLIES = frozenset({"LOAD_FAILED", "INVALID_REQUEST", "ERROR"})
 
@@ -29,6 +35,32 @@ def retry_while_connecting(call, *, not_connected, deadline_s=CONNECT_DEADLINE_S
             if clock() >= deadline:
                 raise
             sleep(CONNECT_POLL_S)
+
+
+def connect_with_one_retry(build, *, clock=None, sleep=None):
+    """Return ``(cast, lost_s)``: a connected ``build()``, given one more attempt.
+
+    Only the connection is repeated; no app launch or LOAD happens here. ``lost_s`` is
+    the time the failed attempt cost, for the caller to take out of its later budget.
+    The second failure raises ``ConnectionError`` ending in ``CONNECT_FAILED_MARK``.
+    """
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    started = attempt_started = clock()
+    for last in (False, True):
+        cast = None
+        try:
+            cast = build()
+            cast.wait(timeout=CONNECT_WAIT_S)
+            return cast, attempt_started - started
+        except Exception as exc:  # noqa: BLE001 - any failure before the first send is a connect failure
+            if cast is not None:
+                with contextlib.suppress(Exception):
+                    cast.disconnect(timeout=0)
+            if last:
+                raise ConnectionError(f"{exc} {CONNECT_FAILED_MARK}") from exc
+        sleep(CONNECT_RETRY_PAUSE_S)
+        attempt_started = clock()
 
 
 def reply_data(args):
