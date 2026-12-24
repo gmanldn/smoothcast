@@ -139,7 +139,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-group>.find-list{display:grid;grid-template-columns:minmax(0,1fr);list-style:none;gap:0;margin:0;padding:0}
 #findPanel .find-work-group .queue-item{display:block;min-width:0;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 var(--sc-space-sm)}
 #findPanel .find-work-details>summary{min-height:30px;cursor:pointer;align-items:center;box-sizing:border-box;padding:var(--sc-space-xs) 0}
-#findPanel .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0}
+#findPanel .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0;flex:1}
 #findPanel .find-work-details>.muted,#findPanel .find-work-empty{font-size:.8rem;line-height:1.3;padding:var(--sc-space-xs) var(--sc-space-sm) 6px;overflow-wrap:anywhere}
 #findPanel #magnetResults .queue-item{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-sm)}
 #findPanel #magnetResults .find-pick{width:20px;min-width:20px;flex:0 0 20px}
