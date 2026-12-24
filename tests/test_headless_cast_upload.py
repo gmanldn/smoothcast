@@ -300,3 +300,21 @@ def test_a_dead_tv_does_not_recast_the_returned_guest_over_the_others_try_again(
     assert room.port_fake.loaded == [room.bob, room.ann] and room.host.now_playing is None
     assert room.host.owner.takeover_view()["failed"].startswith("Bob: ")
     assert room.host.owner.recovery_offer()["label"] == "Try again"
+
+
+@pytest.mark.parametrize("finished", [True, False], ids=["upload-finished", "upload-arriving"])
+def test_a_refused_guest_does_not_retake_the_tv_from_a_third_person_who_was_waiting(two_guests, finished):
+    room = two_guests
+    room.port_fake.refused.add(room.bob)
+    cat, third = upload(room, name="cat.wav", _portal_auth_key="cat")
+    room.server.dispatch("cast_upload", third)  # waits while Bob's LOAD is still unconfirmed
+    room.server.uploads.recovery_target = lambda upload_id, media: room.payload["cast_target"]
+    done = {**room.payload, "early": False}
+    if finished:
+        room.server.dispatch("cast_upload", done)
+    room.run()
+    if not finished:
+        assert room.server.dispatch("cast_upload", done) == portal_cast_upload.DUPLICATE_MESSAGE
+    settle(room)
+    assert room.port_fake.loaded == [room.bob, cat] and room.host.now_playing == cat
+    assert room.host.owner.takeover_view()["waiting"] == ""
