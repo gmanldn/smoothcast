@@ -444,3 +444,33 @@ def test_cast_attribution_requires_reviewed_film_match(patch, expected):
     assert "identity_id" not in works[0]
     assert "catalogue_url" not in works[0]
     assert "magnet" not in works[0]
+
+
+def test_find_keeps_compound_title_variants_in_film_and_tv_catalogues(monkeypatch):
+    from types import SimpleNamespace
+    import external_identify
+    from find_classify import matching_works
+
+    monkeypatch.setattr(external_identify.find_film_wikidata, "CastLookup",
+                        lambda *args: SimpleNamespace(ready=lambda: False, close=lambda: None))
+    films = ["Kingsman: The Secret Service", "Kingsman: The Golden Circle",
+             "The King's Man", "Man of Kings", "Kingsmanlike"]
+    shows = ["Kingsman Stories", "The King's Man Chronicles", "Kings of the Mountain"]
+
+    def fetch(url):
+        if "itunes.apple.com" in url:
+            return {"results": [
+                {"kind": "feature-movie", "trackName": title, "trackId": i,
+                 "releaseDate": "2021-01-01"} for i, title in enumerate(films, 1)
+            ]}
+        if "api.tvmaze.com" in url:
+            return [{"show": {"id": i, "name": title}} for i, title in enumerate(shows, 1)]
+        raise AssertionError(url)
+
+    movies = external_identify.find_title_candidates("kings man", "film", fetch)
+    television = external_identify.find_title_candidates("kings man", "show", fetch)
+    assert {row["title"] for row in movies} == set(films[:3])
+    assert {row["title"] for row in television} == set(shows[:2])
+    works = matching_works("kings man", movies + television)
+    assert {row["title"] for row in works} == set(films[:3] + shows[:2])
+    assert all(row["match_rank"] == 1 and "magnet" not in row for row in works)
