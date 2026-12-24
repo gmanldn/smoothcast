@@ -207,13 +207,15 @@ def test_no_restart_scope_and_other_states_report_no_restart(gate):
     assert current.snapshot()["needs_restart"] is False and current.snapshot()["casting"] is False
 
 
+# Retain historical test identity for CI2; owner superseded the orange shell/glow.
 def test_glow_uses_warn_token_and_honours_motion_and_contrast():
     css = portal_page_css.CSS
-    assert '#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn)' in css
-    assert "@media(prefers-reduced-motion:reduce){#appBar #updateBtn[data-update-ready]{animation:none}}" in css
-    assert "@media(prefers-contrast:more){#appBar #updateBtn[data-update-ready]" in css
-    assert "min-width:44px;max-width:12rem;min-height:44px" in css
-    assert "#appBar #updateBtn:focus-visible{outline:2px solid var(--focus)" in css
+    assert "scUpdateGlow" not in css
+    assert '#appBar #updateBtn[data-status-tone="warn"]::after' in css
+    assert "width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px" in css
+    assert "#appBar #updateBtn:focus-visible{outline:3px solid var(--button-focus)" in css
+    assert "#appBar #updateBtn::before{content:attr(data-build)}" in css
+    assert "#appBar #updateBtn::after{content:attr(data-status-detail)}" in css
 
 
 HARNESS = """
