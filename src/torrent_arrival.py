@@ -18,6 +18,24 @@ MAX_WANTED = 4096               # outstanding demanded pieces; the oldest is for
 REFRESH_BYTES = 32 * 1024 * 1024  # hashing per refresh, so one poll stays short
 
 
+def _read_regular(path: Path, pos: int, size: int,
+                  expected: tuple[int, int] | None = None) -> tuple[bytes, tuple[int, int] | None]:
+    """``(bytes, file identity)`` without following a link; b"" if unavailable or not ``expected``."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        if path.is_symlink():
+            return b"", expected
+        with os.fdopen(os.open(path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            identity = info.st_dev, info.st_ino
+            if not stat.S_ISREG(info.st_mode) or expected not in (None, identity):
+                return b"", expected
+            stream.seek(pos)
+            return stream.read(size), identity
+    except OSError:
+        return b"", expected
+
+
 class ArrivingFile(VerifiedSparse):
     """One file of a downloading v1 torrent as a ``GrowingServer`` source (#8196).
 
@@ -25,13 +43,15 @@ class ArrivingFile(VerifiedSparse):
     sparse holes and unchecked peer data never leave. aria2's control file is not consulted: it
     lags the disk. A demanded piece is hashed at once; :meth:`refresh`, called while the download
     runs, retries the ones still missing. aria2 cannot be steered from here, so a missing range
-    waits and then raises ``Stalled``. Pieces shared with a neighbouring file cannot be hashed
-    from this file alone and stay unreadable. :meth:`close` before the file is moved or removed.
+    waits and then raises ``Stalled``. A piece shared with other files is hashed together with
+    their bytes, given as ``neighbours`` (path, torrent offset, size); unless all are on disk and
+    the whole piece matches, it stays unreadable. Neighbour bytes are never served.
+    :meth:`close` before the file is moved or removed.
     """
 
     def __init__(self, path: Path, *, size: int, offset: int, torrent_size: int,
-                 piece_length: int, piece_hashes: bytes, cancelled=lambda: False,
-                 active=lambda: True) -> None:
+                 piece_length: int, piece_hashes: bytes, neighbours=(),
+                 cancelled=lambda: False, active=lambda: True) -> None:
         self._closed = False
         self._cv = threading.Condition()
         super().__init__(size, offset, torrent_size, piece_length, control=self._snapshot,
@@ -46,6 +66,12 @@ class ArrivingFile(VerifiedSparse):
         self._bits = bytearray((pieces + 7) // 8)
         self._wanted: dict[int, None] = {}
         self._identity: tuple[int, int] | None = None
+        # The files sharing its first or last piece, in torrent order; a None path is the served one.
+        low = offset // piece_length * piece_length
+        high = -(-(offset + size) // piece_length) * piece_length
+        self._files = sorted([(None, offset, size),
+                              *(n for n in neighbours if n[1] < high and n[1] + n[2] > low)],
+                             key=lambda item: item[1])
 
     def _snapshot(self) -> Control:
         piece_length, torrent_size = self._geometry
@@ -53,20 +79,35 @@ class ArrivingFile(VerifiedSparse):
 
     def _read_file(self, pos: int, size: int) -> bytes:
         """Bytes of the same regular file seen first, never through a link; b"" if unavailable."""
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-        try:
-            if self._path.is_symlink():
-                return b""
-            with os.fdopen(os.open(self._path, flags | getattr(os, "O_NONBLOCK", 0)), "rb") as stream:
-                info = os.fstat(stream.fileno())
-                identity = info.st_dev, info.st_ino
-                if not stat.S_ISREG(info.st_mode) or self._identity not in (None, identity):
-                    return b""
-                self._identity = identity
-                stream.seek(pos)
-                return stream.read(size)
-        except OSError:
-            return b""
+        data, identity = _read_regular(self._path, pos, size, self._identity)
+        self._identity = identity
+        return data
+
+    def _spans(self, index: int) -> list | None:
+        """(path, position, length) parts making up one piece; None if the files leave a gap."""
+        piece_length, torrent_size = self._geometry
+        pos = index * piece_length
+        end = min(pos + piece_length, torrent_size)
+        spans = []
+        for path, offset, size in self._files:
+            low, high = max(pos, offset), min(end, offset + size)
+            if low >= high:
+                continue
+            if low != pos:
+                return None
+            spans.append((path, low - offset, high - low))
+            pos = high
+        return spans if pos == end else None
+
+    def _read_piece(self, spans) -> bytes | None:
+        parts = []
+        for path, pos, size in spans:
+            data = (self._read_file(pos, size) if path is None
+                    else _read_regular(path, pos, size)[0])
+            if len(data) != size:
+                return None
+            parts.append(data)
+        return b"".join(parts)
 
     def _want(self, pos: int, size: int) -> None:
         piece_length = self._geometry[0]
@@ -91,19 +132,18 @@ class ArrivingFile(VerifiedSparse):
         for index in pieces:
             if not self._active() or self._cancelled():
                 return
-            start = index * piece_length - self._offset
             count = min(piece_length, torrent_size - index * piece_length)
             byte, mask = index // 8, 0x80 >> index % 8
-            hashable = start >= 0 and start + count <= self.total
+            spans = self._spans(index)
             with self._cv:
-                if not hashable or self._bits[byte] & mask:
+                if spans is None or self._bits[byte] & mask:
                     self._wanted.pop(index, None)
                     continue
                 if budget is not None and spent and spent + count > budget:
                     return
             spent += count
-            data = self._read_file(start, count)
-            matched = (len(data) == count
+            data = self._read_piece(spans)
+            matched = (data is not None
                        and hashlib.sha1(data).digest() == self._hashes[index * 20:index * 20 + 20])
             with self._cv:
                 if matched:
