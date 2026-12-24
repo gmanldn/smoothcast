@@ -483,14 +483,13 @@ def test_source_uploads_lists_magnet_downloads_like_uploads():
     start = "  function visibleRows(){"
     visible = start + html.split(start, 1)[1].split("  function renderRows(){", 1)[0]
     script = """
-const assert=require("node:assert/strict");
 const availability={value:"all"},source={value:"all"},sort={value:"title-asc"};
 const loaded=[{id:"a",title:"a",source:"shared"},{id:"b",title:"b",source:"magnet"},
   {id:"c",title:"c",source:"library"}];
 """ + visible + """
 const ids=value=>(source.value=value,visibleRows().map(row=>row.id).join(""));
-assert.equal(ids("all"),"abc");
-assert.equal(ids("shared"),"ab");
-assert.equal(ids("library"),"c");
+console.log(["all","shared","library"].map(ids).join(","));
 """
-    subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30)
+    shown = subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30,
+                           capture_output=True).stdout.strip()
+    assert shown == "abc,ab,c"
