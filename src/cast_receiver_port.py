@@ -10,6 +10,7 @@ portal reads (host, state, has_info, active).
 """
 from __future__ import annotations
 
+import functools
 import pathlib
 import sys
 import threading
@@ -116,6 +117,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._cancelled_load_stopped = False
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
+        self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
         self._metrics_clock: Callable[[], float] = time.monotonic
         self._metrics: reliability_metrics.SessionMetrics | None = None  # the loaded stream's record
 
@@ -384,6 +386,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
             if self._hls_identity is not None:
                 session.on_receiver_load = self._hls_identity
+            if self.on_encoder_death is not None:
+                session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],

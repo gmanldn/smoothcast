@@ -75,6 +75,8 @@ class ReceiverStatusMixin:
         """Subscribe once the receiver is connected, before the LOAD goes out."""
         if getattr(port, "pace", None) is not None:  # #5549: it reports, the owner decides
             port.pace.on_slow = lambda media: self._on_slow_encode(port, media)
+        if hasattr(port, "on_encoder_death"):
+            port.on_encoder_death = lambda media: self._on_encoder_death(port, media)
         connect = getattr(port, "connect", None)
         if self._status is None or connect is None:
             return
@@ -92,6 +94,14 @@ class ReceiverStatusMixin:
         if generation is None:
             generation = self._load_generation
         (self._spawn or (lambda work: work()))(lambda: self._apply_status(event, generation))
+
+    def _on_encoder_death(self, port, media: str) -> None:
+        """Our converter died mid-play: the same outcome as a receiver that failed (#8904)."""
+        import receiver_watch  # deferred, as in _apply_status
+        if port is self._port:
+            self._on_status_event(receiver_watch.WatchEvent(
+                receiver_watch.FAILED, media,
+                "The media converter stopped unexpectedly.", self._load_generation))
 
     def _apply_status(self, event, generation: int) -> None:
         """finished: the desktop's finish plan (next item, repeat) or idle with the
