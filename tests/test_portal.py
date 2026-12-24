@@ -623,7 +623,9 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
         assert tag is not None
         accepted = re.search(r'\baccept="([^"]+)"', tag.group())
         assert accepted is not None and "multiple" in tag.group()
-        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES
+        # The device picker also takes .torrent files, which become link jobs (#9125).
+        extra = {".torrent"} if field == "videoFile" else set()
+        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES | extra
     assert "while(batchIndex<batchFiles.length" in page
     assert "six-digit House PIN" in page
     assert 'inputmode="numeric"' in page

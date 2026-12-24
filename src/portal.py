@@ -54,6 +54,7 @@ import paths
 import portal_room
 import portal_find_suggest
 import portal_find_watch
+import torrent_intake
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
@@ -2183,7 +2184,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2402,7 +2403,9 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._body(allow_queue_batch=handler_name == "action",
                               max_bytes=(IMPORT_MAX_BODY if handler_name == "state_import" else
                                          magnet_sources.SETTINGS_MAX_BODY
-                                         if handler_name == "magnet_settings_update" else None))
+                                         if handler_name == "magnet_settings_update" else
+                                         torrent_intake.MAX_BODY
+                                         if handler_name == "link_jobs_inspect" else None))
         except PortalRequestError as exc:
             return self._exception_error(exc)
         if handler_name in portal_external_identify.HANDLERS:
@@ -2623,6 +2626,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 return self._error(exc.status, exc.message)
+        if handler_name == "link_jobs_inspect":
+            return torrent_intake.post(self, body)
         if handler_name == "link_jobs_playback":
             return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
@@ -3319,7 +3324,7 @@ __SC_ROOM_GLANCE__
 <div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
-<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" multiple title="Choose media stored on this device">
+<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka,.torrent" multiple title="Choose media or a .torrent file stored on this device">
 <p id="uploadSelectionHint" class="field-hint">Choose files or drop them anywhere in Queue. Filenames and transfer progress are visible to the room.</p>
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
 <label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video. Audio always goes into Up Next."><span><strong>Add to Up Next</strong><span class="field-hint"> · untick for Play now (video only)</span></span></label>
