@@ -39,6 +39,7 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    certification and reported UNVERIFIED. If that debt cannot be recorded, ship
    stops before publishing the PR. Do not run broad pytest locally to compensate;
    `SC_SHIP_LOCAL_TESTS=1` opts in for one invocation.
+   Only the pytest ratchets wait up to 180 s for a test permit (#9010).
    **Lazy, risk-weighted CI**: defer optional checks as UNVERIFIED; retain mandatory
    correctness, safety and integrity checks. Record reproduced baseline failures
    by test ID; they do not block unrelated integration. New/unclassified reds
