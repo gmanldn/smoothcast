@@ -68,6 +68,29 @@ STYLE = r"""<style>
 #videoPanel .video-reset{min-height:44px;margin:0}
 #videoPanel .video-state{display:block;min-height:1.2em;margin-top:var(--sc-space-xs);color:var(--muted);font-size:.78rem}
 @media(max-width:36rem){#videoPanel .video-groups{columns:1}#videoPanel .video-adjustments{padding:var(--sc-space-sm)}}
+/* #compact: Help is a "?" beside its control, not a row of its own. */
+#videoPanel .video-adjustment,#videoPanel .video-row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--sc-space-xs);align-items:center;align-content:start;padding:var(--sc-space-xs) 0}
+#videoPanel .video-adjustment-head,#videoPanel .video-row-head{grid-column:1;grid-row:1;min-width:0}
+#videoPanel .video-adjustment-controls{display:contents}
+#videoPanel input[data-video-range]{grid-column:1;grid-row:2}
+#videoPanel .video-adjustment input[type=number]{grid-column:2;grid-row:2;width:4.5rem}
+#videoPanel .video-help{grid-column:2;grid-row:1;justify-self:end;margin:0}
+#videoPanel .video-help[open]{grid-column:1/-1;grid-row:auto;justify-self:stretch}
+#videoPanel .video-help summary{list-style:none;background-image:none;display:flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;min-height:0;margin-left:auto;padding:0;border:1px solid var(--line);border-radius:var(--sc-radius-pill);font-size:0}
+#videoPanel .video-help summary::-webkit-details-marker{display:none}
+#videoPanel .video-help summary::before{content:none}
+#videoPanel .video-help summary::after{content:"?";position:static;width:auto;height:auto;margin:0;padding:0;border:0;transform:none;rotate:none;font-size:.8rem;font-weight:700}
+#videoPanel .video-local-grid small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#videoPanel .video-local-grid>label{min-width:0;grid-template-columns:minmax(0,1fr)}
+#videoPanel .video-local-grid input{margin:0;box-sizing:border-box}
+#videoPanel .video-local-grid:last-child label{max-width:14rem}
+#videoPanel .video-adjustments,#videoPanel .video-card{margin:var(--sc-space-sm) 0;padding:var(--sc-space-sm)}
+#videoPanel .video-auto-grid{margin-top:var(--sc-space-xs);padding-top:var(--sc-space-xs)}
+#videoPanel h4{margin:var(--sc-space-sm) 0 var(--sc-space-xs);font-size:.9rem}
+#videoPanel .video-groups{margin-top:0;column-gap:var(--sc-space-sm)}
+#videoPanel .video-signal{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr));margin-bottom:var(--sc-space-xs)}
+@media(pointer:fine) and (min-width:761px){#videoPanel input[data-video-range],#videoPanel input[data-video-mirror][type=number],#videoPanel .video-row select,#videoPanel .video-local-grid input,#videoPanel .video-local-grid select,#videoPanel .video-tools button,#videoPanel .video-reset{min-height:32px}#videoPanel .video-row select{margin-top:0}}
+@media(pointer:coarse),(max-width:760px){#videoPanel .video-help summary{width:2.75rem;height:2.75rem}}
 </style>"""
 
 

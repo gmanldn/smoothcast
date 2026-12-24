@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JOURNEYS = "tests/test_major_browser_journeys*.py"
 # The existing real-browser suites join the gate whole: every case must pass, none may skip.
 EXISTING_BROWSER_SUITES = (
+    "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
     "tests/test_portal_refresh_browser.py",
     "tests/test_portal_screens_browser.py",
