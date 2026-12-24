@@ -16,7 +16,7 @@ import api_spec
 import magnet_sources
 import portal_host_maintenance
 import portal_routing
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 from test_major_browser_journeys_find import FixtureProvider
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
@@ -433,6 +433,9 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             recognize = room.server.is_host_client
             guest = _join(browser, room, "Owner", (1280, 900), host=False)
             page = guest.page
+            # The page's static markup is there before the join answers: wait for the cookie itself.
+            wait_until(lambda: any(c["name"] == "sc_portal_session" for c in guest.context.cookies()),
+                       what="the guest session cookie")
             old_cookie = next(c["value"] for c in guest.context.cookies()
                               if c["name"] == "sc_portal_session")
             assert not room.server.session_is_host(old_cookie)
