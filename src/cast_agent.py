@@ -774,6 +774,26 @@ def _write_heartbeat(path: Path, agent: Agent) -> None:
         pass  # the heartbeat is advisory; playback continues
 
 
+class _StopFlag:
+    """``daemon_service.StopFlag`` for the agent, whose import closure must not reach it.
+
+    ``threading.Event.set`` takes a non-reentrant lock: a second signal inside the handler
+    blocks the main thread for good (#9136, #9148). This takes no lock.
+    """
+
+    _stopped = False
+
+    def set(self) -> None:
+        self._stopped = True
+
+    def is_set(self) -> bool:
+        return self._stopped
+
+    def wait(self, timeout: float) -> None:
+        if not self._stopped:
+            time.sleep(timeout)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="cast_agent", description=__doc__.split("\n")[0])
     parser.add_argument("--socket", type=Path, default=None)
@@ -798,7 +818,7 @@ def main(argv: list[str] | None = None) -> int:
     except AlreadyRunning:
         print("cast_agent: another cast agent already runs for this user.", file=sys.stderr)
         return EXIT_ALREADY_RUNNING
-    stopping = threading.Event()
+    stopping = _StopFlag()  # set from signal handlers: must not lock (#9148)
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stopping.set())
     heartbeat = state / "cast-agent.heartbeat"
