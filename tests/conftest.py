@@ -247,6 +247,17 @@ def _agent_viewer_login_forgotten():
 
 
 @pytest.fixture(autouse=True)
+def _store_set_aside_notices_forgotten():
+    """``store`` remembers set-aside files for the whole run, so one test's corrupt or future file
+    would put the host banner above Live in a later test's portal (#9276)."""
+    yield
+    store = sys.modules.get("store")
+    if store is not None:
+        store.QUARANTINED.clear()
+        store.FUTURE_SET_ASIDE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
     _real_runtime_hits.clear()
