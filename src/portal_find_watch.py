@@ -1,13 +1,86 @@
-"""Portal glue for Find "Where to watch" (#7708): lookup route, host-only key route, key panel.
+"""Portal glue for the optional TMDB key (#7708, #8908): where to watch, film posters and
+synopses, host-only key route, key panel.
 
 The key is write-only over HTTP: responses carry ``configured`` (yes/no) and nothing else.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
+import threading
+
 import find_classify
+import find_film_tmdb
 import find_watch
 
 QUERY_MAX = 200
+ART_PATH = "/api/external/artwork?token="
+MAX_POSTERS = 32
+_POSTER_SLOTS = threading.BoundedSemaphore(2)  # leaves candidate_art capacity for identify
+_CREATE = threading.Lock()
+
+
+def _art_state(server):
+    """``(receipts, poster bytes)`` held on the server."""
+    with _CREATE:
+        found = getattr(server, "find_art", None)
+        if found is None:
+            found = server.find_art = (find_film_tmdb.Receipts(), OrderedDict())
+    return found
+
+
+def _title_lookup_allowed(server) -> bool:
+    """The owner's online title lookup switch; a host that cannot say means off."""
+    allowed = getattr(server, "title_lookup_enabled", None)
+    return callable(allowed) and allowed() is True
+
+
+def enrich_works(server, owner: str, works: list) -> list:
+    """Film works with TMDB synopsis and an opaque poster address; never a remote URL."""
+    if not available(server) or not _title_lookup_allowed(server):
+        return works
+    out = []
+    for work in service(server).film_details(works):
+        url = work.get("poster_url")
+        if url or (work.get("kind") == "film" and work.get("description")):
+            work = {key: value for key, value in work.items() if key != "poster_url"}
+            work["details_source"] = "TMDB"
+            if url:
+                work["poster"] = ART_PATH + _art_state(server)[0].issue(owner, url)
+        out.append(work)
+    return out
+
+
+def decorate(server, owner: str, handler_name: str, payload: dict) -> None:
+    """Add what the TMDB key provides to one finished Find reply."""
+    if handler_name not in {"search_magnets", "search_magnets_stream"} or not available(server):
+        return
+    payload["watch_available"] = True
+    if payload.get("works"):
+        payload["works"] = enrich_works(server, owner, payload["works"])
+
+
+def send_art(handler, owner: str, token: str):
+    """One TMDB poster for a receipt issued to this session."""
+    server = handler.server
+    receipts, held = _art_state(server)
+    url = receipts.url_for(owner, token)
+    art = None
+    if url is not None and _title_lookup_allowed(server) and _POSTER_SLOTS.acquire(timeout=5):
+        try:
+            art = held.get(url)
+            if art is None:
+                from portal_catalogue_art import candidate_art
+                art = candidate_art(url, getattr(server, "link_readiness_provider", None),
+                                    lambda: not server.session_key_active(owner))
+                if art is not None:
+                    held[url] = art
+                    while len(held) > MAX_POSTERS:
+                        held.popitem(last=False)
+        finally:
+            _POSTER_SLOTS.release()
+    if art is None:
+        return handler._error(404, "Artwork is no longer available.")
+    return handler._send(200, art.data, content_type=art.mime)
 
 
 def service(server) -> find_watch.WatchService:
@@ -59,8 +132,8 @@ def panel_html() -> str:
 
 _PANEL = r"""
 <section id="tmdbPanel" class="preference-map" hidden aria-labelledby="tmdbHeading">
-<h4 id="tmdbHeading">Where to watch</h4>
-<p>Optional. Add a free TMDB API key to show streaming providers next to Find results. The key stays on this computer and is never shown again.</p>
+<h4 id="tmdbHeading">Where to watch, posters and synopses</h4>
+<p>Optional. Add a free TMDB API key to show streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops posters and synopses. The key stays on this computer and is never shown again.</p>
 <form id="tmdbForm" class="queue-actions">
 <input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
 <button type="submit" id="tmdbSave">Save key</button>

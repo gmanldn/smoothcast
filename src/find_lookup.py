@@ -164,12 +164,13 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 _KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in _FIND_KINDS}
 
 
-def publish_early(lookup, classify, publish):
+def publish_early(lookup, classify, publish, enrich=None):
     """#8820: publish identified works while downloads are still being searched.
 
     ``classify(lookup, coverage)`` returns the works. The returned lookup answers
     each name once, so the final reply reuses this observation. ``finish`` waits
     for the early publication; nothing is published after it returns.
+    ``enrich(works)`` runs after the first publication, which it never delays.
     """
     seen, once_lock, send_lock, closed = {}, threading.Lock(), threading.Lock(), [False]
 
@@ -181,10 +182,18 @@ def publish_early(lookup, classify, publish):
 
     def work():
         coverage = {}
+
+        def send(rows):
+            with send_lock:
+                if rows and not closed[0]:
+                    publish({"works": rows, "metadata_coverage": coverage})
+
         works = classify(once, coverage)
-        with send_lock:
-            if works and not closed[0]:
-                publish({"works": works, "metadata_coverage": coverage})
+        send(works)
+        if enrich and works and not closed[0]:
+            richer = enrich(works)
+            if richer != works:
+                send(richer)
 
     runtime = task_runtime.shared()
     # A dedicated runtime-owned thread, not a pool slot: classify() reaches
