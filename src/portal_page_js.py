@@ -4381,9 +4381,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",person?"Cast match":work.match_rank===2?"Exact title":work.match_rank===1?"Title match":"Catalogue match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         const details=document.createElement("details"),summary=document.createElement("summary");
         details.className="find-work-details";
-        if(typeof work.identity_id==="string"&&work.identity_id.length<=80){
-          details.dataset.workId=work.identity_id;details.open=previousWorks.get(work.identity_id)===true;
-        }
+        // #9109: every card keeps its open state across redraws, with or without a catalogue id.
+        const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
+        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
