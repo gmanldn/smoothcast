@@ -191,4 +191,5 @@ const settle=()=>new Promise(resolve=>setImmediate(resolve));
   assert.equal(reads,2);
 })().catch(error=>{console.error(error);process.exit(1)});
 """
-    subprocess.run(["node", "-e", harness], check=True, timeout=30)
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
