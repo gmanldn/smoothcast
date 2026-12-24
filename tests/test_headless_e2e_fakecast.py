@@ -757,6 +757,26 @@ def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_servic
         "playback ended with no reason or recovery offer"
 
 
+def test_encoder_death_after_playing_is_reported(auto_advance_service):
+    """#8904: the death happens after the receiver confirmed PLAYING, not during the start."""
+    service = auto_advance_service
+    clip = e2e.tiny_wav(service.sandbox.media / "playing.wav", 600.0, rate=48000)
+    assert service.play(clip)["accepted"] is True
+    assert until(lambda: service.calls("LOAD"), LOAD_WAIT)
+    portal = service.client
+    portal.login()
+    status = PacedPortalStatus(portal)
+    assert until(lambda: (lambda doc: doc.get("state") == "PLAYING" and not doc.get("starting"))(status()),
+                 LOAD_WAIT), service.failure()
+    encoders = [process for process in psutil.process_iter(["cmdline"])
+                if any(str(clip) in arg for arg in process.info["cmdline"] or [])]
+    assert encoders, "the encoder had already finished"
+    for process in encoders:
+        process.kill()
+    assert until(lambda: status().get("last_error") == "The media converter stopped unexpectedly.",
+                 TRANSPORT_WAIT), service.failure()
+
+
 # -- 4: authenticated portal: runs today ---------------------------------------------------
 
 def test_scenario4_portal_guest_join_queue_add_remove_and_cas_conflict(main):
