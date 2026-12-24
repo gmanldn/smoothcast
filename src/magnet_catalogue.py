@@ -265,8 +265,8 @@ def _write_with_retry(catalogue, provider, batch, scope) -> bool:
         if scope is not None and scope.cancelled:
             return False
         try:
-            catalogue.observe(provider, batch)
-            return True
+            count = catalogue.observe(provider, batch)
+            return type(count) is int and 0 < count == len(batch)
         except sqlite3.OperationalError as exc:
             code = getattr(exc, "sqlite_errorcode", 0) or 0
             if (code & 0xff) not in _TRANSIENT_CODES:
@@ -340,8 +340,11 @@ def commit_observations(provider: str, rows) -> bool:
     try:
         catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite",
                               timeout=0.15)
-        if catalogue.observe(provider, rows):
+        count = catalogue.observe(provider, rows)
+        if type(count) is int and 0 < count == len(rows):
             return True
+        error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence incomplete",
+                                code="media.catalogue_write")
         return False
     except (OSError, sqlite3.Error):
         error_log.log_throttled("magnet-catalogue-write", "Magnet catalogue persistence unavailable",
