@@ -49,6 +49,24 @@ class FlowRing:
         with self._lock:
             self._samples.clear()
 
+    def aggregate_summary(self, now: float) -> dict:
+        """Identifier-free, coarse diagnostics; never export individual flow samples."""
+        with self._lock:
+            recent = tuple(self._samples)
+            at_capacity = len(recent) == self._samples.maxlen
+        counts = {kind: dict.fromkeys(EVENTS, 0) for kind in KINDS}
+        totals = dict.fromkeys(KINDS, 0)
+        for at, _, kind, event, size in recent:
+            if now - WINDOW_S <= at <= now:
+                counts[kind][event] += 1
+                if event == "data":
+                    totals[kind] += size
+        return {"schema": 1, "coverage": "smoothcast_owned_flows", "window_s": WINDOW_S,
+                "sample_count": sum(sum(row.values()) for row in counts.values()),
+                "at_capacity": at_capacity, "event_counts": counts,
+                "data_64kib_blocks": {kind: min(size // 65536, 2**32 - 1)
+                                     for kind, size in totals.items()}}
+
     def summary(self, now: float, window: float = WINDOW_S) -> dict:
         """Per-flow throughput, stalls and one plain cause for the last ``window`` seconds."""
         horizon = now - window
