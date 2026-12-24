@@ -71,6 +71,16 @@ not beside the owner checkout. Stage named files. Never use `main`.
   `origin/develop` with no active issue lease. It preserves dirty, unmerged,
   leased, owner, Kilo, Claude and manual worktrees.
 
+### Adopting a PR from another host (#8968)
+
+`agent.py adopt N --why "reason"` is for an open develop `sc/issue-N-*` PR with no
+local worktree (for example, opened by a hosted session). It refuses on any live
+claim; a source commit, push, claim or progress comment in the last 30 minutes
+(coordinator merge and PATCH commits excluded); a fork, several PRs, an existing
+worktree or differing local branch; or unreadable state. It claims, creates a
+private worktree at the PR head and records who and why on the PR. It never
+pushes or rewrites; review, then use `ship`.
+
 ## Version and changelog lane
 
 Every integrated ticket PR advances exactly one PATCH. Only the coordinator
