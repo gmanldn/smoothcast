@@ -312,7 +312,7 @@ class CommandFence:
 class ParticipantRateLimiter:
     """Bounded, thread-safe token buckets per authenticated room identity.
 
-    Route classes: read (16 burst, 4/s), mutation (12, 6/s), suggest (12, 6/s) and upload
+    Route classes: read (16 burst, 4/s), mutation (12, 6/s), suggest (12, 6/s), view (16, 6/s) and upload
     (40, 20/s). Uploads have a higher ceiling so 2 MiB chunks do not
     needlessly stall ordinary phones. Buckets are LRU-bounded to 512.
     """
@@ -321,6 +321,7 @@ class ParticipantRateLimiter:
         "read": (16.0, 4.0),
         "suggest": (12.0, 6.0),  # type-ahead must not starve status reads (#8909)
         "mutation": (12.0, 6.0),
+        "view": (16.0, 6.0),  # pane reads: not the status-poll or the change budget
         "upload": (40.0, 20.0),
     }
 

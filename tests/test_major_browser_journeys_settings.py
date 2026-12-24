@@ -13,9 +13,11 @@ from __future__ import annotations
 import pytest
 
 import api_spec
+import magnet_sources
 import portal_host_maintenance
 import portal_routing
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from test_major_browser_journeys_find import FixtureProvider
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -431,12 +433,18 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             recognize = room.server.is_host_client
             guest = _join(browser, room, "Owner", (1280, 900), host=False)
             page = guest.page
+            # The page's static markup is there before the join answers: wait for the cookie itself.
+            wait_until(lambda: any(c["name"] == "sc_portal_session" for c in guest.context.cookies()),
+                       what="the guest session cookie")
             old_cookie = next(c["value"] for c in guest.context.cookies()
                               if c["name"] == "sc_portal_session")
             assert not room.server.session_is_host(old_cookie)
+            shared: list[str] = []
+            page.on("request", lambda request: "/api/find/links" in request.url and shared.append(request.url))
             room.server.is_host_client = recognize
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
+            shared.clear()  # the page before the reload was a real guest and may have read them
             guest.open("advancedPanel")
             if pin_required:
                 page.locator("#hostAccessRecovery").wait_for(state="visible")
@@ -462,7 +470,10 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
-            assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
+            assert all(e == "POST /api/login -> 401" for e in guest.http_errors), guest.http_errors
+            # Open house signs the owner in at once, so no guest read may straddle that. A PIN room
+            # renders this computer as a guest until the PIN is typed, and a guest may read the links.
+            assert pin_required or shared == [], "the room's own computer must not use the guest read"
             guest.context.close()
     finally:
         room.close()
@@ -531,5 +542,116 @@ def test_local_owner_recovers_failed_queue_actions_on_original_origin(tmp_path):
             assert not jobs.provider.calls
             assert any(row["stage"] == "pending" for row in jobs.snapshot())
             guest.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path, monkeypatch):
+    """#9139: both lists are pre-filled, ticking survives a reload, and Find offers the ticked links."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)  # a fresh install each width
+    room = Room([])
+    # A synthetic provider: the real Magnet button, no catalogue or peer contacted.
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            links, trackers = page.locator("#magnetLinkRows li>label input"), page.locator("#magnetTrackerTicks input")
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input').length >= 20")
+            assert links.count() == 8 and all(box.is_checked() for box in links.all())
+            ticked = sum(box.is_checked() for box in trackers.all())
+            assert ticked == 8  # the owner's enabled trackers stay ticked; new rows are not
+            extra = page.locator("#magnetTrackerTicks input:not(:checked)").first
+            url = extra.evaluate("el => el.closest('label').textContent")
+            extra.check()
+            links.first.uncheck()
+            shared = page.locator("#magnetLinkRows .tracker-row-actions input")
+            assert shared.count() == 8 and all(box.is_checked() for box in shared.all())
+            page.locator("#magnetLinkRows button[aria-label^='Edit ']").nth(2).click()
+            page.locator("#magnetLinkUrl").fill("https://private.example/s?passkey=abc123&q={query}")
+            page.locator("#magnetLinkAdd").click()
+            assert not shared.nth(2).is_checked(), "an edited address is hidden from guests"
+            page.locator("#magnetLinkName").fill("Mine")
+            page.locator("#magnetLinkUrl").fill("https://mine.example/?q={query}")
+            page.locator("#magnetLinkAdd").click()
+            assert not shared.nth(8).is_checked(), "an added address is hidden from guests"
+            shared.nth(8).check()
+            page.locator("#magnetSettingsSave").click()
+            page.wait_for_function("() => document.getElementById('magnetSettingsStatus').textContent.startsWith('Saved')")
+            assert page.evaluate("() => ['magnetLinkRows','magnetTrackerTicks'].every(id => {"
+                                 " const el = document.getElementById(id); return el.scrollWidth <= el.clientWidth + 1; })")
+            page.reload()
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input:checked').length === 9")
+            assert links.count() == 9 and page.locator("#magnetLinkRows li>label input:checked").count() == 8
+            assert not links.first.is_checked()
+            assert [box.is_checked() for box in shared.all()] == [True, True, False] + [True] * 6
+            assert url in page.evaluate("() => trackerDraft()")
+            page.locator('nav a[href="#findPanel"]').first.click()
+            page.locator("#findInput").fill("a b&c")
+            page.locator("#magnetSearch").click()
+            link = page.locator("#magnetSearchLinks a")
+            link.first.wait_for(state="visible")
+            assert link.count() == 8 and "Search Internet Archive" not in link.all_inner_texts()
+            assert [link.first.get_attribute(k) for k in ("target", "rel")] == ["_blank", "noopener noreferrer"]
+            assert link.first.get_attribute("href") == (
+                "https://www.archive.org/search.php?query=a%20b%26c%20AND%20collection%3Afeature_films")
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monkeypatch):
+    """#9139: guests may use the links; editing them stays with the host, as does a private address."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    store = magnet_sources.SearchLinks()
+    store.save([*store.read(), {"name": "Private club", "on": True,
+                                "url": "https://private.example/s?passkey=abc123&q={query}"}])
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = _join(browser, room, "Guest", (320, 900), host=False)
+            page = guest.page
+            guest.open("findPanel")
+            page.locator("#findInput").fill("a b&c")
+            page.locator("#magnetSearch").click()
+            link = page.locator("#magnetSearchLinks a")
+            link.first.wait_for(state="visible")
+            assert link.count() == 8 and link.first.inner_text() == "Search Internet Archive"
+            served = page.evaluate("() => fetch('/api/find/links').then(r => r.text())")
+            assert "abc123" not in served and "Private club" not in served and "Internet Archive" in served
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_my_tracker_rows_hold_their_text_and_buttons_at_320px(tmp_path, monkeypatch):
+    """#9139: the capped list must not squeeze rows until addresses and buttons collide."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (320, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerRows .tracker-row').length >= 8")
+            spills = page.evaluate(
+                "() => [...document.querySelectorAll('#magnetTrackerRows .tracker-row')].flatMap((row, i) => {"
+                " const box = row.getBoundingClientRect();"
+                " return [...row.querySelectorAll('.tracker-url, button')].filter(el => {"
+                "  const r = el.getBoundingClientRect();"
+                "  return r.top < box.top - 1 || r.bottom > box.bottom + 1;"
+                " }).map(el => (i + 1) + ': ' + el.textContent); })")
+            assert spills == []
+            host.assert_clean()
     finally:
         room.close()

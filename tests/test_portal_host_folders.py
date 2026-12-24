@@ -355,6 +355,42 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     assert repoint._running is False
 
 
+@pytest.mark.parametrize("cancel", ["shutdown", "scope"])
+def test_a_repoint_cancelled_before_it_starts_frees_the_slot_and_is_logged(home, monkeypatch, cancel):
+    """A cancelled drain used to leave ``_running`` set, silently ignoring every later edit (#9066)."""
+    import task_runtime
+    monkeypatch.undo()  # drop the autouse inline spawn: exercise the real runtime path
+    logged = []
+    monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
+    runtime = task_runtime.Runtime(limits={"disk": 1})
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    release, busy = threading.Event(), threading.Event()
+    blocker = runtime.submit("disk", runtime.scope(), lambda _scope: (busy.set(), release.wait(10)))
+    assert busy.wait(10)
+    scopes, new_scope = [], runtime.scope
+    monkeypatch.setattr(runtime, "scope", lambda **kw: scopes.append(new_scope(**kw)) or scopes[-1])
+    ran = []
+    repoint = hf._Repoint(hf.report_indexer)
+    repoint.submit(ran.append, ["a"])  # queued behind the blocker
+    if cancel == "shutdown":
+        runtime.shutdown(budget=0.0)  # cancels the queued future: it never runs
+    else:
+        scopes[0].cancel()  # the future runs, but the task is refused before the drain
+    release.set()
+    blocker.result(10)
+    if cancel == "scope":  # one worker, FIFO: this runs after the refused drain finished
+        runtime.submit("disk", new_scope(), lambda _scope: None).result(10)
+    assert ran == [] and repoint._running is False and repoint._pending is None
+    assert logged.count("runtime.background_job_failed") == 1
+    repoint.submit(ran.append, ["b"])
+    if cancel == "scope":
+        runtime.submit("disk", new_scope(), lambda _scope: None).result(10)
+        assert ran == [["b"]]
+    else:
+        assert logged.count("runtime.background_job_failed") == 2
+    runtime.shutdown()
+
+
 def test_repoint_failure_is_retried_a_bounded_number_of_times_then_stops(monkeypatch):
     monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: None)
     calls = []

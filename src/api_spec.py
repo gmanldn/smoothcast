@@ -70,6 +70,8 @@ PATHS: dict[str, dict] = {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
+    "/api/find/links": {"get": _op("The ticked torrent search links the host shows to guests",
+                                  tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
                                       csrf=True, method_body="FindSuggest", tag="search")},
     "/api/find/watch": {"post": _op("Streaming providers for a classified film or show; empty without a key",
@@ -342,6 +344,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
     ("/api/action", "post"): "room:write",
@@ -493,6 +496,11 @@ SCHEMAS = {
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
             "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"},
+            "search_links": {"type": "array", "maxItems": 24, "items": {
+                "type": "object", "additionalProperties": False, "required": ["name", "url", "on"],
+                "properties": {"name": {"type": "string", "maxLength": 60},
+                               "url": {"type": "string", "maxLength": 512}, "on": {"type": "boolean"},
+                               "guests": {"type": "boolean"}}}},
             "tracker_lists": {"type": "object", "maxProperties": 8,
                               "additionalProperties": {"type": "boolean"}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {

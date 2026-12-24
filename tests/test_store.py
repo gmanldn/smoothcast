@@ -496,7 +496,7 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
         with monkeypatch.context() as mp:
             mp.setattr(tb, "_REFRESH_LOCK", guard)
             mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
-                scope=lambda **kw: object(), submit=submit))
+                scope=lambda **kw: task_runtime.Scope(**kw), submit=submit))
             mp.setattr(tb, "refresh", lambda fetch, book, refreshed=refreshed, **kwargs: refreshed.append(book))
             def fetch(*_):
                 return b""
@@ -520,7 +520,7 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
                 else:
                     if outcome == "opted_out":
                         enabled[0] = False
-                    future.set_result(jobs[0](object()))
+                    future.set_result(jobs[0](task_runtime.Scope()))
             assert not guard.locked(), outcome
             assert refreshed == ([book] if outcome == "completed" else [])
             if outcome == "disabled":
@@ -555,7 +555,7 @@ def test_tracker_feed_retry_is_independent_and_survives_restart(tmp_path, monkey
         return future
 
     monkeypatch.setattr(task_runtime, "shared", lambda: SimpleNamespace(
-        scope=lambda **kw: object(), submit=submit))
+        scope=lambda **kw: task_runtime.Scope(**kw), submit=submit))
 
     def book():
         return tb.Book(path, clock=lambda: now[0])
