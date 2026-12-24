@@ -565,7 +565,7 @@ _PANEL_HTML = r"""
     head.textContent=sc.name+(sc.video?" · screen":" · speaker");
     info.className="muted"+(sc.state==="error"?" state-error":"");
     info.textContent=!sc.ready?"Not responding":(label[sc.state]||sc.state)+(sc.title?" — "+sc.title:"")+
-      (sc.duration?" ("+clock(sc.position)+" / "+clock(sc.duration)+")":"")+
+      (sc.duration?" · Position "+clock(sc.position)+" · Length "+clock(sc.duration):"")+
       (sc.mode==="transcode"?" · converted by host":"")+
       (sc.state==="error"&&sc.error?" · "+sc.error:"");
     if(li.dataset.optionsKey!==queueOptionsKey){

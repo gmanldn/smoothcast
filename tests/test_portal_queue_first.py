@@ -96,6 +96,7 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     # helpers (they call playhead/toggle helpers this harness never defines).
     target = html[html.index("function playbackFeedback("):
                   html.index("let networkActivityKey")]
+    origin = html[html.index("function sourceResumeStart(s)"):html.index("function renderTimelineStart(")]
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
@@ -131,7 +132,7 @@ updateLinkControls();
 assert.equal($("linkInput").disabled,true);
 assert.equal($("linkSubmit").disabled,true);
 """
-    subprocess.run(["node", "-"], input=harness + target + links + checks,
+    subprocess.run(["node", "-"], input=harness + "const clock=String;\n" + origin + target + links + checks,
                    text=True, check=True, timeout=30)
 
 
