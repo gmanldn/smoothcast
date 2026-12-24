@@ -4134,17 +4134,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(!linkCapabilities.magnet_search){
-      panel.hidden=false;
-      const message=$("magnetAvailability").textContent;
-      status.textContent=message;
-      if(rows.size){
-        staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";
-        applyKind();
-        if(!status.textContent.includes(staleNote))status.textContent=staleNote;
-      }
-      return;
-    }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
