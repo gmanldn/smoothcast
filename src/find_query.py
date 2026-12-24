@@ -147,7 +147,7 @@ def work_order(rows, query: str = ""):
     then the better-known film (Wikidata sitelinks, where the reply carried them).
     Music lists declared copies last and earlier releases first (#9188): a cover
     never predates its original. Other kinds list newest first."""
-    known = {}
+    known: dict[tuple[str, object], int] = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
             edition = (_normal(row["title"]), row.get("year"))
