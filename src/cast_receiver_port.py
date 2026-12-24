@@ -117,6 +117,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._passive = False  # attached for observation only: never installed process-wide routing
         self._attach_retry_at = 0.0  # passive observation backs off after a failed connect
         self._session: Any = None
+        self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
+        self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
         self._mesh_cache_ready = None  # exact verified cache, not arbitrary path existence
@@ -249,7 +251,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
         source = None
         attempt = None
-        accepted = self.load_unreachable = False
+        accepted = self.load_unreachable = self._load_superseded = False
         try:
             if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
                 return False  # these paths need separate scoped-worker qualification
@@ -276,7 +278,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                             return False  # a replacement must own a fresh generation
                     source = candidate
             if attempt is None:
-                return self._load(media, start)
+                accepted = self._load(media, start)
+                return accepted
             recovery_kw = {"recovery_guard": guard} if guarded else {}
             accepted = self._load(media, start, mesh_source=source, attempt=attempt, **recovery_kw)
             return accepted
@@ -284,6 +287,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             error_log.log("Receiver source admission failed", exc_info=True, code="cast.backend_failure")
             return False
         finally:
+            interrupted = not self._loaded.is_set() and self._load_cancel.is_set()
+            if not (accepted or interrupted or self._load_superseded):
+                self._stop_retired()
             with self._lock:
                 adopted = source is not None and source is self._mesh_source
             if source is not None and not adopted:
@@ -294,7 +300,6 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 # A refused preparation must not finish the previous stream's
                 # record, or count an already adopted attempt a second time.
                 if not active_attempt:
-                    interrupted = not self._loaded.is_set() and self._load_cancel.is_set()
                     self._finish_metrics(attempt, "interrupted" if interrupted else "failed")
             self._loaded.set()
 
@@ -341,6 +346,24 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def bind_hls_identity(self, observer: Callable[[str], bool] | None) -> None:
         """Supply the current owner generation's pre-LOAD identity observer."""
         self._hls_identity = observer
+
+    def _observe_hls(self, observer: Callable[[str], bool], url: str) -> bool:
+        accepted = observer(url)
+        self._load_superseded = not accepted
+        return accepted
+
+    def _stop_retired(self) -> None:
+        """A failed LOAD left no session: STOP the replaced stream (#3251), only if the
+        TV still reports that exact URL."""
+        if self._session is not None or self._retired is None:
+            return
+        session, url = self._retired
+        try:
+            self._require_reserved_target()
+        except Exception:  # noqa: BLE001 - unknown target identity never authorises transport
+            return
+        if session.stop_owned_hls(self._device, url):
+            self._retired = None
 
     def bind_audio_settings(self, provider):
         """Read host-owned audio settings on each new encoder, not on every meter tick."""
@@ -394,6 +417,11 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._native_unconfirmed = False
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
+        # Read before stop() clears it. A cancelled LOAD leaves it for the next one.
+        state: Any = getattr(previous, "state", None)
+        url = getattr(state, "stream_url", "")
+        if url and state.mode == "transcode" and state.device == device:
+            self._retired = (previous, url)
         try:
             if previous is not None:
                 self._stop_session(previous, send_stop=False)
@@ -408,7 +436,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 from headless_cast_helper import recovery_command
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
             if self._hls_identity is not None:
-                session.on_receiver_load = self._hls_identity
+                session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
@@ -439,7 +467,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         with self._lock:
-            self._session = session
+            self._session, self._retired = session, None
             self._mesh_source = mesh_source
             self._metrics = attempt
             self._loaded_media = info
