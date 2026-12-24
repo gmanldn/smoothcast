@@ -280,3 +280,50 @@ def test_setup_refresh_never_publishes_after_shutdown_or_enables_disabled_kinds(
     server.stopping.set()
     server.refresh_link_readiness()
     assert seen == [(), ()] and server.link_jobs is None
+
+def test_catalogue_maintenance_is_room_owned_and_stops_on_close(tmp_path, monkeypatch):
+    import task_runtime
+
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    scopes, workers = [], []
+
+    class Runtime:
+        def scope(self):
+            scope = task_runtime.Scope()
+            scopes.append(scope)
+            return scope
+
+        def spawn_daemon(self, name, scope, fn):
+            workers.append((name, scope, fn))
+            return object()
+
+    monkeypatch.setattr(headless_links.task_runtime, "shared", lambda: Runtime())
+    provider = FakeProvider(("magnet",), ready=False)
+    server, attached = links(tmp_path, {"portal_link_magnet": True}, provider,
+                             prepare=lambda _p: (False, "not qualified"),
+                             spawn=lambda _name, _work: None)
+    attached.attach()
+    attached._start_catalogue_maintenance()
+    assert len(workers) == 1
+    assert workers[0][:2] == ("room-catalogue-maintenance", scopes[0])
+    assert attached._current_catalogue_provider() is provider
+    server.stopping.set()
+    assert attached._current_catalogue_provider() is None
+    attached.close()
+    assert scopes[0].cancelled
+    assert attached._current_catalogue_provider() is None
+
+
+def test_catalogue_maintenance_does_not_admit_disabled_or_unqualified_provider(monkeypatch):
+    calls = []
+
+    class Provider:
+        def magnet_search_available(self):
+            return False
+
+        def _warm_public_catalogue(self, *_args, **_kwargs):
+            calls.append("unexpected")
+
+    provider = Provider()
+    link_acquisition.CommandProvider.maintain_public_catalogue(provider, lambda: True)
+    assert calls == []
