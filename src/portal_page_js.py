@@ -4243,12 +4243,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
   }
   // The recognised film the person typed goes above the video results. It moves
-  // once per query, and never while they are on rows that are already painted.
+  // once per query, never from under the pointer and never past video rows in use.
   function placeWorks(records){
     const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
     if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
       ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
-    worksHeld=Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
+    worksHeld=panel.matches(":hover")
+      ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
     if(!worksHeld)videoPanel.before(workBox);
   }
   // An exact title, or one a typing slip away. A cast-member match is not a title.
@@ -4529,7 +4530,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
-        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works);return}
+        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         if(!progressBox){
           progressBox=document.createElement("ul");

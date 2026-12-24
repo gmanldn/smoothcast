@@ -32,10 +32,10 @@ def _works(*films: dict) -> list[dict]:
             *({"kind": "book", "title": f"Book {n}"} for n in range(20))]
 
 
-def _answer(route, works: list[dict]) -> None:
+def _answer(route, works: list[dict], downloads: bool = True) -> None:
     # One download row: with none, a lone catalogue match is searched again by title (#8820).
     row = {"id": "a" * 40, "title": "Open download", "kind": "film"}
-    final = {"results": [row], "works": works,
+    final = {"results": [row] if downloads else [], "works": works,
              "metadata_coverage": {k: "searched" for k in ("film", "show", "music", "book")}}
     route.fulfill(content_type="text/event-stream",
                   body=f"event: final\ndata: {json.dumps(final)}\n\nevent: done\ndata: {{}}\n\n")
@@ -118,21 +118,48 @@ def test_a_new_query_returns_the_catalogue_to_its_place(find):
     assert page.locator(".find-work-catalogue").is_hidden()
 
 
-def test_painted_videos_do_not_move_under_the_pointer(find):
-    page, waiting = find.page, []
-    page.route("**/api/search/magnets/stream", lambda route: waiting.append(route))
+def test_the_film_sits_above_videos_that_are_not_in_use(find):
+    page = find.page
     page.locator("#findInput").fill("alien")
     page.locator("#youtubeSearch").click()
+    video = page.locator("#youtubeResults li").first
+    video.wait_for()
+    page.mouse.move(0, 0)
+    page.route("**/api/search/magnets/stream",
+               lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
+    page.locator("#magnetSearch").evaluate("el => el.click()")
+    film = page.locator(".find-work-group[data-kind=film] li.queue-item")
+    film.wait_for()
+    assert film.bounding_box()["y"] < video.bounding_box()["y"]
+
+
+def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
+    page = find.page
+
+    def answer(route):
+        typed = route.request.post_data_json["q"]
+        rank = 2 if typed == "The Godfather" else 0
+        _answer(route, _works({"title": "The Godfather", "match_rank": rank}), downloads=False)
+
+    page.route("**/api/search/magnets/stream", answer)
+    page.locator("#findInput").fill("godfahter")
     page.locator("#magnetSearch").click()
+    page.wait_for_function("document.querySelector('#findInput').value === 'The Godfather'")
+    page.locator(".find-work-group").first.wait_for()
+    assert _leads(page)
+
+
+def test_painted_videos_do_not_move_under_the_pointer(find):
+    page = find.page
+    page.locator("#findInput").fill("alien")
+    page.locator("#youtubeSearch").click()
     first = page.locator("#youtubeResults li").first
     first.wait_for()
     first.hover()
     before = first.bounding_box()["y"]
-    for _ in range(100):
-        if waiting:
-            break
-        page.wait_for_timeout(50)
-    _answer(waiting[0], _works({"title": "Alien", "match_rank": 2}))
+    page.route("**/api/search/magnets/stream",
+               lambda route: _answer(route, _works({"title": "Alien", "match_rank": 2})))
+    page.locator("#magnetSearch").evaluate("el => el.click()")  # the pointer stays on the video
     page.locator(".find-work-group").first.wait_for()
     assert not _leads(page)
     assert first.bounding_box()["y"] == before

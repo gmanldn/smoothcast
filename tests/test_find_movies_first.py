@@ -24,7 +24,8 @@ assert.ok(!filmTitleHit(film("Up",0),"us"));
 assert.ok(!filmTitleHit(film("Alien",0,{matched_person:"Alien"}),"alien"));
 assert.ok(!filmTitleHit({kind:"music",title:"Alien",match_rank:2},"alien"));
 
-const run=({videos=0,hover=false,focus=false,title="Alien"}={})=>{
+const run=({videos=0,hover=false,focus=false,resting=false,title="Alien"}={})=>{
+  panel={matches:()=>resting};
   const home={moved:0,matches:()=>hover,before(node){node.nextSibling=this;this.moved++}};
   nodes.youtubeResultsPanel=home;
   nodes.youtubeResults={children:Array(videos),contains:()=>focus};
@@ -42,6 +43,12 @@ assert.equal(held.moved,0);
 held.matches=()=>false;
 placeWorks([film("Alien",2)]);
 assert.equal(held.moved,0,"one decision per query");
+// Painted with no title hit, then the film arrives while they point at the catalogue.
+const painted=run({title:"Something else"});
+panel.matches=()=>true;
+placeWorks([film("Alien",2)]);
+assert.equal(painted.moved,0);
+assert.equal(run({resting:true}).moved,0);
 """
 
 
@@ -49,7 +56,7 @@ def test_title_matches_lead_without_moving_rows_in_use():
     start = JS.index("  // The recognised film the person typed goes above")
     end = JS.index("  // Metadata works are independent of acquisition rows.", start)
     harness = ('const assert=require("node:assert/strict");const nodes={};const $=id=>nodes[id];\n'
-               'const input={value:"alien"},document={activeElement:null};let workBox=null,worksHeld=false;\n')
+               'const input={value:"alien"},document={activeElement:null};let workBox=null,worksHeld=false,panel=null;\n')
     done = subprocess.run(["node", "-"], input=harness + JS[start:end] + SCENARIO,
                           capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
