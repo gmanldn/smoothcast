@@ -11,7 +11,8 @@ What the daemon can honestly offer today: the attached port always transcodes
 over HLS and is the only receiver it knows, so the planner never proposes a
 conversion or another receiver here. A retry resumes at the stream's last
 confirmed second (``headless_position``, the desktop tracker's rule, #3631).
-A (receiver, mode) pair that failed twice for the same media is not offered again.
+A (receiver, mode) pair that failed twice for the same media is not offered again,
+except that a TV which did not answer counts for nothing and is always offered (#9047).
 """
 from __future__ import annotations
 

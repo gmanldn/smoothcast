@@ -126,6 +126,11 @@ def _search_library(page, net, items):
     page.locator("#findResults button").first.wait_for()
 
 
+def _room_calls(net):
+    """Calls that add or play. SmartFind also asks the torrent catalogues (#9145)."""
+    return [(path, body) for path, body in net.calls if not path.startswith("/api/search/")]
+
+
 # --- library result: Add to Up Next / Play ------------------------------------------------
 
 def test_library_add_to_up_next_sends_one_queue_add_key_and_reports_added(room_page):
@@ -170,7 +175,7 @@ def test_library_add_duplicate_offers_add_anyway_and_resends_without_the_warning
     page.get_by_role("button", name="Add Sherlock Holmes to Up Next").click()
     page.get_by_role("button", name="Add anyway").click()
     page.wait_for_function("() => document.querySelectorAll('#findResults .field-hint').length > 0")
-    first, second = [b for p, b in net.calls][:2]
+    first, second = [b for p, b in _room_calls(net)][:2]
     assert first.get("warn_duplicate") is True
     assert "warn_duplicate" not in second
 
@@ -182,7 +187,7 @@ def test_library_offline_copy_disables_add_and_play_with_an_explanation(room_pag
         button = page.get_by_role("button", name=name)
         assert button.is_disabled(), name
         assert button.get_attribute("title") == "Its computer is offline"
-    assert net.calls == []
+    assert _room_calls(net) == []
 
 
 # --- Find: search form, chips, reset ---------------------------------------------------------
