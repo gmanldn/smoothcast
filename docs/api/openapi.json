@@ -360,6 +360,13 @@
           "dht": {
             "type": "boolean"
           },
+          "find_features": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 12,
+            "type": "object"
+          },
           "result_limit": {
             "maximum": 50,
             "minimum": 1,
