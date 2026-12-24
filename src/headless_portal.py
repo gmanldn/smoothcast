@@ -319,8 +319,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume
                 doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        watch = getattr(self, "external_watch", None)
+        if watch is not None:  # every observed receiver; the portal keeps these host-only
+            doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
         self._publish_preview(doc, room["item"] if active else None)
         return doc
+
+    def _bound_display_name(self, key: str) -> str | None:
+        port = self.owner.bound_port()
+        return self.receivers.display_name() if key == str(getattr(port, "name", "") or "") else None
 
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
