@@ -138,14 +138,16 @@ class LifecyclePreflightTests(unittest.TestCase):
 
     def test_installed_cli_version_must_match_exactly(self):
         expected = "SmoothCast v2.1.6"
-        for output in ("SmoothCast v2.1.60", "prefix " + expected, expected + " extra"):
+        named = expected + "+g0123456789ab"
+        for output in ("SmoothCast v2.1.60+g0123456789ab", "prefix " + named, named + " extra",
+                       expected):  # a bundle that names no commit
             with self.subTest(output=output), patch.object(
                 smoke.subprocess, "run", return_value=smoke.subprocess.CompletedProcess(
                     [], 0, stdout=output, stderr="")
             ), self.assertRaises(smoke.InstallerError):
                 smoke.cli_check(Path("SmoothCastCLI.exe"), ["--version"], expected, {}, Path("."))
         with patch.object(smoke.subprocess, "run", return_value=smoke.subprocess.CompletedProcess(
-            [], 0, stdout=expected + "\n", stderr=""
+            [], 0, stdout=named + "\n", stderr=""
         )):
             smoke.cli_check(Path("SmoothCastCLI.exe"), ["--version"], expected, {}, Path("."))
 
