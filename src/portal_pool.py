@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import mesh_upload_cache
 import network_conditions
+import photo_slideshow
 import portal_uploads
 import share_ledger
 from portal_errors import PortalRequestError
@@ -39,7 +40,7 @@ def ledger_for(server) -> share_ledger.ShareLedger | None:
     return ledger
 
 
-def note_started(server, upload_id: object, token: str) -> None:
+def note_started(server, upload_id: object, token: str, *, storage_only: bool = False) -> None:
     """Remember who began sharing a file. Never raises into the upload path."""
     ledger = ledger_for(server)
     if ledger is None or not isinstance(upload_id, str):
@@ -50,7 +51,7 @@ def note_started(server, upload_id: object, token: str) -> None:
         ledger.note_started(upload_id, summary.get("name"), summary.get("size"),
                             server.session_display_name(key) or "",
                             server.session_participant(token) or "",
-                            storage_only=summary.get("storage_only") is True)
+                            storage_only=storage_only is True)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
 
@@ -122,7 +123,8 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
         person = people.get(entry["participant"])
         if state == "not_local" and person and person.get("online"):
             note = "Not stored on this computer · original source is online"
-        kind = ("other" if entry.get("storage_only") and suffix not in
+        kind = ("pictures" if suffix in photo_slideshow.EXTS else
+                "other" if entry.get("storage_only") and suffix not in
                 portal_uploads.AUDIO_SUFFIXES | portal_uploads.VIDEO_SUFFIXES else
                 "music" if audio else "video")
         rows.append({
