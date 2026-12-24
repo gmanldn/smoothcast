@@ -101,8 +101,19 @@ def _open_find(page):
 
 
 def _enable_downloads(page, youtube=True, magnet=True, storage=True):
-    page.evaluate("([y, m, s]) => { linkCapabilities = {youtube: y, magnet: m, youtube_search: true, magnet_search: true};"
-                  " linkStorageAvailable = s; }", [youtube, magnet, storage])
+    # The rig has no download worker, so every room state push says "magnet: False" and a
+    # result rendered after one has its buttons disabled (#9117). Pin what the test asks for.
+    page.evaluate("""([y, m, s]) => {
+      window.testCaps = {youtube: y, magnet: m};
+      if (!window.testCapsPinned) {
+        window.testCapsPinned = true;
+        const real = renderLinkJobs;
+        renderLinkJobs = state => real({...state, link_capabilities: window.testCaps,
+                                        link_search_available: true, magnet_search_available: true});
+      }
+      linkCapabilities = {youtube: y, magnet: m, youtube_search: true, magnet_search: true};
+      linkStorageAvailable = s;
+    }""", [youtube, magnet, storage])
 
 
 def _click_enabled(button):
