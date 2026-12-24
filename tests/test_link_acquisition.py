@@ -1699,6 +1699,7 @@ def test_reviewed_catalogue_prewarm_is_missing_only_and_bounded(monkeypatch):
     known = {first[2]}
     fetched, written = [], []
     monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_NEXT", 0.0)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_CURSOR", 0)
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
     monkeypatch.setattr(acquisition.magnet_catalogue, "has_observation",
                         lambda provider, digest, **_kw: digest in known)
@@ -1886,6 +1887,7 @@ def _inline_prewarm(monkeypatch, tmp_path, during_fetch=None, digest_of=None):
                  "seeders": None, "seed_provenance": "unknown"}]
 
     monkeypatch.setattr(acquisition.magnet_catalogue.paths, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_WARM_CURSOR", 0)
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", (first, second))
     monkeypatch.setattr(acquisition, "_webtorrent_results", search)
     monkeypatch.setattr(task_runtime, "shared", lambda: Runtime())
@@ -1940,6 +1942,21 @@ def test_catalogue_prewarm_revalidates_expired_receipts_and_keeps_last_good(
         "webtorrent", first[2], max_age=acquisition._WEBTORRENT_OBSERVATION_MAX_AGE)
 
 
+def test_catalogue_prewarm_resumes_after_slow_failed_item(monkeypatch, tmp_path):
+    clock = [100.0]
+    monkeypatch.setattr(acquisition.time, "monotonic", lambda: clock[0])
+    first, second = acquisition._WEBTORRENT_FILMS[:2]
+
+    def exhaust_budget(_scope):
+        clock[0] += 17.0
+        raise acquisition.LinkError(504, "fixture deadline")
+
+    run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, during_fetch=exhaust_budget)
+    assert run() and fetched == [first[0]]
+    assert run() and fetched == [first[0], second[0]]
+    assert stored() == [False, False]
+
+
 def test_catalogue_prewarm_opt_out_blocks_admission_without_cooldown(monkeypatch, tmp_path):
     run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path)
     assert not run(enabled=lambda: False)
@@ -1958,6 +1975,14 @@ def test_catalogue_prewarm_stops_and_commits_nothing_when_revoked_mid_fetch(
             allowed[0] = False
 
     run, stored, fetched = _inline_prewarm(monkeypatch, tmp_path, during_fetch=during_fetch)
+    search = acquisition._webtorrent_results
+
+    def observe_cancel(launcher, curl, title, cancelled, deadline):
+        rows = search(launcher, curl, title, cancelled, deadline)
+        assert cancelled()
+        return rows
+
+    monkeypatch.setattr(acquisition, "_webtorrent_results", observe_cancel)
     assert run(enabled=lambda: allowed[0])
     assert len(fetched) == 1 and stored() == [False, False]
 
