@@ -1980,10 +1980,9 @@ function applyStatus(d){
       if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
       const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
     }
-    monitorText("timelineStartLabel",mirrorView?"Cast elapsed":"Start");
     monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Position");
     monitorText("timelineDurationLabel",mirrorView?"Media duration":"Length");
-    monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):(duration>0?"0:00":"—"));
+    renderTimelineStart(s,mirrorView);
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&(!(sourceClock||manualClock)||duration<=0));
     pr.title=mirrorView?(manualClock?"Estimated film position, based on your supplied time; read only.":"Source position; read only on the mirrored TV."):"Playback position relative to a known duration.";
@@ -2038,6 +2037,25 @@ function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
 // Instant first paint (#3980): the Live card's last visible fields, written with the
 // recovery hint (same 5 s cadence) from the [view, position] applyStatus last noted. Never the room name, PIN, session, tokens or queue.
 const LIVE_SNAPSHOT_KEY="sc.live",LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
+function sourceResumeStart(s){
+  const start=s.source_start,duration=s.duration;
+  return s.active===true&&!s.external_view&&s.state!=="EXTERNAL"&&typeof start==="number"&&Number.isFinite(start)&&start>0&&start<1e12
+    &&(!(typeof duration==="number"&&Number.isFinite(duration)&&duration>0)||start<=duration)?start:null;
+}
+function renderTimelineStart(s,mirrorView=false){
+  const start=mirrorView?null:sourceResumeStart(s),duration=Number(s.duration)||0;
+  monitorText("timelineStartLabel",mirrorView?"Cast elapsed":start!==null?"Resume from":"Start");
+  monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):start!==null?clock(start):duration>0?"0:00":"—");
+  const label=$("timelineStart");
+  const title=mirrorView?"Elapsed time of this cast.":start!==null?"Requested source start of this cast; the progress scale still begins at zero.":"Zero-based origin of a known source timeline.";
+  if(label.title!==title)label.title=title;
+  const marker=$("timelineResumeMarker");
+  if(marker){
+    const visible=start!==null&&duration>0&&Number.isFinite(duration)&&start<=duration;
+    marker.hidden=!visible;
+    if(visible){const left=100*start/duration+"%";if(marker.style.left!==left)marker.style.left=left}
+  }
+}
 function liveSnapshotOf(s,position){
   const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
   return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
@@ -2045,7 +2063,7 @@ function liveSnapshotOf(s,position){
     external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
     external_provenance:str(s.external_provenance,16),
-    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
+    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),source_start:sourceResumeStart(s),
     volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
 }
 // localStorage is client-controlled: validate every field and fall back to nothing.
@@ -2076,7 +2094,7 @@ function paintLiveSnapshot(s){
   const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
   pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
   $("seekHelp").hidden=seekable||!s.active;
-  monitorText("timelineStart",duration>0?"0:00":"—");
+  renderTimelineStart(s);
   $("elapsed").textContent=clock(position);
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
