@@ -159,15 +159,19 @@ def film_prefix_rows(query: str, pages: dict) -> list[dict]:
 class Lookups:
     """Room-wide bound on outbound suggestion lookups.
 
-    At most two in flight and about two a second, a short reply cache, and a
-    newer request from one session cancels that session's older one.
+    At most two in flight, about two main reads and one film-only read a second,
+    a short reply cache, and a newer request from one session cancels that
+    session's older one.
     """
 
     def __init__(self, clock=time.monotonic):
         self._clock = clock
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
-        self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={"wikidata": (6.0, 2.0)})
+        self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={
+            "wikidata": (6.0, 2.0),
+            "films": (4.0, 1.0),  # the fill-in never spends the main search's budget (#9297)
+        })
         self._latest: OrderedDict[str, object] = OrderedDict()
         self._cache: OrderedDict[str, tuple[float, list]] = OrderedDict()
 
@@ -215,9 +219,11 @@ class Lookups:
             pages = find_film_wikidata._merge_pages(*map(find_film_wikidata._pages, replies))
             return film_prefix_rows(query, pages)
 
-        return rows + (self._read(urls[0], fetch_for, cancelled, films, cost=len(urls)) or [])
+        return rows + (self._read(urls[0], fetch_for, cancelled, films,
+                                  cost=len(urls), budget="films") or [])
 
-    def _read(self, key: str, fetch_for, cancelled, read, cost: int = 1) -> list[dict] | None:
+    def _read(self, key: str, fetch_for, cancelled, read, cost: int = 1,
+              budget: str = "wikidata") -> list[dict] | None:
         """One cached, bounded read; None when nothing could be read."""
         with self._lock:
             hit = self._cache.get(key)
@@ -226,7 +232,7 @@ class Lookups:
         if not self._slots.acquire(timeout=0.5):  # a superseded read frees its slot quickly
             return None
         try:
-            if cancelled() or any(self._rate.retry_after("room", "wikidata") > 0
+            if cancelled() or any(self._rate.retry_after("room", budget) > 0
                                   for _ in range(cost)):
                 return None
             rows = read(fetch_for(cancelled))
