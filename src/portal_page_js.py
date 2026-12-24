@@ -2582,7 +2582,7 @@ function renderRoomIdentity(room){
   if(!canRename&&hostControls)hostControls.hidden=true;
   if(canRename)void loadHostSettings();
   const magnetSettings=$("magnetSettingsPanel");
-  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;if(typeof loadSharedFind==="function")void loadSharedFind()}}
+  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;void window.scLoadSharedFind?.()}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
   if(renameLink)renameLink.hidden=!canRename;
   if(renameForm)renameForm.hidden=!canRename;

@@ -75,6 +75,7 @@ async function loadSharedFind(){
     magnetSavedLinks=data.search_links||[];paintMagnetSearchLinks(findShownQuery);
   }catch(_){findSharedAfter=Date.now()+10000}
 }
+window.scLoadSharedFind=loadSharedFind;
 // Find calls this for the shown query. The browser opens these; nothing here requests them.
 function paintMagnetSearchLinks(q){
   const box=$("magnetSearchLinks");if(!box)return;
