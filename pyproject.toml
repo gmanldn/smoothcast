@@ -207,6 +207,7 @@ py-modules = [
     "errors",
     "exporters",
     "external_art_policy",
+    "external_devices",
     "external_duration",
     "external_duration_observation",
     "external_identify",
