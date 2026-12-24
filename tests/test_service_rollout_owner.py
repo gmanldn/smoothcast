@@ -129,3 +129,61 @@ def test_missing_journal_does_not_reenrol_or_mutate(world):
     journal.path.unlink()
     assert sr.execute(owner, sr.Request(manager.current, NEW, "1")).state == "recovery"
     assert not journal.path.exists() and not manager.events
+
+
+def test_pending_intent_does_not_authorise_repeated_replacement_or_restoration(world):
+    journal, manager, owner = world
+    request = sr.Request(manager.current, NEW, "1")
+    with owner.reserve(request) as tx:
+        assert tx.record("intent")
+        with pytest.raises(RuntimeError, match="restoration out of sequence"):
+            tx.restore()
+        assert manager.events == []
+        tx.replace()
+        with pytest.raises(RuntimeError, match="replacement already attempted"):
+            tx.replace()
+        tx.restore()
+        with pytest.raises(RuntimeError, match="restoration.*already attempted"):
+            tx.restore()
+        with pytest.raises(RuntimeError, match="replacement already attempted"):
+            tx.replace()
+        assert manager.events == ["replace", "restore"]
+        assert tx.record("rolled_back")
+    assert journal.read() == Receipt(1, "rolled_back", FIRST)
+
+
+def test_ambiguous_replace_exception_consumes_attempt_without_clearing_intent(world):
+    journal, manager, owner = world
+    manager.fail = True
+    request = sr.Request(manager.current, NEW, "1")
+    with owner.reserve(request) as tx:
+        assert tx.record("intent")
+        with pytest.raises(OSError, match="manager failed"):
+            tx.replace()
+        with pytest.raises(RuntimeError, match="replacement already attempted"):
+            tx.replace()
+        assert journal.read() == Receipt(1, "intent", FIRST)
+        assert manager.events == ["replace"]
+    assert owner.recover() == sr.Outcome("committed", "verified_recovery")
+
+
+def test_ambiguous_restore_exception_consumes_attempt_without_clearing_intent(world, monkeypatch):
+    journal, manager, owner = world
+    request = sr.Request(manager.current, NEW, "1")
+    restore = manager.restore
+
+    def ambiguous(request):
+        restore(request)
+        raise OSError("restore reply lost")
+
+    monkeypatch.setattr(manager, "restore", ambiguous)
+    with owner.reserve(request) as tx:
+        assert tx.record("intent")
+        tx.replace()
+        with pytest.raises(OSError, match="restore reply lost"):
+            tx.restore()
+        with pytest.raises(RuntimeError, match="restoration.*already attempted"):
+            tx.restore()
+        assert journal.read() == Receipt(1, "intent", FIRST)
+        assert manager.events == ["replace", "restore"]
+    assert owner.recover() == sr.Outcome("rolled_back", "verified_recovery")

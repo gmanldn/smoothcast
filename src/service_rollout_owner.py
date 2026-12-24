@@ -32,6 +32,8 @@ class _Transaction:
     def __init__(self, journal: Journal, lifecycle: Lifecycle, request: rollout.Request, intent: Intent):
         self.journal, self.lifecycle, self.request, self.intent = journal, lifecycle, request, intent
         self.active = True
+        self._replace_attempted = False
+        self._restore_attempted = False
 
     def _check(self, *, pending=False):
         if not self.active:
@@ -53,10 +55,18 @@ class _Transaction:
 
     def replace(self):
         self._check(pending=True)
+        if self._replace_attempted:
+            raise RuntimeError("service replacement already attempted")
+        # Consume the attempt before calling the manager: an exception may
+        # follow a successful effect, so retrying is not safe.
+        self._replace_attempted = True
         self.lifecycle.replace(self.request)
 
     def restore(self):
         self._check(pending=True)
+        if not self._replace_attempted or self._restore_attempted:
+            raise RuntimeError("service restoration out of sequence or already attempted")
+        self._restore_attempted = True
         self.lifecycle.restore(self.request)
 
 
