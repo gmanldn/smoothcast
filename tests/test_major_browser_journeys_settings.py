@@ -436,6 +436,8 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             old_cookie = next(c["value"] for c in guest.context.cookies()
                               if c["name"] == "sc_portal_session")
             assert not room.server.session_is_host(old_cookie)
+            shared: list[str] = []
+            page.on("request", lambda request: "/api/find/links" in request.url and shared.append(request.url))
             room.server.is_host_client = recognize
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
@@ -464,7 +466,8 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
-            assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
+            assert all(e == "POST /api/login -> 401" for e in guest.http_errors), guest.http_errors
+            assert shared == [], "the room's own computer must not use the guest read across a re-login"
             guest.context.close()
     finally:
         room.close()

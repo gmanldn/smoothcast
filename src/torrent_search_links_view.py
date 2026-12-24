@@ -64,9 +64,10 @@ function addMagnetLink(){
   resetMagnetLinkEditor();paintMagnetLinks();feedback.textContent="Unsaved changes. Save links to apply.";
 }
 let findShownQuery="",findSharedAfter=0;
-// Guests read the ticked links; the host's own copy arrives with Settings.
+// Guests read the ticked links; the host's own copy arrives with Settings. The room's own computer
+// never asks: its old guest session is replaced while this would be in flight.
 async function loadSharedFind(){
-  if(!csrf||stalePage||Date.now()<findSharedAfter)return;
+  if(!csrf||stalePage||(typeof HOST_CLIENT!=="undefined"&&HOST_CLIENT)||Date.now()<findSharedAfter)return;
   findSharedAfter=Date.now()+60000;const session=csrf;
   try{
     const response=await fetch("/api/find/links",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
