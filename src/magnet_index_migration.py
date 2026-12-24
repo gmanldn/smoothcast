@@ -98,39 +98,74 @@ def advance(db: sqlite3.Connection, *, batch: int = MAX_BATCH) -> bool:
 
 
 _SLICE_SLOT = threading.BoundedSemaphore(1)
+MAX_SLICES = 512  # At most 1,048,576 backfill rows per admitted chain.
 
 
-def run_slice(connect, scope) -> bool:
-    """Do at most eight committed pages on a dedicated maintenance connection."""
+def _run_slice(connect, scope) -> bool | None:
+    """True: complete; False: eight pages committed; None: stop or defer."""
     if scope.cancelled:
-        return False
+        return None
     try:
         with closing(connect()) as db:
             db.set_progress_handler(lambda: int(scope.cancelled), 1000)
             for _ in range(8):
                 if scope.cancelled:
-                    return False
+                    return None
                 if advance(db):
                     return True
     except (OSError, sqlite3.Error):
-        return False  # advisory maintenance; durable cursor survives rollback
+        return None  # do not spin on a blocked or unsupported database
     return False
 
 
+def run_slice(connect, scope) -> bool:
+    """Do at most eight committed pages on a dedicated maintenance connection."""
+    return _run_slice(connect, scope) is True
+
+
 def schedule(connect, runtime) -> bool:
-    """Admit at most one query-triggered slice; never wait for its completion."""
+    """Admit one bounded chain; productive slices yield to the disk queue."""
     if not _SLICE_SLOT.acquire(blocking=False):
         return False
-    future = None
-    try:
-        future = runtime.submit("disk", runtime.scope(deadline=1.0),
-                                lambda scope: run_slice(connect, scope))
-        if future is None:
-            return False
-        future.add_done_callback(lambda _future: _SLICE_SLOT.release())
-        return True
-    except (OSError, RuntimeError):
-        return False
-    finally:
-        if future is None:
-            _SLICE_SLOT.release()
+    lock = threading.RLock()
+    remaining, pumping, again = MAX_SLICES, False, False
+
+    def settled(future, scope):
+        with lock:
+            if (remaining and not scope.cancelled and not future.cancelled()
+                    and future.exception() is None and future.result() is False):
+                submit_next()
+            else:
+                _SLICE_SLOT.release()
+
+    def submit_next():
+        nonlocal remaining, pumping, again
+        with lock:
+            # add_done_callback may invoke settled inline. Trampoline rather
+            # than recursively submitting hundreds of already-finished jobs.
+            if pumping:
+                again = True
+                return True
+            pumping = True
+            accepted = False
+            try:
+                while remaining:
+                    remaining -= 1
+                    again = False
+                    try:
+                        scope = runtime.scope(deadline=1.0)
+                        future = runtime.submit("disk", scope, lambda scope: _run_slice(connect, scope))
+                    except (OSError, RuntimeError):
+                        future = None
+                    if future is None:
+                        _SLICE_SLOT.release()
+                        return accepted
+                    accepted = True
+                    future.add_done_callback(lambda done, scope=scope: settled(done, scope))
+                    if not again:
+                        return True
+                return accepted
+            finally:
+                pumping = False
+
+    return submit_next()
