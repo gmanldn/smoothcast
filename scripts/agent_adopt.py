@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import uuid
 
 IDLE = timedelta(minutes=30)
@@ -213,6 +214,6 @@ def run(agent, a) -> int:
         else:
             os.environ["SC_AGENT"] = previous
     print(f"ADOPTED PR #{found[0]} for issue #{number} at {found[2][:12]} on {found[1]}")
-    print(f"  cd {agent.shlex.quote(str(target))}")
+    print(f"  cd {shlex.quote(str(target))}")
     print("  review the PR, then ship with: python3 scripts/agent.py ship --message 'fix: concrete outcome'")
     return 0
