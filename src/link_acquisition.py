@@ -1673,6 +1673,7 @@ class CommandProvider:
         """Room maintenance may refresh reviewed identities without a user query."""
         if active() and self.magnet_search_available():
             self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
+            self._refresh_trackers(active=active)
 
     def _warm_public_catalogue(self, policy, *, active=lambda: True):
         if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
@@ -1743,16 +1744,24 @@ class CommandProvider:
             scope.cancel()
         rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))
 
-    def _refresh_trackers(self) -> None:
-        """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
-        if not tracker_book.Book().enabled():
+    def _refresh_trackers(self, *, active=lambda: True) -> None:
+        """Re-harvest reviewed feeds without delaying search or room maintenance."""
+        book = tracker_book.Book()
+        if not active() or not book.enabled():
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
-        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, lambda: False, time.monotonic() + 8, etag=etag)
+        def enabled():
+            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
+                    and book.enabled())
 
-        tracker_book.refresh_in_background(fetch, conditional=fetch)
+        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
+            if not enabled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(),
+                                  time.monotonic() + 8, etag=etag)
+
+        tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
