@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import time
 
+import magnet_provider_defs
 import paths
 import tracker_book
 from store import Store
@@ -12,7 +13,7 @@ from magnet_settings_view import panel_html as panel_html, settings_script as se
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
 # from this file for a fetch. No search terms, guest identities or media names.
-ORIGINS = {"archive": "https://archive.org", "webtorrent": "https://webtorrent.io"}
+ORIGINS = magnet_provider_defs.origins()
 MAX_FAILURES = 8
 MAX_HISTORY = 8
 MAX_BACKOFF = 900
@@ -103,15 +104,19 @@ RECOMMENDED_TRACKERS = (
     "https://tracker.7471.top/announce",
     "https://tracker.zhuqiy.com/announce",
 )
-DEFAULT_POLICY = {"archive": True, "webtorrent": True, "dht": True,
+DEFAULT_POLICY = {**magnet_provider_defs.defaults(), "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
+# The exact key set shipped before the reviewed book catalogue joined the
+# fan-out (#7985): a stored policy with this set gains the new default instead
+# of silently discarding the owner's tracker choices.
+_SHIPPED_POLICY_KEYS = frozenset(("archive", "webtorrent", "dht", "result_limit", "trackers"))
 
 
 def validate_policy(value: object) -> dict:
     """Validate owner settings without network or DNS lookups."""
     if not isinstance(value, dict) or set(value) != set(DEFAULT_POLICY):
         raise ValueError("Supply all magnet discovery settings.")
-    for key in ("archive", "webtorrent", "dht"):
+    for key in (*magnet_provider_defs.defaults(), "dht"):
         if type(value[key]) is not bool:
             raise ValueError("Catalogue and DHT settings must be on or off.")
     limit = value["result_limit"]
@@ -138,6 +143,8 @@ class Policy:
 
     def read(self) -> dict:
         raw = self.store.read()
+        if isinstance(raw, dict) and set(raw) == _SHIPPED_POLICY_KEYS:
+            raw = {**raw, "archive_texts": True}
         try:
             return validate_policy(raw)
         except ValueError:
@@ -151,12 +158,10 @@ class Policy:
 
 
 def save_settings(body: object, *, policy: Policy | None = None, book=None) -> dict:
-    """Validate and persist the host's magnet settings as one unit (#2143).
+    """Validate host settings, then commit tracker preferences together (#2143).
 
-    Everything is validated before anything is written. The catalogue policy and the
-    managed-tracker switch live in two files, so a failed second write restores the
-    first: a 503 never leaves half the settings applied. Raises ``ValueError`` for bad
-    input and ``OSError`` when nothing could be saved.
+    The two files are not one crash-atomic record. A refused book write or
+    late validation failure restores the preceding catalogue policy when possible.
     """
     if not isinstance(body, dict):
         raise ValueError("Supply all magnet discovery settings.")
@@ -169,21 +174,23 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
     policy = policy if policy is not None else Policy()
     book = book if book is not None else tracker_book.Book()
     if lists is not None:
-        book.chosen_sources()  # a bad choice raises ValueError below, before anything is written
+        chosen = book.chosen_sources()
         if (not isinstance(lists, dict) or not lists or set(lists) - set(tracker_book.SOURCES)
                 or any(type(v) is not bool for v in lists.values())
-                or all(not lists.get(n, n in book.chosen_sources()) for n in tracker_book.SOURCES)):
+                or all(not lists.get(n, n in chosen) for n in tracker_book.SOURCES)):
             raise ValueError("Choose tracker lists from the published names, with at least one on.")
     previous = policy.read()
     policy.save(clean)
-    if harvested is not None and not book.set_enabled(harvested):
+    try:
+        if lists is not None:
+            if not book.set_sources(lists, enabled=harvested):
+                raise OSError("Could not save the tracker list choice.")
+        elif harvested is not None and not book.set_enabled(harvested):
+            raise OSError("Could not save magnet discovery settings.")
+    except (OSError, ValueError) as exc:
         if not policy.store.write(previous):
-            raise OSError("Could not save or restore magnet discovery settings.")
-        raise OSError("Could not save magnet discovery settings.")
-    if lists is not None and not book.set_sources(lists):
-        if not policy.store.write(previous):
-            raise OSError("Could not save or restore magnet discovery settings.")
-        raise OSError("Could not save the tracker list choice.")
+            raise OSError("Could not save or restore magnet discovery settings.") from exc
+        raise
     return clean
 
 

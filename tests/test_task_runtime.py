@@ -280,15 +280,39 @@ def test_deadline_cancels_cooperatively():
         scope.check()
 
 
-def test_shutdown_returns_within_budget_even_with_a_hung_task():
-    rt = tr.Runtime()
-    release = threading.Event()
-    rt.submit("media", rt.scope(), lambda s: release.wait(30))
-    began = time.monotonic()
-    assert rt.shutdown(budget=0.2) is False
-    assert time.monotonic() - began < 10.0  # waiting the task out costs 30 s
-    release.set()
-    assert rt.submit("media", rt.scope(), lambda s: 1) is None   # closed
+@pytest.mark.parametrize("budget", [0.0, 0.2])
+def test_shutdown_returns_within_budget_even_with_a_hung_task(budget):
+    rt = tr.Runtime(limits={"media": 1})
+    release, started = threading.Event(), threading.Event()
+    running_scope, queued_scope = rt.scope(), rt.scope()
+    queued_ran = threading.Event()
+
+    def hang(_scope):
+        started.set()
+        release.wait(30)
+
+    try:
+        running = rt.submit("media", running_scope, hang)
+        # The worker must actually enter user code before shutdown. A pending
+        # task can be cancelled immediately; it is not evidence of a hang.
+        assert running is not None and started.wait(10)
+        queued = rt.submit("media", queued_scope, lambda _s: queued_ran.set())
+        assert queued is not None and not queued.running()
+        began = time.monotonic()
+        assert rt.shutdown(budget=budget) is False
+        assert time.monotonic() - began < 10.0  # waiting the task out costs 30 s
+        assert running.running() and not running.done()
+        assert running_scope.revoked and queued_scope.revoked
+        assert queued.cancelled() and not queued_ran.is_set()
+        assert rt.last_shutdown_overdue == ("pool:media",)
+        assert rt.submit("media", rt.scope(), lambda s: 1) is None
+        release.set()
+        running.result(timeout=5)
+        assert rt.shutdown(budget=1.0) is True
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        release.set()
+        rt.shutdown(budget=1.0)
 
 
 def test_shutdown_treats_a_task_that_raised_timeout_error_as_finished():

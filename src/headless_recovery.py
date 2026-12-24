@@ -11,7 +11,8 @@ What the daemon can honestly offer today: the attached port always transcodes
 over HLS and is the only receiver it knows, so the planner never proposes a
 conversion or another receiver here. A retry resumes at the stream's last
 confirmed second (``headless_position``, the desktop tracker's rule, #3631).
-A (receiver, mode) pair that failed twice for the same media is not offered again.
+A (receiver, mode) pair that failed twice for the same media is not offered again,
+except that a TV which did not answer counts for nothing and is always offered (#9047).
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import web_recovery
 
 MODE = "transcode"  # CastReceiverPort always runs the HLS transcode session
 TRIED_LIMIT = 16
+UNREACHABLE = "The TV didn't answer. Check it is on, then Try again."  # cast.load_unreachable (#9047)
 
 
 class Recovery:
@@ -35,12 +37,16 @@ class Recovery:
         """Plan the one offer for a failed LOAD or a failed/lost playback; never raises."""
         if media != self._media:
             self._media, self._tried = media, []
+        # Nothing reached an unanswering TV, so it says nothing about this media on it:
+        # the message asks for Try again, which therefore never runs out (#9047).
+        unreachable = message == UNREACHABLE
         plan = cast_recovery.plan_recovery(cast_recovery.FailureContext(
             device=receiver, mode=MODE, stage="transfer",
             error_code=cast_recovery.classify_message(message), position=position,
             duration=duration,
-            tried=tuple(self._tried)))
-        self._tried = (self._tried + [(receiver, MODE)])[-TRIED_LIMIT:]
+            tried=() if unreachable else tuple(self._tried)))
+        if not unreachable:
+            self._tried = (self._tried + [(receiver, MODE)])[-TRIED_LIMIT:]
         self.token += 1
         option = plan.primary
         self.pending = None if option is None or not receiver else web_recovery.Pending(

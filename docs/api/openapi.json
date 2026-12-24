@@ -194,6 +194,7 @@
               "loop_all",
               "lower_ffmpeg_priority",
               "mesh_accept_acquisition",
+              "mesh_backups",
               "mesh_cache_gb",
               "mesh_remote_acquisition",
               "music_autogain",
@@ -353,6 +354,9 @@
           "archive": {
             "type": "boolean"
           },
+          "archive_texts": {
+            "type": "boolean"
+          },
           "dht": {
             "type": "boolean"
           },
@@ -386,6 +390,7 @@
         "required": [
           "archive",
           "webtorrent",
+          "archive_texts",
           "dht",
           "result_limit",
           "trackers"
@@ -790,6 +795,18 @@
         },
         "required": [
           "key"
+        ],
+        "type": "object"
+      },
+      "TorrentFile": {
+        "properties": {
+          "torrent": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "torrent"
         ],
         "type": "object"
       },
@@ -1816,6 +1833,50 @@
           }
         ],
         "summary": "Cancel your pending or downloading acquisition",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
+    "/api/link-jobs/inspect": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TorrentFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Recognise a .torrent file as its magnet link; creates no job",
         "tags": [
           "acquisition"
         ]

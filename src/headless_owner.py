@@ -22,6 +22,7 @@ from headless_owner_status import ReceiverStatusMixin
 from headless_takeover import Caster, TakeoverMixin
 from room_service import RoomService
 import task_runtime
+from headless_recovery import UNREACHABLE
 
 OWNER_ID = "core"
 # Longest a transport command waits for a pending LOAD when its caller sets no budget.
@@ -71,9 +72,13 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
     return port.load(media, start=start) if start > 0 else port.load(media)
 
 
-def _refused_message(media: str) -> str:
-    return ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
-            if native_youtube.video_id(media) else "The receiver did not accept the media.")
+def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
+    if native_youtube.video_id(media):
+        return "YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+    # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
+    if guard is None and getattr(port, "load_unreachable", False) is True:
+        return UNREACHABLE
+    return "The receiver did not accept the media."
 
 
 def run_in_thread(work: Callable[[], None]) -> bool:
@@ -100,6 +105,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         self.last_error = ""
         self._lock = threading.Lock()
         self._load_generation = 0
+        self._load_origin: tuple[int, str, float] | None = None
         self._load_idle = threading.Event()
         self._load_idle.set()
         self._queued_load: tuple[ReceiverPort, str, int, float, dict | None] | None = None
@@ -275,6 +281,17 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         if state["owner"] != OWNER_ID or state["item"] != media or state["status"] == "idle":
             return None
         return display
+
+    def source_start(self, media: str) -> float | None:
+        """Requested source anchor for the current LOAD, not receiver confirmation."""
+        origin = self._load_origin
+        if origin is None or origin[:2] != (self._load_generation, media):
+            return None
+        state = self.room.snapshot()["playback"]
+        if (origin is not self._load_origin or origin[0] != self._load_generation
+                or state["owner"] != OWNER_ID or state["status"] == "idle" or state["item"] != media):
+            return None
+        return origin[2]
 
     def preview_media(self, media: str):
         """Generation-fenced cached metadata; never probe or dial a receiver here."""
@@ -571,6 +588,8 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
         self._load_generation += 1
+        self._load_origin = ((self._load_generation, media, float(start))
+                             if type(start) in (int, float) and 0 <= start < 1e12 else None)
         self._track_locked(media, cast)
         if self._spawn is not None:
             self._disarm()
@@ -600,7 +619,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
-        message = _refused_message(media)
+        message = _refused_message(media, port, recovery_guard)
         if self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None):
             return _refuse("receiver_rejected", "play")
         self.last_error = message
@@ -659,7 +678,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
-            message = _refused_message(media)
+            message = _refused_message(media, port, guard)
             # Else a waiting or remembered cast has the TV now.
             if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
                 self._disarm()

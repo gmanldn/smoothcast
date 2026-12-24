@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -337,10 +338,18 @@ def test_repoint_runs_on_the_shared_task_runtime_and_a_closed_runtime_frees_the_
     monkeypatch.setattr(portal_repoint.error_log, "log", lambda *a, **k: logged.append(k.get("code")))
     runtime = task_runtime.Runtime()
     monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
-    ran = []
+    ran, started = [], threading.Event()
     repoint = hf._Repoint(hf.report_indexer)
-    repoint.submit(lambda folders: ran.append(folders), ["a"])
-    assert runtime.shutdown(budget=5.0) and ran == [["a"]]  # shutdown drains the pool: no sleeps
+
+    def notify(folders):
+        ran.append(folders)
+        started.set()
+
+    repoint.submit(notify, ["a"])
+    # Shutdown cancels queued work rather than draining it: wait for the drain to
+    # be running, then shutdown waits for it to finish.
+    assert started.wait(10)
+    assert runtime.shutdown(budget=5.0) and ran == [["a"]]
     repoint.submit(lambda folders: ran.append(folders), ["b"])  # closed runtime: dropped and logged
     assert ran == [["a"]] and logged == ["runtime.background_job_failed"]
     assert repoint._running is False

@@ -88,3 +88,33 @@ def test_unsafe_directory_or_service_name_refuses(private):
     private.chmod(0o755)
     with pytest.raises(PermissionError), reserve(private, "mesh"):
         pytest.fail("public directory admitted")
+
+
+@pytest.mark.parametrize("flag", ["O_NOFOLLOW", "O_DIRECTORY"])
+def test_missing_open_flag_refuses_before_touching_the_directory(private, monkeypatch, flag):
+    monkeypatch.delattr(os, flag)
+    monkeypatch.setattr(Path, "lstat", lambda self: pytest.fail("directory inspected"))
+    with pytest.raises(OSError, match="fence unavailable"), reserve(private, "mesh"):
+        pytest.fail("unsupported platform admitted")
+
+
+@pytest.mark.parametrize("when", ["first_open", "lock_open"])
+def test_directory_replacement_cannot_redirect_lock_creation(private, monkeypatch, when):
+    original_open = os.open
+    moved = private.with_name("moved")
+    name = ".mesh.rollout.lock"
+    replaced = False
+
+    def swap_on_open(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal replaced
+        if not replaced and (when == "first_open" or Path(path).name == name):
+            replaced = True
+            private.rename(moved)
+            private.mkdir(mode=0o700)
+        return original_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", swap_on_open)
+    with pytest.raises(OSError), reserve(private, "mesh"):
+        pytest.fail("replacement directory admitted")
+    assert replaced
+    assert not (private / name).exists(), "lock creation escaped the verified directory"

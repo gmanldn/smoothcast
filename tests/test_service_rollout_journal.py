@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -99,6 +100,19 @@ def test_crashed_writer_leaves_pending_and_blocks_new_intent(journal):
     assert not journal.record(replace(FIRST, serial=2), "intent")
     assert journal.reconcile(FIRST, RecoveryProof(1, "mesh", OLD, "old-birth", True, True, True))
     assert journal.record(replace(FIRST, serial=2), "intent")
+
+
+def test_intent_waits_out_a_slow_competing_writer(journal):
+    """A durable commit can hold the write lock well past a UI budget (#9094)."""
+    holder = sqlite3.connect(journal.path, isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(0.6, holder.execute, ("ROLLBACK",))
+    release.start()
+    try:
+        assert journal.record(FIRST, "intent")
+    finally:
+        release.join(5)
+        holder.close()
 
 
 def test_competing_connections_can_consume_serial_only_once(journal):

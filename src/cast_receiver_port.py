@@ -68,8 +68,9 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
     return low <= stream <= encoded - SEEK_WINDOW_MARGIN
 
 
-def _log_load_unreachable() -> None:
+def _log_load_unreachable(port: CastReceiverPort) -> None:
     """A LOAD that failed for want of a connection, not because the receiver rejected it."""
+    port.load_unreachable = True  # the owner words the room page's message from this (#9047)
     error_log.log("Headless receiver unreachable during load", exc_info=True,
                   code="cast.load_unreachable")
 
@@ -124,6 +125,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._youtube_session: tuple[str, str, str] | None = None
         self._native_unconfirmed = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
+        self.load_unreachable = False  # the latest LOAD never reached the TV
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
         self._loaded.set()
@@ -247,7 +249,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
         source = None
         attempt = None
-        accepted = False
+        accepted = self.load_unreachable = False
         try:
             if self._reservation is not None and (guarded or native_youtube.video_id(media) is not None):
                 return False  # these paths need separate scoped-worker qualification
@@ -376,7 +378,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
             return False
         except Exception:  # noqa: BLE001 - never a daemon crash
-            _log_load_unreachable()
+            _log_load_unreachable(self)
             return False
         # Retire the previous stream *before* starting the next, as cast_session does:
         # Session.stop clears shared HLS state (server, segments, playlist, session
@@ -418,7 +420,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
             if _is_connection_failure(exc):
-                _log_load_unreachable()
+                _log_load_unreachable(self)
             else:
                 error_log.log("Headless receiver load failed", exc_info=True,
                               code="cast.backend_failure")

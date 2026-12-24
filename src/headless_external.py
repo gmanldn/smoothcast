@@ -33,6 +33,8 @@ from collections.abc import Callable
 
 import cast_first_paint
 import castctl
+import external_devices
+from external_devices import reported_app_presence
 import external_duration_observation as observation
 import media_knowledge
 import playback_state
@@ -228,23 +230,6 @@ def _continuous_metadata(previous, current):
             and (position is None or position <= prior_length)):
         result["duration"] = prior_length
     return result
-
-
-def reported_app_presence(info, label: str) -> dict | None:
-    """Recognised receiver app is open, not evidence of media playback."""
-    if not isinstance(info, dict) or castctl.player_state(info) not in {"IDLE", "UNKNOWN"}:
-        return None
-    if info.get("is_stand_by") is True or info.get("is_active_input") is False:
-        return None
-    app_id = info.get("app_id")
-    if not isinstance(app_id, str) or not 0 < len(app_id) <= 128 or not app_id.isprintable():
-        return None
-    from external_media_harvest import _reported_provider
-    if not _reported_provider(info):
-        return None
-    return {"app": info["display_name"].strip()[:80],
-            "receiver": label[:120], "provenance": "receiver_app",
-            "playback_confirmed": False}
 
 
 def _acquisition_identity(info):
@@ -977,6 +962,9 @@ class ExternalWatch:
                  discovered: Callable[[], tuple] | None = None,
                  observer: Callable[[str, object], object] | None = None) -> None:
         self.model, self._port, self._ours, self._publish = model, port, ours, publish
+        # What every observed receiver reports, from the reads made below (#8567).
+        self.devices = external_devices.ExternalDevices(model._clock)
+        self._bound_key = ""
         self._discovered = discovered or (lambda: ((), ()))
         self._observer = observer
         self._observers: dict[str, tuple[object, str]] = {}  # key -> (port, label)
@@ -999,6 +987,9 @@ class ExternalWatch:
         except Exception:  # noqa: BLE001 - one bad read must not end observation
             return None
 
+    def _note_device(self, key: str, label: str, info: object) -> None:
+        self.devices.record(key, label, info, own_content=self.model._own_content)
+
     def tick(self) -> bool:
         """One observation; returns whether it published."""
         before = self.model.media_key()
@@ -1006,7 +997,8 @@ class ExternalWatch:
         after = self.model.media_key()
         if after is not None and after != before:
             self._follow, self._follow_interval = NEW_MEDIA_READS, NEW_MEDIA_INTERVAL
-        if changed or ours or self.model.playing() or self.model.app_presence() is not None:
+        devices = self.devices.pending()
+        if changed or ours or devices or self.model.playing() or self.model.app_presence() is not None:
             self._publish()
             return True
         return False
@@ -1014,8 +1006,11 @@ class ExternalWatch:
     def _observe(self) -> tuple[bool, bool]:
         port = self._port()
         ours = False
+        bound = str(getattr(port, "name", "") or "") if port is not None else ""
+        if bound != self._bound_key:
+            self.devices.forget(self._bound_key)
+            self._bound_key = bound
         if port is not None:
-            bound = str(getattr(port, "name", "") or "")
             if self.model.duration_cache is not None:
                 observers = self._sync_observers(exclude=bound)
             else:
@@ -1027,6 +1022,12 @@ class ExternalWatch:
             info = (None if ours and not getattr(port, "EXTERNAL_READ_IS_CACHED", False)
                     else self._read(port))
             changed = self.model.observe(bound, info, ours=ours)
+            if ours:
+                self.devices.forget(bound)  # our own stream is never an external device
+            else:
+                self._note_device(bound, "", info)  # named by the publisher
+                if (castctl.player_state(info) in EXTERNAL_STATES and self.model.receiver() != bound):
+                    self.devices.forget(bound)  # the model rejected it: our tail or an expired pause
             self._sweep_knowledge(observers, exclude=bound)
             return changed, ours
         return self._observe_discovered(), False
@@ -1038,6 +1039,7 @@ class ExternalWatch:
         for key in sorted(observers, key=lambda k: k != current):
             port, label = observers[key]
             info = self._read(port)
+            self._note_device(key, label, info)
             if castctl.player_state(info) in EXTERNAL_STATES:
                 changed = self.model.observe(key, info, ours=False, label=label)
                 self._sweep_knowledge(observers, exclude=key)
@@ -1078,6 +1080,7 @@ class ExternalWatch:
             if eligible():
                 info = self._read(port)
                 if eligible():
+                    self._note_device(key, observers[key][1], info)
                     self.model.harvest(info)
 
         def done():
@@ -1121,6 +1124,8 @@ class ExternalWatch:
                     if port is not None:
                         self._observers[key] = (port, label)
             current = dict(self._observers)
+        for key in set(self.devices.keys()) - set(current) - {exclude}:
+            self.devices.forget(key)
         for port in retired:
             _release(port)
         return current
@@ -1133,7 +1138,10 @@ class ExternalWatch:
 
     def _close_observers(self) -> None:
         with self._lock:
+            keys = list(self._observers)
             retired, self._observers = [entry[0] for entry in self._observers.values()], {}
+        for key in keys:
+            self.devices.forget(key)
         for port in retired:
             _release(port)
 
@@ -1189,6 +1197,7 @@ class ExternalWatch:
             scope.cancel()
         self._wake.set()
         self._close_observers()
+        self.devices.clear()
 
 
 def _release(port) -> None:

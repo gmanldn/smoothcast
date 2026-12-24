@@ -241,9 +241,9 @@ def commit(h: Handoff, ev: Evidence | None, now: float) -> Handoff:
     return replace(h, state=COMMITTED, bound=bound, observed_at=now)
 
 
-def interrupt(h: Handoff, event: str) -> Handoff:
+def interrupt(h: Handoff, event: object) -> Handoff:
     """Abort on seek/LOAD/source change; unknown events abort as uncertain."""
-    return _abort(h, event if event in DISRUPTIVE else "uncertain_event")
+    return _abort(h, event if type(event) is str and event in DISRUPTIVE else "uncertain_event")
 
 
 def rollback(h: Handoff) -> Handoff:

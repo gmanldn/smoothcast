@@ -1,7 +1,7 @@
 """Left rail and slim header measured in a real browser (#6850).
 
 Loopback room with synthetic state, no receiver. Wide widths show a ~136 px
-rail under a ~55 px header; narrow widths keep the strip with no sideways scroll.
+rail under the 92 px header; narrow widths keep the strip with no sideways scroll.
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def test_wide_rail_is_136px_column_beside_the_pane(room_page, width, height):
     seen = page.evaluate(MEASURE)
     nav, bar, pane = seen["nav"], seen["bar"], seen["pane"]
     assert seen["position"] == "fixed" and abs(nav["width"] - 136) <= 1, seen
-    assert abs(bar["height"] - 55) <= 2, seen
+    assert abs(bar["height"] - 92) <= 2, seen
     assert nav["left"] <= 0.5 and nav["top"] >= bar["bottom"] - 1, seen
     assert pane["left"] >= nav["right"] - 1, seen
     assert seen["links"] >= 8 and seen["hidden"] == 0 and seen["sideways"] <= 0, seen
@@ -134,7 +134,7 @@ def test_desktop_masthead_height_is_independent_of_status_and_project_state(room
                         navTop:parseFloat(getComputedStyle(nav).top), barBottom:b.bottom,
                         fixed:getComputedStyle(nav).position==='fixed'};
             }""", state)
-            assert measured["height"] == pytest.approx(55, abs=1), (scheme, forced, width, state, measured)
-            assert measured["token"] == 55
+            assert measured["height"] == pytest.approx(92, abs=1), (scheme, forced, width, state, measured)
+            assert measured["token"] == 92
             if measured["fixed"]:
-                assert measured["navTop"] == pytest.approx(55, abs=1)
+                assert measured["navTop"] == pytest.approx(92, abs=1)

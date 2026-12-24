@@ -158,7 +158,10 @@ def request_check(runner, snapshot: dict, *, manual: bool = False,
         if state not in _CHECK_INTERVAL and not (manual and state == "blocked"):
             return "in_progress" if state == "checking" else "ineligible"
         if previous is not None:
-            interval = 10 if state == "deferred" and snapshot.get("casting") is False else _CHECK_INTERVAL.get(state, 60)
+            # A page hold can last hours; each check asks the update server, so no fast retry (#9009).
+            brief = (state == "deferred" and snapshot.get("casting") is False
+                     and snapshot.get("bounce_blocked") != "page_open")
+            interval = 10 if brief else _CHECK_INTERVAL.get(state, 60)
             if state == "available" and snapshot.get("discovery_failed") is True:
                 interval = 60
             if not manual and now - started < interval:

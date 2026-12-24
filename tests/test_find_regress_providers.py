@@ -159,7 +159,8 @@ def _variants(url, changes):
     (find_film_wikidata.url("alien"),
      [{"gsrlimit": "500"}, {"generator": "allpages"}, {"prop": "revisions"}, {"wbetlanguage": "de"},
       {"gsrsearch": "alien haswbstatement:P31=Q5"}, {"gsrsearch": " haswbstatement:P31=Q11424"},
-      {"wbetterms": "alias"}, {"srnamespace": "1"}]),
+      {"wbetterms": "alias"}, {"srnamespace": "1"}, {"ppprop": "wikibase_item"},
+      {"prop": "entityterms"}]),
 ])
 def test_the_allowlist_refuses_every_variation_of_the_two_find_routes(url, changes):
     catalogue_https.endpoint(url)
@@ -209,17 +210,24 @@ def test_adult_titles_are_filtered_from_near_spellings_too():
 
 
 def test_a_garbled_wikidata_reply_only_marks_films_unavailable():
-    def fetch(url):
-        catalogue_https.endpoint(url)
-        if url.startswith("https://www.wikidata.org/"):
-            return {"query": {"pages": {"1": {"entityterms": ["not", "an", "object"]}}}}
-        if url.startswith("https://api.tvmaze.com/"):
-            return [{"show": {"id": 1, "name": "Jaws", "premiered": "2001-01-01"}}]
-        return {"results": []}
+    def search(apple_up):
+        def fetch(url):
+            catalogue_https.endpoint(url)
+            if url.startswith("https://www.wikidata.org/"):
+                return {"query": {"pages": {"1": {"entityterms": ["not", "an", "object"]}}}}
+            if url.startswith("https://api.tvmaze.com/"):
+                return [{"show": {"id": 1, "name": "Jaws", "premiered": "2001-01-01"}}]
+            if not apple_up:
+                raise OSError("down")
+            return {"results": []}
 
-    found = find_lookup.live_candidates("jaws", fetch, lambda: False, time.monotonic() + 8)
-    assert found.coverage["film"] == "unavailable" and found.coverage["show"] == "searched"
-    assert [row["title"] for row in found if row["kind"] == "series"] == ["Jaws"]
+        return find_lookup.live_candidates("jaws", fetch, lambda: False, time.monotonic() + 8)
+
+    # One film catalogue answering is "partial"; with neither, films are unavailable.
+    for apple_up, film in ((True, "partial"), (False, "unavailable")):
+        found = search(apple_up)
+        assert found.coverage["film"] == film and found.coverage["show"] == "searched"
+        assert [row["title"] for row in found if row["kind"] == "series"] == ["Jaws"]
 
 
 @pytest.mark.parametrize("stage", ["classify", "enrich"])

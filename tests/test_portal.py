@@ -623,7 +623,9 @@ def test_dashboard_html_is_local_and_contains_no_pin_or_status_data(rig):
         assert tag is not None
         accepted = re.search(r'\baccept="([^"]+)"', tag.group())
         assert accepted is not None and "multiple" in tag.group()
-        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES
+        # The device picker also takes .torrent files, which become link jobs (#9125).
+        extra = {".torrent"} if field == "videoFile" else set()
+        assert set(accepted.group(1).split(",")) == AUDIO_SUFFIXES | VIDEO_SUFFIXES | extra
     assert "while(batchIndex<batchFiles.length" in page
     assert "six-digit House PIN" in page
     assert 'inputmode="numeric"' in page
@@ -2628,6 +2630,7 @@ def test_seek_preview_timestamp_survives_playhead_and_room_updates():
                     source.index("let homePeopleKey=null;")]
     identity_start = source.index("function renderNowIdentity(")
     identity = source[identity_start:source.index("\n}", identity_start) + 2]
+    origin = source[source.index("function sourceResumeStart(s)"):source.index("function liveSnapshotOf(")]
     harness = r"""
 const nodes=new Map();
 const $=id=>{if(!nodes.has(id))nodes.set(id,{value:0,textContent:"",dataset:{},scrollTop:0,clientHeight:0,scrollHeight:0,replaceChildren:()=>{}});return nodes.get(id)};
@@ -2645,7 +2648,7 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderLevels=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
-showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
+showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,renderTakeoverWait=noop,
 scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null,
 liveView=s=>s,renderExternalCast=noop,syncExternalAcquire=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop,externalAppPresenceText=()=>"";
 """
@@ -2674,7 +2677,7 @@ playhead.s.position=15;paintPlayhead();
 assert.equal($("seek").value,15);
 assert.equal($("elapsed").textContent,"15");
 """
-    subprocess.run(["node", "-"], input=harness + identity + paint + status + scenario,
+    subprocess.run(["node", "-"], input=harness + identity + origin + paint + status + scenario,
                    text=True, check=True, timeout=30)
 
 
@@ -2750,7 +2753,7 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == policy
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
-    assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    assert set(decode(body)["health"]) == {"archive", "archive_texts", "webtorrent"}
     # The dedicated host route accepts the entire bounded tracker list, even
     # when its JSON exceeds the generic action body limit.
     many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
@@ -3042,6 +3045,33 @@ def test_page_fingerprint_covers_static_injected_client_assets(monkeypatch):
     monkeypatch.setattr(portal.portal_pwa, "REGISTER_HEAD", portal.portal_pwa.REGISTER_HEAD + "<!--changed-->")
     assert portal.page_build.__wrapped__() != before
 
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_find_metadata_survives_missing_magnet_adapter(rig, monkeypatch, stream):
+    rig.server.link_jobs = None
+    rig.server.link_readiness_provider = None
+    rig.server.find_lookup = lambda name: [{"kind": "film", "title": name, "year": 1996}]
+    monkeypatch.setattr(portal.link_acquisition.magnet_catalogue, "cached_results", lambda *args: [])
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    cookie, origin = f"sc_portal_session={token}", f"http://{rig.host}"
+    path = "/api/search/magnets" + ("/stream" if stream else "")
+    denied, _, _ = rig.request("POST", path, {"q": "Open film"}, cookie=cookie, origin=origin)
+    assert denied == 403
+    status, body, _ = rig.request("POST", path, {"q": "Open film"},
+                                  cookie=cookie, csrf=csrf, origin=origin)
+    assert status == 200
+    if stream:
+        events = body.decode("utf-8").split("\n\n")
+        final = next(event for event in events if event.startswith("event: final\n"))
+        payload = json.loads(final.split("\ndata: ", 1)[1])
+        assert any(event.startswith("event: done") for event in events)
+    else:
+        payload = decode(body)
+    assert payload["results"] == [] and payload["discovery_error"]
+    assert payload["works"][0]["title"] == "Open film"
+    assert payload["works"][0]["kind"] == "film"
+    assert payload["metadata_coverage"]["film"] == "not_searched"
 
 
 def test_progressive_magnet_search_streams_sources_and_final_metadata(rig):

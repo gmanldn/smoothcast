@@ -67,7 +67,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 var(--sc-space-md)}
 .field-hint{margin:6px 0}
 #activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:var(--sc-radius-sm)}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:var(--warn)}#activityLog li[data-level="error"]{color:var(--danger)}#activityLog li[data-level="ok"]{color:var(--ok)}#recoveryBanner{margin:var(--sc-space-sm) 0;padding:10px var(--sc-space-md);border-radius:var(--sc-radius-sm);border:1px solid currentColor;font-weight:600}
-#recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
+#takeoverFailed{color:var(--danger)}#recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
 #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#meshPanel{grid-column:1/-1}
@@ -130,6 +130,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap}
 #findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
+#magnetResultsPanel:not(:has(.queue-item)) #magnetSearchStatus{position:static;width:auto;height:auto;margin:0;overflow:visible;clip:auto;white-space:normal}
 #findPanel .find-list .find-group{grid-column:1/-1;list-style:none}#findPanel .find-list .find-group .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}#findPanel #magnetResults .queue-item>div:first-child{flex:1 1 0}#findPanel #magnetResults .queue-item strong{display:block;overflow-wrap:break-word}#findPanel #magnetResults .queue-item .muted{overflow-wrap:anywhere}#findPanel #magnetResults .queue-item .queue-actions{max-width:100%}@media(max-width:520px){#findPanel #magnetResults .queue-item>div:first-child{flex-basis:100%}#findPanel #magnetResults .queue-actions{flex-wrap:wrap}}#findPanel .find-list .find-group-head{cursor:pointer;min-height:40px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}#magnetResultsPanel .find-kind{position:relative;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-kind-chip{min-height:40px;border-radius:var(--sc-radius-pill)}#magnetResultsPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}#magnetResultsPanel .find-kind-menu[hidden],#magnetResultsPanel .find-kind[hidden]{display:none}#magnetResultsPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}#findPanel .find-bar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;padding:var(--sc-space-sm);background:var(--card,Canvas);border-top:1px solid var(--muted)}#findPanel .find-bar[hidden]{display:none}#findPanel .find-pick{order:-1}#findPanel .find-pick,#findPanel .find-pick-all{margin:0 var(--sc-space-sm) 0 0;width:20px;flex:0 0 20px;min-width:20px;min-height:20px}#findPanel .find-list .find-season{list-style:none}#findPanel .find-list .find-season .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel .find-list .find-season-head{cursor:pointer;min-height:36px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:600;font-size:.85rem;color:var(--muted)}
 /* Compact Find work and acquisition lists, not the generic card grid (#8572). */
 #findPanel .find-work-catalogue{border:1px solid var(--line);border-radius:var(--sc-radius-sm);margin:var(--sc-space-sm) 0;min-width:0}
@@ -139,6 +140,9 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-group>.find-list{display:grid;grid-template-columns:minmax(0,1fr);list-style:none;gap:0;margin:0;padding:0}
 #findPanel .find-work-group .queue-item{display:block;min-width:0;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 var(--sc-space-sm)}
 #findPanel .find-work-details>summary{min-height:30px;cursor:pointer;align-items:center;box-sizing:border-box;padding:var(--sc-space-xs) 0}
+#findPanel .find-work-details>summary img,#findPanel .find-work-noposter{flex:0 0 46px;width:46px;height:69px;vertical-align:middle}
+#findPanel .find-work-noposter{display:inline-block;background:var(--line);border-radius:var(--sc-radius-sm)}
+#findPanel .find-work-details>summary img[hidden]{display:none}
 #findPanel .find-list .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0;flex:1}
 #findPanel .find-work-details>.muted,#findPanel .find-work-empty{font-size:.8rem;line-height:1.3;padding:var(--sc-space-xs) var(--sc-space-sm) 6px;overflow-wrap:anywhere}
 #findPanel #magnetResults .queue-item{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-sm)}
@@ -147,7 +151,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #magnetResults .queue-item>div:first-child .muted{display:inline;font-size:.8rem;line-height:1.3}
 #findPanel #magnetResults .queue-item>div:first-child>a:not([hidden]){font-size:.8rem;margin-inline-start:.5em;overflow-wrap:anywhere}
 @media(max-width:520px){#findPanel .find-work-group>.find-group-head,#findPanel .find-work-details>summary,#findPanel #magnetResults .find-group-head,#findPanel #magnetResults .find-season-head{min-height:40px}#findPanel #magnetResults .queue-item>div:first-child>a:not([hidden]){display:inline-block;min-height:24px}}
-#magnetResultsPanel .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-watch:empty{display:none}#magnetResultsPanel .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
+#magnetResultsPanel .find-watch,#findPanel .find-work-details .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-watch:empty,#findPanel .find-work-details .find-watch:empty{display:none}#magnetResultsPanel .find-watch-chip,#findPanel .find-work-details .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
@@ -486,6 +490,10 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #progress{margin:var(--sc-space-md) 0 6px;height:6px;display:block}
 #playback #progress[hidden],#playback #seek[hidden],#playback #seekHelp[hidden],#playback #sourceTabHint[hidden]{display:none}
 #playback #seek{display:block;margin:2px 0 0;min-height:44px}
+#playback #timelineTrack{position:relative;display:flow-root}
+#playback #timelineResumeMarker{position:absolute;top:50%;width:2px;height:12px;background:var(--text);box-shadow:0 0 0 1px var(--card);transform:translate(-50%,-50%);pointer-events:none}
+#playback #progress:not([hidden])~#timelineResumeMarker{top:calc(var(--sc-space-md) + 3px)}
+#playback #timelineResumeMarker[hidden]{display:none}
 #playback #seekHelp,#playback #sourceTabHint{font-size:.78rem;margin:var(--sc-space-sm) 0 0}
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;white-space:normal}

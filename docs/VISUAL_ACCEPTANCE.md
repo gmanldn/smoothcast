@@ -63,7 +63,10 @@ The serial integration coordinator checks the exact rebased source tree against
 the current develop tree before allocating a PATCH. Changes to the visual
 contract, baseline directory, comparison or capture oracles require a reviewed
 protected-delta SHA-256 digest. Ordinary UI implementation changes do not.
-The refusal prints the digest for independent review. Only the trusted
+The refusal prints the digest for independent review,
+and the coordinator comments it on the PR. After three identical refusals of a
+head, retries back off (five minutes, doubling to six hours); a new push or a
+changed approval configuration is retried at once. Only the trusted
 coordinator service operator may configure `SC_VISUAL_APPROVAL_DIGESTS`
 (whitespace-separated exact lowercase SHA-256 digests); there is no PR label,
 body, manifest or branch-name override. Review the entire protected delta and

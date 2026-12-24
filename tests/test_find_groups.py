@@ -14,9 +14,10 @@ def _raw(*rows):
 def test_archive_candidates_map_mediatype_to_kind():
     raw = _raw({"identifier": "film-a", "title": "Open film", "licenseurl": LICENCE, "mediatype": "movies"},
                {"identifier": "song-a", "title": "Open film song", "licenseurl": LICENCE, "mediatype": "audio"},
-               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "texts"})
+               {"identifier": "book-a", "title": "Open film book", "licenseurl": LICENCE, "mediatype": "texts"},
+               {"identifier": "odd-a", "title": "Open film odd", "licenseurl": LICENCE, "mediatype": "software"})
     kinds = {row["archive_id"]: row["kind"] for row in links.archive_candidates(raw, "open film")}
-    assert kinds == {"film-a": "film", "song-a": "music", "odd-a": "unknown"}
+    assert kinds == {"film-a": "film", "song-a": "music", "book-a": "book", "odd-a": "unknown"}
 
 
 def test_archive_result_never_claims_a_seed_count():
@@ -131,32 +132,41 @@ def test_shown_seed_counts_expire_while_the_page_stays_open():
     helpers = html[start:html.index("  // A row stays live", start)]
     harness = r"""
 const assert=require("node:assert/strict");
-let clock=1000;const timers=[];
-Date.now=()=>clock;
-globalThis.setTimeout=(fn,delay)=>{timers.push({at:clock+delay,fn});return timers.length};
+let clock=1000,wall=1e12,serial=0;const timers=new Map();
+Date.now=()=>wall;globalThis.performance={now:()=>clock};
+globalThis.setTimeout=(fn,delay)=>{const id=++serial;timers.set(id,{at:clock+delay,fn});return id};
+globalThis.clearTimeout=id=>timers.delete(id);
 const rows=new Map(),progressRows=new Map();
-const advance=ms=>{clock+=ms;for(const t of timers.splice(0)){if(t.at<=clock)t.fn();else timers.push(t)}};
+function advance(ms){clock+=ms;wall+=ms;for(const [id,t] of [...timers])if(timers.has(id)&&t.at<=clock){timers.delete(id);t.fn()}}
 """
     checks = r"""
-const FRESH=%d*1000,counted=" seeds (tracker-reported)";
-const row=(id,seeders,at)=>({id,seeders,seeders_observed_at:at,creator:"9"+counted});
-const a=row("a",3,50),b=row("b",0,60);
+const FRESH=%d,counted=" seeds (tracker-reported)";
+const row=(id,seeders,at,server=at,provenance="observed")=>({id,seeders,seeders_observed_at:at,seed_clock:server,seed_provenance:provenance,creator:"9"+counted});
+assert.ok(seedText(row("zero",0,10000)).startsWith("0 seeds"));
+assert.equal(seedText(row("old",100,10000,10000+FRESH)),"Seeds not measured");
+assert.equal(seedText(row("future",100,10001,10000)),"Seeds not measured");
+assert.equal(seedText(row("fake",100,10000,10000,"catalogue")),"Seeds not measured");
+assert.equal(seedText({...row("absent",100,10000),seed_clock:undefined}),"Seeds not measured");
+assert.equal(seedText(row("missing",100,null)),"Seeds not measured");
+const a=row("a",3,10000,10000+FRESH-300),b=row("b",0,11000,11000+FRESH-50);
 const first={meta:{textContent:metaText(a)}};first.freshMeta=first.meta.textContent;rows.set("a",first);
-assert.ok(first.meta.textContent.includes("3"+counted));
-advance(FRESH/2);
+advance(100000);
 const later={_meta:{textContent:metaText(b)}};progressRows.set("b",later);
-assert.ok(metaText(a).includes("3"+counted),"a repeat of one measurement is still fresh");
-advance(FRESH/2);
+assert.ok(seedText(a).startsWith("3 seeds"));
+advance(50000);
+assert.ok(later._meta.textContent.includes("Seeds not measured"));
+assert.ok(first.meta.textContent.includes("3"+counted));
+wall-=1e10;advance(150000);
 for(const text of [first.meta.textContent,first.freshMeta,metaText(a)]){
   assert.ok(!text.includes("3"+counted)&&text.includes("Seeds not measured"),text);
   assert.ok(text.includes("9"+counted),"only the seed segment changes");
 }
-assert.ok(later._meta.textContent.includes("0"+counted),"a later measurement keeps its own deadline");
-advance(FRESH/2);
-assert.ok(later._meta.textContent.includes("Seeds not measured"));
-assert.ok(first.meta.textContent.includes("9"+counted),"a later pass must not strip an already expired row again");
-assert.equal(timers.length,0,"no polling once everything has expired");
-assert.ok(metaText(row("a",4,70)).includes("4"+counted),"a new measurement is shown");
+assert.equal(seedText({...a,seed_clock:10000}),"Seeds not measured");
+assert.equal(seedRank(a),-1,"expired count cannot rank above fresh evidence");
+advance(FRESH*1000);
+assert.equal(timers.size,0,"no polling once everything has expired");
+assert.ok(seedText(row("a",4,12000)).startsWith("4 seeds"));
+assert.equal(seedRank(row("a",4,12000)),4);
 """ % find_schema.FRESH_SECONDS
     ran = subprocess.run(["node", "-"], input=harness + helpers + checks, text=True, capture_output=True, timeout=10)
     assert ran.returncode == 0, ran.stderr

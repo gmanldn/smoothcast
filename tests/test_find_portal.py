@@ -201,13 +201,19 @@ function run(){events.push("local");local++}
 submitFind();
 assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
 events=[];submitFind();assert.deepEqual(events,["sc-find-submit","sc-find-external","local"]);
-for(const q of ["", "ab", "artist:local"]){
+for(const q of ["Open film: The sequel","A second: An example: Part two","The Artist: A story"]){
   input.value=q;events=[];submitFind();
-  assert.deepEqual(events,["sc-find-submit","local"]);
+  assert.deepEqual(events,["sc-find-submit","sc-find-external","local"],q);
+}
+for(const q of ["", "ab", "artist:local","Kind:film Open film",'artist:"Local person"',
+  "album:private","year:1990s","on:bedroom","creator:local","https://example.invalid/private",
+  "C:\\private\\film.mkv","magnet:?xt=urn:btih:example","mailto:name@example.invalid"]){
+  input.value=q;events=[];submitFind();
+  assert.deepEqual(events,["sc-find-submit","local"],q);
 }
 input.value="Other film";csrf="";events=[];submitFind();
 assert.deepEqual(events,["sc-find-submit","local"]);
-assert.equal(local,6);
+assert.equal(local,19);
 """
     subprocess.run(["node", "-"], input=harness + source + checks,
                    text=True, check=True, timeout=30)
@@ -312,7 +318,7 @@ const event=type=>input.dispatchEvent(new Event(type));
   linkCapabilities.youtube_search=false;mode="delayed-stream";event("sc-find-external");await tick();
   assert.equal(typeof staleSource,"function");
   staleSource({results:[{id:"c".repeat(40),title:"First streamed result"}]});
-  assert.match($("magnetSearchStatus").textContent,/1 results found/,"progress is announced while later sources are still pending");
+  assert.match($("magnetSearchStatus").textContent,/1 result found/,"progress is announced while later sources are still pending");
   const progressiveList=created.find(element=>element.className.includes("find-progress-results"));
   assert.equal(progressiveList.children.length,1);
   input.value="Replacement query";event("input");
@@ -385,6 +391,41 @@ def test_magnets_are_copyable_without_acquisition_worker():
     assert 'document.execCommand("copy")' in html
     assert "no qualified download worker available" in html
     assert 'field.hidden=false;field.focus();field.select()' in html
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_book_rows_are_copy_only_and_media_rows_keep_their_actions():
+    """#7985: a discovery-only book never offers Add/Cast or selection."""
+    html = page()
+    start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
+    end = html.index("\n})();", start) + len("\n})();")
+    source = html[start:end]
+    harness = FIND_HARNESS + r"""
+postMagnetStream=async()=>({results:[
+  {id:"a".repeat(40),title:"The Green Book",kind:"book",source:"Internet Archive books",format:"EPUB",size:2097152,discovery_only:true},
+  {id:"b".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]});
+"""
+    checks = r"""
+(async()=>{
+  search.listeners.click[0]();
+  let tries=0;while(!out.querySelectorAll(".queue-item").length&&tries++<200)await new Promise(resolve=>setImmediate(resolve));
+  const rows=out.querySelectorAll(".queue-item");
+  assert.equal(rows.length,2,"both results render");
+  const book=rows.find(row=>row.children[0].children[0].textContent==="The Green Book");
+  const film=rows.find(row=>row.children[0].children[0].textContent==="Open film");
+  assert.ok(book&&film,"book and film rows are distinguishable");
+  assert.deepEqual(book.children[1].children.map(b=>b.textContent),["Copy magnet"],"a book offers only copying");
+  assert.match(book.children[0].children[1].textContent,/Discovery only/,"the row states book downloads are unsupported");
+  assert.equal(book.castNow,undefined,"no cast intent is bound to a document");
+  assert.equal(book.children.length,2,"no selection checkbox on a copy-only row");
+  assert.deepEqual(film.children[1].children.map(b=>b.textContent),["Add to queue","Copy magnet","Cast now"],"media rows keep every action");
+  assert.equal(film.children.length,3,"media rows keep their checkbox");
+})().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    subprocess.run(["node", "-"], input=harness + source + checks,
+                   text=True, check=True, timeout=30)
+    # The page ships the copy-only discovery contract for book rows (#7985).
+    assert "Discovery only; book downloads are not supported yet" in html
 
 
 FIND_HARNESS = r"""

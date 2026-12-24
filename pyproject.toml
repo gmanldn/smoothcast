@@ -133,6 +133,7 @@ py-modules = [
     "castctl",
     "catalogue_fields",
     "catalogue_https",
+    "catalogue_maintenance",
     "catalogue_routes",
     "cec_control",
     "chapters",
@@ -207,6 +208,7 @@ py-modules = [
     "errors",
     "exporters",
     "external_art_policy",
+    "external_devices",
     "external_duration",
     "external_duration_observation",
     "external_identify",
@@ -360,6 +362,8 @@ py-modules = [
     "lyrics_sync",
     "magnet_cache",
     "magnet_catalogue",
+    "magnet_index_migration",
+    "magnet_provider_defs",
     "magnet_settings_view",
     "magnet_sources",
     "managed_bytecode",
@@ -388,6 +392,8 @@ py-modules = [
     "mesh_acquisition_store",
     "mesh_acquisition_transfer",
     "mesh_authority",
+    "mesh_backup",
+    "mesh_backup_node",
     "mesh_beacon",
     "mesh_cache",
     "mesh_cache_forget",
@@ -761,15 +767,18 @@ py-modules = [
     "task_runtime",
     "thumb_strip",
     "tone_knobs",
+    "torrent_arrival",
     "torrent_bandwidth",
     "torrent_bench",
     "torrent_block_recovery",
     "torrent_deadlines",
     "torrent_engine_qualification",
     "torrent_frontier",
+    "torrent_intake",
     "torrent_metadata_cache",
     "torrent_requests",
     "torrent_swarm_sim",
+    "torznab_caps",
     "track_choices",
     "tracker_book",
     "tracker_probe",
@@ -830,6 +839,10 @@ smoothcast_assets = ["local.cast-control.png"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-q"
+# Hosted runs use pytest-timeout's thread method (180 s), which under xdist ends the worker with
+# no traceback ("node down: Not properly terminated"). faulthandler writes every thread's stack
+# to the real stderr first, without ending or failing the test (#9075).
+faulthandler_timeout = 150
 # Passing tests delete their own tmp_path at once and an all-green session removes its
 # basetemp; only failures are kept (3 sessions) so /tmp tmpfs cannot fill (#3640).
 tmp_path_retention_policy = "failed"
@@ -1110,6 +1123,8 @@ files = [
     "src/mesh_acquisition_pacing.py",
     "src/mesh_acquisition_rpc.py",
     "src/mesh_acquisition_store.py",
+    "src/mesh_backup.py",
+    "src/mesh_backup_node.py",
     "src/mesh_beacon.py",
     "src/mesh_cache.py",
     "src/mesh_cache_forget.py",

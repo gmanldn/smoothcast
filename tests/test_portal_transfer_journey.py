@@ -639,6 +639,7 @@ const el={uploadQueue:{checked:false},uploadButton:{focus(){}},
 const $=id=>el[id];
 const uploadPanel={scrollIntoView(){}};
 class Event{constructor(t){this.type=t}}
+function stageTorrentFiles(){assert.fail("no torrent was dropped")}
 """
     checks = """
 const f=(name,size,lastModified)=>({name,size,lastModified});

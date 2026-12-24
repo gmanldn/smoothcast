@@ -984,7 +984,7 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "none", "No newer build is staged."
     if staged_commit == running_commit:
         return "none", "Already running the staged build."
-    if not qualified:
+    if qualified is not True:
         return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
@@ -1072,6 +1072,9 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if (Path(installed) / ".git").exists():
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
+    if type(require_ci) is not bool:
+        log("SmoothCast update: qualification policy is unknown; current build kept.")
+        return "wait"
     if refresh_units is not None:
         refresh_units()               # idempotent: rewrite timer units only if the text changed
     if not enabled:
@@ -1124,7 +1127,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         qualified = True
     else:
         try:
-            healthy = bool(probe_fn(stage))
+            healthy = probe_fn(stage) is True
         except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
             healthy = False
         if not healthy:
@@ -1132,7 +1135,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             return "wait"
         if require_ci:
             try:
-                qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+                qualified = verdict_fn(tip) is True if verdict_fn is not None else False
             except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
                 qualified = False
         else:
@@ -1142,7 +1145,11 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             log("SmoothCast update: following official develop; local integrity and health checks remain required.")
         record_verdict(Path(stage_root), tip, qualified)
         if qualified and validate_fn is not None:
-            if not validate_fn(stage, tip):
+            try:
+                valid = validate_fn(stage, tip) is True
+            except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+                valid = False
+            if not valid:
                 log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
                 return "wait"
             if not require_ci:
@@ -2974,13 +2981,17 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         return False
     report = outcome or (lambda _phase: None)
     report("checking")
+    if type(require_ci) is not bool:
+        report("qualification_refused")
+        log("SmoothCast update: qualification policy is unknown; nothing changed.")
+        return False
     if stage_root is None:
         import paths
         stage_root = paths.cache_dir() / "staged-develop"
     stage = Path(stage_root) / tip[:12]
     if require_ci:
         try:
-            qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+            qualified = verdict_fn(tip) is True if verdict_fn is not None else False
         except Exception:  # noqa: BLE001 - an unavailable verdict must not install
             qualified = False
         record_verdict(Path(stage_root), tip, qualified)
@@ -2995,14 +3006,18 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
         log("SmoothCast update: the staged build is missing; nothing changed.")
         return False
     try:
-        healthy = bool(probe_fn(stage))
+        healthy = probe_fn(stage) is True
     except Exception:  # noqa: BLE001 - an unverifiable stage must not be installed
         healthy = False
     if not healthy:
         report("health_refused")
         log("SmoothCast update: staged build failed the GUI-free health probe; nothing changed.")
         return False
-    if validate_fn is not None and not validate_fn(stage, tip):
+    try:
+        valid = validate_fn is None or validate_fn(stage, tip) is True
+    except Exception:  # noqa: BLE001 - an unverifiable stage must not be installed
+        valid = False
+    if not valid:
         report("revision_refused")
         log("SmoothCast update: staged revision or forward ancestry could not be verified; nothing changed.")
         return False
@@ -3034,7 +3049,8 @@ def apply_staged(installed: Path, tip: str, *, wait_pid: int | None = None, stag
             sleep(0.1)
     if primaries is not None:
         try:
-            clear = not primaries()
+            pids = primaries()
+            clear = type(pids) is list and not pids
         except Exception:  # noqa: BLE001 - unknown process state must defer installation
             clear = False
         if not clear:

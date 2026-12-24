@@ -216,6 +216,15 @@ STYLE = r"""<style>
 #audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;gap:var(--sc-space-sm);margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-card{margin:0}
 #audioPanel .audio-advanced .audio-later{margin:0;padding:var(--sc-space-sm) 0 var(--sc-space-sm)}
+/* compact: dials sit side by side; the drag hint stays for screen readers; controls keep touch size (issue 9073). */
+#audioPanel .audio-eq-gesture-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#audioPanel #audioEqPlot{height:clamp(6rem,10vw,8rem)}
+#audioPanel .audio-dynamics{padding:var(--sc-space-xs)}
+#audioPanel .audio-dynamics-dial{grid-template-rows:repeat(3,auto);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:center}
+#audioPanel .audio-dynamics-track{height:3.5rem}
+#audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
+#audioPanel .audio-knob{width:2.4rem;height:2.4rem}
+#audioPanel .audio-status:empty{display:none}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the

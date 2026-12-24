@@ -154,6 +154,7 @@ async function post(path,body){
   }catch(error){
     if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted&&updating)throw Error("Update response timed out. Checking the running update status; the request may have succeeded.");
+    if(controller?.signal.aborted&&path==="/api/link-jobs/inspect")throw Error("Checking the torrent file timed out. Nothing was added; choose the file again.");
     if(controller?.signal.aborted)throw Error(acquisition?"Download request timed out; check Queue before retrying. The request may have succeeded.":path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -1313,7 +1314,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1723,6 +1724,7 @@ function playbackFeedback(state){
   const feedback=state.cast_feedback;
   if(feedback&&feedback.receiver===state.receiver&&typeof feedback.message==="string"){
     if(feedback.state==="failed")return "Cast failed: "+feedback.message;
+    if(feedback.state==="unreachable")return feedback.message;
     if(feedback.state==="cancelled")return feedback.message;
     if(feedback.state==="preparing"&&state.busy)return feedback.message;
   }
@@ -1949,7 +1951,8 @@ function applyStatus(d){
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
-    {const w=$("takeoverWaiting"),box=$("takeoverRemembered"),t=s.cast_takeover||{},r=t.remembered;if(w){w.textContent=t.waiting||"";w.hidden=!t.waiting}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
+    renderTakeoverWait(s);
+    {const box=$("takeoverRemembered"),f=$("takeoverFailed"),t=s.cast_takeover||{},r=t.remembered,failed=String(t.failed||"");if(f){if(f.textContent!==failed)f.textContent=failed;f.hidden=!failed}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     const appPresence=externalAppPresenceText(s);
     monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
@@ -1979,10 +1982,9 @@ function applyStatus(d){
       if(seek.disabled!==(!s.can_seek||!duration))seek.disabled=!s.can_seek||!duration;
       const label=clock(position);if(elapsed.textContent!==label)elapsed.textContent=label;
     }
-    monitorText("timelineStartLabel",mirrorView?"Cast elapsed":"Start");
     monitorText("timelinePositionLabel",mirrorView?(sourceClock?"Source position":manualClock?"Estimated position":"Position"):"Position");
     monitorText("timelineDurationLabel",mirrorView?"Media duration":"Length");
-    monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):(duration>0?"0:00":"—"));
+    renderTimelineStart(s,mirrorView);
     const seekable=!!s.can_seek&&duration>0;
     seek.hidden=!seekable;pr.hidden=seekable||(mirrorView&&(!(sourceClock||manualClock)||duration<=0));
     pr.title=mirrorView?(manualClock?"Estimated film position, based on your supplied time; read only.":"Source position; read only on the mirrored TV."):"Playback position relative to a known duration.";
@@ -2037,6 +2039,25 @@ function writeRecovery(){scRecovery.timer=0;scRecovery.writtenAt=Date.now();
 // Instant first paint (#3980): the Live card's last visible fields, written with the
 // recovery hint (same 5 s cadence) from the [view, position] applyStatus last noted. Never the room name, PIN, session, tokens or queue.
 const LIVE_SNAPSHOT_KEY="sc.live",LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
+function sourceResumeStart(s){
+  const start=s.source_start,duration=s.duration;
+  return s.active===true&&!s.external_view&&s.state!=="EXTERNAL"&&typeof start==="number"&&Number.isFinite(start)&&start>0&&start<1e12
+    &&(!(typeof duration==="number"&&Number.isFinite(duration)&&duration>0)||start<=duration)?start:null;
+}
+function renderTimelineStart(s,mirrorView=false){
+  const start=mirrorView?null:sourceResumeStart(s),duration=Number(s.duration)||0;
+  monitorText("timelineStartLabel",mirrorView?"Cast elapsed":start!==null?"Resume from":"Start");
+  monitorText("timelineStart",mirrorView?(typeof s.cast_elapsed==="number"?clock(s.cast_elapsed):"—"):start!==null?clock(start):duration>0?"0:00":"—");
+  const label=$("timelineStart");
+  const title=mirrorView?"Elapsed time of this cast.":start!==null?"Requested source start of this cast; the progress scale still begins at zero.":"Zero-based origin of a known source timeline.";
+  if(label.title!==title)label.title=title;
+  const marker=$("timelineResumeMarker");
+  if(marker){
+    const visible=start!==null&&duration>0&&Number.isFinite(duration)&&start<=duration;
+    marker.hidden=!visible;
+    if(visible){const left=100*start/duration+"%";if(marker.style.left!==left)marker.style.left=left}
+  }
+}
 function liveSnapshotOf(s,position){
   const str=(v,n)=>typeof v==="string"?v.slice(0,n):"",num=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:0;
   return {v:1,state:str(s.state,24),state_label:str(s.state_label,80),title:str(s.title,300),receiver:str(s.receiver,120),
@@ -2044,7 +2065,7 @@ function liveSnapshotOf(s,position){
     external_view:!!s.external_view,external_app:str(s.external_app,60),length_label:str(s.length_label,40),
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
     external_provenance:str(s.external_provenance,16),
-    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),
+    active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),source_start:sourceResumeStart(s),
     volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
 }
 // localStorage is client-controlled: validate every field and fall back to nothing.
@@ -2075,7 +2096,7 @@ function paintLiveSnapshot(s){
   const pr=$("progress"),seek=$("seek"),seekable=s.can_seek&&duration>0;
   pr.max=max;pr.value=position;seek.max=max;seek.value=position;seek.disabled=true;seek.hidden=!seekable;pr.hidden=seekable;
   $("seekHelp").hidden=seekable||!s.active;
-  monitorText("timelineStart",duration>0?"0:00":"—");
+  renderTimelineStart(s);
   $("elapsed").textContent=clock(position);
   $("duration").textContent=duration>0?(s.length_label.endsWith(" (estimated)")?s.length_label:clock(duration)):(s.length_label||(s.active?"length not reported":"—"));
   const volume=$("volume");volume.disabled=true;volume.value=s.volume||0;$("volumeText").textContent=s.volume==null?"Volume unavailable":s.volume+"%";
@@ -2773,6 +2794,26 @@ const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","s
   back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
   forward.after(make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
 })();
+// #8818: who takes the TV next and in how many seconds. Status gives the seconds
+// once; this tab counts them down itself, so no request is made to tick.
+let takeoverTimer=null,takeoverDue=0,takeoverWho="";
+function paintTakeoverWait(){
+  clearTimeout(takeoverTimer);takeoverTimer=null;
+  const line=$("takeoverWaiting");if(!line)return;
+  const ms=takeoverDue-performance.now(),left=Math.ceil(ms/1000);
+  line.textContent=takeoverWho?takeoverWho+" can take the TV "+(left>0?"in "+left+" s":"now"):"";
+  line.hidden=!takeoverWho;
+  if(takeoverWho&&left>0)takeoverTimer=setTimeout(paintTakeoverWait,ms-(left-1)*1000+10);
+}
+function renderTakeoverWait(s){
+  takeoverWho=String((s.cast_takeover||{}).waiting||"");
+  // A resent frame re-reads an older snapshot: take its age off.
+  takeoverDue=performance.now()+(Number(s.cast_takeover_in)||0)*1000-(Number(s.snapshot_age_ms)||0);
+  // Announced once per person, not once per second.
+  const say=$("takeoverAnnounce"),text=takeoverWho?takeoverWho+" is waiting for the TV":"";
+  if(say&&say.textContent!==text)say.textContent=text;
+  paintTakeoverWait();
+}
 function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);
@@ -3540,6 +3581,9 @@ queuePanel?.addEventListener("drop",event=>{
 });
 // Selects dropped files for review into Up Next; never uploads or casts by itself.
 function selectQueueFiles(files,say){
+  // Torrent-only drops go to the add-link box and leave a pending media selection alone.
+  const dropped=Array.from(files);
+  if(dropped.length&&dropped.every(f=>/\.torrent$/i.test(f.name))){void stageTorrentFiles(dropped);return}
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
@@ -3597,6 +3641,7 @@ window.addEventListener("drop",event=>{
 });
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
+  if(typeof takeTorrentFiles==="function")takeTorrentFiles();
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
   // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
   for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
@@ -3619,6 +3664,89 @@ $("cancelUpload").addEventListener("click",async()=>{
   cancelUpload=true;if(activeUploadController)activeUploadController.abort();$("cancelUpload").disabled=true;showError("uploadStatus","Cancelling upload…");if(uploading)return;
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
+});
+// #9125: a .torrent file or a dropped/pasted magnet fills the existing add-link box.
+// Staging only: the guest still presses the existing add button to start a download.
+function magnetFromText(text){
+  const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
+  if(!match)return null;
+  const xt=new URLSearchParams(match[1]).getAll("xt");
+  return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
+}
+// Panes switch on the hash, so act only once the box's pane is on screen.
+function revealLinkBox(then){
+  openLinkAcquisition();
+  if(location.hash==="#linkAcquisition"){then();return}
+  addEventListener("hashchange",()=>setTimeout(then,0),{once:true});
+  location.hash="#linkAcquisition";
+}
+function stageMagnet(url,message){
+  openLinkAcquisition();
+  const input=$("linkInput"),button=$("linkSubmit");
+  input.value=url;input.dispatchEvent(new Event("input"));
+  showError("linkFeedback",message);
+  revealLinkBox(()=>{
+    input.scrollIntoView({block:"nearest"});
+    if(!button.disabled)button.focus({preventScroll:true});
+  });
+}
+async function stageTorrentFiles(files){
+  const file=files[0],session=csrf;
+  const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
+  if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
+  revealLinkBox(()=>{});
+  say("Checking "+file.name+"…");
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary="";
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
+    if(!session||csrf!==session)return;
+    const message="Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). Choose Add torrent media to Up Next."+
+      (files.length>1?" One torrent at a time: add the others afterwards.":"");
+    stageMagnet(found.url,message);showError("uploadStatus",message);
+  }catch(error){say(error.message)}
+}
+// Takes .torrent files out of the media selection; true when nothing else is left.
+function takeTorrentFiles(){
+  const picker=$("videoFile"),all=Array.from(picker.files);
+  const torrents=all.filter(f=>/\.torrent$/i.test(f.name));
+  if(!torrents.length)return false;
+  const media=all.filter(f=>!torrents.includes(f));
+  if(!media.length)picker.value="";
+  else{const rest=new DataTransfer();media.forEach(f=>rest.items.add(f));picker.files=rest.files}
+  if(quickCastIntent){quickCastIntent=false;endQuickCastFlow(0)}
+  void stageTorrentFiles(torrents);
+  return !media.length;
+}
+function magnetIntakeAllowed(event){
+  return !!csrf&&!stalePage&&!event.defaultPrevented&&!event.target?.closest?.("input,textarea,[contenteditable]");
+}
+document.addEventListener("paste",event=>{
+  const url=magnetFromText(event.clipboardData?.getData("text/plain"));
+  if(!url)return;
+  // The box itself only needs help when the trackers would overflow its length limit.
+  const oversized=event.target===$("linkInput")&&event.clipboardData.getData("text/plain").trim().length>1500;
+  if(!oversized&&!magnetIntakeAllowed(event))return;
+  event.preventDefault();
+  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+});
+// Only text/uri-list: the queue's own reorder drag carries plain text. A dragged
+// file may carry a uri-list too, and stays with the file drop handlers.
+function linkDrag(event){
+  const types=event.dataTransfer?.types;
+  return !!types?.includes("text/uri-list")&&!types.includes("Files")&&magnetIntakeAllowed(event);
+}
+window.addEventListener("dragover",event=>{
+  if(!linkDrag(event))return;
+  event.preventDefault();event.dataTransfer.dropEffect="copy";
+});
+window.addEventListener("drop",event=>{
+  if(!linkDrag(event))return;
+  const url=magnetFromText(event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>line&&line[0]!=="#"));
+  if(!url)return;
+  event.preventDefault();
+  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
 });
 async function checkUnjoinedBuild(){
   // A tab may already have lost its session before the update completed.
@@ -3917,7 +4045,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const q=input.value.trim();
     // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
     // Launch both independently; local search and either provider may stall.
-    if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
+    if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
     run();
   }
@@ -4068,7 +4196,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         });
         actions.append(add);row.append(info,actions);out.append(row);
       }
-      status.textContent=out.children.length?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
+      status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4112,17 +4240,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(!linkCapabilities.magnet_search){
-      panel.hidden=false;
-      const message=$("magnetAvailability").textContent;
-      status.textContent=message;
-      if(rows.size){
-        staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";
-        applyKind();
-        if(!status.textContent.includes(staleNote))status.textContent=staleNote;
-      }
-      return;
-    }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
@@ -4162,9 +4279,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         syncPicks();
       });
       clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text};
+      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
   function applyKind(){
     applyWorkKind();
@@ -4175,7 +4293,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     const total=out.querySelectorAll(".queue-item").length;
     if(searchNote){
-      const previous=total?" Showing "+shown+" of "+total+" previous results.":"";
+      const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
       status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
       return;
     }
@@ -4183,34 +4301,48 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
-  // #8747: a measured count also expires while the page stays open. It ages from first
-  // display (no guest/host clock comparison); repeating one measurement keeps its deadline.
+  // #8747: age measurements on the host clock, then use a local monotonic deadline.
   const SEED_FRESH_MS=__SC_SEED_FRESH_SECONDS__*1000,seedSeen=new Map();
-  let seedTimer=0;
-  function seedText(result){
-    if(!(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seeders_observed_at))return "Seeds not measured";
+  let seedTimer=0,seedTimerAt=Infinity;
+  function scheduleSeedExpiry(now,until){
+    if(until>=seedTimerAt)return;
+    if(seedTimer)clearTimeout(seedTimer);
+    seedTimerAt=until;seedTimer=setTimeout(expireSeeds,Math.max(0,until-now));
+  }
+  const seedRank=result=>{
+    if(!(Number.isSafeInteger(result.seeders)&&result.seeders>=0&&result.seed_provenance==="observed"&&
+      Number.isFinite(result.seeders_observed_at)&&result.seeders_observed_at>0&&Number.isFinite(result.seed_clock)))return -1;
+    const age=(result.seed_clock-result.seeders_observed_at)*1000;
+    if(age<0||age>=SEED_FRESH_MS)return -1;
+    const now=performance.now(),until=now+SEED_FRESH_MS-age;
     let seen=seedSeen.get(result.id);
     if(!seen||seen.at!==result.seeders_observed_at){
-      seen={at:result.seeders_observed_at,until:Date.now()+SEED_FRESH_MS};
+      seen={at:result.seeders_observed_at,until};
       seedSeen.delete(result.id);seedSeen.set(result.id,seen);
       if(seedSeen.size>500)seedSeen.delete(seedSeen.keys().next().value);
-      if(!seedTimer)seedTimer=setTimeout(expireSeeds,SEED_FRESH_MS);
-    }
-    return Date.now()<seen.until?result.seeders+" seeds (tracker-reported)":"Seeds not measured";
+    }else seen.until=Math.min(seen.until,until);
+    if(now>=seen.until)return -1;
+    scheduleSeedExpiry(now,seen.until);
+    return result.seeders;
+  };
+  function seedText(result){
+    const count=seedRank(result);
+    return count>=0?count+" seeds (tracker-reported)":"Seeds not measured";
   }
   function expireSeeds(){
-    const now=Date.now(),due=new Set([...seedSeen].filter(([,seen])=>!seen.stripped&&seen.until<=now).map(([id])=>id));
+    seedTimer=0;seedTimerAt=Infinity;
+    const now=performance.now(),due=new Set([...seedSeen].filter(([,seen])=>!seen.stripped&&seen.until<=now).map(([id])=>id));
     // Only the last match is the seed segment; a title or creator may look like one.
     const strip=text=>text.replace(/\d+ seeds \(tracker-reported\)(?![^]*seeds \(tracker-reported\))/,"Seeds not measured");
     for(const [id,entry] of rows)if(due.has(id)){entry.meta.textContent=strip(entry.meta.textContent);entry.freshMeta=strip(entry.freshMeta)}
     for(const [id,row] of progressRows)if(due.has(id))row._meta.textContent=strip(row._meta.textContent);
     for(const id of due)seedSeen.get(id).stripped=true;
     const next=Math.min(...[...seedSeen.values()].map(seen=>seen.until).filter(until=>until>now));
-    seedTimer=Number.isFinite(next)?setTimeout(expireSeeds,next-now):0;
+    if(Number.isFinite(next))scheduleSeedExpiry(now,next);
   }
   function metaText(result){
     const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
@@ -4238,8 +4370,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const source=document.createElement("a");
     source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
     updateSourceLink(source,result);info.append(source);
+    const discoveryOnly=result.discovery_only===true||result.kind==="book";
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
-    const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+    const actions=document.createElement("div");actions.className="queue-actions";if(!discoveryOnly)actions.append(add);
     const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
     const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
     copy.addEventListener("click",async()=>{
@@ -4252,7 +4385,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
-    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");actions.append(cast);
+    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");if(!discoveryOnly)actions.append(cast);
     const submit=async intent=>{
       if(!alive()||(!intent&&add.disabled))return;
       // Cached readiness is advisory; the authenticated server admits or rejects the request.
@@ -4270,10 +4403,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
-    row.castNow=submit;
+    // #9117: with no qualified download worker these can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
+    if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
-    row.append(info,actions,pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4359,25 +4494,30 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",person?"Cast match":work.match_rank===2?"Exact title":work.match_rank===1?"Title match":"Catalogue match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         const details=document.createElement("details"),summary=document.createElement("summary");
         details.className="find-work-details";
-        if(typeof work.identity_id==="string"&&work.identity_id.length<=80){
-          details.dataset.workId=work.identity_id;details.open=previousWorks.get(work.identity_id)===true;
-        }
+        // #9109: every card keeps its open state across redraws, with or without a catalogue id.
+        const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
+        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
+        if(work.unreleased===true)title.textContent+=" · not released yet";
         // #8908: TMDB poster (same-origin receipt only) and synopsis.
+        // #9016: film rows without a poster keep the same height behind a blank tile.
+        const tile=()=>{const blank=document.createElement("span");blank.className="find-work-noposter";blank.setAttribute("aria-hidden","true");return blank};
         if(typeof work.poster==="string"&&work.poster.startsWith("/api/external/artwork?token=")){
           let poster=posters.get(work.poster);
           if(!poster){
             poster=document.createElement("img");poster.alt="";poster.width=46;poster.height=69;poster.loading="lazy";
-            poster.addEventListener("error",()=>{poster.hidden=true});poster.src=work.poster;
+            poster.addEventListener("error",()=>{poster.hidden=true;poster.after(tile())});poster.src=work.poster;
           }
-          summary.append(poster," ");
-        }
+          summary.append(poster.hidden?tile():poster," ");
+        }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
+        // Only TMDB-matched films: that marker means a key is saved and title lookups are on.
+        if(kind==="film"&&work.details_source==="TMDB")addCardWatch(details,work.title+year);
         const page=workCataloguePage(work);
         if(page){
           const link=document.createElement("a");
@@ -4394,6 +4534,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         group.append(credit);
       }
       sections.push(group);
+    }
+    if(sections.length){
+      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
     workBox.replaceChildren(...sections);applyWorkKind();
   }
@@ -4422,12 +4565,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
+    if(result.source==="Internet Archive books"||(result.provider==="archive_texts"&&result.source==="Cached Internet Archive books"))return "archive_texts";
     if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
     return "";
   }
   function updateSourceLink(anchor,result){
     const provider=catalogueId(result);
-    const url=provider==="archive"&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
+    const url=(provider==="archive"||provider==="archive_texts")&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
       ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
       :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
     anchor.href=url;anchor.hidden=!url;
@@ -4485,7 +4629,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
     const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
@@ -4550,14 +4694,36 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
       (kindBox||status).after(watchBox);
     }
-    for(const p of data.providers.slice(0,8)){
+    watchLinks(watchBox,data.providers,false);
+  }
+  function watchLinks(box,providers,named){
+    for(const p of providers.slice(0,8)){
       let url=null;
       try{url=new URL(p&&p.link)}catch(error){continue}
       if(url.protocol!=="https:"||typeof p.provider!=="string"||!p.provider)continue;
       const a=document.createElement("a");a.className="find-watch-chip";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
-      a.textContent=p.provider;a.title=(watchOffer[p.offer_type]||"Watch")+" · data from TMDB";
-      watchBox.append(a);
+      const offer=watchOffer[p.offer_type]||"Watch";
+      a.textContent=named?p.provider+" · "+offer:p.provider;a.title=offer+" · data from TMDB";
+      box.append(a);
     }
+  }
+  // #9100: each film card says where it can be watched, asked only when the card is opened.
+  const cardWatch=new Map();
+  function addCardWatch(details,q){
+    const box=document.createElement("div");box.className="find-watch";
+    box.setAttribute("role","group");box.setAttribute("aria-label","Where to watch");details.append(box);
+    details.addEventListener("toggle",async()=>{
+      if(!details.open||box.dataset.asked)return;
+      box.dataset.asked="1";
+      let providers=cardWatch.get(q);
+      if(!providers){
+        try{providers=(await post("/api/find/watch",{q,kind:"film"})).providers}catch(error){}
+        if(!Array.isArray(providers)){delete box.dataset.asked;return}
+        if(providers.length)cardWatch.set(q,providers);
+      }
+      watchLinks(box,providers,true);
+      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+    });
   }
   async function drain(){
     if(busy||!pending)return;
@@ -4589,9 +4755,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
             progressRows.set(result.id,row);progressBox.append(row);
           }
           row._title.textContent=result.title||"Open media";
-          row._meta.textContent=metaText(result);
+          row._meta.textContent=metaText({...result,seed_clock:payload.seed_clock});
         }
-        searchNote=progressRows.size?progressRows.size+" results found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
         applyKind();
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
@@ -4605,11 +4771,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
       }
-      const seedRank=r=>Number.isSafeInteger(r.seeders)&&r.seeders>=0&&r.seeders_observed_at?r.seeders:-1;
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
-        return [r&&[0,1,2].includes(rank)?{...r,title_match_rank:rank}:r,i];
+        const row=r?{...r,seed_clock:response.seed_clock}:r;
+        return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();
@@ -4662,10 +4828,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
+      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){

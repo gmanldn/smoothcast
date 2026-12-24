@@ -59,22 +59,31 @@ class Admission:
             if self._reserved or self._active:
                 return False
             self._reserved = True
-            probes = [ref() for ref in self._probes]
         admitted = False
         try:
-            # Only an explicit idle result is proof. Unknown, malformed and
-            # falsey non-boolean values must not authorise an update restart.
-            admitted = (busy() is False and
-                        all(probe() is False for probe in probes if probe is not None))
+            admitted = self.revalidate(busy)
             return admitted
+        finally:
+            if not admitted:
+                self.release()
+
+    def revalidate(self, busy) -> bool:
+        """Recheck all activity under the existing reservation, without holding its mutex."""
+        with self._lock:
+            if not self._reserved or self._active:
+                return False
+            registered = self._probes
+            probes = [ref() for ref in registered]
+        try:
+            # A new probe during the check invalidates the sampled idle set.
+            idle = busy() is False and all(probe() is False for probe in probes if probe is not None)
+            with self._lock:
+                return idle and self._reserved and not self._active and self._probes is registered
         except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
             self.diagnostic_failed = not _write_diagnostic(
                 "Update admission could not read activity; treating the room as busy",
                 site="update_admission", exc_info=True, code="runtime.background_job_failed")
             return False
-        finally:
-            if not admitted:
-                self.release()
 
     def release(self):
         with self._lock:

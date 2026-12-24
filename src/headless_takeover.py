@@ -206,6 +206,14 @@ class TakeoverMixin:
             reply = self._cast_locked(self._port, retry.media, retry.start, retry.caster)
         return None if reply["accepted"] else "The receiver did not accept this media. Check the TV and try again."
 
+    def takeover_in(self) -> float | None:
+        """Seconds until the waiting cast may take the TV (``status.cast_takeover_in``).
+
+        Published beside the card, not in it: the value moves on every publish, and the
+        page counts down by itself from it and the snapshot's age."""
+        view = self._takeover.view(_ROOM, self._tv)
+        return round(view.takeover_in, 1) if view.waiting else None
+
     def _clear_takeover_locked(self) -> None:
         """Stop, detach, shutdown: nothing waits, is remembered or offered afterwards."""
         self._takeover.stop(_ROOM, self._tv)
@@ -243,7 +251,10 @@ class TakeoverMixin:
         return None
 
     def takeover_view(self) -> dict | None:
-        """``status.cast_takeover``: names only, never a session key or a media path."""
+        """``status.cast_takeover``: names only, never a session key or a media path.
+
+        ``waiting`` names who is next and ``failed`` is the displaced caster's message;
+        each has its own line on the card. The seconds are ``takeover_in``."""
         view = self._takeover.view(_ROOM, self._tv)
         waiting = self._requests.get(view.waiting.command_id) if view.waiting else None
         primed = self._requests.get(view.primed.command_id) if view.primed else None
@@ -251,6 +262,6 @@ class TakeoverMixin:
         notice = self._notice if self.last_error == self._notice else ""
         if waiting is None and primed is None and not notice:
             return None
-        return {"waiting": f"{waiting.caster.name}: waiting" if waiting else notice,
+        return {"waiting": waiting.caster.name if waiting else "", "failed": notice,
                 "remembered": {"label": f"{primed.caster.name}: waiting",
                                "token": token} if primed else None}

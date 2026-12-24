@@ -1440,12 +1440,13 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
     from concurrent.futures import ThreadPoolExecutor
     import task_runtime
 
-    # Both adapters must enter before either returns. No external I/O.
-    barrier = threading.Barrier(2, timeout=2)
+    # All configured adapters must enter before any returns. No external I/O.
+    barrier = threading.Barrier(3, timeout=2)
     seen, health = [], []
     revoked = threading.Event()
     duplicate = "a" * 40
     unique = "b" * 40
+    book_hash = "c" * 40
 
     def web(launcher, curl, text, cancelled, deadline):
         seen.append("webtorrent")
@@ -1460,6 +1461,11 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
         if mode == "archive_error":
             raise links.LinkError(502, "unavailable")
         return [{"id": duplicate, "source": "archive"}, {"id": unique, "source": "archive"}]
+
+    def books(launcher, curl, text, cancelled, deadline):
+        seen.append("archive_texts")
+        barrier.wait()
+        return [{"id": book_hash, "source": "Internet Archive books", "kind": "book"}]
 
     class Registry:
         def ready(self, provider):
@@ -1481,7 +1487,8 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
 
     monkeypatch.setattr(links, "_webtorrent_results", web)
     monkeypatch.setattr(links, "_archive_search_results", archive)
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    monkeypatch.setattr(links, "_archive_texts_search_results", books)
+    with ThreadPoolExecutor(max_workers=3) as pool:
         monkeypatch.setattr(task_runtime, "shared", lambda: Runtime(pool))
         if mode == "cancel":
             with pytest.raises(links.LinkError) as error:
@@ -1493,15 +1500,15 @@ def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeyp
             rows = links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
                                                  registry=Registry())
             assert rows[0] == {"id": duplicate, "source": "webtorrent"}
-            assert [row["id"] for row in rows] == ([duplicate] if mode == "archive_error"
-                                                   else [duplicate, unique])
-            assert health == [("webtorrent", True), ("archive", mode == "both")]
+            assert [row["id"] for row in rows] == (
+                [duplicate, book_hash] if mode == "archive_error" else [duplicate, unique, book_hash])
+            assert health == [("webtorrent", True), ("archive", mode == "both"), ("archive_texts", True)]
             payload = links.magnet_search_response(rows)
             assert payload["results"] == rows
             assert payload.get("unavailable_sources", []) == (
                 ["archive"] if mode == "archive_error" else [])
             assert links.magnet_search_response(list(rows)) == {"results": list(rows)}
-    assert sorted(seen) == ["archive", "webtorrent"]
+    assert sorted(seen) == ["archive", "archive_texts", "webtorrent"]
     assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
     links._MAGNET_SEARCH_SLOT.release()
 
@@ -1541,11 +1548,10 @@ assert.equal(requests.length,1);assert.equal(requests[0].generation,2);
 assert.equal(rows.get("hash"),row);assert.equal(groupItems.get("film").open,false);
 assert.equal(out.clears,0);
 linkCapabilities.magnet_search=false;request();
-assert.equal(requests.length,1);assert.equal(rows.get("hash"),row);
-assert.match(status.textContent,/previous search/);
+assert.equal(requests.length,2);assert.equal(requests[1].q,"Sintel");assert.equal(rows.get("hash"),row);
 csrf="replacement";request();
 assert.equal(rows.size,0);assert.equal(groupItems.size,0);assert.equal(out.clears,1);
-assert.equal(status.textContent,"Unavailable");
+assert.equal(requests.length,3);assert.equal(requests[2].session,"replacement");
 seed();input.value="Other title";invalidate({type:"sc-find-submit"});
 assert.equal(rows.size,0);assert.equal(panel.hidden,true);
 seed();invalidate({type:"input"});assert.equal(rows.size,0);

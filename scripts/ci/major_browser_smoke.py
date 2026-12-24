@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 JOURNEYS = "tests/test_major_browser_journeys*.py"
 # The existing real-browser suites join the gate whole: every case must pass, none may skip.
 EXISTING_BROWSER_SUITES = (
+    "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
     "tests/test_portal_refresh_browser.py",
     "tests/test_portal_screens_browser.py",
@@ -67,6 +68,8 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_web_controls_browser.py",
     "tests/test_portal_blade_rail_browser.py",
     "tests/test_portal_local_preview_first_frame_4410.py",
+    "tests/test_update_restart_now_9048.py",
+    "tests/test_resume_timeline_marker.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"

@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
-from find_query import title_relevance_rank
+import find_query
 
 from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
 from external_identity import _EPISODE_MARKER
@@ -135,7 +136,11 @@ def valid_catalogue(url, result) -> bool:
                 # for a genuine zero-result generator response.
                 return "batchcomplete" in result and "continue" not in result
             query = result["query"]
-            return isinstance(query, dict) and isinstance(query.get("pages"), dict)
+            pages = query.get("pages") if isinstance(query, dict) else None
+            # Pages that all carry unreadable terms are a garbled reply, not "no films".
+            return isinstance(pages, dict) and not (pages and all(
+                not isinstance(page, dict) or not isinstance(page.get("entityterms", {}), dict)
+                for page in pages.values()))
         if action == "wbsearchentities":
             return isinstance(result.get("search"), list)
         if action == "wbgetentities":
@@ -170,7 +175,7 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                     or not re.fullmatch(_YEAR, released[:4])):
                 continue
             made, score = int(released[:4]), _score(wanted, _normal(title))
-            if distinct and title_relevance_rank(name, title):
+            if distinct and find_query.title_relevance_rank(name, title):
                 score = max(score, 0.8)  # Find relevance, not playback identity
             if not score:
                 continue
@@ -187,6 +192,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                      "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
             if distinct:
                 entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
+            if released[:10] > time.strftime("%Y-%m-%d", time.gmtime()):
+                entry["unreleased"] = True
             entry["artwork"] = (row.get("artworkUrl600") or row.get("artworkUrl512")
                                 or row.get("artworkUrl100"))
             if not isinstance(entry["artwork"], str):
@@ -219,7 +226,7 @@ def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -
         title = _display(show.get("name")) if isinstance(show, dict) else None
         ident = show.get("id") if title else None
         score = _score(wanted, _normal(title)) if title else 0.0
-        if find_links and title_relevance_rank(name, title):
+        if find_links and find_query.title_relevance_rank(name, title):
             score = max(score, 0.8)
         if not score or type(ident) is not int or not 0 < ident <= 999999999:
             continue
@@ -526,6 +533,9 @@ def _find_store_titles(name, kind, fetch, cancelled):
         entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
+        about = row.get("description")
+        if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
+            entry["query_match"] = True  # named by title plus creator or subject words
         out.append(entry)
     return out
 
@@ -549,13 +559,17 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     if kind == "show":
         return _rank_find_titles(title, rows)[:20]
     wanted = _normal(title)
-    matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
-    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+    def phrase(row):
+        return f" {wanted} " in f" {_normal(row.get('title'))} "
+
+    matches = [row for row in rows if wanted and (phrase(row) or row.get("query_match"))]
+    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, not phrase(row),
+                                  -(row.get("year") or 0)))
     return matches[:20]
 
 
 def _rank_find_titles(title, rows):
-    ranked = [(title_relevance_rank(title, row.get("title")), row) for row in rows]
+    ranked = [(find_query.title_relevance_rank(title, row.get("title")), row) for row in rows]
     return [row for rank, row in sorted(ranked, key=lambda pair: (
         -pair[0], -(pair[1].get("year") or 0))) if rank]
 

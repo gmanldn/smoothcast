@@ -2,7 +2,8 @@
 
 ``/api/pool`` is one read-only document over everything the room knows about:
 files in shared libraries on this computer and on peers (online or not), media
-people uploaded to this computer before, and uploads that never finished. Rows
+people uploaded to this computer before, uploads that never finished, and magnets
+from the acquisition journal (#9122). Rows
 that cannot be played right now say why and who they came from, so the room can
 ask for them again. ``/api/network`` reports this computer's measured link and
 which discovered SmoothCast computers have joined the mesh.
@@ -16,8 +17,10 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mesh_backup
 import mesh_upload_cache
 import network_conditions
+import photo_slideshow
 import portal_uploads
 import share_ledger
 from portal_errors import PortalRequestError
@@ -25,6 +28,19 @@ from portal_errors import PortalRequestError
 KINDS = ("video", "music", "pictures", "other")
 GET_PATHS = {"/api/pool", "/api/network"}
 ACTIONS = ("ask", "dismiss", "play", "want", "unwant", "remove")
+# Fixed words per journal stage: job errors are never forwarded into the pool.
+LINK_STATES = {
+    "pending": ("waiting", "Waiting to download"),
+    "resolving": ("downloading", "Looking up the torrent"),
+    "downloading": ("downloading", "Downloading to this computer"),
+    "verifying": ("downloading", "Checking the download"),
+    "queueing": ("downloading", "Adding to Up Next"),
+    # "ready" records delivery, not that the bytes are still cached.
+    "ready": ("ready", "Downloaded and added to Up Next"),
+    "failed": ("failed", "Download failed"),
+    "cancelled": ("failed", "Interrupted by a room restart"),
+    "delivery_uncertain": ("failed", "Queue delivery not confirmed · check Up Next"),
+}
 
 
 def ledger_for(server) -> share_ledger.ShareLedger | None:
@@ -39,7 +55,7 @@ def ledger_for(server) -> share_ledger.ShareLedger | None:
     return ledger
 
 
-def note_started(server, upload_id: object, token: str) -> None:
+def note_started(server, upload_id: object, token: str, *, storage_only: bool = False) -> None:
     """Remember who began sharing a file. Never raises into the upload path."""
     ledger = ledger_for(server)
     if ledger is None or not isinstance(upload_id, str):
@@ -50,7 +66,8 @@ def note_started(server, upload_id: object, token: str) -> None:
         ledger.note_started(upload_id, summary.get("name"), summary.get("size"),
                             server.session_display_name(key) or "",
                             server.session_participant(token) or "",
-                            storage_only=summary.get("storage_only") is True)
+                            storage_only=storage_only is True,
+                            owner=getattr(server, "session_key_is_host", lambda _key: False)(key) is True)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
 
@@ -122,7 +139,8 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
         person = people.get(entry["participant"])
         if state == "not_local" and person and person.get("online"):
             note = "Not stored on this computer · original source is online"
-        kind = ("other" if entry.get("storage_only") and suffix not in
+        kind = ("pictures" if suffix in photo_slideshow.EXTS else
+                "other" if entry.get("storage_only") and suffix not in
                 portal_uploads.AUDIO_SUFFIXES | portal_uploads.VIDEO_SUFFIXES else
                 "music" if audio else "video")
         rows.append({
@@ -140,6 +158,31 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
             asks.append({"id": public_id, "title": entry["name"], "size": entry["size"],
                          "by": entry["asked_by"]})
     return rows, asks
+
+
+def _magnet_rows(server) -> list[dict]:
+    """Journaled magnets, listed like uploads (#9122). Only what room state already shows."""
+    jobs = getattr(server, "link_jobs", None)
+    if jobs is None:
+        return []
+    rows: dict[object, dict] = {}
+    for job in jobs.snapshot():
+        if (job["kind"] != "magnet" or job["speculative"] or job["superseded"]
+                or (job["stage"] == "cancelled" and not job["interrupted"])):
+            continue
+        state, note = LINK_STATES[job["stage"]]
+        title, size = job["title"], job["total"] or job["catalogue_size"]
+        suffix = Path(title).suffix.casefold()
+        # A re-added download is one entry; unnamed jobs cannot be told apart.
+        key = job["id"] if title == "BitTorrent media" else (title, size)
+        rows.pop(key, None)
+        rows[key] = {
+            "id": "magnet-" + job["id"], "source": "magnet",
+            "kind": "music" if suffix in portal_uploads.AUDIO_SUFFIXES else "video",
+            "title": title, "size": size, "state": state, "note": note,
+            "from": "Magnet link",
+        }
+    return list(rows.values())
 
 
 def _library_row(item: dict, wants: dict[str, dict]) -> dict:
@@ -166,6 +209,7 @@ def document(server, me: str, kind: str, text: str, cursor: int) -> dict:
     if kind not in KINDS:
         kind = "video"
     shared, asks = _shared_rows(server, me)
+    shared += _magnet_rows(server)
     needle = " ".join(text.split())[:80].casefold()
     counts = dict.fromkeys(KINDS, 0)
     for row in shared:
@@ -297,7 +341,11 @@ def post(handler, body: dict) -> None:
 
             def persist_revocation() -> None:
                 nonlocal persisted
-                if share_node is None or not share_node.prepare_removal(item_id, entry):
+                if share_node is None:
+                    owed = mesh_backup.prepare_removal_offline(ledger, item_id, entry)
+                else:
+                    owed = share_node.prepare_removal(item_id, entry)
+                if not owed:
                     raise portal_uploads.UploadError(
                         507, "Could not save the peer-removal record. Retry shortly.")
                 persisted = True

@@ -87,8 +87,10 @@ def test_provider_selection_and_result_limit(monkeypatch):
     rows = [{"id": str(i), "title": "Sintel"} for i in range(4)]
     monkeypatch.setattr(acquisition, "_archive_search_results",
                         lambda *_: pytest.fail("disabled provider called"))
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results",
+                        lambda *_: pytest.fail("disabled provider called"))
     monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: rows)
-    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2}
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "archive_texts": False, "result_limit": 2}
     assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
                                                 policy=policy) == rows[:2]
     policy["webtorrent"] = False
@@ -166,6 +168,45 @@ def test_settings_save_applies_both_parts_when_both_writes_succeed(tmp_path):
                                    "trackers": ["https://tracker.example.org/announce"],
                                    "use_harvested_trackers": False}, policy=policy, book=Book())
     assert policy.read() == clean and clean["dht"] is False and Book.enabled is False
+
+
+@pytest.mark.parametrize("outcome", ["success", "write_refused", "late_validation"])
+def test_combined_tracker_settings_transaction(tmp_path, monkeypatch, outcome):
+    import tracker_book
+
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    book = tracker_book.Book(tmp_path / "book.json")
+    before = policy.save(magnet_sources.DEFAULT_POLICY)
+    original = {"enabled": True, "trackers": {"retained": {"uses": 3}}}
+    assert book.store.write(original)
+    name = next(iter(tracker_book.SOURCES))
+    wanted = {**before, "archive": False, "use_harvested_trackers": False,
+              "tracker_lists": {name: False}}
+    writes = []
+    write = book.store._write_locked
+
+    def intercept(data, **kwargs):
+        writes.append(dict(data))
+        if outcome == "write_refused" and "sources_off" in data:
+            return False
+        return write(data, **kwargs)
+
+    monkeypatch.setattr(book.store, "_write_locked", intercept)
+    if outcome == "late_validation":
+        def refuse(*args, **kwargs):
+            raise ValueError("selection changed")
+        monkeypatch.setattr(book, "set_sources", refuse)
+
+    if outcome == "success":
+        clean = magnet_sources.save_settings(wanted, policy=policy, book=book)
+        assert policy.read() == clean and clean["archive"] is False
+        assert book.store.read() == {**original, "enabled": False, "sources_off": [name]}
+        assert len(writes) == 1
+    else:
+        with pytest.raises(ValueError if outcome == "late_validation" else OSError):
+            magnet_sources.save_settings(wanted, policy=policy, book=book)
+        assert policy.read() == before
+        assert book.store.read() == original
 
 
 def test_bundled_tracker_defaults_are_distinct_canonical_https_and_preserve_owner_settings(tmp_path):
@@ -251,6 +292,7 @@ def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatc
     retained = [{"id": f"{n:040x}", "title": "Open film",
                  "source": "Cached archive", "seeders": None} for n in range(60)]
     monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
     policy = {**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "result_limit": limit}
     results = acquisition._archive_search_command(
         "launcher", "curl", "Open film", lambda: False, policy=policy,
@@ -289,6 +331,7 @@ def test_provider_progress_precedes_slow_source_and_respects_revocation(monkeypa
 
     monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [first])
     monkeypatch.setattr(acquisition, "_archive_search_results", archive)
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
 
     def discover():
         return acquisition._archive_search_command(

@@ -266,7 +266,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     # Independent, owner-approved geometry, not derived from CSS.
                     expected_height = (112 if (width <= 960 and (update or transfer))
                                        or (width <= 760 and playing)
-                                       else 76 if width <= 560 else 92 if width <= 760 else 55)
+                                       else 76 if width <= 560 else 92)
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
                     assert result["token"] == expected_height, case
                     assert result["taglineFont"] < result["font"]
@@ -274,9 +274,9 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
-                    # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
-                    assert result["mark"]["width"] >= (40 if width > 760 else 44)
-                    assert result["emblem"]["width"] >= (32 if width > 760 else 34)
+                    # Desktop is the 92 px bar with the large mark (#9017).
+                    assert result["mark"]["width"] >= (57 if width > 760 else 44)
+                    assert result["emblem"]["width"] >= (42 if width > 760 else 34)
                     assert result["font"] >= (30 if width >= 1200 else 24 if width > 760 else 18)
                     assert "homeButton" in result["visible"]
                     assert ("updateBtn" in result["visible"]) == update
@@ -294,6 +294,41 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                                     or box["bottom"] <= other["top"] + 1
                                     or other["bottom"] <= box["top"] + 1), (case, box, other)
             context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+def test_full_desktop_masthead_absorbs_wider_text_without_sideways_scrolling(server):
+    """#9073: CI fonts are wider than a developer's; letter-spacing stands in for them."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 961, "height": 900}, service_workers="block",
+                                    java_script_enabled=False)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barTransferCount").textContent = "2 transfers";
+                document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                for (const id of ["updateBtn", "barTransfers", "barNow"]) document.getElementById(id).hidden = false;
+                const wide = document.createElement("style");
+                wide.textContent = "#appBar *{letter-spacing:.05em!important}";
+                document.head.append(wide);
+            }""")
+            for width in (961, 1024):
+                page.set_viewport_size({"width": width, "height": 900})
+                assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
         finally:
             browser.close()
 
@@ -344,7 +379,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 55) <= 1
+                assert abs(original["height"] - 92) <= 1
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()

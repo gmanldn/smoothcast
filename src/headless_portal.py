@@ -47,6 +47,7 @@ from headless_owner import HeadlessOwner
 from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: F401
 from headless_portal_preview import HeadlessPreviewMixin
 from headless_portal_transport import NO_RECEIVER_REASON, HeadlessTransportMixin  # noqa: F401
+from headless_recovery import UNREACHABLE
 from portal_errors import PortalRequestError
 
 
@@ -268,6 +269,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
+        source_start = self.owner.source_start(item) if active else None
+        if starting and source_start is not None:
+            position = source_start  # pending target, never elapsed receiver time
         # #4000 rulings 1/3: until the LOAD reports a length, show the one we already
         # know (host probe first, the browser's provisional length last); never seekable.
         duration, provisional = (confirmed, False) if confirmed > 0 or not active else (
@@ -286,6 +290,10 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
         pace = self.owner.encode_pace(item) if active else None
+        offer = self.owner.recovery_offer(closing=self._closing)
+        # Said only beside a live offer, so the page never asks for a Try again it lacks (#9047).
+        unreachable = ({"receiver": receiver, "state": "unreachable", "message": UNREACHABLE}
+                       if offer and self.owner.last_error == UNREACHABLE else None)
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": title,
@@ -297,9 +305,11 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
-                "cast_recovery": self.owner.recovery_offer(closing=self._closing),
+                "cast_recovery": offer, "cast_feedback": unreachable,
                 "cast_takeover": self.owner.takeover_view(),
+                "cast_takeover_in": self.owner.takeover_in(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
+                "source_start": source_start,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
                 "can_play_pause": active, "queue": queue, "queue_total": len(queue),
@@ -319,8 +329,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume
                 doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        watch = getattr(self, "external_watch", None)
+        if watch is not None:  # every observed receiver; the portal keeps these host-only
+            doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
         self._publish_preview(doc, room["item"] if active else None)
         return doc
+
+    def _bound_display_name(self, key: str) -> str | None:
+        port = self.owner.bound_port()
+        return self.receivers.display_name() if key == str(getattr(port, "name", "") or "") else None
 
     def _publish_portal_status(self) -> None:
         self._crawl_sync()

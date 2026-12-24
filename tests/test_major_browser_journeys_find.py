@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import pytest
 
@@ -17,7 +18,7 @@ from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
-OBSERVED = 1_796_000_000  # any non-empty observation time marks a measured count
+OBSERVED = time.time()
 
 
 def _row(n: int, title: str, kind: str, seeders: int | None) -> dict:
@@ -35,6 +36,12 @@ FIXTURE = [
     _row(5, "Sherlock Holmes 1892", "book", 5),
     _row(6, "Sherlock Holmes 1950", "film", 0),
 ]
+
+
+def _fresh_rows(rows):
+    now = time.time()
+    return [{**row, "seeders_observed_at": now if row.get("seeders") is not None else None}
+            for row in rows]
 
 
 class FixtureProvider:
@@ -56,11 +63,12 @@ class FixtureProvider:
 
     def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         self.queries.append(value)
-        return [dict(row) for row in FIXTURE]
+        return _fresh_rows(FIXTURE)
 
 
 def _final_event(route, payload: dict) -> None:
     """Answer the progressive search (#8679) with one final result."""
+    payload = {**payload, "results": _fresh_rows(payload.get("results", [])), "seed_clock": time.time()}
     route.fulfill(content_type="text/event-stream",
                   body=f"event: final\ndata: {json.dumps(payload)}\n\nevent: done\ndata: {{}}\n\n")
 
@@ -228,7 +236,7 @@ class SlowFixtureProvider(FixtureProvider):
         self.queries.append(value)
         if self.hold:
             assert self.release.wait(10), "test never released the provider"
-        return [dict(row) for row in self.rows]
+        return _fresh_rows(self.rows)
 
 
 @pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
@@ -319,7 +327,7 @@ class FailingRefreshProvider(FixtureProvider):
         self.queries.append(value)
         if len(self.queries) > 1:
             raise RuntimeError("provider timed out")
-        return [dict(row) for row in FIXTURE]
+        return _fresh_rows(FIXTURE)
 
 
 @pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
@@ -444,7 +452,12 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             ann = Guest(browser, room, "Ann", viewport)
             ann.open("findPanel")
             page = ann.page
-            works = [{"kind": "film", "title": "Example film", "year": 1999}]
+            works = [{"kind": "film", "title": "Example film", "year": 1999},
+                     {"kind": "film", "title": "Postered film", "year": 2001,
+                      "poster": "/api/external/artwork?token=fixture"}]
+            page.route("**/api/external/artwork?token=fixture", lambda route: route.fulfill(
+                status=200, content_type="image/svg+xml",
+                body='<svg xmlns="http://www.w3.org/2000/svg" width="46" height="69"/>'))
             page.route("**/api/search/magnets/stream", lambda route: _final_event(route, {
                 "results": FIXTURE, "works": works,
                 "metadata_coverage": {k: "searched" for k in ("film", "show", "music", "book")},
@@ -457,15 +470,22 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             assert catalogue.locator("details[data-kind=film]").evaluate("el => el.open") is True
             for kind in ("show", "music", "book"):
                 assert catalogue.locator(f"details[data-kind={kind}]").evaluate("el => el.open") is False
-            row = catalogue.locator("details[data-kind=film] li.queue-item").first.bounding_box()
-            assert row["height"] <= 52
+            rows = catalogue.locator("details[data-kind=film] li.queue-item")
+            assert rows.count() == 2 and rows.locator("img").count() == 1
+            page.wait_for_function("() => [...document.querySelectorAll('.find-work-details img')].every(i => i.complete)")
+            assert rows.locator("img").evaluate("i => !i.hidden && i.naturalWidth > 0")
+            assert rows.locator(".find-work-noposter").count() == 1
+            # #9016 (owner): a film row is one 46x69 poster tall (plus 4px padding and a 1px
+            # border), with a real poster or the blank tile, so the lane stays even.
+            heights = [row.bounding_box()["height"] for row in rows.all()]
+            assert max(heights) - min(heights) <= 1 and max(heights) <= 80, heights
             # #8990: the generic result-title rule (1rem/1.35) must not win here; with
             # it a title that wraps on a phone no longer fits the compact row.
             title = catalogue.locator("details[data-kind=film] summary strong").first
             assert title.evaluate("el => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]") \
                 == ["14.4px", "18px"]
             title.evaluate("el => el.innerHTML = 'Example film<br>(1999)'")  # any font: two lines
-            assert catalogue.locator("details[data-kind=film] li.queue-item").first.bounding_box()["height"] <= 52
+            assert rows.first.bounding_box()["height"] <= heights[0] + 1
             assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
             ann.assert_clean()
     finally:

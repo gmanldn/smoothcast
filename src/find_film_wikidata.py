@@ -12,6 +12,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import find_query
 import task_runtime
 
 _FILM = "haswbstatement:P31=Q11424"
@@ -29,7 +30,7 @@ _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 def _query_url(search: str, language: str = "en") -> str:
     return "https://www.wikidata.org/w/api.php?" + urlencode({
         "action": "query", "format": "json", "generator": "search",
-        "gsrsearch": search, "gsrlimit": "20", "prop": "entityterms",
+        "gsrsearch": search, "gsrlimit": "20", "prop": "entityterms|pageprops", "ppprop": "wb-sitelinks",
         "wbetterms": "label|description", "wbetlanguage": language})
 
 
@@ -105,7 +106,7 @@ def _close(word: str, other: str) -> bool:
 
 def _names_film(named: set, title: str, description: str, same) -> bool:
     """The title carries the search, or the whole title plus words that describe it."""
-    heading = _words(title)
+    heading = find_query.join_initials(_words(title))
     found = {word for word in named if any(same(word, other) for other in heading)}
     if len(found) >= min(2, len(named)):
         return True
@@ -118,7 +119,8 @@ def _names_film(named: set, title: str, description: str, same) -> bool:
 
 
 def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
-    ranked, named = [], set(wanted) - _FILLER or set(wanted)
+    typed = set(find_query.join_initials(wanted))
+    ranked, named = [], typed - _FILLER or typed
     for page in pages.values():
         terms = page.get("entityterms") if isinstance(page, dict) else None
         if not isinstance(terms, dict):
@@ -133,9 +135,13 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
                 or not _names_film(named, title, description, same)):
             continue
         index = page.get("index")
-        ranked.append((index if type(index) is int else len(pages), {
-            "kind": "film", "title": title, "year": int(year[1]),
-            "provider": "Wikidata", "query_match": True}))
+        row = {"kind": "film", "title": title, "year": int(year[1]),
+               "provider": "Wikidata", "query_match": True}
+        props = page.get("pageprops")
+        links = props.get("wb-sitelinks") if isinstance(props, dict) else None
+        if isinstance(links, str) and re.fullmatch(r"\d{1,6}", links):
+            row["sitelinks"] = int(links)  # #9016: how widely known the work is
+        ranked.append((index if type(index) is int else len(pages), row))
     return [row for _, row in sorted(ranked, key=lambda pair: pair[0])]
 
 

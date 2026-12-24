@@ -79,6 +79,28 @@ def stop_process(process: subprocess.Popen) -> None:
 
 
 # -- foreground supervision (an OS service manager owns this process) -------------------
+class StopFlag:
+    """A stop request that a signal handler may set.
+
+    ``threading.Event.set`` takes a non-reentrant lock: a second signal that lands while
+    the first handler holds it blocks the main thread for good (#9136). This takes no lock.
+    """
+
+    _stopped = False
+
+    def set(self) -> None:
+        self._stopped = True
+
+    def is_set(self) -> bool:
+        return self._stopped
+
+    def wait(self, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        while not self._stopped and (left := deadline - time.monotonic()) > 0:
+            time.sleep(min(left, 0.05))
+        return self._stopped
+
+
 def _install_stop_handlers(callback: Callable[[], None]) -> Callable[[], None]:
     """Route SIGINT/SIGTERM (and Windows SIGBREAK) to *callback*; return the restorer."""
     if threading.current_thread() is not threading.main_thread():
@@ -95,7 +117,7 @@ def _install_stop_handlers(callback: Callable[[], None]) -> Callable[[], None]:
     return restore
 
 
-def supervise(process: subprocess.Popen, requested: threading.Event, *, grace: float = STOP_GRACE_S,
+def supervise(process: subprocess.Popen, requested: StopFlag | threading.Event, *, grace: float = STOP_GRACE_S,
               clock: Callable[[], float] = time.monotonic,
               stop: Callable[[subprocess.Popen], None] = stop_process,
               err: TextIO | None = None,
@@ -145,7 +167,7 @@ def run_foreground(start: Callable[..., int], command: list[str], *, cwd: Path, 
                    **supervise_options) -> int:
     """Run *start* (the normal launch, including any exact activation receipt) with an
     attached child, then stay alive supervising it. Returns the service exit status."""
-    requested = threading.Event()
+    requested = StopFlag()
     children: list[subprocess.Popen] = []
     restore = install(requested.set)
     daemon_spawn.attach(children)

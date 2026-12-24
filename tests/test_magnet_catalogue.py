@@ -117,6 +117,7 @@ def test_write_retry_only_retries_lock_contention():
                 error = sqlite3.OperationalError("locked")
                 error.sqlite_errorcode = getattr(sqlite3, "SQLITE_BUSY", 5)
                 raise error
+            return len(rows)
 
     calls, waits = [], []
     batch = ({"id": "ab" * 20},)
@@ -173,6 +174,34 @@ def test_search_falls_back_to_like_without_fts5(tmp_path, monkeypatch):
         assert Catalogue._like_rows(conn, ["1_0"], ("archive", "webtorrent")) == []
         assert Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))[0][2] == "Open film 100%"
         assert len(Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))) == 1
+
+
+def test_fallback_matches_unicode_titles_and_decomposed_queries(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    lic = "https://creativecommons.org/licenses/by/3.0/"
+    titles = ("Amélie", "ÉTÉ À PARIS", "Ærø Film", "Straße", "CAFE\u0301")
+    assert db.observe("archive", [
+        {"id": f"{i:040x}", "title": title, "size": 1, "license": lic}
+        for i, title in enumerate(titles, 1)]) == len(titles)
+    assert db.observe("archive_texts", [
+        {"id": "aa" * 20, "title": "Björk 100%", "size": 1, "license": lic}]) == 1
+
+    def no_fts(_db):
+        raise sqlite3.OperationalError("no such module: fts5")
+
+    monkeypatch.setattr(Catalogue, "_ensure_title_index", staticmethod(no_fts))
+    for query, title in (("amelie", titles[0]), ("Ame\u0301lie", titles[0]),
+                         ("été paris", titles[1]), ("aero", titles[2]),
+                         ("strasse", titles[3]), ("café", titles[4])):
+        assert [row["title"] for row in db.search(query)] == [title]
+    assert [row["title"] for row in db.search("bjork", providers=("archive_texts",))] == ["Björk 100%"]
+    assert db.search("bjork", providers=("archive",)) == []
+    with closing(sqlite3.connect(db.path)) as conn:
+        assert len(Catalogue._like_rows(conn, ["100%"], ("archive_texts",))) == 1
+        assert Catalogue._like_rows(conn, ["1_0"], ("archive_texts",)) == []
 
 
 def test_commit_acknowledgement_survives_reopening(tmp_path, monkeypatch):
@@ -332,3 +361,34 @@ def test_reviewed_publisher_observation_expires_and_future_timestamps_refuse_fre
     assert not has_observation("webtorrent", row["id"], max_age=100, now=1101)
     assert not has_observation("webtorrent", row["id"], max_age=100, now=999)
     assert not has_observation("webtorrent", "cd" * 20, max_age=100, now=1000)
+
+
+def test_every_reviewed_provider_survives_fts_and_fallback(tmp_path, monkeypatch):
+    import sqlite3
+    import magnet_catalogue as mc
+
+    providers = ("archive", "publisher-a", "publisher-b", "webtorrent")
+    monkeypatch.setattr(mc, "_PROVIDERS", frozenset(providers))
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    common = {"id": "aa" * 20, "title": "Open film", "size": 42,
+              "license": "https://creativecommons.org/licenses/by/4.0/"}
+    for provider in providers:
+        assert db.observe(provider, [common]) == 1
+    for provider, digest in zip(providers[1:], ("bb", "cc", "dd")):
+        assert db.observe(provider, [{**common, "id": digest * 20}]) == 1
+    assert db.observe("unreviewed", [common]) == 0
+
+    expected = {digest * 20 for digest in ("aa", "bb", "cc", "dd")}
+    assert {r["id"] for r in db.search("open film", limit=4)} == expected
+    assert len(db.search("open film", limit=2)) == 2
+    assert {r["id"] for r in db.search("open film", providers=("publisher-b",))} == {
+        "aa" * 20, "cc" * 20}
+    assert db.search("open film", providers=("unreviewed",)) == []
+
+    def no_fts(_db):
+        raise sqlite3.OperationalError("no such module: fts5")
+
+    monkeypatch.setattr(Catalogue, "_ensure_title_index", staticmethod(no_fts))
+    assert {r["id"] for r in db.search("open film", providers=providers, limit=4)} == expected
+    assert len(db.search("open film", limit=2)) == 2
+    assert all(r["seeders"] is None for r in db.search("open film"))

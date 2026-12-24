@@ -182,10 +182,15 @@ class ReceiverStatusMixin:
             if (self._closing or port is not self._port or generation != self._load_generation
                     or not self._load_idle.is_set() or state["owner"] != OWNER_ID
                     or state["item"] != media or state["status"] != "playing"
-                    or self.external.active() or not getattr(port, "starving", lambda: True)()
-                    or not port.pace.step_down(media)):
+                    or self.external.active() or not getattr(port, "starving", lambda: True)()):
                 return
-            self._play(port, media, start=getattr(port, "position", lambda: None)() or 0.0)
+            position = getattr(port, "position", lambda: None)()
+            # Unknown source time is not permission to restart from zero.
+            if type(position) not in (int, float) or not 0 <= position < 1e12:
+                return
+            if not port.pace.step_down(media):
+                return
+            self._play(port, media, start=position)
         if self.on_change is not None:
             self.on_change()
 

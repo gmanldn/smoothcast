@@ -15,6 +15,7 @@ from pathlib import Path
 
 import boot_telemetry
 import daemon_launch
+import daemon_service
 import daemon_telemetry
 import portal
 import headless_portal
@@ -34,7 +35,7 @@ make_ports = sc_core_steps.make_ports
 make_handler = sc_core_steps.make_handler
 
 
-def run(path: Path | None = None, stop: threading.Event | None = None,
+def run(path: Path | None = None, stop: daemon_service.StopFlag | threading.Event | None = None,
         timer: boot_telemetry.BootTimer | None = None) -> int:
     stop = stop or threading.Event()
     timer = timer or boot_telemetry.BootTimer()  # ms since process start (#3765)
@@ -102,7 +103,7 @@ def run(path: Path | None = None, stop: threading.Event | None = None,
 def main() -> int:
     import portal_host_failures
     portal_host_failures.install()  # escaped failures reach the host's page, not only the log (#3413)
-    stop = threading.Event()
+    stop = daemon_service.StopFlag()  # set from signal handlers: must not lock (#9136)
     # SIGBREAK is the Windows console's Ctrl+Break / group stop; POSIX has no such name.
     numbers = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGBREAK")
                if hasattr(signal, name)]

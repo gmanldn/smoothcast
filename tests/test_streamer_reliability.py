@@ -224,6 +224,10 @@ class StreamerReliabilityTests(unittest.TestCase):
         stack = ExitStack()
         root = Path(stack.enter_context(TemporaryDirectory()))
         stack.enter_context(mock.patch.object(streamer, "ROOT", root))
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
+        stack.enter_context(mock.patch.object(streamer, "_hls_server_script",
+                                              return_value=str(root / "selected-server.py")))
         self.addCleanup(stack.close)
         return root
 

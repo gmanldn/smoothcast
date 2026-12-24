@@ -240,7 +240,7 @@ def test_room_receiver_dialog_and_desktop_wordmark_layout_contract(assembled_pag
     assert chooser in finish and script in assembled_page
     assert '#receiverMenu{position:absolute' not in finish
     slim = finish.split('@media(min-width:761px){')
-    assert any('font-size:clamp(1.55rem,2.8vw,2.35rem)' in block.split('/*', 1)[0]
+    assert any('font-size:clamp(1.8rem,3.2vw,2.9rem)' in block.split('/*', 1)[0]
                for block in slim[1:])
 
 
@@ -604,7 +604,7 @@ def _assert_masthead_height_authority(css):
     assert clean.count(MASTHEAD_HEIGHT_CSS) == 1, "canonical height block"
     assert not re.search(r"--bar-h\s*:", clean.replace(MASTHEAD_HEIGHT_CSS, "")), "competing height declaration"
     assert re.findall(r"--bar-h\s*:\s*(\d+px)", MASTHEAD_HEIGHT_CSS) == [
-        "55px", "92px", "76px", "112px", "112px"], "owner height inventory"
+        "92px", "92px", "76px", "112px", "112px"], "owner height inventory"
     assert "@media(max-width:960px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:760px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:560px)" in MASTHEAD_HEIGHT_CSS
