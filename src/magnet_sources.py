@@ -5,10 +5,12 @@ import math
 from pathlib import Path
 import time
 
+import find_extras
 import magnet_provider_defs
 import paths
 import tracker_book
 from store import Store
+from find_extras_view import find_html as find_lists_html  # noqa: F401 - the page imports it here
 from torrent_search_links import (  # noqa: F401 - the settings and page reach them here
     DEFAULT_SEARCH_LINKS, MAX_LINK_NAME, MAX_LINK_URL, MAX_SEARCH_LINKS, SearchLinks, shared_snapshot,
     validate_search_links)
@@ -168,7 +170,7 @@ def tracker_catalogue(*groups) -> list[str]:
 
 
 def save_settings(body: object, *, policy: Policy | None = None, book=None,
-                  links: SearchLinks | None = None) -> dict:
+                  links: SearchLinks | None = None, features: find_extras.Features | None = None) -> dict:
     """Validate host settings, then commit tracker preferences together (#2143).
 
     The two files are not one crash-atomic record. A refused book write or
@@ -184,6 +186,9 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None,
     search_links = body.pop("search_links", None)
     if search_links is not None:
         search_links = validate_search_links(search_links)
+    switches = body.pop("find_features", None)
+    if switches is not None:
+        switches = find_extras.validate_features(switches)
     clean = validate_policy(body)
     policy = policy if policy is not None else Policy()
     book = book if book is not None else tracker_book.Book()
@@ -209,6 +214,10 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None,
         if not policy.store.write(previous):
             raise OSError("Could not save or restore magnet discovery settings.")
         raise OSError("Could not save the torrent search links.")
+    if switches is not None and not (features or find_extras.Features()).save(switches):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save the list search settings.")
     return clean
 
 
@@ -239,6 +248,7 @@ def settings_snapshot() -> dict:
                             "ready": registry.ready(provider)}
     policy, book = Policy().read(), tracker_book.Book().snapshot()
     return {"policy": policy, "health": health,
+            "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "search_links": SearchLinks().read(), "search_link_limit": MAX_SEARCH_LINKS,
             "tracker_catalogue": tracker_catalogue(policy["trackers"],
                                                    [row["url"] for row in book["entries"]]),

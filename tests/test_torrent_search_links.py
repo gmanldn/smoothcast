@@ -7,8 +7,10 @@ from urllib.parse import urlsplit
 import pytest
 
 import api_spec
+import find_extras
 import magnet_sources
 import tracker_book
+from store import Store
 
 
 def _link(**change):
@@ -98,8 +100,16 @@ def test_guests_share_only_ticked_links_and_cannot_edit_them(tmp_path, monkeypat
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
     magnet_sources.SearchLinks().save([_link(guests=True),
                                        _link(url="https://example.org/off?q={query}", on=False, guests=True)])
-    assert magnet_sources.shared_snapshot() == {"search_links": [
-        {"name": "Mine", "url": "https://example.org/s?q={query}", "on": True}]}
+    find_extras.Features().save({"seasons": False})
+    Store(tmp_path / "find-daily.json").write({"releases": [{"title": "Fixture", "date": "2026-12-01"}],
+                                               "sources": {"Wikidata": False}, "upstream": {"commit": "a" * 12},
+                                               "attempt": 1})
+    shared = magnet_sources.shared_snapshot()
+    assert shared["search_links"] == [{"name": "Mine", "url": "https://example.org/s?q={query}", "on": True}]
+    assert shared["find_features"]["seasons"] is False and "health" not in shared["find_features"]
+    assert shared["find_daily"] == {"releases": [{"title": "Fixture", "date": "2026-12-01"}]}
+    assert set(shared) == {"search_links", "find_features", "find_daily"}
+    assert Store(tmp_path / "find-daily.json").read()["attempt"] == 1, "a guest read starts no source check"
     assert magnet_sources.SearchLinks().read()[1]["on"] is False, "a saved choice is kept"
     assert api_spec.ROUTE_CAPABILITIES[("/api/find/links", "get")] == "link:search"
     assert ("/api/find/links", "post") not in api_spec.ROUTE_CAPABILITIES
@@ -114,7 +124,7 @@ def test_an_owner_address_never_reaches_guests_until_ticked_for_them(tmp_path, m
     edited = {"name": name, "url": url + "&passkey=abc123", "on": True}  # an edited pre-filled address
     public = {"name": name, "url": url, "on": True}
     magnet_sources.SearchLinks().save([{**private, **flag}, {**edited, **flag}, public])
-    assert magnet_sources.shared_snapshot() == {"search_links": [public]}
+    assert magnet_sources.shared_snapshot()["search_links"] == [public]
     assert [row["guests"] for row in magnet_sources.SearchLinks().read()] == [False, False, True]
     magnet_sources.SearchLinks().save([{**private, "guests": True}, {**public, "guests": False}])
-    assert magnet_sources.shared_snapshot() == {"search_links": [private]}
+    assert magnet_sources.shared_snapshot()["search_links"] == [private]

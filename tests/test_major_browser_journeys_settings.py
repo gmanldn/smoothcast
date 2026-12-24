@@ -655,3 +655,30 @@ def test_my_tracker_rows_hold_their_text_and_buttons_at_320px(tmp_path, monkeypa
             host.assert_clean()
     finally:
         room.close()
+
+
+def test_list_search_rows_drive_find_one_title_at_a_time(tmp_path, monkeypatch):
+    """#9139: the switches show in Settings, and a pasted list is searched through the real route."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room, provider = Room([]), FixtureProvider()
+    room.server.link_readiness_provider = provider
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (320, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            boxes = page.locator("input[data-find-feature]")
+            page.wait_for_function("() => [...document.querySelectorAll('input[data-find-feature]')].every(b => b.checked)")
+            assert boxes.count() == 7
+            page.locator('nav a[href="#findPanel"]').first.click()
+            page.locator("#findLists > summary").click()
+            page.locator("#findListText").fill("Nosferatu\nMetropolis")
+            page.locator("#findListSearch").click()
+            page.wait_for_function("() => document.getElementById('findListStatus').textContent === '2 of 2 titles searched.'",
+                                   timeout=20000)
+            assert provider.queries == ["Nosferatu", "Metropolis"]
+            assert page.locator("#findListRows .queue-item").count() == 2
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            host.assert_clean()
+    finally:
+        room.close()
