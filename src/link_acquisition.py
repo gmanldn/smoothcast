@@ -188,15 +188,16 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
                 retained = magnet_catalogue.cached_results(_search_text(query), policy)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if exc.status == 429 and not retained:
-            raise
         payload = magnet_search_response(retained, query, kind, lookup)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if not retained and "work" not in payload and not payload.get("works") and not payload.get("metadata_coverage"):
-            raise
+        if not retained and "work" not in payload and not payload.get("works"):
+            if exc.status == 429 or not payload.get("metadata_coverage"):
+                raise
         payload["discovery_error"] = ("Showing previously verified magnet links. Live sources could not be refreshed."
                                       if retained else "Magnet discovery could not complete. Try again.")
+        if exc.status == 429:
+            payload["discovery_error"] += " Magnet search is busy; try again shortly."
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
