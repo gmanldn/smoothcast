@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port  # noqa: E402
@@ -18,12 +20,14 @@ import receiver_watch as rw  # noqa: E402
 
 
 class Session:
+    speed = 1.0
+
     def __init__(self, log):
         self.log, self.state = log, None
 
     def start_transcode(self, info, offset, **_kwargs):
         self.log.append(("start", offset))
-        self.state = SimpleNamespace(offset=offset, speed=1.0)
+        self.state = SimpleNamespace(offset=offset, speed=self.speed)
 
     def stop(self, device, *, send_stop=True):
         self.log.append(("stop", send_stop))
@@ -95,6 +99,19 @@ def test_seek_is_source_time_on_a_resumed_stream(monkeypatch):
     assert log[-1] == ("start", 100.0)  # before it: a new LOAD under the same owner
     assert owner.handle("seek", {"position": 130.0})["accepted"]
     assert commands[-1] == ("seek", "30.0")
+
+
+@pytest.mark.parametrize("speed", [0.5, 2.0])
+def test_seek_and_position_map_between_stream_and_source_seconds_at_any_rate(monkeypatch, speed):
+    monkeypatch.setattr(Session, "speed", speed)
+    port, _log, commands = make_port(monkeypatch)
+    owner = ho.HeadlessOwner(port=port)
+    assert owner._play(port, "a.mkv", start=754.0)["accepted"]
+    assert owner.handle("seek", {"position": 800.0})["accepted"]
+    assert commands[-1] == ("seek", str(46.0 / speed))
+    assert port.position() == 800.0  # the acknowledged target, before any sample
+    port.observe(playing(100.0), True)
+    assert port.position() == 754.0 + 100.0 * speed
 
 
 def test_stop_and_retire_drop_the_position(monkeypatch):
