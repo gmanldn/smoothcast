@@ -9,7 +9,6 @@ import portal_join
 import portal_media
 import portal_pool
 import portal_screens_http
-import portal_share_files
 import portal_uploads
 from growing_file import Stalled
 
@@ -196,6 +195,7 @@ def _remove_live_source(server, upload_id: str) -> None:
 
 def route(handler, method: str, path: str) -> bool:
     """Serve the bearer link or its QR. Data is bounded and only the file is public."""
+    import portal_share_files
     if method != "GET":
         return False
     match = _SHARE_PATH.fullmatch(path)

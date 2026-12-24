@@ -44,7 +44,6 @@ from torrent_arrival import ArrivingFile
 import torrent_bandwidth
 import torrent_frontier
 import mp4_index
-import matroska_index
 import bencode_lite
 import magnet_cache
 import tracker_book
@@ -426,6 +425,7 @@ def verified_container_duration(media: TorrentMedia, read_at, *, budget=32 * 102
     Shared pieces extending outside the selected file are not readable here.
     Their metadata remains unknown until the full torrent engine can supply them.
     """
+    import matroska_index
     length, total, hashes = media.piece_length, media.total_length, media.piece_hashes
     if not 0 < length <= 16 * 1024**2 or not 0 < media.size <= total <= MAX_BYTES:
         return None

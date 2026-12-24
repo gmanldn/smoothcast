@@ -6,13 +6,12 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import library_replication
-import mesh_files
 import portal_media
 
 
 def mesh_library(handler, path: str) -> None:
     """Replication pages for peers (docs/MESH_SEARCH.md section 2, #410)."""
+    import library_replication
     replication = getattr(handler.server, "library_replication", None)
     if replication is None:
         return handler._error(404, "Library sharing is not enabled")
@@ -27,6 +26,7 @@ def mesh_library(handler, path: str) -> None:
 
 def mesh_file(handler, path: str, *, head: bool) -> None:
     """Ranged media bytes by content key, served locally or proxied (#422)."""
+    import mesh_files
     files = getattr(handler.server, "mesh_files", None)
     key = mesh_files.key_from_path(path)
     if files is None or key is None:

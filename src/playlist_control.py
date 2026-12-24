@@ -9,7 +9,6 @@ import os
 import re
 from pathlib import Path
 
-import playlist_formats
 import store
 
 
@@ -29,6 +28,7 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     Ignore metadata/comments, non-local URLs and missing entries. Bound
     parsing size to avoid hanging the GTK event loop.
     """
+    import playlist_formats
     path = Path(path).expanduser()
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
