@@ -94,9 +94,10 @@ def test_mutated_torrent_files_only_raise_linkerror():
         for _ in range(rnd.randint(1, 6)):
             data[rnd.randrange(len(data))] = rnd.randrange(256)
         try:
-            torrent_intake.inspect_file(bytes(data[:rnd.randint(0, len(data))]))
+            found = torrent_intake.inspect_file(bytes(data[:rnd.randint(0, len(data))]))
         except acquisition.LinkError:
-            pass
+            continue
+        assert acquisition.parse_link(found["url"]).kind == "magnet"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
