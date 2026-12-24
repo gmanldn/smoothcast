@@ -99,7 +99,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #findInput{min-width:0;margin:0;font-size:1.05rem;min-height:48px;background:var(--card)}
 #findPanel #findClear,#findPanel #findSubmit{min-height:48px;padding-inline:var(--sc-space-md)}
 #findPanel .find-field{position:relative}
-#findPanel .find-suggest{position:absolute;top:100%;left:0;right:0;z-index:20;margin:4px 0 0;padding:4px 0;list-style:none;max-height:min(45vh,360px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#findPanel .find-suggest{position:absolute;top:100%;left:0;right:0;z-index:20;margin:var(--sc-space-xs) 0 0;padding:var(--sc-space-xs) 0;list-style:none;max-height:min(45vh,360px);overflow-y:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 #findPanel .find-suggest[hidden]{display:none}
 #findPanel .find-suggest li{display:flex;flex-direction:column;justify-content:center;min-height:44px;padding:var(--sc-space-sm) var(--sc-space-md);cursor:pointer;overflow-wrap:anywhere}
 #findPanel .find-suggest li span{font-size:.85rem}
