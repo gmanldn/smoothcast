@@ -96,6 +96,9 @@ def _film_claims(name, year, fetch, cancelled):
     normalized = _norm(name)
     if not normalized:
         return None
+    # The catalogue allowlist refuses these, and matching ignores punctuation:
+    # without this "Mission: Impossible" never got a runtime, poster or IMDb ID.
+    name = " ".join(re.sub(r"[/\\:@]+", " ", name).split())
     result = fetch(_url(action="wbsearchentities", search=name, language="en",
                         type="item", limit=20))
     rows = result.get("search") if isinstance(result, dict) else None
