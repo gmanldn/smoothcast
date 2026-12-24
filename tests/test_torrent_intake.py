@@ -182,6 +182,7 @@ def test_an_inspect_timeout_does_not_claim_a_download_may_have_started():
     harness = """
 const assert=require("node:assert/strict");
 const stalePage=false,csrf="s",clientHeaders={};
+const retryAfterSeconds=()=>1,waitCopy=()=>"",showUpdateNotice=()=>{},refresh=()=>{};
 globalThis.setTimeout=fire=>{queueMicrotask(fire);return 1};globalThis.clearTimeout=()=>{};
 globalThis.fetch=(path,options)=>new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(Error("aborted"))));
 """
