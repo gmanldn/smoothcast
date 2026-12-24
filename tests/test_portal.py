@@ -2645,7 +2645,7 @@ mediaKindLabel=noop,syncMediaSession=noop,trackPlayhead=noop,renderQueueDestinat
 renderLevels=noop,
 renderQueue=noop,renderHomeQueue=noop,renderRoomTransfers=noop,renderLibraryCopies=noop,
 renderLinkJobs=noop,renderRoom=noop,renderPeers=noop,renderNetworkActivity=noop,
-showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,
+showError=noop,showJoinedRoom=noop,renderSharedQueue=noop,renderExtraTransport=noop,renderTakeoverWait=noop,
 scRenderMeshRoom=noop,scRenderScreens=noop,renderStreamHealth=noop,upNextStart=()=>null,
 liveView=s=>s,renderExternalCast=noop,syncExternalAcquire=noop,noteRecovery=noop,renderRecoveryStrip=noop,clearLiveSnapshotMarker=noop,externalAppPresenceText=()=>"";
 """
