@@ -361,6 +361,7 @@ py-modules = [
     "lyrics_sync",
     "magnet_cache",
     "magnet_catalogue",
+    "magnet_index_migration",
     "magnet_settings_view",
     "magnet_sources",
     "managed_bytecode",
