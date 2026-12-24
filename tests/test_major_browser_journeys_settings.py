@@ -441,6 +441,7 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             room.server.is_host_client = recognize
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
+            shared.clear()  # the page before the reload was a real guest and may have read them
             guest.open("advancedPanel")
             if pin_required:
                 page.locator("#hostAccessRecovery").wait_for(state="visible")
