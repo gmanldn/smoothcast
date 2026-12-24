@@ -798,9 +798,11 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
                         "source": "WebTorrent · Blender Foundation", "kind": "film",
                         "format": media.relative.suffix[1:].upper(),
                         "seeders": None, "seed_provenance": "unknown"})
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
     if not results and failure is not None:
         raise failure
-    return results
+    return MagnetSearchResults(results, partial_sources=("webtorrent",) if failure else ())
 
 
 _WEBTORRENT_WARM_LOCK = threading.Lock()
