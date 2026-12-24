@@ -501,6 +501,8 @@ SCHEMAS = {
                 "properties": {"name": {"type": "string", "maxLength": 60},
                                "url": {"type": "string", "maxLength": 512}, "on": {"type": "boolean"},
                                "guests": {"type": "boolean"}}}},
+            "find_features": {"type": "object", "maxProperties": 12,
+                              "additionalProperties": {"type": "boolean"}},
             "tracker_lists": {"type": "object", "maxProperties": 8,
                               "additionalProperties": {"type": "boolean"}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {

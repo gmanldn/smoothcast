@@ -1,0 +1,113 @@
+"""List searches and the daily source check (#9139). Fakes only: no network."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+import find_extras
+import find_extras_view
+import magnet_sources
+import tracker_book
+
+
+def _sparql(*titles):
+    return json.dumps({"results": {"bindings": [
+        {"filmLabel": {"value": t}, "first": {"value": "2026-11-04T00:00:00Z"}} for t in titles]}}).encode()
+
+
+def _compare(ahead):
+    return json.dumps({"ahead_by": ahead, "commits": [{"sha": "a" * 40}] * ahead,
+                       "files": [{"filename": "getShows.py"}]}).encode()
+
+
+def test_switches_default_on_persist_and_refuse_junk(tmp_path):
+    features = find_extras.Features(tmp_path / "f.json")
+    assert set(features.read()) == set(find_extras.FEATURES) and all(features.read().values())
+    stores = dict(policy=magnet_sources.Policy(tmp_path / "p.json"), book=tracker_book.Book(tmp_path / "b.json"),
+                  links=magnet_sources.SearchLinks(tmp_path / "l.json"), features=features)
+    magnet_sources.save_settings({**magnet_sources.DEFAULT_POLICY, "find_features": {"seasons": False}}, **stores)
+    assert features.read()["seasons"] is False and features.read()["health"] is True
+    for bad in ({"unknown": True}, {"health": 1}, []):
+        with pytest.raises(ValueError):
+            magnet_sources.save_settings({**magnet_sources.DEFAULT_POLICY, "find_features": bad}, **stores)
+
+
+def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(tmp_path):
+    path, asked = tmp_path / "daily.json", []
+
+    def fetch(url, limit):
+        asked.append(url)
+        if "query.wikidata.org" in url:
+            return _sparql("A Film", "Q123")
+        if "api.github.com" in url:
+            return _compare(1)
+        if "webtorrent" in url:
+            raise OSError("down")
+        return b"{}"
+
+    find_extras.run(fetch, path=path, clock=lambda: 1_798_000_000)
+    seen = find_extras.snapshot(path)
+    assert seen["releases"] == [{"title": "A Film", "date": "2026-11-04"}]
+    assert seen["upstream"] == {"commit": "a" * 12, "files": ["getShows.py"]}
+    assert seen["sources"]["WebTorrent open films"] is False and seen["sources"]["Internet Archive"] is True
+    assert {urlsplit(u).hostname for u in asked} == {
+        "archive.org", "webtorrent.io", "www.wikidata.org", "query.wikidata.org", "api.github.com"}
+    query = parse_qs(urlsplit(find_extras.releases_url(1_798_000_000)).query)["query"][0]
+    assert "wd:Q11424" in query and "LIMIT 40" in query
+
+    find_extras.run(lambda url, limit: b"x" * (limit + 1), path=path, clock=lambda: 1_798_090_000)
+    later = find_extras.snapshot(path)
+    assert later["releases"] == seen["releases"] and later["upstream"] == seen["upstream"]
+    assert not any(later["sources"].values())
+
+
+def test_nothing_new_upstream_clears_the_notice():
+    assert find_extras.parse_upstream(_compare(0)) is None
+
+
+def test_check_runs_at_most_daily_and_only_while_switched_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(find_extras.paths, "state_dir", lambda: tmp_path)
+    runs = []
+
+    class Runtime:
+        def scope(self, **_kw):
+            return None
+
+        def submit(self, _lane, _scope, work):
+            from concurrent.futures import Future
+            runs.append(work)
+            done = Future()
+            done.set_result(None)
+            return done
+
+    monkeypatch.setattr(find_extras.task_runtime, "shared", Runtime)
+    path, clock = tmp_path / "daily.json", [1_798_000_000.0]
+    start = lambda: find_extras.refresh_in_background(None, path=path, clock=lambda: clock[0])  # noqa: E731
+    assert start() and not start()
+    clock[0] += find_extras.DAY
+    find_extras.Features().save({"health": False})
+    assert not start()
+    find_extras.Features().save({"health": True})
+    assert start() and len(runs) == 2
+
+
+def test_list_parsing_covers_pasted_titles_csv_m3u_and_seasons():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    script = find_extras_view.script()
+    pure = "const FIND_LIST_MAX=100;\n" + script[script.index("function parseFindList("):script.index("function paintFindExtras(")]
+    checks = r"""
+const assert=require("node:assert/strict");
+assert.deepEqual(parseFindList("Nosferatu\n\n nosferatu \nMetropolis"),["Nosferatu","Metropolis"]);
+assert.deepEqual(parseFindList('Date,Name,Year,Letterboxd URI\n2026-01-01,"Crouching Tiger, Hidden Dragon",2000,x'),["Crouching Tiger, Hidden Dragon"]);
+assert.deepEqual(parseFindList("#EXTM3U\n#EXTINF:123,Artist - Song\n/music/a.mp3\n#EXT-X\n/music/Other Tune.mp3"),["Artist - Song","Other Tune"]);
+assert.equal(parseFindList(Array.from({length:300},(_,i)=>"t"+i).join("\n")).length,100);
+assert.deepEqual(seasonTitles(" Show ",2,2),["Show S02E01","Show S02E02"]);
+assert.deepEqual(seasonTitles("Show",0,2),[]);
+assert.deepEqual(seasonTitles("Show",1,99),[]);
+"""
+    subprocess.run(["node", "-"], input=pure + checks, text=True, check=True, timeout=20)
