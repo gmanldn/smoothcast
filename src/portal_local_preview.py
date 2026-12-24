@@ -12,7 +12,7 @@ CSS = """
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
-#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-sm)}
+#localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--border);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
 #localPreviewSmartSubs{margin-inline-start:auto}
 #localPreviewVideo::cue{font-size:clamp(1rem,2.6vw,1.6rem);background:rgba(0,0,0,.72);color:white}
@@ -30,7 +30,7 @@ CSS = """
 #localPreviewControls .local-preview-hint{flex-basis:100%;margin:0;font-size:.8rem}
 #localPreviewPlaylist{flex:0 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 #localPreviewControls label{margin:0;max-width:100%}
-#localPlaybackOptions{flex:1 1 100%;min-width:0;border-top:1px solid var(--sc-border,#364454)}
+#localPlaybackOptions{flex:1 1 100%;min-width:0;border-top:1px solid var(--border)}
 #localPlaybackOptions>summary{cursor:pointer;min-height:44px;font-weight:650;line-height:28px;padding:8px 0}
 #localPlaybackOptions .local-options-grid{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
 #localPlaybackOptions input[type=checkbox]{min-height:0;width:18px;height:18px}
@@ -51,9 +51,9 @@ CSS = """
 #localPreviewVideo:fullscreen{width:100%;height:100%;max-height:none;aspect-ratio:auto}
 
 #localPreviewStatus{flex:1 1 10rem;min-width:0;margin:0;overflow-wrap:anywhere}
-#localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--sc-border,#364454);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
+#localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
 #localPreviewPath[hidden]{display:none}
-#localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:#101720;border-radius:var(--sc-radius-sm);object-fit:contain}
+#localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:var(--media-surface);border-radius:var(--sc-radius-sm);object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
 #dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
