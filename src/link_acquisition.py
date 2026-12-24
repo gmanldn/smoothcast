@@ -884,6 +884,7 @@ def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
 
 _WEBTORRENT_WARM_LOCK = threading.Lock()
 _WEBTORRENT_WARM_NEXT = 0.0
+_WEBTORRENT_WARM_CURSOR = 0
 _WEBTORRENT_WARM_INTERVAL = 3600.0
 _WEBTORRENT_OBSERVATION_MAX_AGE = 24 * 60 * 60
 
@@ -901,20 +902,28 @@ def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
         return False
 
     def run(scope):
-        global _WEBTORRENT_WARM_NEXT
+        global _WEBTORRENT_WARM_NEXT, _WEBTORRENT_WARM_CURSOR
         _WEBTORRENT_WARM_NEXT = time.monotonic() + _WEBTORRENT_WARM_INTERVAL
         deadline = time.monotonic() + 16.0
-        for title, _slug, digest in _WEBTORRENT_FILMS:
+        films = _WEBTORRENT_FILMS
+        start = _WEBTORRENT_WARM_CURSOR
+        for offset in range(len(films)):
             if scope.cancelled or not enabled() or time.monotonic() >= deadline:
                 return
+            index = (start + offset) % len(films)
+            title, _slug, digest = films[index]
             fresh = magnet_catalogue.has_observation(
                 "webtorrent", digest, max_age=_WEBTORRENT_OBSERVATION_MAX_AGE)
             if fresh is None:
                 return
+            # Resume after the last attempted identity on the next bounded sweep.
+            # A slow or failing early publisher item must not starve later ones.
+            _WEBTORRENT_WARM_CURSOR = (index + 1) % len(films)
             if fresh:
                 continue
             try:
-                rows = _webtorrent_results(launcher, curl, title, lambda: scope.cancelled, deadline)
+                rows = _webtorrent_results(launcher, curl, title,
+                                           lambda: scope.cancelled or not enabled(), deadline)
             except (LinkError, OSError):
                 continue
             if scope.cancelled or not enabled():
