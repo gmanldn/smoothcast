@@ -47,6 +47,7 @@ from headless_owner import HeadlessOwner
 from headless_portal_ops import TRANSPORT_OPERATIONS, HeadlessOpsMixin  # noqa: F401
 from headless_portal_preview import HeadlessPreviewMixin
 from headless_portal_transport import NO_RECEIVER_REASON, HeadlessTransportMixin  # noqa: F401
+from headless_recovery import UNREACHABLE
 from portal_errors import PortalRequestError
 
 
@@ -286,6 +287,10 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if not starting and active and observed in {"PLAYING", "PAUSED", "BUFFERING"}:
             playing_state = observed
         pace = self.owner.encode_pace(item) if active else None
+        offer = self.owner.recovery_offer(closing=self._closing)
+        # Said only beside a live offer, so the page never asks for a Try again it lacks (#9047).
+        unreachable = ({"receiver": receiver, "state": "unreachable", "message": UNREACHABLE}
+                       if offer and self.owner.last_error == UNREACHABLE else None)
         doc = {"session_id": session_id, "revision": revision,
                 # Now Playing names it as Media and Up Next do, like the desktop's display_title (#3568).
                 "title": title,
@@ -297,7 +302,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "receiver": receiver,
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
-                "cast_recovery": self.owner.recovery_offer(closing=self._closing),
+                "cast_recovery": offer, "cast_feedback": unreachable,
                 "cast_takeover": self.owner.takeover_view(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
                 "duration_provisional": provisional, "starting": starting,

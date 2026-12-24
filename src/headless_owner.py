@@ -22,6 +22,7 @@ from headless_owner_status import ReceiverStatusMixin
 from headless_takeover import Caster, TakeoverMixin
 from room_service import RoomService
 import task_runtime
+from headless_recovery import UNREACHABLE
 
 OWNER_ID = "core"
 # Longest a transport command waits for a pending LOAD when its caller sets no budget.
@@ -71,9 +72,13 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
     return port.load(media, start=start) if start > 0 else port.load(media)
 
 
-def _refused_message(media: str) -> str:
-    return ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
-            if native_youtube.video_id(media) else "The receiver did not accept the media.")
+def _refused_message(media: str, port: ReceiverPort, guard: dict | None) -> str:
+    if native_youtube.video_id(media):
+        return "YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+    # A guarded recovery is never re-offered (#8142), so it must not ask for Try again.
+    if guard is None and getattr(port, "load_unreachable", False) is True:
+        return UNREACHABLE
+    return "The receiver did not accept the media."
 
 
 def run_in_thread(work: Callable[[], None]) -> bool:
@@ -600,7 +605,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
-        message = _refused_message(media)
+        message = _refused_message(media, port, recovery_guard)
         if self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None):
             return _refuse("receiver_rejected", "play")
         self.last_error = message
@@ -659,7 +664,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
-            message = _refused_message(media)
+            message = _refused_message(media, port, guard)
             # Else a waiting or remembered cast has the TV now.
             if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
                 self._disarm()

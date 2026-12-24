@@ -1723,6 +1723,7 @@ function playbackFeedback(state){
   const feedback=state.cast_feedback;
   if(feedback&&feedback.receiver===state.receiver&&typeof feedback.message==="string"){
     if(feedback.state==="failed")return "Cast failed: "+feedback.message;
+    if(feedback.state==="unreachable")return feedback.message;
     if(feedback.state==="cancelled")return feedback.message;
     if(feedback.state==="preparing"&&state.busy)return feedback.message;
   }
