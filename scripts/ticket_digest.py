@@ -136,7 +136,8 @@ def recently_landed(days: int = 14) -> set[int]:
     try:
         out = subprocess.run(
             ["git", "log", "origin/develop", f"--since={days}.days", "--format=%s"],
-            capture_output=True, text=True, timeout=20, check=True).stdout
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=20, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
     return landed_numbers(out.splitlines())
