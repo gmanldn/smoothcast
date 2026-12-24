@@ -3044,6 +3044,33 @@ def test_page_fingerprint_covers_static_injected_client_assets(monkeypatch):
 
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_find_metadata_survives_missing_magnet_adapter(rig, monkeypatch, stream):
+    rig.server.link_jobs = None
+    rig.server.link_readiness_provider = None
+    rig.server.find_lookup = lambda name: [{"kind": "film", "title": name, "year": 1996}]
+    monkeypatch.setattr(portal.link_acquisition.magnet_catalogue, "cached_results", lambda *args: [])
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    cookie, origin = f"sc_portal_session={token}", f"http://{rig.host}"
+    path = "/api/search/magnets" + ("/stream" if stream else "")
+    denied, _, _ = rig.request("POST", path, {"q": "Open film"}, cookie=cookie, origin=origin)
+    assert denied == 403
+    status, body, _ = rig.request("POST", path, {"q": "Open film"},
+                                  cookie=cookie, csrf=csrf, origin=origin)
+    assert status == 200
+    if stream:
+        events = body.decode("utf-8").split("\n\n")
+        final = next(event for event in events if event.startswith("event: final\n"))
+        payload = json.loads(final.split("\ndata: ", 1)[1])
+        assert any(event.startswith("event: done") for event in events)
+    else:
+        payload = decode(body)
+    assert payload["results"] == [] and payload["discovery_error"]
+    assert payload["works"][0]["title"] == "Open film"
+    assert payload["works"][0]["kind"] == "film"
+    assert payload["metadata_coverage"]["film"] == "not_searched"
+
+
 def test_progressive_magnet_search_streams_sources_and_final_metadata(rig):
     class Discovery:
         def magnet_search_available(self):
