@@ -31,6 +31,7 @@ def find_html() -> str:
 <div id="findListImport"><label for="findListText">Titles or songs, one per line (or CSV or m3u)</label>
 <textarea id="findListText" rows="4" maxlength="20000"></textarea>
 <label for="findListFile">Or choose a list file</label><input id="findListFile" type="file" accept=".txt,.csv,.m3u,.m3u8,text/plain">
+<p id="findListLimit" class="field-hint" hidden>Guests can list up to 20 titles at a time.</p>
 <div class="queue-actions"><button id="findListSearch" type="button">Search these titles</button><button id="findListSongs" type="button" class="secondary">Add songs to Up Next</button></div></div>
 <div id="findSeason" class="queue-actions"><label for="findSeasonShow">Show</label><input id="findSeasonShow" type="text" maxlength="150"><label for="findSeasonNumber">Season</label><input id="findSeasonNumber" type="number" min="1" max="99" value="1"><label for="findSeasonEpisodes">Episodes</label><input id="findSeasonEpisodes" type="number" min="1" max="40" value="10"><button id="findSeasonSearch" type="button" class="secondary">Search season</button></div>
 <div id="findReleases" class="queue-actions"><button id="findReleasesSearch" type="button" class="secondary">Show new releases</button></div>
@@ -44,7 +45,7 @@ def script() -> str:
     return _SCRIPT.rstrip("\n")
 
 
-_SCRIPT = r"""const FIND_LIST_MAX=100;
+_SCRIPT = r"""const FIND_LIST_MAX=100,FIND_GUEST_LIST_MAX=20;
 let findFeatures={},findReleaseRows=[],findListRun=0;
 function parseFindList(text){
   const lines=String(text||"").replace(/^\ufeff/,"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
@@ -87,6 +88,7 @@ function paintFindExtras(data){
   notice.hidden=!up;
   notice.textContent=up?"rssnyder/fetch-movies has a new commit "+up.commit+" (changed: "+(up.files.join(", ")||"not listed")+"). Nothing was downloaded or run. Raise a ticket to have it reviewed.":"";
   const on=name=>findFeatures[name]!==false;
+  $("findListLimit").hidden=lastRoom?.can_rename===true;
   $("findListImport").hidden=!(on("film_lists")||on("song_lists"));
   $("findListSearch").hidden=!on("film_lists");$("findListSongs").hidden=!on("song_lists");
   $("findSeason").hidden=!on("seasons");$("findReleases").hidden=!on("new_releases");
@@ -125,12 +127,12 @@ function findListRow(title){
   info.append(name,state);row.append(info,actions);$("findListRows").append(row);
   return state;
 }
-async function runFindList(titles,songs){
+async function runFindList(titles,songs,note=""){
   const run=++findListRun,session=csrf,status=$("findListStatus"),stop=$("findListStop");
   const rows=$("findListRows");rows.replaceChildren();
   if(!titles.length){status.textContent="Nothing to search. Add at least one title.";return}
   const states=titles.map(findListRow),auto=songs||findFeatures.auto_search!==false;
-  if(!auto){for(const state of states)state.textContent="Automatic search is off";status.textContent=titles.length+" titles listed.";return}
+  if(!auto){for(const state of states)state.textContent="Automatic search is off";status.textContent=titles.length+" titles listed."+note;return}
   stop.hidden=false;
   let done=0;
   for(const [i,title] of titles.entries()){
@@ -148,10 +150,15 @@ async function runFindList(titles,songs){
     if(i+1<titles.length)await findPause(2000);
   }
   if(songs)void refresh();
-  if(run===findListRun){stop.hidden=true;status.textContent=done+" of "+titles.length+(songs?" songs handled.":" titles searched.")}
+  if(run===findListRun){stop.hidden=true;status.textContent=done+" of "+titles.length+(songs?" songs handled.":" titles searched.")+note}
 }
-$("findListSearch").addEventListener("click",()=>runFindList(parseFindList($("findListText").value),false));
-$("findListSongs").addEventListener("click",()=>runFindList(parseFindList($("findListText").value),true));
+// A pasted or chosen list is capped for guests; the server's own limits apply to everyone.
+function runPastedList(songs){
+  const all=parseFindList($("findListText").value),max=lastRoom?.can_rename===true?FIND_LIST_MAX:FIND_GUEST_LIST_MAX;
+  void runFindList(all.slice(0,max),songs,all.length>max?" Only the first "+max+" were taken.":"");
+}
+$("findListSearch").addEventListener("click",()=>runPastedList(false));
+$("findListSongs").addEventListener("click",()=>runPastedList(true));
 $("findListFile").addEventListener("change",async()=>{const file=$("findListFile").files[0];if(!file)return;
   if(file.size>200000){$("findListStatus").textContent="That list file is too large (200 kB at most).";return}
   $("findListText").value=(await file.text()).slice(0,20000)});

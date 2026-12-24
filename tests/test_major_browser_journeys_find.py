@@ -14,6 +14,7 @@ import time
 
 import pytest
 
+import find_extras
 import magnet_sources
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 from store import Store
@@ -591,3 +592,19 @@ def test_a_listed_title_adds_its_top_youtube_result_on_request(tmp_path, monkeyp
         page.get_by_role("button", name="Add top YouTube result for Nosferatu").click()
         page.locator("#findListRows").get_by_text("Added to Up Next: Nosferatu (top)").wait_for(timeout=8000)
         assert added == [("https://www.youtube.com/watch?v=video000001", "Nosferatu (top)")]
+
+
+@pytest.mark.parametrize(("host_client", "taken"), [(True, 25), (False, 20)], ids=["host", "guest"])
+def test_a_pasted_list_is_capped_at_twenty_titles_for_guests_only(host_client, taken, tmp_path, monkeypatch):
+    # Listing with automatic search off shows the cap without waiting out 2 s per title.
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    find_extras.Features().save({"auto_search": False})
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
+        page = host.page
+        assert page.get_by_text("Guests can list up to 20 titles at a time.").is_visible() is not host_client
+        page.locator("#findListText").fill("\n".join(f"Film {n}" for n in range(25)))
+        page.locator("#findListSearch").click()
+        note = "" if host_client else " Only the first 20 were taken."
+        _list_done(page, f"{taken} titles listed.{note}")
+        assert page.locator("#findListRows .queue-item").count() == taken
+        assert provider.queries == [] and added == []
