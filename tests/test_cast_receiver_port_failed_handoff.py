@@ -12,8 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_receiver_port  # noqa: E402
-import streamer  # noqa: E402
+import cast_receiver_port
+import streamer
 
 OLD = "http://host:1/old.m3u8"
 NEW = "http://host:1/new.m3u8"
