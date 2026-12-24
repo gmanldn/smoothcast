@@ -62,6 +62,7 @@ DEFAULTS: dict = {
     "portal_link_magnet": True,
     "mesh_remote_acquisition": True,
     "mesh_accept_acquisition": True,
+    "mesh_backups": False,  # Copy the owner's uploads and torrents to another mesh computer (#9124).
     "library_indexer": True,
     "survey_scan": True,  # Room site survey light LAN sweep (#710); passive reads always run
     "library_folders": [],

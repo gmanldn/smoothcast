@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mesh_backup
 import mesh_upload_cache
 import network_conditions
 import photo_slideshow
@@ -51,7 +52,8 @@ def note_started(server, upload_id: object, token: str, *, storage_only: bool = 
         ledger.note_started(upload_id, summary.get("name"), summary.get("size"),
                             server.session_display_name(key) or "",
                             server.session_participant(token) or "",
-                            storage_only=storage_only is True)
+                            storage_only=storage_only is True,
+                            owner=getattr(server, "session_key_is_host", lambda _key: False)(key) is True)
     except Exception:  # noqa: BLE001 - history is a convenience beside the transfer
         pass
 
@@ -299,7 +301,11 @@ def post(handler, body: dict) -> None:
 
             def persist_revocation() -> None:
                 nonlocal persisted
-                if share_node is None or not share_node.prepare_removal(item_id, entry):
+                if share_node is None:
+                    owed = mesh_backup.prepare_removal_offline(ledger, item_id, entry)
+                else:
+                    owed = share_node.prepare_removal(item_id, entry)
+                if not owed:
                     raise portal_uploads.UploadError(
                         507, "Could not save the peer-removal record. Retry shortly.")
                 persisted = True

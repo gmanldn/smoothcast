@@ -6,6 +6,7 @@ import re
 import threading
 
 import mesh_acquisition_transfer
+import mesh_backup_node
 import mesh_share_app_transfer
 import mesh_share_rpc
 import mesh_share_transfer
@@ -22,7 +23,9 @@ class ShareNode(mesh_share_app_transfer.ShareTransferMixin):
         self.bind_ip = bind_ip
         self.server = mesh_acquisition_transfer.TransferServer(bind_ip)
         self.sender = mesh_share_transfer.ShareSender(self.server)
-        self.worker = mesh_share_rpc.ShareWorker(self.issue, self.revoke, self.revoke_media)
+        self.backup = mesh_backup_node.BackupNode(self)
+        self.worker = mesh_share_rpc.ShareWorker(self.issue, self.revoke, self.revoke_media,
+                                                 self.backup.offered)
         self.bridge = None
         self._lock = threading.RLock()
         self._tickets: dict[str, tuple[str, str]] = {}  # job -> (recipient node, source share token)
@@ -37,6 +40,7 @@ class ShareNode(mesh_share_app_transfer.ShareTransferMixin):
         self.portal_server.mesh_share_bridge = bridge
         self.portal_server.mesh_share_node = self
         self.dispatch_revocations()
+        self.backup.start()
 
     def prepare_removal(self, public_id: str, entry: dict) -> bool:
         """Persist the revocation outbox before UploadManager unpublishes bytes."""
@@ -150,11 +154,14 @@ class ShareNode(mesh_share_app_transfer.ShareTransferMixin):
                         if event is not None:
                             event.set()
             mesh_share_revocation_cleanup.schedule(self)
+            backup = getattr(self, "backup", None)
+            accepted = backup is None or backup.forget(origin_node_id, upload_id, content_key)
         return accepted
 
     def close(self) -> None:
         self.portal_server.mesh_share_bridge = None
         self.portal_server.mesh_share_node = None
+        self.backup.stop()
         self.server.close()
         with self._lock:
             jobs = list(self._tickets)
