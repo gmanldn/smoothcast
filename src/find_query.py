@@ -15,6 +15,14 @@ MIN_FUZZY_LEN = 5
 _OPERATORS = {"and", "or", "not", "to"}
 _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 _BRITISH = re.compile(r"(?<=\w{3})is(e|es|ed|er|ing|ation|ations)$")
+_COPY_ACT = re.compile(r"\b(?:tribute|karaoke)\b", re.I)
+_COPY_NOTE = re.compile(r"[(\[][^)\]]*\b(?:tribute|karaoke|cover|made famous by|originally performed|in the style of)\b", re.I)
+
+
+def copy_of_another(query: str, title: str, creator: str) -> bool:
+    """A declared tribute, karaoke or cover recording, unless the query asks for one."""
+    return (not re.search(r"\b(?:tribute|karaoke|cover)\b", query, re.I)
+            and bool(_COPY_ACT.search(creator) or _COPY_NOTE.search(title)))
 
 
 def within_one_edit(a: str, b: str) -> bool:
@@ -88,9 +96,11 @@ def release_mark(row, year, this_year=None):
     return {"unreleased": True} if later or row.get("unreleased") is True else {}
 
 
-def work_order(rows):
+def work_order(rows, query: str = ""):
     """Sort key for recognised works (#9016): unreleased last, then title match,
-    then the better-known film (Wikidata sitelinks, where the reply carried them)."""
+    then the better-known film (Wikidata sitelinks, where the reply carried them).
+    Music lists declared copies last and earlier releases first (#9188): a cover
+    never predates its original. Other kinds list newest first."""
     known = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
@@ -100,7 +110,10 @@ def work_order(rows):
     def key(work):
         title = _normal(work["title"])
         links = known.get((title, work.get("year")), 0) if work["kind"] == "film" else 0
-        return (work.get("unreleased", False), -work["match_rank"], -links, -work.get("year", 0),
+        music = work["kind"] == "music"
+        copy = music and copy_of_another(query, work["title"], work.get("artist") or "")
+        released = work.get("year", 9999) if music else -work.get("year", 0)
+        return (work.get("unreleased", False), copy, -work["match_rank"], -links, released,
                 title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
 
     return key
