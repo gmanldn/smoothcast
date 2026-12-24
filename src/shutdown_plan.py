@@ -9,6 +9,7 @@ ended cleanly so the next start can count unclean exits. GTK-free, stdlib only.
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import threading
 import time
 from typing import Callable, TypeVar
@@ -89,14 +90,13 @@ class ShutdownPlan:
             self._names.add(name)
         if known:
             return fn()
-        begin, error = self._clock(), None
+        begin = self._clock()
         try:
             return fn()
-        except BaseException as exc:
-            error = type(exc).__name__
-            raise
         finally:
-            self._record(name, self._clock() - begin, deadline, True, error)
+            failure = sys.exc_info()[1]  # still propagating: recorded by type, never handled here
+            self._record(name, self._clock() - begin, deadline, True,
+                         type(failure).__name__ if failure is not None else None)
 
     def _record(self, name: str, elapsed: float, deadline: float, finished: bool,
                 error: str | None) -> bool:
