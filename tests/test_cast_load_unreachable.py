@@ -3,7 +3,9 @@
 Fake receivers and clocks only. The helper may repeat the connection once, never a
 LOAD, and a Stop or newer play ends it with its process.
 """
+import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,6 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import cast_connect_retry
 import cast_receiver_port
 import headless_cast_helper
+import headless_owner
+import headless_portal
+import portal_page_js
 import streamer
 
 ARGS = ["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]
@@ -223,3 +228,100 @@ def test_other_failures_keep_the_backend_code(monkeypatch, error):
 def test_a_refused_identity_is_not_a_connection_failure(monkeypatch):
     refused = PermissionError("receiver reservation changed")
     assert _port_codes(monkeypatch, connect=refused) == ["cast.backend_failure"]
+
+
+# -- what the room page says, and its Try again (#9047) -----------------------
+ASKS = "The TV didn't answer. Check it is on, then Try again."
+
+
+class RoomTV:
+    """Fake port: ``answers``/``accepts`` decide each LOAD, as the real port reports it."""
+
+    name, host = "fake-tv", "127.0.0.1"
+    answers, accepts, load_unreachable = False, True, False
+
+    def __init__(self):
+        self.loads = []
+
+    def load(self, media):
+        self.loads.append(media)
+        self.load_unreachable = not self.answers
+        return self.answers and self.accepts
+
+    pause = resume = stop = seek = set_volume = lambda self, *a: True
+
+
+def _room(tv, **kwargs):
+    owner = headless_owner.HeadlessOwner(port=tv, **kwargs)
+    return owner, headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+
+
+def _page_words(state):
+    script = portal_page_js.JS
+    start = script.index("function playbackFeedback(state){")
+    source = script[start:script.index("\n}\n", start) + 3]
+    run = subprocess.run(
+        [shutil.which("node"), "-e", source + "process.stdout.write(playbackFeedback("
+         + json.dumps(state) + "))"], capture_output=True, text=True, timeout=30, check=True)
+    return run.stdout
+
+
+@pytest.mark.parametrize("threaded", [False, True], ids=["inline", "worker"])
+def test_an_unanswering_tv_is_said_plainly_and_try_again_keeps_working(threaded):
+    tv, work = RoomTV(), []
+    owner, host = _room(tv, **({"spawn": work.append} if threaded else {}))
+
+    def settle():  # a worker LOAD runs after the command that accepted it has returned
+        while work:
+            work.pop(0)()
+
+    owner.handle("play", {"media": "/m/a.wav"})
+    settle()
+    for _press in range(3):  # still off: the offer must not run out
+        state = host.status()
+        assert state["last_error"] == state["cast_feedback"]["message"] == ASKS
+        assert state["cast_recovery"]["label"] == "Try again"
+        owner.recover(state["cast_recovery"]["token"])
+        settle()
+    assert tv.loads == ["/m/a.wav"] * 4
+    tv.answers = True
+    assert owner.recover(host.status()["cast_recovery"]["token"]) is None
+    settle()
+    state = host.status()
+    assert state["active"] and state["cast_recovery"] is None and state["cast_feedback"] is None
+
+
+def test_a_refused_load_keeps_its_own_words():
+    tv = RoomTV()
+    tv.answers, tv.accepts = True, False
+    owner, host = _room(tv)
+    owner.handle("play", {"media": "/m/a.wav"})
+    state = host.status()
+    assert state["last_error"] == "The receiver did not accept the media."
+    assert state["cast_feedback"] is None
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_page_shows_the_sentence_with_no_prefix():
+    owner, host = _room(RoomTV())
+    owner.handle("play", {"media": "/m/a.wav"})
+    assert _page_words(host.status()) == ASKS
+
+
+def test_the_port_reports_only_the_latest_load_as_unreachable(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:1")
+
+    def unanswered():
+        raise OSError("no answer")
+
+    monkeypatch.setattr(port, "_connect", unanswered)
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda path: object())
+    monkeypatch.setattr(cast_receiver_port.error_log, "log", lambda *a, **k: None)
+    monkeypatch.setattr(cast_receiver_port.reliability_metrics, "append", lambda *a, **k: None)
+    assert port.load("film.mp4") is False and port.load_unreachable is True
+
+    def unreadable(path):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", unreadable)
+    assert port.load("film.mp4") is False and port.load_unreachable is False
