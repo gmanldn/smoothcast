@@ -37,7 +37,7 @@ const $=id=>nodes[id]??={style:{},hidden:true,value:0,max:1,textContent:"",title
 '''
 
 
-def _node(case):
+def _assert_node(case):
     result = subprocess.run(["node", "-"], input=_NODE + _COMMON + _script() + case,
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
@@ -45,7 +45,7 @@ def _node(case):
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_resumed_live_and_stale_first_paint_keep_full_source_axis():
-    _node(r'''
+    _assert_node(r'''
 live(film);
 assert.equal($("timelineStartLabel").textContent,"Resume from");
 assert.equal($("timelineStart").textContent,"1800");
@@ -67,7 +67,7 @@ assert.equal($("seek").disabled,true);
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
 def test_origin_marker_clears_for_new_media_external_and_invalid_data():
-    _node(r'''
+    _assert_node(r'''
 live(film);assert.equal($("timelineResumeMarker").hidden,false);
 for(const patch of [{source_start:0},{source_start:null},{source_start:true},{source_start:"1800"},
   {source_start:NaN},{source_start:Infinity},{source_start:-1},{source_start:7201},{active:false},{external_view:true},{state:"EXTERNAL"}]){
