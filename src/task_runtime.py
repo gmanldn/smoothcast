@@ -309,7 +309,11 @@ def alongside(name: str, fn: Callable[[], object], *, timeout: float = 5.0) -> C
     runtime no longer admits threads, ``fn`` runs here before this returns.
     """
     runtime = shared()
-    worker = runtime.spawn_daemon(name, runtime.scope(), lambda _scope: fn(),
+
+    def run(_scope: Scope) -> None:
+        fn()
+
+    worker = runtime.spawn_daemon(name, runtime.scope(), run,
                                   thread_name=f"smoothcast-{name}", run_after_cancel=True)
     if worker is None:
         fn()
