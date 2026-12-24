@@ -2964,13 +2964,8 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path, cast=None):
-                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
-                self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                                   "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
-                self.uploads.root / "link-acquisitions", provider, deliver,
+                self.uploads.root / "link-acquisitions", provider, mesh_upload_cache.link_delivery(self.server),
                 self.server.session_key_active)
         self.url = f"http://{self.bind_ip}:{self.port}/"
         self.friendly_url = f"http://{self.name}.local:{self.port}/"

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import link_acquisition
+import mesh_upload_cache
 import settings
 import task_runtime
 from config_defaults import DEFAULTS
@@ -147,14 +148,8 @@ class DaemonLinks:
                     or any(provider.capabilities().values())):
                 return
 
-            def deliver(owner, path, cast=None) -> None:
-                # The room's authenticated queue authority; casts only for "Cast now" (#8641).
-                server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                              "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                              "_portal_auth_key": owner})
-
             server.link_jobs = link_acquisition.LinkJobs(
-                self.root, provider, deliver, server.session_key_active)
+                self.root, provider, mesh_upload_cache.link_delivery(server), server.session_key_active)
 
     def close(self) -> None:
         with self._lock:
