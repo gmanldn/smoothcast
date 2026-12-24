@@ -95,7 +95,9 @@ JS = r"""(function(){
       const detail=d.message||"Applies automatically when the room is ready";
       const pending=d.bounce_blocked==="restart_unproven"?"Verifying update":
         d.needs_restart===false?"Update pending":"Update ready";
-      name(manualChecking?"Checking updates…":pending,
+      // The host is offered the restart itself while pages are all that hold it (#9048).
+      const offer=held&&d.can_start&&d.needs_restart===true;
+      name(manualChecking?"Checking updates…":offer?"Restart now":pending,
            manualChecking?"Asking the host for a fresh check":detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
       if(d.can_start&&!manualChecking)btn.dataset.updateHint=held?"Press to restart now":"Press to check again now";
