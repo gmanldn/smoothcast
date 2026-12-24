@@ -493,3 +493,59 @@ console.log(["all","shared","library"].map(ids).join(","));
     shown = subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30,
                            capture_output=True).stdout.strip()
     assert shown == "abc,ab,c"
+
+
+def test_finished_magnet_keeps_its_name_after_restart_and_says_when_the_file_is_gone(tmp_path):
+    """#9122: like an upload, a row is named and never says ready without its bytes."""
+    payload = b"moviebytes"
+    digests = ("1" * 40, "2" * 40)
+
+    class Done:
+        def capabilities(self):
+            return {"magnet": True, "youtube": True}
+
+        def acquire(self, source, directory, stage, progress, cancelled):
+            path = directory / "Holiday Film.mp4"
+            path.write_bytes(payload)
+            return path
+
+    def jobs():
+        return link_acquisition.LinkJobs(tmp_path / "links", Done(), lambda *_: None, lambda _o: True)
+
+    server = SimpleNamespace(link_jobs=jobs())
+    links = server.link_jobs
+    try:
+        idents = [links.submit("owner", "magnet:?xt=urn:btih:" + digest, "request-000" + digest[0])
+                  for digest in digests]
+        deadline = time.monotonic() + 5
+        while ({row["stage"] for row in links.snapshot()} != {"ready"}
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        links.close()
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        server.link_jobs = links = jobs()
+        (tmp_path / "links" / idents[1] / "Holiday Film.mp4").unlink()
+
+        rows = {row["id"]: row for row in portal_pool._magnet_rows(server)}
+        kept, lost = (rows["magnet-" + ident] for ident in idents)
+        assert (kept["title"], kept["size"], kept["state"]) == ("Holiday Film.mp4", len(payload), "ready")
+        assert (lost["state"], lost["note"]) == ("gone", "No longer stored on this computer")
+        assert str(tmp_path) not in json.dumps(list(rows.values()))
+        saved = (tmp_path / "links" / "acquisition-journal.json").read_text()
+        assert "Holiday" not in saved
+
+        # A background prefetch stays unlisted after a restart: nobody asked for it.
+        ident = links.submit_speculative("owner", "magnet:?xt=urn:btih:" + "3" * 40, 1024)
+        deadline = time.monotonic() + 5
+        while ({row["id"]: row["stage"] for row in links.snapshot()}[ident] != "ready"
+               and time.monotonic() < deadline):
+            time.sleep(0.02)
+        links.close()
+        while links._journal is not None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        server.link_jobs = links = jobs()
+        assert ident in {row["id"] for row in links.snapshot()}
+        assert "magnet-" + ident not in {row["id"] for row in portal_pool._magnet_rows(server)}
+    finally:
+        server.link_jobs.close()

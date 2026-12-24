@@ -2030,6 +2030,10 @@ def _adoptable(job: _Job) -> bool:
     return not job.owner and job.interrupted and job.stage == "cancelled"
 
 
+def _display_title(value: str, source: Source) -> str:
+    return re.sub(re.escape(source.identity), "[source]", value, flags=re.I) or source.label
+
+
 def _sha256(path: Path, cancelled: Callable[[], bool]) -> str:
     import hashlib
 
@@ -2148,6 +2152,8 @@ class _JobJournal:
                 error = "Previous acquisition failed. Any room participant can retry or remove it."
             job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error,
                        interrupted=interrupted)
+            # Additive field: a restart must not turn a prefetch into a listed download.
+            job.speculative = record.get("speculative") is True
             size, digest, home = (record.get(k) for k in ("size", "sha256", "home"))
             if (stage == "ready" and type(size) is int and 0 < size <= MAX_BYTES
                     and isinstance(digest, str) and SHA256.fullmatch(digest)
@@ -2166,6 +2172,7 @@ class _JobJournal:
             "jobs": [{"id": job.id, "kind": job.source.kind, "identity": job.source.identity,
                       "stage": job.stage,
                       **({"interrupted": True} if job.interrupted and job.stage == "cancelled" else {}),
+                      **({"speculative": True} if job.speculative else {}),
                       # Content identity only: no file name or path is persisted.
                       **({"size": job.size, "sha256": job.digest,
                           **({"home": job.home} if job.home else {})}
@@ -2449,9 +2456,7 @@ class LinkJobs:
             # file selection, progress denominators or playback eligibility.
             row = _MAGNET_CACHE.lookup(source.identity)
             if row:
-                title = _search_label(row.get("title"), 120)
-                title = re.sub(re.escape(source.identity), "[source]", title, flags=re.I)
-                job.title = title or source.label
+                job.title = _display_title(_search_label(row.get("title"), 120), source)
                 size = row.get("size")
                 if type(size) is int and 0 < size <= MAX_BYTES:
                     job.catalogue_size = size
@@ -2732,6 +2737,33 @@ class LinkJobs:
         except OSError:
             pass
         return None
+
+    def retained(self) -> dict[str, tuple[str, int]]:
+        """Finished magnets still on this computer: id -> (file name, size). Stat only.
+
+        Read from disk so the journal stays free of names. A ``ready`` job that is
+        absent here has lost its file.
+        """
+        with self._lock:
+            done = [(j.id, j.home or j.id, j.size, j.source) for j in self._jobs.values()
+                    if j.source.kind == "magnet" and j.stage in {"ready", "delivery_uncertain"}]
+        found = {}
+        for ident, home, size, source in done:
+            try:
+                for index, (folder, _dirs, names) in enumerate(os.walk(self.root / home)):
+                    if index > MAX_FILES or ident in found:
+                        break
+                    for name in sorted(names)[:MAX_FILES]:
+                        path = Path(folder) / name
+                        info = path.lstat()
+                        if (stat.S_ISREG(info.st_mode) and path.suffix.lower() in MEDIA_SUFFIXES
+                                and info.st_size > 0 and size in (0, info.st_size)):
+                            title = "".join(c for c in name if c.isprintable())[:120]
+                            found[ident] = (_display_title(title, source), info.st_size)
+                            break
+            except OSError:
+                pass  # unreadable counts as gone
+        return found
 
     def watch_url(self, owner: str, job_id: object) -> str:
         """Explicit official-player handoff; never reveal sources in room snapshots."""
