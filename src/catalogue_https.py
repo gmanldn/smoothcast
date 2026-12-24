@@ -31,6 +31,19 @@ def _integer(value, maximum):
     return bool(re.fullmatch(r"[0-9]{1,9}", value) and int(value) <= maximum)
 
 
+def _wikidata_search(value):
+    film = " haswbstatement:P31=Q11424"
+    human = " haswbstatement:P31=Q5"
+    if value.endswith(human):
+        # Generated, bounded name tokens only; never allow extra operators.
+        name = value.removesuffix(human)
+        return bool(re.fullmatch(r"[^\W_]+~?(?: [^\W_]+~?){1,2}", name)
+                    and name == name.casefold() and _title(name))
+    if re.fullmatch(r"haswbstatement:P31=Q11424 haswbstatement:P161=Q[1-9]\d{0,11}", value):
+        return True
+    return value.endswith(film) and _title(value.removesuffix(film))
+
+
 def endpoint(url):
     """Validate the complete generated route and all parameters before DNS."""
     if not isinstance(url, str) or len(url) > 4096 or any(ord(c) < 33 for c in url):
@@ -63,8 +76,7 @@ def endpoint(url):
             valid = (set(params) == {"format", "action", "generator", "gsrsearch", "gsrlimit",
                                      "prop", "wbetterms", "wbetlanguage"}
                      and params["format"] == "json" and params["generator"] == "search"
-                     and params["gsrsearch"].endswith(" haswbstatement:P31=Q11424")
-                     and _title(params["gsrsearch"].removesuffix(" haswbstatement:P31=Q11424"))
+                     and _wikidata_search(params["gsrsearch"])
                      and params["gsrlimit"] == "20" and params["prop"] == "entityterms"
                      and params["wbetterms"] == "label|description" and params["wbetlanguage"] in ("en", "mul"))
         elif params.get("action") == "wbsearchentities":
