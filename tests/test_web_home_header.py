@@ -454,7 +454,10 @@ def test_room_home_uses_shared_electric_glass_without_repainting_status():
     assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in rule.group(1)
     assert "color:var(--button-glass-text)" in rule.group(1)
     assert "#appBar .home-btn:focus-visible{outline:3px solid var(--button-focus)" in CSS
-    assert "#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    assert "#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}" in CSS
+    update = re.search(r"#appBar #updateBtn\{([^}]+)\}", CSS)
+    assert update and "border-radius:var(--sc-radius-button)" in update.group(1)
+    assert "linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to))" in update.group(1)
     assert "#appBar .home-btn{background:var(--button-glass-from);box-shadow:none;filter:none}" in CSS
     assert "html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}" in CSS
 
@@ -504,5 +507,77 @@ def test_home_and_native_picker_share_electric_glass(server, scheme):
             assert page.locator("#homeButton").evaluate("el => getComputedStyle(el).backgroundImage") == "none"
             assert page.locator("#themeFileProbe").evaluate(
                 "el => getComputedStyle(el,'::file-selector-button').backgroundImage") == "none"
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("forced", ["none", "active"])
+def test_update_control_geometry_is_state_invariant(server, scheme, forced):
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(color_scheme=scheme, forced_colors=forced,
+                                    reduced_motion="reduce", java_script_enabled=False)
+            page.route("**/*", lambda route: route.continue_()
+                       if route.request.url.startswith(origin + "/") else route.abort())
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                document.getElementById("dashboard").hidden = false;
+                document.getElementById("dashboard").dataset.roomBlade = "findPanel";
+                document.getElementById("updateBtn").hidden = false;
+            }""")
+            states = [
+                ["Up to date", "", "ok", "", False],
+                ["Update and restart page", "Ready to install", "warn", "ready", False],
+                ["Update ready", "Waiting for room", "warn", "queued", True],
+                ["Checking updates…", "", "", "", True],
+                ["Updating…", "In progress", "", "", True],
+                ["Restarting…", "In progress", "", "", True],
+                ["Update status unavailable", "Reconnecting", "warn", "", True],
+                ["Restart needed", "", "warn", "", False],
+                ["Updates unavailable", "", "", "", True],
+                ["Stash my changes and update", "", "warn", "", False],
+            ]
+            for width in (320, 360, 390, 560, 760, 960, 961, 1100, 1440, 1920):
+                page.set_viewport_size({"width": width, "height": 900})
+                before = None
+                for state in states:
+                    result = page.evaluate("""([label, detail, tone, ready, disabled]) => {
+                        const b = document.getElementById("updateBtn");
+                        b.textContent = label; b.disabled = disabled;
+                        b.dataset.build = "v2.8.608 - Gawping-Lance";
+                        for (const [key, value] of Object.entries({
+                            statusDetail:detail, statusTone:tone, updateReady:ready
+                        })) {
+                            if(value) b.dataset[key] = value; else delete b.dataset[key];
+                        }
+                        const rect = b.getBoundingClientRect(), bar = b.closest("header").getBoundingClientRect();
+                        const s = getComputedStyle(b), h = getComputedStyle(document.getElementById("homeButton"));
+                        return {geometry:[rect.x,rect.y,rect.width,rect.height,bar.height,
+                                          s.borderRadius,s.borderWidth,s.borderColor,s.backgroundImage],
+                                height:rect.height, radius:s.borderRadius, homeRadius:h.borderRadius,
+                                fits:rect.left>=0 && rect.right<=innerWidth+1 &&
+                                     rect.top>=bar.top-1 && rect.bottom<=bar.bottom+1,
+                                sideways:document.documentElement.scrollWidth-innerWidth,
+                                animation:s.animationName};
+                    }""", state)
+                    case = (scheme, forced, width, state[0], result)
+                    assert result["fits"] and result["sideways"] <= 1, case
+                    assert result["height"] == 48 and result["animation"] == "none", case
+                    assert result["radius"] == result["homeRadius"], case
+                    # Forced colours legitimately distinguish disabled controls
+                    # through system colours; geometry still cannot change.
+                    geometry = result["geometry"] if forced == "none" else result["geometry"][:7]
+                    if before is None:
+                        before = geometry
+                    assert geometry == before, case
         finally:
             browser.close()
