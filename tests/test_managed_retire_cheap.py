@@ -33,8 +33,13 @@ def test_retirable_generations_still_scan_and_live_ones_are_kept(tmp_path, monke
 
 def test_stale_retired_leftovers_are_still_cleaned_without_a_scan(tmp_path, monkeypatch):
     root = make(tmp_path, count=2, current=C[1], previous=C[0])
-    stale = root / "releases" / f".retired-{C[0]}"
+    stale = root / "releases" / f".retired-{C[2]}"
+    protected = root / "releases" / f".retired-{C[0]}"
     stale.mkdir()
+    protected.mkdir()
     scans = _count(monkeypatch)
     mr.retire_generations(root, clock=lambda: 1008.0)
-    assert scans == [] and not stale.exists()
+    # Deleting residue needs positive proof that no process still runs from it
+    # (#8834, #8855), so this cycle does pay for one scan, and residue named for
+    # the current or previous release is kept.
+    assert scans == [1] and not stale.exists() and protected.is_dir()

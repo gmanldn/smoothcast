@@ -127,7 +127,7 @@ def test_discover_select_play_and_reconnect_after_restart():
         procs.append(start(sandbox, fixture))
         client = e2e.PortalClient(sandbox.portal_port)
         client.login()
-        wait_for(lambda: client.state().get("receiver") == f"127.0.0.1:{receiver.port}")
+        wait_for(lambda: client.state().get("receiver") == "Fake TV")  # named, not addressed (#8949)
         assert wait_for(lambda: receivers(client))[0]["selected"] is True
     finally:
         for proc in procs:

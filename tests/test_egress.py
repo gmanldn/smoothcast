@@ -199,7 +199,7 @@ def test_every_fetcher_is_migrated_or_documented():
     import re
     from pathlib import Path
     src = Path(__file__).resolve().parent.parent / "src"
-    pattern = re.compile(r"urlopen\(|HTTPS?Connection\(|urllib\.request|requests\.(get|post)")
+    pattern = re.compile(r"urlopen\(|HTTPS?Connection\(|urllib\.request|\brequests\.(get|post)")
     openers = {p.name for p in src.glob("*.py") if pattern.search(p.read_text(encoding="utf-8"))}
     unknown = openers - MIGRATED - set(UNMIGRATED_REASONS) - {"egress.py"}
     assert not unknown, f"network-opening modules need egress.check_url or a reason: {sorted(unknown)}"
