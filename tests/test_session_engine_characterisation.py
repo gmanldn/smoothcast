@@ -365,7 +365,10 @@ def test_cast_with_a_resume_offset_uses_the_hls_path_not_direct(rig):
 def test_a_second_cast_replaces_the_first_and_records_the_new_item(rig):
     cast_film(rig, 0)
     first = rig.session
-    cast_film(rig, 1)
+    with mock.patch.object(streamer, "clear_session") as clear:
+        cast_film(rig, 1)
+    clear.assert_not_called()
+    assert first.state is None
     assert rig.session is not first and rig.now_playing == rig.films[1]
     assert rig.selected_index == 1 and receiver(rig)["title"] == "B"
     assert [c[-1] for c in rig.cast.calls("cast")] == [rig.films[0], rig.films[1]]
@@ -715,21 +718,40 @@ def test_failed_load_reports_the_failure_and_leaves_nothing_adopted(rig):
     assert receiver(rig)["player_state"] == "IDLE"
 
 
-def test_failed_load_after_handoff_drops_the_previous_cast(rig):
-    # Characterisation: the worker retires the previous session locally BEFORE the new
-    # LOAD, so when that LOAD fails the old cast is no longer "active" and the host
-    # ends with no session although the TV may still play the old item (direct mode
-    # sends no Stop).  Pinned as-is; a design review may want to change it.
+def test_failed_load_after_handoff_keeps_the_previous_cast(rig):
+    # Intended behaviour change (#3251). The previous direct LOAD still owns the TV.
     cast_film(rig, 0)
     previous = rig.session
     rig.cast.fail("cast", "Failed to connect", times=1)
     with mock.patch.object(streamer.Session, "start_transcode",
                            side_effect=streamer.StreamError("no ffmpeg in this test")):
         cast_film(rig, 1)
+    assert rig.session is previous and rig.now_playing == rig.films[0]
+    assert rig.tracker.known and rig.tracker.playing
+    assert rig.busy is False and rig.toasts[-1][1]
+    assert receiver(rig)["title"] == "A"
+    assert rig.media.path == pathlib.Path(rig.films[0])
+    sync_state(rig)
+    rig.stop_stream()
+    rig.async_.pump()
+    assert rig.cast.calls("stop") == [["stop"]]
+    assert receiver(rig)["player_state"] == "IDLE"
+
+
+def test_failed_load_after_handoff_drops_the_previous_cast(rig):
+    # Only when another load owns the TV (#3251), even one with the same title.
+    cast_film(rig, 0)
+    previous = rig.session
+    rig.cast.update(DEVICE, content_id="other-app", title="A")
+    rig.cast.fail("cast", "Failed to connect", times=1)
+    with mock.patch.object(streamer.Session, "start_transcode",
+                           side_effect=streamer.StreamError("no ffmpeg in this test")):
+        cast_film(rig, 1)
     assert previous.state is None
-    assert rig.session is None and rig.now_playing == rig.films[0]  # now_playing is not cleared
-    assert rig.busy is False and rig.toasts[-1][0].startswith("Cast failed: ")
-    assert receiver(rig)["title"] == "A"  # the TV still plays the old item
+    assert rig.session is None and rig.now_playing is None
+    assert not rig.tracker.known
+    assert receiver(rig)["content_id"] == "other-app"
+    assert rig.cast.calls("stop") == []
 
 
 def test_preflight_failure_keeps_the_previous_cast(rig):
