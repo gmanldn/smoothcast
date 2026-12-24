@@ -308,10 +308,11 @@ class ReceiverDirectory:
     def display_name(self) -> str:
         """What people call the bound receiver: discovered name, else saved name, else address.
 
-        A saved name counts only with its UUID; without one ``cfg["device"]`` may be
+        A saved value that is itself an address never counts without a UUID: it may be
         another target than the one bound."""
         bound, targets = self._bound(), self._targets()
-        saved = targets.device if bound and targets.device_uuid else ""
+        named = targets.device_uuid or _private_ipv4(targets.device) is None
+        saved = targets.device if bound and named else ""
         return self.bound_name() or saved or bound
 
     def relabel(self, doc: dict | None) -> dict | None:
