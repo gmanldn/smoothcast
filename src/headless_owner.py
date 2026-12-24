@@ -71,6 +71,11 @@ def _load(port: ReceiverPort, media: str, start: float, settings=None, guard=Non
     return port.load(media, start=start) if start > 0 else port.load(media)
 
 
+def _refused_message(media: str) -> str:
+    return ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+            if native_youtube.video_id(media) else "The receiver did not accept the media.")
+
+
 def run_in_thread(work: Callable[[], None]) -> bool:
     """Runtime-owned work; report refusal during shutdown."""
     runtime = task_runtime.shared()
@@ -463,12 +468,12 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
         if command == "stop":
+            self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
             # armed generation and its evidence until acknowledgement.
             ok = port.stop()
             if ok:
                 self._disarm()
-                self._clear_takeover_locked()
                 self._load_dispatched = self._on_tv = False
                 self._load_generation += 1
                 _record("cast_stop")
@@ -595,10 +600,10 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
-        if self._outcome_locked(port):
+        message = _refused_message(media)
+        if self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None):
             return _refuse("receiver_rejected", "play")
-        self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
-                           if native_youtube.video_id(media) else "The receiver did not accept the media.")
+        self.last_error = message
         if recovery_guard is None:  # a failed guarded recovery is never re-offered (#8142)
             self._offer_recovery(port, media, start)
         return _refuse("receiver_rejected", "play")
@@ -654,11 +659,12 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
                 self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
-            if not self._outcome_locked(port):  # else someone was waiting: they have the TV now
+            message = _refused_message(media)
+            # Else a waiting or remembered cast has the TV now.
+            if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
                 self._disarm()
                 self._pending_status = None
-                self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
-                               if native_youtube.video_id(media) else "The receiver did not accept the media.")
+                self.last_error = message
                 self._send("release")
                 if guard is None:  # a failed guarded recovery is never re-offered (#8142)
                     self._offer_recovery(port, media, start)

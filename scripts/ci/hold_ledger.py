@@ -22,6 +22,7 @@ HOSTED_CAP = 3600      # hosted check holds: a develop fix or a rerun is retried
 MAX_ENTRIES = 256
 _SHA = re.compile(r"[0-9a-f]{40}")
 _NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
+_WEAK_HIT = re.compile(r"^(tests/[\w./-]+\.py):\d+: \[[\w-]+\] ")
 _STAMP = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 
 
@@ -47,7 +48,7 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float, *
     """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry."""
     if path is None or not _SHA.fullmatch(head) or type(number) is not int or number < 1:
         return None
-    reason = " ".join(str(reason).split())[:400]
+    reason = " ".join(str(reason).split())[:1500]  # every weak-test finding fits
     data = load(path)
     old = data.get(str(number))
     same = isinstance(old, dict) and old.get("head") == head and old.get("reason") == reason
@@ -110,12 +111,16 @@ def recovery(number: int, branch: str, tests: list[str]) -> str:
     start = f"python3 scripts/agent.py start {ticket[1]}" if ticket else "python3 scripts/agent.py start <ticket>"
     files = sorted({name.split("::")[0] for name in tests if re.fullmatch(r"tests/[\w./:\[\]-]+", name)})
     check = "python3 -m pytest -q " + (" ".join(files) if files else "<failing tests>")
+    if any(name.startswith("weak:") for name in tests):
+        check = ('python3 scripts/ci/weak_test_delta.py --base "$(git merge-base origin/develop HEAD)" '
+                 '--head "$(git rev-parse HEAD)"')
     return "\n".join((
         "On the machine that shipped this PR (`start` will not fork a second branch elsewhere; a PR "
         "opened without ship is fixed by pushing to its branch the way it was opened):",
         "```sh",
         f"{start}   # resume this ticket's worktree, then cd into the printed path",
-        f"git fetch origin develop {branch} && git merge --ff-only origin/{branch}   # coordinator commits",
+        f"python3 scripts/agent.py recover {ticket[1] if ticket else '<ticket>'}   # takes in the coordinator's commits",
+        "git fetch origin develop",
         "git merge origin/develop   # if src/version.py conflicts:",
         "#   git checkout origin/develop -- src/version.py && git commit --no-edit",
         f"{check}   # fix, then commit",
@@ -163,6 +168,9 @@ def hosted_failure(gh, repo: str, candidate: str) -> dict:
             lines = [_STAMP.sub("", line) for line in log.splitlines()]
             hits = [m[1] for line in lines if (m := _NEW_HIT.search(line))]
             out["tests"] += hits
+            weak = [(m[1], line.strip()) for line in lines if (m := _WEAK_HIT.search(line))]
+            out["tests"] += [f"weak:{path}" for path, _line in weak]
+            hits += [line for _path, line in weak]
             if not hits:  # the last thing the job said before GitHub's own error marker
                 said = [s for s in lines if s.strip() and not s.startswith(("##[", " "))]
                 hits = said[-1:]

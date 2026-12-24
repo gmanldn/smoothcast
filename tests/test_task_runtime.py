@@ -718,3 +718,55 @@ def test_managed_daemon_can_initiate_shutdown_without_joining_itself(monkeypatch
         assert rt.last_shutdown_overdue == ()
     finally:
         rt.shutdown(budget=1)
+
+
+@pytest.mark.parametrize("inline_delivery", [False, True])
+def test_shutdown_from_pool_never_waits_for_its_own_future(monkeypatch, inline_delivery):
+    """Skip the exact caller, still wait for unrelated work and cancel queued work."""
+    rt = tr.Runtime(limits={"cpu": 1, "disk": 1})
+    go, release, other_started = threading.Event(), threading.Event(), threading.Event()
+    waited, result = [], []
+    original_wait = tr._wait
+
+    def shutdown():
+        result.append((rt.shutdown(budget=0.5), rt.last_shutdown_overdue))
+
+    def work(_scope):
+        assert go.wait(2)
+        if not inline_delivery:
+            shutdown()
+
+    def independent(_scope):
+        other_started.set()
+        assert release.wait(3)
+
+    def wait(future, timeout):
+        waited.append(future)
+        if future is other:
+            release.set()
+        return original_wait(future, timeout)
+
+    try:
+        other = rt.submit("disk", rt.scope(), independent)
+        assert other is not None and other_started.wait(2)
+        scope = rt.scope()
+        caller = rt.submit("cpu", scope, work,
+                           (lambda _r, _e: shutdown()) if inline_delivery else None)
+        assert caller is not None
+        queued_scope = rt.scope()
+        queued = rt.submit("cpu", queued_scope, lambda _s: pytest.fail("queued job ran"))
+        assert queued is not None
+        monkeypatch.setattr(tr, "_wait", wait)
+        go.set()
+        caller.result(3)
+        assert result == [(False, ("pool:cpu",))]
+        assert caller not in waited and other in waited
+        assert other.done() and queued.cancelled()
+        assert scope.cancelled and queued_scope.cancelled
+        assert rt.submit("disk", rt.scope(), lambda _s: None) is None
+        assert rt.shutdown(budget=0.5)
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        go.set()
+        release.set()
+        rt.shutdown(budget=1.0)

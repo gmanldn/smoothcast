@@ -105,6 +105,13 @@ const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the sam
 const pendingControls=new Map(),editingControls=new Set();
 let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingUpload=null,batchFiles=null,batchIndex=0,batchAdded=0,batchTotal=0,batchQueueOnly=true,activeUploadController=null,queueRevision=0,queueCommandSeq=0;const $=id=>document.getElementById(id),showError=(id,msg)=>$(id).textContent=msg;
 
+// #8950: the queue may have changed while Find was away, so a finished add is offered again.
+addEventListener("hashchange",()=>{
+  if(location.hash!=="#findPanel")return;
+  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
+    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
+  }
+});
 const roomInviteLink=location.origin+"/";
 $("roomLinkText").value=roomInviteLink;
 // #8950: plain-http LAN pages have no navigator.clipboard, so fall back to copying the selected field.
@@ -113,13 +120,6 @@ async function copyField(field){
   field.hidden=false;field.focus();field.select();
   try{return document.execCommand("copy")===true}catch(_){return false}
 }
-// #8950: the queue may have changed while Find was away, so a finished add is offered again.
-addEventListener("hashchange",()=>{
-  if(location.hash!=="#findPanel")return;
-  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
-    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
-  }
-});
 $("roomLinkCopy").addEventListener("click",async()=>{
   $("roomLinkStatus").textContent=await copyField($("roomLinkText"))
     ?"Room link copied. Share it with someone on the same Wi-Fi."
@@ -142,6 +142,13 @@ async function post(path,body){
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
+    // Never replay an action here: recover the room and let the person decide to repeat it.
+    // A dead session refuses a change with 403 (and some routes with 401).
+    const ended=r.status===401?d.error==="Session expired":r.status===403&&/^Your session has ended/.test(d.error);
+    if(ended&&!joining){
+      if(typeof refresh==="function")setTimeout(refresh,0);
+      throw Object.assign(Error("Reconnecting to the room. Try that again in a moment."),{status:r.status});
+    }
     if(!r.ok)throw Object.assign(Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY),{status:r.status});
     return d;
   }catch(error){
@@ -392,7 +399,7 @@ async function rejoinAfterRestart(saved){
   try{
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
-    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);return true}
+    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);if(info.csrf!==held)window.dispatchEvent?.(new Event("sc-rejoined"));return true}
     if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
@@ -402,9 +409,15 @@ async function rejoinAfterRestart(saved){
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
+    statusFailures=0; // the room is back: no leftover 30 s backoff
+    window.dispatchEvent?.(new Event("sc-rejoined"));
     return true;
   }catch(_){csrf=held;return null}
-  finally{rejoining=false}
+  finally{
+    rejoining=false;
+    // A poll or event retry that fired while the token was blank dropped itself: re-arm (#8948).
+    if(csrf&&typeof scheduleRefresh==="function")scheduleRefresh();
+  }
 }
 // #8802: an update restart drops the session mid-search. True once rejoined.
 async function rejoinForSearch(session){
@@ -1020,12 +1033,16 @@ function renderQueue(items,revision=queueRevision){
   }
   announceQueueMove();
 }
-let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0;
+let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0,statusDue=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
   const delay=statusFailures?Math.min(30000,2000*2**statusFailures+Math.random()*500):2000;
-  statusTimer=setTimeout(refresh,Math.max(delay,rateDelayUntil-Date.now()));
+  // Never postpone a pending poll (#8948): event-stream retries every 15 s would starve the
+  // 30 s backoff, and then nothing ever notices a restart and rejoins.
+  const now=Date.now();
+  statusDue=statusDue>now?Math.min(statusDue,now+delay):now+delay;
+  statusTimer=setTimeout(refresh,Math.max(statusDue,rateDelayUntil)-now);
 }
 function makeRoomEvents(env){
   let source=null,retry=null,watch=null,failures=0,last=0,healthy=false,retryEpoch=0;
@@ -2135,7 +2152,7 @@ function reportRoomInterruption(why,message){
 }
 $("recoveryRetry")?.addEventListener("click",()=>{void refresh()});
 async function refresh(){
-  clearTimeout(statusTimer);
+  clearTimeout(statusTimer);statusDue=0;
   if(!csrf||stalePage||document.hidden||statusRequest)return;
   const controller=new AbortController();
   statusRequest=controller;
@@ -3971,6 +3988,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     finally{if(generation===libraryGeneration)libraryBusy=false}
   }
   if(libRefresh)libRefresh.addEventListener("click",showAll);
+  window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
   input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
 })();
