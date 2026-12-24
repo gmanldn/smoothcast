@@ -134,7 +134,11 @@ def valid_catalogue(url, result) -> bool:
                 # for a genuine zero-result generator response.
                 return "batchcomplete" in result and "continue" not in result
             query = result["query"]
-            return isinstance(query, dict) and isinstance(query.get("pages"), dict)
+            pages = query.get("pages") if isinstance(query, dict) else None
+            # Pages that all carry unreadable terms are a garbled reply, not "no films".
+            return isinstance(pages, dict) and not (pages and all(
+                not isinstance(page, dict) or not isinstance(page.get("entityterms", {}), dict)
+                for page in pages.values()))
         if action == "wbsearchentities":
             return isinstance(result.get("search"), list)
         if action == "wbgetentities":
