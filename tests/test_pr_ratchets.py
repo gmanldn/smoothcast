@@ -5,6 +5,8 @@ import importlib
 from pathlib import Path
 import subprocess
 import sys
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -120,3 +122,94 @@ def test_ship_does_not_call_an_unproven_or_baseline_run_red_or_clean(monkeypatch
     monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout: (codes.pop(0), ""))
     status, proven, _report = agent.debt_ratchets("b" * 40)
     assert (status, proven) == (verdict, set())
+
+
+@pytest.fixture
+def busy_host(monkeypatch, tmp_path):
+    """The only test permit is held and the permit wait runs on a fake clock: nothing sleeps."""
+    agent = importlib.import_module("agent")
+    pb = agent.process_budget
+    real = pb.acquire
+    holder = real(1, 0, tmp_path)
+    host = SimpleNamespace(agent=agent, pb=pb, now=0.0, frees_at=None, on_pause=None, ran=[])
+
+    def pause(seconds):
+        if host.on_pause:
+            host.on_pause()
+        host.now += seconds
+        if host.frees_at is not None and host.now >= host.frees_at:
+            holder.release()
+
+    def acquire(slots=None, wait=60.0, root=None, *, weight=1):
+        return real(1, wait, tmp_path, weight=weight, clock=lambda: host.now, pause=pause)
+
+    class Child:
+        """Stands in for the checker process: records its run budget, spawns nothing."""
+
+        pid, returncode, stdout = 0, 0, None
+
+        def __init__(self, cmd, **_kwargs):
+            self.cmd = cmd
+
+        def communicate(self, timeout=None):
+            host.ran.append(timeout)
+            return "", None
+
+    monkeypatch.setattr(pb.subprocess, "Popen", Child)
+    monkeypatch.setattr(pb, "_kill_group", lambda proc: None)
+    monkeypatch.setattr(pb, "acquire", acquire)
+    yield host
+    holder.release()
+
+
+RATCHETS_CMD = [sys.executable, "scripts/ci/pr_ratchets.py", "--base", "b" * 40]
+
+
+def test_the_ratchets_run_with_their_full_budget_when_a_permit_frees_within_three_minutes(busy_host):
+    busy_host.frees_at = 150.0
+    result, reason = busy_host.agent.run_headless_check(RATCHETS_CMD, busy_host.agent.RATCHET_SECONDS)
+    assert reason == "" and result.returncode == 0
+    assert 150.0 <= busy_host.now < 180.0
+    assert busy_host.ran == [busy_host.agent.RATCHET_SECONDS - 10.0]  # the wait is not taken out of it
+
+
+def test_the_ratchets_stay_unverified_after_three_minutes_without_a_permit(busy_host):
+    result, reason = busy_host.agent.run_headless_check(RATCHETS_CMD, busy_host.agent.RATCHET_SECONDS)
+    assert result is None and "shared process budget unavailable" in reason
+    assert busy_host.now == pytest.approx(180.0)
+    assert busy_host.ran == []  # never started without a permit
+
+
+def test_other_ship_checks_keep_the_short_permit_wait(busy_host):
+    result, _reason = busy_host.agent.run_headless_check(
+        [sys.executable, "scripts/ci/ship_retention.py"], busy_host.agent.RATCHET_SECONDS)
+    assert result is None
+    assert busy_host.now == pytest.approx(10.0)
+
+
+def test_the_ship_lease_keeps_beating_while_the_ratchets_wait(busy_host, monkeypatch):
+    leases = importlib.import_module("agent_leases")
+    monkeypatch.setattr(leases.signal, "signal", lambda *_args: None)
+    beaten = threading.Event()
+    renewals = []
+
+    def claim(_files, renewal):
+        if renewal:
+            renewals.append(busy_host.now)
+            beaten.set()
+        return True
+
+    def await_beat():
+        beaten.clear()
+        if len(renewals) < 3:
+            assert beaten.wait(10), "no heartbeat during the permit wait"
+
+    busy_host.on_pause, busy_host.frees_at = await_beat, 120.0
+    lease = leases.ShipLease(claim, lambda: None, beat=0.001)
+    assert lease.begin(["scripts/agent.py"])
+    try:
+        result, _reason = busy_host.agent.run_headless_check(RATCHETS_CMD, busy_host.agent.RATCHET_SECONDS)
+    finally:
+        lease.end()
+    assert result.returncode == 0
+    assert len(renewals) >= 3 and renewals[0] < 120.0

@@ -2605,6 +2605,9 @@ def mypy_owed_note(cmd: list[str]) -> str:
 
 
 RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the base
+# Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
+# budget. The ship lease's own beat thread keeps the lease live meanwhile.
+RATCHET_PERMIT_WAIT = 180.0
 
 
 def debt_ratchets(base: str) -> tuple[str, set[str], str]:
@@ -2723,10 +2726,14 @@ def _budgeted_check(cmd: list[str], timeout: int, cwd: Path
         if os.environ.get("PYTEST_ADDOPTS", "").strip():
             return None, "PYTEST_ADDOPTS overrides the budgeted test command; unset it"
     wait = min(10.0, timeout / 4)
+    budget = timeout - wait
+    if "scripts/ci/pr_ratchets.py" in cmd:
+        wait = RATCHET_PERMIT_WAIT
+        print(f"  debt ratchets: waiting at most {wait:.0f}s for a test permit")
     try:
         # compile/ruff/1-3 file pytest take the memory-capped micro lane (#3444)
         result = process_budget.run_micro(polite(cmd), cwd=cwd, wait=wait,
-                                          timeout=timeout - wait)
+                                          timeout=budget)
     except OSError as exc:
         return None, f"{cmd[0]} unavailable: {exc}"
     if result.status == "budget-wait":
