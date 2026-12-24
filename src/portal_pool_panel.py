@@ -331,7 +331,8 @@ _PANEL = STYLE + r"""
     // Availability changes as computers come and go; keep the first page honest.
     timer=setInterval(()=>{if(visible()&&!document.hidden&&!request)load(false,0,true)},20000);
   }
-  window.addEventListener("sc-smart-upload-stored",()=>{pages.clear();if(visible())load(false)});
+  for(const name of ["sc-smart-upload-stored","sc-rejoined"])
+    window.addEventListener(name,()=>{pages.clear();if(visible())load(false)});
   new MutationObserver(sync).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   sync();
 })();
