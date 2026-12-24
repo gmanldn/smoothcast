@@ -30,8 +30,9 @@ BASELINE = {
     # pwd real-name lookup for the #3421 welcome suggestion; guarded by os.name == 'posix'
     # and ImportError; no portable equivalent (#3578).
     "portal_host_welcome.py": 1,
-    # reserve() raises on non-POSIX or missing O_NOFOLLOW before any owner check, open or fcntl import.
-    "service_lifecycle_fence.py": 3,
+    # reserve() raises on non-POSIX or missing O_NOFOLLOW or O_DIRECTORY before any owner check, open or
+    # fcntl import.
+    "service_lifecycle_fence.py": 2,
     # Owner and mode check runs only after `os.name != "nt"`.
     "service_rollout_journal.py": 1,
 }
