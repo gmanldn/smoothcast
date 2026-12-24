@@ -135,7 +135,7 @@ def test_cast_helper_test_context_refuses_real_destination(monkeypatch, capsys):
     calls = []
     monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
     monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
-        get_chromecast_from_host=lambda *a, **k: calls.append(a)))
+        get_chromecast_from_cast_info=lambda *a, **k: calls.append(a)))
     for host in ("192.0.2.1", "chromecast.local", "0.0.0.0", "::ffff:192.0.2.1"):
         assert headless_cast_helper.main([
             host + ":8009", "-d", "dev", "cast", "http://127.0.0.1/media.mp4",

@@ -16,8 +16,8 @@ import sys
 import threading
 import time
 
-from cast_connect_retry import (CONNECT_DEADLINE_S, connect_with_one_retry, load_and_await,
-                                reply_data, retry_while_connecting)
+from cast_connect_retry import (CONNECT_DEADLINE_S, CONNECT_WAIT_S, connect_with_one_retry,
+                                load_and_await, reply_data, retry_while_connecting)
 from media_worker_reservation import canonical_cast_uuid
 import paths
 
@@ -183,6 +183,26 @@ def verify_target_uuid(host: str, expected: str) -> None:
         raise PermissionError("Cast target identity changed")
 
 
+def cast_from_host(pychromecast, host: str, port: int, name: str):
+    """``get_chromecast_from_host`` with the cast type filled in, so nothing probes (#9013).
+
+    An empty type makes PyChromecast's constructor ask the device over HTTP first,
+    for up to 30 s, spending the window the connect retry needs.
+    """
+    port = port or 8009
+    models = pychromecast.models
+    host_info = getattr(models, "HostServiceInfo", None)
+    services: object
+    if host_info is not None:  # PyChromecast 14
+        services = {host_info(host, port)}
+    else:  # PyChromecast 13
+        services = [getattr(models, "ServiceInfo")(pychromecast.const.SERVICE_TYPE_HOST, (host, port))]
+    info = models.CastInfo(services, None, "SmoothCast receiver", name, host, port,
+                           "cast" if port == 8009 else "group", None)
+    return pychromecast.get_chromecast_from_cast_info(
+        info, None, tries=1, retry_wait=0.2, timeout=CONNECT_WAIT_S)
+
+
 def main(argv: list[str]) -> int:
     try:
         address, args = argv[0], argv[1:]
@@ -215,8 +235,8 @@ def main(argv: list[str]) -> int:
             verify_target_uuid(host, target)
         import pychromecast
         from pychromecast.error import NotConnected
-        cast, lost = connect_with_one_retry(lambda: pychromecast.get_chromecast_from_host(
-            (host, int(port), None, "SmoothCast receiver", address), tries=1, retry_wait=0.2, timeout=5))
+        cast, lost = connect_with_one_retry(
+            lambda: cast_from_host(pychromecast, host, int(port), address))
         if guard is not None:
             conditional_load(cast, guard, url, title, stream_type)
             return 0

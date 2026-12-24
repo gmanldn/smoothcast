@@ -7,7 +7,9 @@ import time
 
 CONNECT_DEADLINE_S = 20.0  # under the streamer's 30 s catt-style confirmation
 CONNECT_POLL_S = 0.2
-CONNECT_WAIT_S = 5.0
+# Also the socket timeout. Two attempts must each leave the retry rule below and the
+# streamer's 40 s window room; a waking TV gets no other grace since #9013.
+CONNECT_WAIT_S = 9.0
 CONNECT_RETRY_PAUSE_S = 0.5
 # A slower first failure has spent the streamer's window: a second attempt could not
 # finish inside it, or would LOAD just as the streamer gives the cast up.
