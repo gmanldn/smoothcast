@@ -47,6 +47,8 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar .brand{min-width:min-content}
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
  #appBar #barNow{flex:1 1 0;min-width:48px}
+ /* A wide font or enlarged text must not push the page sideways: Update ellipsizes first (#9073). */
+ #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
 }
 /* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
    row (#7621): move the status controls to a second row, as phones do, until 960 px. */
