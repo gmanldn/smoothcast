@@ -266,7 +266,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     # Independent, owner-approved geometry, not derived from CSS.
                     expected_height = (112 if (width <= 960 and (update or transfer))
                                        or (width <= 760 and playing)
-                                       else 76 if width <= 560 else 92 if width <= 760 else 55)
+                                       else 76 if width <= 560 else 92)
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
                     assert result["token"] == expected_height, case
                     assert result["taglineFont"] < result["font"]
@@ -274,9 +274,9 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                     assert result["tagline"]["width"] > 0
                     assert result["tagline"]["top"] >= result["bar"]["top"] - 1
                     assert result["tagline"]["bottom"] <= result["bar"]["bottom"] + 1
-                    # Desktop is the slim 55 px bar (#6850); narrow widths keep the touch layout.
-                    assert result["mark"]["width"] >= (40 if width > 760 else 44)
-                    assert result["emblem"]["width"] >= (32 if width > 760 else 34)
+                    # Desktop is the 92 px bar with the large mark (#9017).
+                    assert result["mark"]["width"] >= (57 if width > 760 else 44)
+                    assert result["emblem"]["width"] >= (42 if width > 760 else 34)
                     assert result["font"] >= (30 if width >= 1200 else 24 if width > 760 else 18)
                     assert "homeButton" in result["visible"]
                     assert ("updateBtn" in result["visible"]) == update
@@ -344,7 +344,7 @@ def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server,
             original = bar.bounding_box()
             assert original is not None
             if width > 760:
-                assert abs(original["height"] - 55) <= 1
+                assert abs(original["height"] - 92) <= 1
                 title = bar.locator("h1")
                 assert title.evaluate("e => parseFloat(getComputedStyle(e).fontSize)") >= (30 if width >= 1200 else 24)
             chip.click()

@@ -473,13 +473,13 @@ CSS += r"""
 """
 
 
-# Slim reference masthead (#6850): at desktop widths the room header is a single
-# ~55 px bar with a compact mark, so the active pane gets the remaining height.
+# Reference masthead (#6850): at desktop widths the room header is a single
+# 92 px bar with the 75 px mark (#9017, owner 24 Dec; this replaces the 55 px reference).
 # Height and mark geometry belong to portal_pane_layout_css; this block styles controls.
 CSS += r"""
 @media(min-width:761px){
  #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
- #appBar .brand h1{font-size:clamp(1.55rem,2.8vw,2.35rem)}
+ #appBar .brand h1{font-size:clamp(1.8rem,3.2vw,2.9rem)}
  #appBar .brand .sc-version{font-size:.72rem}
  #appBar .home-btn,#appBar #barTransfers{min-height:40px}
 }
