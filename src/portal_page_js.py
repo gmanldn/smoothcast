@@ -4403,6 +4403,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
+        // Only TMDB-matched films: that marker means a key is saved and title lookups are on.
+        if(kind==="film"&&work.details_source==="TMDB")addCardWatch(details,work.title+year);
         const page=workCataloguePage(work);
         if(page){
           const link=document.createElement("a");
@@ -4575,14 +4577,36 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
       (kindBox||status).after(watchBox);
     }
-    for(const p of data.providers.slice(0,8)){
+    watchLinks(watchBox,data.providers,false);
+  }
+  function watchLinks(box,providers,named){
+    for(const p of providers.slice(0,8)){
       let url=null;
       try{url=new URL(p&&p.link)}catch(error){continue}
       if(url.protocol!=="https:"||typeof p.provider!=="string"||!p.provider)continue;
       const a=document.createElement("a");a.className="find-watch-chip";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
-      a.textContent=p.provider;a.title=(watchOffer[p.offer_type]||"Watch")+" · data from TMDB";
-      watchBox.append(a);
+      const offer=watchOffer[p.offer_type]||"Watch";
+      a.textContent=named?p.provider+" · "+offer:p.provider;a.title=offer+" · data from TMDB";
+      box.append(a);
     }
+  }
+  // #9100: each film card says where it can be watched, asked only when the card is opened.
+  const cardWatch=new Map();
+  function addCardWatch(details,q){
+    const box=document.createElement("div");box.className="find-watch";
+    box.setAttribute("role","group");box.setAttribute("aria-label","Where to watch");details.append(box);
+    details.addEventListener("toggle",async()=>{
+      if(!details.open||box.dataset.asked)return;
+      box.dataset.asked="1";
+      let providers=cardWatch.get(q);
+      if(!providers){
+        try{providers=(await post("/api/find/watch",{q,kind:"film"})).providers}catch(error){}
+        if(!Array.isArray(providers)){delete box.dataset.asked;return}
+        if(providers.length)cardWatch.set(q,providers);
+      }
+      watchLinks(box,providers,true);
+      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+    });
   }
   async function drain(){
     if(busy||!pending)return;
