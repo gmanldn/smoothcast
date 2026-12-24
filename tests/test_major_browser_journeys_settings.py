@@ -13,6 +13,7 @@ from __future__ import annotations
 import pytest
 
 import api_spec
+import magnet_sources
 import portal_host_maintenance
 import portal_routing
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
@@ -531,5 +532,42 @@ def test_local_owner_recovers_failed_queue_actions_on_original_origin(tmp_path):
             assert not jobs.provider.calls
             assert any(row["stage"] == "pending" for row in jobs.snapshot())
             guest.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path, monkeypatch):
+    """#9139: both lists are pre-filled, ticking survives a reload, and Find offers the ticked links."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)  # a fresh install each width
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            links, trackers = page.locator("#magnetLinkRows input"), page.locator("#magnetTrackerTicks input")
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input').length >= 20")
+            assert links.count() == 8 and not any(box.is_checked() for box in links.all())
+            ticked = sum(box.is_checked() for box in trackers.all())
+            assert ticked == 8  # the owner's enabled trackers stay ticked; new rows are not
+            extra = page.locator("#magnetTrackerTicks input:not(:checked)").first
+            url = extra.evaluate("el => el.closest('label').textContent")
+            extra.check()
+            links.first.check()
+            page.locator("#magnetSettingsSave").click()
+            page.wait_for_function("() => document.getElementById('magnetSettingsStatus').textContent.startsWith('Saved')")
+            assert page.evaluate("() => ['magnetLinkRows','magnetTrackerTicks'].every(id => {"
+                                 " const el = document.getElementById(id); return el.scrollWidth <= el.clientWidth + 1; })")
+            page.reload()
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input:checked').length === 9")
+            assert page.locator("#magnetLinkRows input:checked").count() == 1
+            assert url in page.evaluate("() => trackerDraft()")
+            found = page.evaluate("() => { paintMagnetSearchLinks('a b&c');"
+                                  " return [...document.querySelectorAll('#magnetSearchLinks a')]"
+                                  ".map(a => [a.textContent, a.href, a.target, a.rel]); }")
+            assert found == [["Search Internet Archive", "https://archive.org/search.php?query=a%20b%26c",
+                              "_blank", "noopener noreferrer"]]
+            host.assert_clean()
     finally:
         room.close()

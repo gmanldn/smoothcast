@@ -493,6 +493,10 @@ SCHEMAS = {
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
             "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"},
+            "search_links": {"type": "array", "maxItems": 24, "items": {
+                "type": "object", "additionalProperties": False, "required": ["name", "url", "on"],
+                "properties": {"name": {"type": "string", "maxLength": 60},
+                               "url": {"type": "string", "maxLength": 512}, "on": {"type": "boolean"}}}},
             "tracker_lists": {"type": "object", "maxProperties": 8,
                               "additionalProperties": {"type": "boolean"}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {

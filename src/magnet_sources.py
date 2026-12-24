@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import time
+from urllib.parse import urlsplit
 
 import magnet_provider_defs
 import paths
@@ -86,7 +87,7 @@ class Registry:
 # Owner configuration is distinct from advisory provider health. Only reviewed
 # catalogue IDs are enabled here; user tracker URLs never become search URLs.
 MAX_TRACKERS = 32
-SETTINGS_MAX_BODY = 12 * 1024  # 32 canonical ASCII URLs of at most 256 bytes, plus JSON
+SETTINGS_MAX_BODY = 32 * 1024  # 32 trackers of 256 bytes and 24 search links of 572, plus JSON
 MAX_RESULTS = 50
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
@@ -157,7 +158,85 @@ class Policy:
         return clean
 
 
-def save_settings(body: object, *, policy: Policy | None = None, book=None) -> dict:
+# Owner search links: the host's browser opens them; this process never fetches one.
+MAX_SEARCH_LINKS = 24
+MAX_LINK_NAME = 60
+MAX_LINK_URL = 512
+# Open and lawful catalogues only, all unticked. Each form was read on 2026-12-24 from the
+# operator's own help page or search form.
+_ARCHIVE_SEARCH = "https://archive.org/search.php?query={query}"
+DEFAULT_SEARCH_LINKS = (
+    ("Internet Archive", _ARCHIVE_SEARCH),
+    ("Internet Archive feature films", _ARCHIVE_SEARCH + "+AND+collection%3Afeature_films"),
+    ("Prelinger Archives films", _ARCHIVE_SEARCH + "+AND+collection%3Aprelinger"),
+    ("Live Music Archive", _ARCHIVE_SEARCH + "+AND+collection%3Aetree"),
+    ("LibriVox audiobooks", _ARCHIVE_SEARCH + "+AND+collection%3Alibrivoxaudio"),
+    ("Academic Torrents", "https://academictorrents.com/browse.php?search={query}"),
+    ("LinuxTracker", "https://linuxtracker.org/torrents/?q={query}"),
+    ("FOSS Torrents", "https://fosstorrents.com/search/?query={query}"),
+)
+
+
+def _search_url(value: object) -> str:
+    """An http(s) template with ``{query}`` after the host and no credentials."""
+    bad = ValueError("Use an http or https search link containing {query} after the site name, "
+                     "without credentials or spaces.")
+    if (not isinstance(value, str) or not 1 <= len(value) <= MAX_LINK_URL
+            or any(not 32 < ord(c) < 127 for c in value) or "\\" in value):
+        raise bad
+    try:
+        url = urlsplit(value)
+        url.port  # noqa: B018 - raises for a malformed port
+    except ValueError:
+        raise bad from None
+    rest = value.replace("{query}", "")
+    if (url.scheme not in ("http", "https") or not url.hostname or any(c in url.netloc for c in "@{}%")
+            or "{query}" not in value or "{" in rest or "}" in rest):
+        raise bad
+    return value
+
+
+def validate_search_links(value: object) -> list[dict]:
+    if not isinstance(value, list) or len(value) > MAX_SEARCH_LINKS:
+        raise ValueError(f"Supply no more than {MAX_SEARCH_LINKS} torrent search links.")
+    clean: dict[str, dict] = {}
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"name", "url", "on"} or type(item["on"]) is not bool:
+            raise ValueError("Each torrent search link needs a name, a link and a tick box.")
+        name = item["name"].strip() if isinstance(item["name"], str) else ""
+        if not 1 <= len(name) <= MAX_LINK_NAME or not name.isprintable():
+            raise ValueError(f"Name each torrent search link in 1 to {MAX_LINK_NAME} characters.")
+        url = _search_url(item["url"])
+        clean.setdefault(url, {"name": name, "url": url, "on": item["on"]})
+    return list(clean.values())
+
+
+class SearchLinks:
+    """The host's link list, kept apart from the discovery policy so neither can reset the other."""
+
+    def __init__(self, path: Path | None = None):
+        self.store = Store(path if path is not None else paths.state_dir() / "torrent-search-links.json")
+
+    def read(self) -> list[dict]:
+        """A saved list is authoritative (removed rows stay removed); otherwise the pre-fill."""
+        try:
+            return validate_search_links(self.store.read().get("links"))
+        except ValueError:
+            return [{"name": name, "url": url, "on": False} for name, url in DEFAULT_SEARCH_LINKS]
+
+    def save(self, value: list[dict]) -> bool:
+        return self.store.write({"links": value})
+
+
+def tracker_catalogue(*groups) -> list[str]:
+    """Every tracker the host can tick: bundled observations, then the harvested book."""
+    found = (tracker_book.canonical(url) for group in
+             (*groups, RECOMMENDED_TRACKERS, tracker_book.BOOTSTRAP_TRACKERS) for url in group)
+    return list(dict.fromkeys(url for url in found if url))
+
+
+def save_settings(body: object, *, policy: Policy | None = None, book=None,
+                  links: SearchLinks | None = None) -> dict:
     """Validate host settings, then commit tracker preferences together (#2143).
 
     The two files are not one crash-atomic record. A refused book write or
@@ -170,6 +249,9 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
     if harvested is not None and type(harvested) is not bool:
         raise ValueError("Harvested trackers must be on or off.")
     lists = body.pop("tracker_lists", None)
+    search_links = body.pop("search_links", None)
+    if search_links is not None:
+        search_links = validate_search_links(search_links)
     clean = validate_policy(body)
     policy = policy if policy is not None else Policy()
     book = book if book is not None else tracker_book.Book()
@@ -191,6 +273,10 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
         if not policy.store.write(previous):
             raise OSError("Could not save or restore magnet discovery settings.") from exc
         raise
+    if search_links is not None and not (links if links is not None else SearchLinks()).save(search_links):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save the torrent search links.")
     return clean
 
 
@@ -219,6 +305,10 @@ def settings_snapshot() -> dict:
         health[provider] = {"origin": origin, "last_success": row["last_success"],
                             "last_failure": row["last_failure"], "failures": row["failures"],
                             "ready": registry.ready(provider)}
-    return {"policy": Policy().read(), "health": health,
+    policy, book = Policy().read(), tracker_book.Book().snapshot()
+    return {"policy": policy, "health": health,
+            "search_links": SearchLinks().read(), "search_link_limit": MAX_SEARCH_LINKS,
+            "tracker_catalogue": tracker_catalogue(policy["trackers"],
+                                                   [row["url"] for row in book["entries"]]),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
-            "tracker_limit": MAX_TRACKERS, "tracker_book": tracker_book.Book().snapshot()}
+            "tracker_limit": MAX_TRACKERS, "tracker_book": book}

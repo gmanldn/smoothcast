@@ -435,6 +435,13 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm);border-width:0 0 1px;border-radius:0;min-height:36px;font-size:.84rem}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
 #magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px;font-size:.84rem}
+#magnetSettingsPanel .magnet-ticks{gap:0;min-width:0}
+#magnetSettingsPanel .magnet-ticks-scroll{max-height:22rem;overflow-y:auto}
+#magnetSettingsPanel .magnet-ticks li{display:flex;align-items:center;gap:var(--sc-space-sm);border-bottom:var(--hair)}
+#magnetSettingsPanel .magnet-ticks label{display:flex;flex:1;align-items:center;gap:var(--sc-space-md);min-width:0;min-height:44px;margin:0;padding:0}
+#magnetSettingsPanel .magnet-ticks input{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
+#magnetSettingsPanel .magnet-ticks span{min-width:0;overflow-wrap:anywhere;color:var(--text);font-size:.86rem}
+#magnetSettingsPanel .magnet-ticks small{display:block;margin:0;font-size:.74rem}
 #magnetSettingsPanel .tracker-manager .queue-actions button{min-height:32px;padding:var(--sc-space-xs) var(--sc-space-md);font-size:.84rem}
 #magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0;border-top:1px solid var(--line)}
 #magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%;padding:6px 0 var(--sc-space-xs);font-size:.88rem;font-weight:650}

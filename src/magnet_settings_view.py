@@ -8,6 +8,23 @@ def panel_html() -> str:
 <h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
 <p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
 <form id="magnetSettingsForm">
+<div class="tracker-manager">
+<div class="tracker-heading"><h5>Torrent search links</h5><span id="magnetLinkCount" class="field-hint"></span></div>
+<p class="field-hint">Ticked links appear in Find, under Magnet search results, as “Search …” links that open in your browser. SmoothCast never fetches them. The starting list is open and lawful catalogues.</p>
+<ul id="magnetLinkRows" class="magnet-ticks" aria-label="Torrent search links"></ul>
+<label class="host-setting" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" type="text" maxlength="60" autocomplete="off"></label>
+<label class="host-setting" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
+<div class="queue-actions"><button id="magnetLinkAdd" type="button" class="secondary">Add link</button><button id="magnetLinkAll" type="button" class="secondary">Tick all links</button><button type="submit">Save links</button></div>
+<p id="magnetLinkFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</div>
+<div class="tracker-manager">
+<div class="tracker-heading"><h5>Trackers</h5><span id="magnetTickCount" class="field-hint"></span></div>
+<p class="field-hint">Public announce endpoints from SmoothCast’s bundled and published lists. Ticked trackers are tried first. Each one learns your IP and the selected infohash.</p>
+<ul id="magnetTrackerTicks" class="magnet-ticks magnet-ticks-scroll" aria-label="Public trackers"></ul>
+<div class="queue-actions"><button id="magnetTrackerAll" type="button" class="secondary">Tick all trackers</button><button type="submit">Save trackers</button></div>
+<p id="magnetTickFeedback" class="field-hint" role="status" aria-live="polite"></p>
+</div>
+<h5>Catalogues and peer discovery</h5>
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingArchive"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox" aria-describedby="magnetArchiveHelp"><span id="magnetArchiveHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds public-domain and openly licensed films held by the Internet Archive. <span id="magnetHealthArchive"></span></span></label>
 <label class="host-setting" for="magnetSettingWebtorrent"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox" aria-describedby="magnetWebtorrentHelp"><span id="magnetWebtorrentHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds the reviewed WebTorrent open-film catalogue to Find results. <span id="magnetHealthWebtorrent"></span></span></label>
@@ -16,7 +33,7 @@ def panel_html() -> str:
 <label class="host-setting" for="magnetSettingDht"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox" aria-describedby="magnetDhtHelp"><span id="magnetDhtHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds peers without any tracker, so downloads still start when trackers are down. Default on; needs a qualified peer-capable worker.</span></label>
 </div>
 <div class="tracker-manager">
-<div class="tracker-heading"><h5>My trackers</h5><span id="magnetTrackerCount" class="field-hint"></span></div>
+<div class="tracker-heading"><h6>My trackers, in priority order</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
 <p class="field-hint">Your priority list. New authorised downloads try these before the managed list. Trackers are public announce endpoints, not title catalogues.</p>
 <ul id="magnetTrackerRows" aria-label="My trackers in priority order"></ul>
 <label class="host-setting" for="magnetTrackerImport"><strong>Add trackers</strong>
@@ -41,7 +58,87 @@ def settings_script() -> str:
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
-let magnetTrackerLimit=32;
+let magnetTrackerLimit=32,magnetLinkLimit=24,magnetLinkDraft=[],magnetSavedLinks=[],magnetLinkEditing=-1;
+const magnetCatalogue=new Set(),magnetTickBoxes=new Map();
+function magnetTickRow(text,note){
+  const row=document.createElement("li"),label=document.createElement("label"),box=document.createElement("input"),words=document.createElement("span");
+  box.type="checkbox";words.textContent=text;label.append(box,words);
+  if(note){const hint=document.createElement("small");hint.className="field-hint";hint.textContent=note;words.append(hint)}
+  row.append(label);return {row,box};
+}
+function countMagnetLinks(){$("magnetLinkCount").textContent=magnetLinkDraft.filter(l=>l.on).length+" of "+magnetLinkDraft.length+" ticked"}
+function resetMagnetLinkEditor(){magnetLinkEditing=-1;$("magnetLinkName").value="";$("magnetLinkUrl").value="";$("magnetLinkAdd").textContent="Add link"}
+function paintMagnetLinks(){
+  const list=$("magnetLinkRows");list.replaceChildren();
+  magnetLinkDraft.forEach((link,i)=>{
+    const {row,box}=magnetTickRow(link.name,link.url),actions=document.createElement("div");
+    box.checked=link.on;box.addEventListener("change",()=>{link.on=box.checked;countMagnetLinks();$("magnetLinkFeedback").textContent="Unsaved changes."});
+    actions.className="tracker-row-actions";
+    for(const verb of ["Edit","Remove"]){
+      const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=verb;
+      button.setAttribute("aria-label",verb+" "+link.name);
+      button.addEventListener("click",()=>{
+        if(verb==="Edit"){magnetLinkEditing=i;$("magnetLinkName").value=link.name;$("magnetLinkUrl").value=link.url;$("magnetLinkAdd").textContent="Update link";$("magnetLinkName").focus();return}
+        magnetLinkDraft.splice(i,1);resetMagnetLinkEditor();paintMagnetLinks();$("magnetLinkFeedback").textContent="Removed. Save links to apply.";
+      });
+      actions.append(button);
+    }
+    row.append(actions);list.append(row);
+  });
+  countMagnetLinks();
+}
+function addMagnetLink(){
+  const name=$("magnetLinkName").value.trim(),url=$("magnetLinkUrl").value.trim(),feedback=$("magnetLinkFeedback");
+  if(!name||!/^https?:\/\/[^\s\/@{}]+[\/?#]\S*$/i.test(url)||!url.includes("{query}")){feedback.textContent="Give a name and an http or https address containing {query} after the site name.";return}
+  if(magnetLinkDraft.some((l,i)=>l.url===url&&i!==magnetLinkEditing)){feedback.textContent="That address is already listed.";return}
+  if(magnetLinkEditing>=0&&magnetLinkDraft[magnetLinkEditing])Object.assign(magnetLinkDraft[magnetLinkEditing],{name,url});
+  else if(magnetLinkDraft.length>=magnetLinkLimit){feedback.textContent="Maximum "+magnetLinkLimit+" links. Remove one first.";return}
+  else magnetLinkDraft.push({name,url,on:true});
+  resetMagnetLinkEditor();paintMagnetLinks();feedback.textContent="Unsaved changes. Save links to apply.";
+}
+// Find calls this for the shown query. The browser opens these; nothing here requests them.
+function paintMagnetSearchLinks(q){
+  const box=$("magnetSearchLinks");if(!box)return;
+  box.replaceChildren();
+  if(!q||lastRoom?.can_rename!==true)return;
+  for(const link of magnetSavedLinks){
+    const href=link.url.split("{query}").join(encodeURIComponent(q));
+    if(!link.on||!/^https?:\/\//i.test(href))continue;
+    const a=document.createElement("a");a.className="find-watch-chip";a.href=href;a.target="_blank";a.rel="noopener noreferrer";
+    a.textContent="Search "+link.name;box.append(a);
+  }
+}
+function tickedTrackers(){return new Set(trackerDraft().map(v=>trackerCandidate(v)||v))}
+function paintTrackerTicks(){
+  const list=$("magnetTrackerTicks");if(!list)return;
+  const ticked=tickedTrackers();
+  for(const url of magnetCatalogue){
+    let box=magnetTickBoxes.get(url);
+    if(!box){
+      const made=magnetTickRow(url);box=made.box;magnetTickBoxes.set(url,box);list.append(made.row);
+      box.addEventListener("change",()=>tickTracker(url,box));
+    }
+    box.checked=ticked.has(url);
+  }
+  $("magnetTickCount").textContent=ticked.size+" ticked (limit "+magnetTrackerLimit+") of "+magnetCatalogue.size;
+}
+function tickTracker(url,box){
+  const draft=trackerDraft(),feedback=$("magnetTickFeedback");
+  if(box.checked){
+    const merged=mergeTrackerDraft(draft,[url],magnetTrackerLimit);
+    if(merged.error){box.checked=false;feedback.textContent=merged.error;return}
+    setTrackerDraft(merged.entries);
+  }else setTrackerDraft(draft.filter(v=>trackerCandidate(v)!==url));
+  feedback.textContent="Unsaved changes. Save trackers to apply.";
+}
+function tickAllTrackers(){
+  const draft=trackerDraft(),ticked=tickedTrackers(),rest=[...magnetCatalogue].filter(url=>!ticked.has(url));
+  const add=rest.slice(0,Math.max(0,magnetTrackerLimit-ticked.size));
+  const merged=mergeTrackerDraft(draft,add,magnetTrackerLimit),feedback=$("magnetTickFeedback");
+  if(merged.error){feedback.textContent=merged.error;return}
+  setTrackerDraft(merged.entries);
+  feedback.textContent=(rest.length>add.length?"Ticked "+add.length+" more; the limit is "+magnetTrackerLimit+". The managed list switch below still adds others.":"All listed trackers are ticked.")+" Save trackers to apply.";
+}
 function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elements)el.disabled=!on;if(on)paintMagnetTrackers()}
 function trackerDraft(){return $("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)}
 function trackerCandidate(value){
@@ -65,8 +162,12 @@ function mergeTrackerDraft(current, additions, limit){
   if(entries.length>limit)return {error:"Maximum "+limit+" distinct trackers. Remove an entry first.",entries:current};
   return {entries,error:null};
 }
-function setTrackerDraft(entries){$("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers()}
+function setTrackerDraft(entries){
+  for(const value of entries){const url=trackerCandidate(value);if(url)magnetCatalogue.add(url)}
+  $("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers();
+}
 function paintMagnetTrackers(){
+  paintTrackerTicks();
   const list=$("magnetTrackerRows"),count=$("magnetTrackerCount");if(!list||!count)return;
   const entries=trackerDraft();count.textContent=entries.length+" / "+magnetTrackerLimit;
   list.replaceChildren();
@@ -132,7 +233,14 @@ function renderMagnetSettings(data){
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
   if(Number.isSafeInteger(data.tracker_limit)&&data.tracker_limit>0)magnetTrackerLimit=data.tracker_limit;
+  if(Number.isSafeInteger(data.search_link_limit)&&data.search_link_limit>0)magnetLinkLimit=data.search_link_limit;
+  if(data.search_links){
+    magnetSavedLinks=data.search_links.map(l=>({...l}));magnetLinkDraft=data.search_links.map(l=>({...l}));
+    resetMagnetLinkEditor();paintMagnetLinks();
+  }
   setTrackerDraft(policy.trackers);
+  for(const url of data.tracker_catalogue||[])magnetCatalogue.add(url);
+  paintTrackerTicks();
   if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;renderManagedTrackers(data.tracker_book);renderTrackerLists(data.tracker_book)}
   renderMagnetHealth(health);
 }
@@ -163,6 +271,10 @@ async function loadMagnetSettings(){
   }finally{magnetSettingsLoading=false}
 }
 $("magnetSettingTrackers").addEventListener("input",paintMagnetTrackers);
+$("magnetLinkAdd").addEventListener("click",addMagnetLink);
+for(const id of ["magnetLinkName","magnetLinkUrl"])$(id).addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();addMagnetLink()}});
+$("magnetLinkAll").addEventListener("click",()=>{for(const link of magnetLinkDraft)link.on=true;paintMagnetLinks();$("magnetLinkFeedback").textContent="All ticked. Save links to apply."});
+$("magnetTrackerAll").addEventListener("click",tickAllTrackers);
 $("magnetTrackerAdd").addEventListener("click",()=>addMagnetTrackers($("magnetTrackerImport").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),true));
 $("magnetTrackerBundled").addEventListener("click",()=>{if(magnetDefaults)addMagnetTrackers(magnetDefaults.trackers||[])});
 $("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults){renderMagnetSettings({policy:magnetDefaults});$("magnetTrackerFeedback").textContent="Defaults restored to draft; save to apply."}});
@@ -192,6 +304,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
     trackers:merged.entries,
     use_harvested_trackers:$("magnetSettingHarvested").checked};
   if(Object.keys(lists).length)policy.tracker_lists=lists;
+  policy.search_links=magnetLinkDraft;
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}

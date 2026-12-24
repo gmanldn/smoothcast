@@ -961,7 +961,7 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Sound and subtitles", ("settings-sound-subtitles",)),
     ("Appearance and updates", ("settings-appearance",)),
     ("Library and folders", ("hostFolders",)),
-    ("Room and network", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel", "magnetSettingsPanel")),
+    ("Room, network and torrents", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel", "magnetSettingsPanel")),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )
