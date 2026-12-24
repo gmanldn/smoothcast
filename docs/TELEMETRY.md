@@ -16,6 +16,24 @@ Publication sends the bounded JSON update via stdin rather than command-line arg
 Every explicit publish attempt reserves a persistent 900-second local cooldown before collection or network access. Concurrent processes share the same per-install attempt state; failed and unchanged attempts also consume the cooldown. Preview does not reserve or require network access. `--state` overrides the private attempt state path for testing or a separately enrolled installation; keep scheduled invocations on the same state path. An unavailable state store fails closed. After a backward wall-clock adjustment the first attempt resets the cooldown.
 
 
+## Error detail (#9280)
+
+Two error codes are emitted by many unrelated places, so a snapshot may also
+carry `error_detail`, counted over the same window as `errors`:
+
+- `runtime.shutdown_slow`: one count per slow or failed shutdown step, keyed by
+  the step name (the closed set `shutdown_plan.STEPS`), plus `over_budget` when
+  the whole exit went over its budget and a step was named, and
+  `over_budget_only` when it went over with no step over its own limit.
+- `runtime.background_job_failed`: one count per job label from the closed set
+  `error_log.BACKGROUND_SITES`, or `unlabelled`.
+
+Only these labels and integer counts are exported. A name outside the closed
+set is counted as `other`; durations, messages, paths and exception text never
+leave the host. The field is absent when there is nothing to report, and
+snapshots without it stay valid. As with any new field, upgrade every enrolled
+publisher first: an older publisher refuses a ring that contains it.
+
 ## Process-local command timings (#1248)
 
 The existing activity recorder worker samples the running application's latest
