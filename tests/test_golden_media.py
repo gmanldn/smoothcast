@@ -11,12 +11,17 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import find_classify
 import golden_media as golden
+import portal_catalogue_art
 import portal_external_identify
+import portal_find_watch
 import portal_uploads
 from test_find_regress_tmdb import Magnets
 from test_portal import PIN, PortalRig
@@ -47,13 +52,15 @@ def _events(text):
     return events
 
 
-def _find(example, fetch, monkeypatch):
+def _find(example, fetch, monkeypatch, *, lookups=True, tmdb=None, after=None):
     """What the page receives: the progressive stream, the plain reply and suggestions."""
     monkeypatch.setattr(portal_external_identify, "_fetcher", lambda *args: fetch)
     rig = PortalRig()
     try:
         rig.server.link_readiness_provider = Provider()
-        rig.server.title_lookup_enabled = lambda: True
+        rig.server.title_lookup_enabled = lambda: lookups
+        if tmdb is not None:
+            rig.server.find_watch = tmdb
         rig.server.find_suggest_fetch = fetch
         session = rig.server.login("127.0.0.1", PIN, "Host")
         body = {"q": example.query}
@@ -61,6 +68,8 @@ def _find(example, fetch, monkeypatch):
         plain = json.loads(_call(rig, "/api/search/magnets", session, body))
         suggestions = json.loads(_call(rig, "/api/find/suggest", session,
                                        {**body, "online": True}))["suggestions"]
+        if after is not None:
+            after(rig, session, plain)
     finally:
         rig.close()
     return events, plain, suggestions
@@ -90,6 +99,82 @@ def test_golden_example_through_find(example, monkeypatch):
         assert payload["metadata_coverage"] == dict.fromkeys(
             ("film", "show", "music", "book"), "searched")
     _check(example, events, plain, suggestions)
+
+
+def _stub_pictures(monkeypatch):
+    """Serve a drawn picture for any catalogue address and record which were asked."""
+    asked = []
+
+    def picture(url, *_):
+        assert portal_catalogue_art.image_url(url) == url, url  # the real fetch would take it
+        asked.append(url)
+        return SimpleNamespace(data=golden.union_jack_png(), mime="image/png")
+
+    monkeypatch.setattr(portal_catalogue_art, "candidate_art", picture)
+    return asked
+
+
+def _picture(rig, session, path):
+    status, raw, _ = rig.request("GET", path, cookie=f"sc_portal_session={session[0]}")
+    return status, raw
+
+
+@pytest.mark.parametrize("example", [e for e in golden.EXAMPLES if e.artwork], ids=lambda e: e.query)
+def test_golden_artwork_is_served_by_the_host_and_only_with_lookups_on(example, monkeypatch):
+    asked = _stub_pictures(monkeypatch)
+
+    def view(rig, session, plain):
+        path = next(work["poster"] for work in plain["works"] if work["kind"] == example.kind)
+        assert _picture(rig, session, path) == (200, golden.union_jack_png())
+        assert [urlsplit(url).netloc.endswith("-ssl.mzstatic.com") for url in asked] == [True]
+        rig.server.title_lookup_enabled = lambda: False  # switched off after the search
+        assert _picture(rig, session, path)[0] == 404 and len(asked) == 1
+
+    _find(example, golden.Replay(), monkeypatch, after=view)
+    events, plain, _ = _find(example, golden.Replay(), monkeypatch, lookups=False)
+    for payload in (plain, *(data for name, data in events if name in ("works", "final"))):
+        text = json.dumps(payload)
+        assert '"poster"' not in text and "art_url" not in text and "mzstatic" not in text
+
+
+def test_golden_film_shows_its_poster_when_a_tmdb_key_is_saved(monkeypatch):
+    """No keyless catalogue reply carries the Dogma film poster; TMDB (stubbed here) does."""
+    address = "https://image.tmdb.org/t/p/w500/dogma.jpg"
+    tmdb = SimpleNamespace(configured=lambda: True, film_details=lambda works: [
+        {**work, "poster_url": address} if (work["kind"], work["title"], work.get("year"))
+        == ("film", "Dogma", 1999) else work for work in works])
+    asked = _stub_pictures(monkeypatch)
+
+    def view(rig, session, plain):
+        [film] = [w for w in plain["works"] if w["kind"] == "film" and w.get("year") == 1999
+                  and w["title"] == "Dogma"]
+        assert _picture(rig, session, film["poster"])[0] == 200 and asked == [address]
+
+    _find(golden.EXAMPLES[0], golden.Replay(), monkeypatch, tmdb=tmdb, after=view)
+
+
+def test_originals_lead_tributes_karaoke_and_later_covers():
+    def song(title, artist, year, ident):
+        return {"kind": "music", "title": title, "artist": artist, "year": year,
+                "query_match": True, "provider": "Apple", "provider_id": ident}
+
+    rows = [song("Song", "Famous Tribute", 1980, 1), song("Song (Karaoke Version)", "Backing", 1981, 2),
+            song("Song", "Later Band", 2006, 3), song("Song (Radio Mix)", "Famous", 1997, 4),
+            song("Song", "The Cover Girls", 1999, 5)]
+    order = [w["artist"] for w in find_classify.matching_works("Song", rows)]
+    assert order == ["The Cover Girls", "Later Band", "Famous", "Famous Tribute", "Backing"]
+    asked = find_classify.matching_works("Song karaoke", rows)
+    assert asked[0]["artist"] == "Backing"  # karaoke asked for, so it is not pushed down
+
+
+def test_catalogue_pictures_are_bounded_and_only_from_fetchable_addresses():
+    server = SimpleNamespace(title_lookup_enabled=lambda: True)
+    art = "https://is1-ssl.mzstatic.com/image/thumb/Music/a/b/c.jpg/100x100bb.jpg"
+    works = [{"kind": "music", "title": str(n), "art_url": art} for n in range(20)]
+    works.append({"kind": "book", "title": "x", "art_url": "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"})
+    shown = portal_find_watch.catalogue_art(server, "me", works)
+    assert [("poster" in work) for work in shown] == [True] * 6 + [False] * 15
+    assert not any("art_url" in work for work in shown)
 
 
 def _upload_picture(rig, session, data):

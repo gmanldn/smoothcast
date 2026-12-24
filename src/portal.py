@@ -2592,8 +2592,8 @@ class _Handler(BaseHTTPRequestHandler):
                     query, finish = body.get("q"), None
                     if progressive and isinstance(query, str) and 3 <= len(query.strip()) <= 200:
                         def classify(once, coverage):
-                            return find_classify.classify_with_works(
-                                query, once, body.get("kind"), coverage=coverage)[2]
+                            return portal_find_watch.catalogue_art(self.server, owner, find_classify.classify_with_works(
+                                query, once, body.get("kind"), coverage=coverage)[2])
                         lookup, finish = find_lookup.publish_early(
                             lookup, classify, lambda data: send_event("works", data),
                             partial(portal_find_watch.enrich_works, self.server, owner))
