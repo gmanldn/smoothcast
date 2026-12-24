@@ -1,0 +1,131 @@
+"""Integrated executor and durable journal under one owner fence."""
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import service_rollout as sr
+from service_rollout_journal import Intent, Journal, Receipt, RecoveryProof
+from service_rollout_owner import JournalledOwner
+from upgrade_service_plan import ServiceStep
+
+OLD, NEW, NEXT = (c * 40 for c in "abc")
+FIRST = Intent("mesh", 1, OLD, "old-birth", NEW)
+
+
+class Lifecycle:
+    def __init__(self):
+        self.current = sr.LoadedService("mesh", OLD, "old-birth")
+        self.locked = False
+        self.events = []
+        self.fail = False
+        self.owned = True
+
+    @contextmanager
+    def fence(self):
+        if self.locked:
+            yield None
+            return
+        self.locked = True
+        try:
+            yield self
+        finally:
+            self.locked = False
+
+    def observe(self):
+        assert self.locked
+        return sr.Observation(self.current, True, True)
+
+    def evidence(self, request):
+        assert self.locked
+        return ServiceStep(request.candidate, "control", True, True, True,
+                           False, True, False, service="mesh")
+
+    def replace(self, request):
+        assert self.locked and self.current == request.previous
+        self.events.append("replace")
+        self.current = sr.LoadedService("mesh", request.candidate, "new-" + request.operation)
+        if self.fail:
+            raise OSError("manager failed after replacement")
+
+    def restore(self, request):
+        assert self.locked and self.current.sha == request.candidate
+        self.events.append("restore")
+        self.current = sr.LoadedService("mesh", request.previous.sha, "restored-" + request.operation)
+
+    def recovery_proof(self, intent):
+        assert self.locked
+        return RecoveryProof(intent.serial, self.current.service, self.current.sha,
+                             self.current.instance, self.owned, True, True)
+
+
+@pytest.fixture
+def world(tmp_path):
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    journal = Journal(directory / "mesh.sqlite", "mesh")
+    journal.initialise()
+    manager = Lifecycle()
+    return journal, manager, JournalledOwner(journal, manager)
+
+
+def test_real_journal_commits_then_rejects_replay_and_rolls_back_only_target(world):
+    journal, manager, owner = world
+    first = sr.Request(manager.current, NEW, "1")
+    assert sr.execute(owner, first).state == "committed"
+    assert journal.read() == Receipt(1, "committed", FIRST)
+    assert sr.execute(owner, first).state == "deferred"
+    manager.fail = True
+    second = sr.Request(manager.current, NEXT, "2")
+    assert sr.execute(owner, second).state == "rolled_back"
+    assert journal.read().phase == "rolled_back" and journal.read().serial == 2
+    assert manager.current.sha == NEW
+    assert manager.events == ["replace", "replace", "restore"]
+
+
+def test_unresolved_intent_blocks_new_operations_until_owner_proves_recovery(world):
+    journal, manager, owner = world
+    assert journal.record(FIRST, "intent")
+    manager.current = sr.LoadedService("mesh", NEW, "new-birth")
+    next_request = sr.Request(manager.current, NEXT, "2")
+    assert sr.execute(owner, next_request).state == "deferred"
+    manager.owned = False
+    assert owner.recover().state == "recovery"
+    assert journal.read().phase == "intent"
+    manager.owned = True
+    assert owner.recover() == sr.Outcome("committed", "verified_recovery")
+    assert sr.execute(owner, next_request).state == "committed"
+    assert manager.events == ["replace"]
+
+
+def test_fence_and_durable_intent_are_required_for_mutation(world):
+    journal, manager, owner = world
+    request = sr.Request(manager.current, NEW, "1")
+    with manager.fence():
+        assert sr.execute(owner, request).state == "deferred"
+        assert owner.recover().state == "deferred"
+    with owner.reserve(request) as tx:
+        with pytest.raises(RuntimeError, match="durable intent"):
+            tx.replace()
+        assert tx.record("intent")
+    with pytest.raises(RuntimeError, match="fence released"):
+        tx.replace()
+    assert manager.events == []
+    assert journal.read().phase == "intent"
+
+
+@pytest.mark.parametrize("operation", ["0", "2", "01", "other"])
+def test_noncanonical_serial_cannot_mutate(world, operation):
+    journal, manager, owner = world
+    assert sr.execute(owner, sr.Request(manager.current, NEW, operation)).state == "deferred"
+    assert journal.read().phase == "idle" and not manager.events
+
+
+def test_missing_journal_does_not_reenrol_or_mutate(world):
+    journal, manager, owner = world
+    journal.path.unlink()
+    assert sr.execute(owner, sr.Request(manager.current, NEW, "1")).state == "recovery"
+    assert not journal.path.exists() and not manager.events
