@@ -498,7 +498,13 @@ def test_unreachable_room_shows_compact_recovery_strip_and_retry_recovers(extern
           Math.round(el.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height)])
           .filter(([, w, h]) => w < 44 || h < 44),
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }""")
-    assert strip["line"].startswith("Can't reach SmoothCast") and "Showing the room as it was" in strip["line"], strip
+    assert strip["line"].startswith("Reconnecting to SmoothCast"), strip
+    assert page.locator("#errorDash").inner_text().strip() == "", "outage must not publish a duplicate dashboard error"
+    assert page.locator("#recoveryStrip").bounding_box()["height"] <= 104, strip
+    assert page.locator("#recoveryStrip summary").is_visible()
+    page.locator("#recoveryStrip summary").click()
+    assert "Showing the room as it was" in page.locator("#recoveryDetail").inner_text()
+    page.locator("#recoveryStrip summary").click()
     assert strip["small"] == [] and strip["sideways"] == 0, strip
     # A control refused while the room is down never flips the card (act() guards run first).
     before = page.evaluate("document.getElementById('state').textContent")
