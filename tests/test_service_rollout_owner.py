@@ -1,6 +1,5 @@
 """Integrated executor and durable journal under one owner fence."""
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 import sys
 
