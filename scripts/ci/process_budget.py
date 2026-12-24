@@ -193,12 +193,15 @@ def _unwrapped(cmd: list[str]) -> list[str]:
 
 
 def tiny_eligible(cmd: list[str]) -> bool:
-    """``ruff check`` or ``python -m compileall``: sub-second, a few tens of MiB."""
+    """``ruff check``, ``python -m compileall`` or the weak-test delta: short, a few tens of MiB."""
     args = _unwrapped(cmd)
     if not args:
         return False
     if Path(args[0]).name == "ruff":
         return args[1:2] == ["check"]
+    # AST-only and 28 MiB (#8387): behind the heavy permit, ship never got a verdict on a busy host.
+    if args[1:2] == ["scripts/ci/weak_test_delta.py"]:
+        return True
     return "-m" in args[:2] and len(args) > 2 and args[args.index("-m") + 1] == "compileall"
 
 
