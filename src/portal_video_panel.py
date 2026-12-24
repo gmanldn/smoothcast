@@ -89,7 +89,6 @@ STYLE = r"""<style>
 #videoPanel h4{margin:var(--sc-space-sm) 0 var(--sc-space-xs);font-size:.9rem}
 #videoPanel .video-groups{margin-top:0;column-gap:var(--sc-space-sm)}
 #videoPanel .video-signal{grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr));margin-bottom:var(--sc-space-xs)}
-@media(pointer:fine) and (min-width:761px){#videoPanel input[data-video-range],#videoPanel input[data-video-mirror][type=number],#videoPanel .video-row select,#videoPanel .video-local-grid input,#videoPanel .video-local-grid select,#videoPanel .video-tools button,#videoPanel .video-reset{min-height:32px}#videoPanel .video-row select{margin-top:0}}
 @media(pointer:coarse),(max-width:760px){#videoPanel .video-help summary{width:2.75rem;height:2.75rem}}
 </style>"""
 
