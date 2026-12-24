@@ -25,7 +25,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+import catalogue_maintenance
 import link_acquisition
+import mesh_upload_cache
 import settings
 import task_runtime
 from config_defaults import DEFAULTS
@@ -61,6 +63,7 @@ class DaemonLinks:
         self._log = log
         self._lock = threading.Lock()
         self._closed = False
+        self._catalogue_scope: task_runtime.Scope | None = None
         self.provider: Any = None
 
     def attach(self) -> None:
@@ -76,6 +79,32 @@ class DaemonLinks:
             self._report("SmoothCast link acquisition unavailable: " + type(exc).__name__)
             return
         self._start_search(provider)
+        self._start_catalogue_maintenance()
+
+    def _current_catalogue_provider(self):
+        with self._lock:
+            stopping = getattr(self.server, "stopping", None)
+            if self._closed or (stopping is not None and stopping.is_set()):
+                return None
+            return self.provider
+
+    def _start_catalogue_maintenance(self) -> None:
+        if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+            return
+        with self._lock:
+            if (self._closed or self._catalogue_scope is not None
+                    or "magnet" not in getattr(self.provider, "kinds", ())):
+                return
+            runtime = task_runtime.shared()
+            scope = runtime.scope()
+            self._catalogue_scope = scope
+            thread = runtime.spawn_daemon(
+                "room-catalogue-maintenance", scope,
+                lambda worker_scope: catalogue_maintenance.run(
+                    worker_scope, self._current_catalogue_provider, self._report))
+            if thread is None:
+                scope.cancel()
+                self._catalogue_scope = None
 
     def _start_search(self, provider) -> None:
         prepare = self._prepare
@@ -147,18 +176,14 @@ class DaemonLinks:
                     or any(provider.capabilities().values())):
                 return
 
-            def deliver(owner, path, cast=None) -> None:
-                # The room's authenticated queue authority; casts only for "Cast now" (#8641).
-                server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                              "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                              "_portal_auth_key": owner})
-
             server.link_jobs = link_acquisition.LinkJobs(
-                self.root, provider, deliver, server.session_key_active)
+                self.root, provider, mesh_upload_cache.link_delivery(server), server.session_key_active)
 
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            if self._catalogue_scope is not None:
+                self._catalogue_scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
         if jobs is not None:
             jobs.close()

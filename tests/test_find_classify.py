@@ -82,8 +82,9 @@ def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
         lookup=fake(("film", "Example Film trailer")))
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
-def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
@@ -95,17 +96,19 @@ def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
 
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
-def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
-    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    lookup = fake(("film", "Other Film")) if status in (429, 503) else fake(("film", "Example Film"))
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
     assert exc.value.status == status
 
 
-def test_revocation_during_metadata_lookup_prevents_partial_response():
+@pytest.mark.parametrize("status", [429, 503])
+def test_revocation_during_metadata_lookup_prevents_partial_response(status):
     revoked = False
 
     def lookup(name):
@@ -114,7 +117,7 @@ def test_revocation_during_metadata_lookup_prevents_partial_response():
         return [{"kind": "film", "title": name}]
 
     def search():
-        raise la.LinkError(503, "fixture failure")
+        raise la.LinkError(status, "fixture failure")
 
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
@@ -449,3 +452,33 @@ def test_cast_attribution_requires_reviewed_film_match(patch, expected):
     assert "identity_id" not in works[0]
     assert "catalogue_url" not in works[0]
     assert "magnet" not in works[0]
+
+
+def test_find_keeps_compound_title_variants_in_film_and_tv_catalogues(monkeypatch):
+    from types import SimpleNamespace
+    import external_identify
+    from find_classify import matching_works
+
+    monkeypatch.setattr(external_identify.find_film_wikidata, "CastLookup",
+                        lambda *args: SimpleNamespace(ready=lambda: False, close=lambda: None))
+    films = ["Kingsman: The Secret Service", "Kingsman: The Golden Circle",
+             "The King's Man", "Man of Kings", "Kingsmanlike"]
+    shows = ["Kingsman Stories", "The King's Man Chronicles", "Kings of the Mountain"]
+
+    def fetch(url):
+        if "itunes.apple.com" in url:
+            return {"results": [
+                {"kind": "feature-movie", "trackName": title, "trackId": i,
+                 "releaseDate": "2021-01-01"} for i, title in enumerate(films, 1)
+            ]}
+        if "api.tvmaze.com" in url:
+            return [{"show": {"id": i, "name": title}} for i, title in enumerate(shows, 1)]
+        raise AssertionError(url)
+
+    movies = external_identify.find_title_candidates("kings man", "film", fetch)
+    television = external_identify.find_title_candidates("kings man", "show", fetch)
+    assert {row["title"] for row in movies} == set(films[:3])
+    assert {row["title"] for row in television} == set(shows[:2])
+    works = matching_works("kings man", movies + television)
+    assert {row["title"] for row in works} == set(films[:3] + shows[:2])
+    assert all(row["match_rank"] == 1 and "magnet" not in row for row in works)

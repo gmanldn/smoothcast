@@ -275,8 +275,10 @@ class Book:
         off = off if isinstance(off, list) else []
         return tuple(name for name in SOURCES if name not in off)
 
-    def set_sources(self, choice: object) -> bool:
-        """Persist which published lists to harvest; the cached rows stay until they age out."""
+    def set_sources(self, choice: object, *, enabled: bool | None = None) -> bool:
+        """Persist list choices and optional harvest switch in one book transaction."""
+        if enabled is not None and type(enabled) is not bool:
+            raise ValueError("Harvested trackers must be on or off.")
         if (not isinstance(choice, dict) or not choice or set(choice) - set(SOURCES)
                 or any(type(v) is not bool for v in choice.values())):
             raise ValueError("Choose tracker lists from the published list names, on or off.")
@@ -287,6 +289,8 @@ class Book:
             if len(off) == len(SOURCES):
                 raise ValueError("Keep at least one published tracker list on.")
             data["sources_off"] = sorted(off)
+            if enabled is not None:
+                data["enabled"] = enabled
         return self.store.update(update)
 
     def due_sources(self) -> tuple[str, ...]:

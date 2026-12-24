@@ -11,6 +11,7 @@ from __future__ import annotations
 import pathlib
 
 import portal_routing
+from portal_errors import PortalRequestError
 
 
 PATHS = {"/api/update"}
@@ -41,10 +42,19 @@ def route(handler, method: str, path: str) -> bool:
         return False
     if policy.auth and not handler._authorized(path, method, csrf=policy.csrf):
         return True
-    # POST is throttled by the caller's route gate; GET reaches this module first.
+    # POST is throttled below, once the body says whether it reads or changes (#9022).
     if method == "GET" and policy.throttle and handler._throttle(policy.throttle):
         return True
-    handler._body_cache = handler._body() if method == "POST" else {}
+    handler._body_cache = {}
+    if method == "POST":
+        try:
+            handler._body_cache = handler._body()
+        except PortalRequestError:
+            if handler._throttle("mutation"):
+                return True
+            raise
+        if handler._throttle(portal_routing.body_throttle(policy.handler, handler._body_cache), body_read=True):
+            return True
     import portal_host_maintenance
     name = handler._body_cache.get("action")
     action = portal_host_maintenance.ACTIONS.get(name) if isinstance(name, str) else None

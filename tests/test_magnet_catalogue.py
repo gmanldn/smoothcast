@@ -176,6 +176,34 @@ def test_search_falls_back_to_like_without_fts5(tmp_path, monkeypatch):
         assert len(Catalogue._like_rows(conn, ["%"], ("archive", "webtorrent"))) == 1
 
 
+def test_fallback_matches_unicode_titles_and_decomposed_queries(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    lic = "https://creativecommons.org/licenses/by/3.0/"
+    titles = ("Amélie", "ÉTÉ À PARIS", "Ærø Film", "Straße", "CAFE\u0301")
+    assert db.observe("archive", [
+        {"id": f"{i:040x}", "title": title, "size": 1, "license": lic}
+        for i, title in enumerate(titles, 1)]) == len(titles)
+    assert db.observe("archive_texts", [
+        {"id": "aa" * 20, "title": "Björk 100%", "size": 1, "license": lic}]) == 1
+
+    def no_fts(_db):
+        raise sqlite3.OperationalError("no such module: fts5")
+
+    monkeypatch.setattr(Catalogue, "_ensure_title_index", staticmethod(no_fts))
+    for query, title in (("amelie", titles[0]), ("Ame\u0301lie", titles[0]),
+                         ("été paris", titles[1]), ("aero", titles[2]),
+                         ("strasse", titles[3]), ("café", titles[4])):
+        assert [row["title"] for row in db.search(query)] == [title]
+    assert [row["title"] for row in db.search("bjork", providers=("archive_texts",))] == ["Björk 100%"]
+    assert db.search("bjork", providers=("archive",)) == []
+    with closing(sqlite3.connect(db.path)) as conn:
+        assert len(Catalogue._like_rows(conn, ["100%"], ("archive_texts",))) == 1
+        assert Catalogue._like_rows(conn, ["1_0"], ("archive_texts",)) == []
+
+
 def test_commit_acknowledgement_survives_reopening(tmp_path, monkeypatch):
     import magnet_catalogue as mc
 

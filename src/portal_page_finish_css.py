@@ -556,8 +556,10 @@ CSS += r"""
 #playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
 #playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
 #playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-#playback .np-timeline>:is(#progress,#seek){grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
-#playback .np-timeline>:is(#progress,#seek)[hidden]{display:none}
+#playback .np-timeline>#timelineTrack{grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
+#playback #timelineTrack>:is(#progress,#seek){width:100%;margin:0;min-width:0}
+#playback #timelineTrack>:is(#progress,#seek)[hidden]{display:none}
+#playback #timelineTrack>#progress:not([hidden])~#timelineResumeMarker{top:50%}
 """
 
 # Final queue layer retains the exact owner-approved cascade order.
@@ -577,8 +579,7 @@ CSS += r"""
 #playback[data-mirror="true"] .np-time-labels>span:nth-child(2){text-align:center}
 #playback[data-mirror="true"] .np-time-labels>span:last-child{grid-column:3;text-align:right}
 #playback[data-mirror="true"] .np-time-labels small{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible}
-#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek){grid-column:1/-1;grid-row:2}
-#playback[data-mirror="true"] .np-timeline>:is(#progress,#seek)[hidden]{display:none}
+#playback[data-mirror="true"] .np-timeline>#timelineTrack{grid-column:1/-1;grid-row:2}
 #playback[data-mirror="true"][data-source-clock="false"] .np-time-labels>span:nth-child(2){display:none}
 #playback[data-mirror="true"] #seekHelp,#playback[data-mirror="true"] #sourceTabHint{margin:2px 0}
 @media(max-width:480px){

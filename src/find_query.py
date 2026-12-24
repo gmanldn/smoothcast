@@ -15,6 +15,14 @@ MIN_FUZZY_LEN = 5
 _OPERATORS = {"and", "or", "not", "to"}
 _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 _BRITISH = re.compile(r"(?<=\w{3})is(e|es|ed|er|ing|ation|ations)$")
+_COPY_ACT = re.compile(r"\b(?:tribute|karaoke)\b", re.I)
+_COPY_NOTE = re.compile(r"[(\[][^)\]]*\b(?:tribute|karaoke|cover|made famous by|originally performed|in the style of)\b", re.I)
+
+
+def copy_of_another(query: str, title: str, creator: str) -> bool:
+    """A declared tribute, karaoke or cover recording, unless the query asks for one."""
+    return (not re.search(r"\b(?:tribute|karaoke|cover)\b", query, re.I)
+            and bool(_COPY_ACT.search(creator) or _COPY_NOTE.search(title)))
 
 
 def within_one_edit(a: str, b: str) -> bool:
@@ -82,15 +90,63 @@ def title_identity_rank(query: object, title: object) -> int:
     return 0
 
 
+def _phrase(needle: list[str], haystack: list[str]) -> bool:
+    return bool(needle) and any(haystack[i:i + len(needle)] == needle
+                                for i in range(len(haystack) - len(needle) + 1))
+
+
+def _joined_once(words: list[str]):
+    for i, (left, right) in enumerate(zip(words, words[1:])):
+        if (left.isalpha() and right.isalpha() and min(len(left), len(right)) >= 2
+                and len(left) + len(right) >= 6):
+            yield words[:i] + [left + right] + words[i + 2:]
+
+
+def title_relevance_rank(query: object, title: object) -> int:
+    """Find-only relevance: exact (2), ordered phrase or spelling variant (1).
+
+    Allow one adjacent alphabetic join/split and internal apostrophe changes.
+    This is never work identity or evidence of downloadable media availability.
+    """
+    if (not isinstance(query, str) or not isinstance(title, str)
+            or not 0 < len(query) <= 200 or not 0 < len(title) <= 200):
+        return 0
+    wanted = re.findall(r"[^\W_]+", query.casefold())
+    actual = re.findall(r"[^\W_]+", title.casefold())
+    if not wanted or not actual:
+        return 0
+    if wanted == actual:
+        return 2
+    if _phrase(wanted, actual):
+        return 1
+
+    def words(value):
+        return re.findall(r"[^\W_]+", re.sub(r"(?<=\w)['’](?=\w)", "", value.casefold()))
+
+    wanted, actual = words(query), words(title)
+    # Ignore a leading definite article only for a nontrivial title.
+    if wanted[:1] == ["the"] and len("".join(wanted[1:])) >= 6:
+        wanted = wanted[1:]
+    if _phrase(wanted, actual):
+        return 1
+    if any(_phrase(variant, actual) for variant in _joined_once(wanted)):
+        return 1
+    if any(_phrase(wanted, variant) for variant in _joined_once(actual)):
+        return 1
+    return 0
+
+
 def release_mark(row, year, this_year=None):
     """``{"unreleased": True}`` for a later year or a store date still to come."""
     later = (year or 0) > (this_year or time.gmtime().tm_year)
     return {"unreleased": True} if later or row.get("unreleased") is True else {}
 
 
-def work_order(rows):
+def work_order(rows, query: str = ""):
     """Sort key for recognised works (#9016): unreleased last, then title match,
-    then the better-known film (Wikidata sitelinks, where the reply carried them)."""
+    then the better-known film (Wikidata sitelinks, where the reply carried them).
+    Music lists declared copies last and earlier releases first (#9188): a cover
+    never predates its original. Other kinds list newest first."""
     known = {}
     for row in rows:
         if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
@@ -100,7 +156,10 @@ def work_order(rows):
     def key(work):
         title = _normal(work["title"])
         links = known.get((title, work.get("year")), 0) if work["kind"] == "film" else 0
-        return (work.get("unreleased", False), -work["match_rank"], -links, -work.get("year", 0),
+        music = work["kind"] == "music"
+        copy = music and copy_of_another(query, work["title"], work.get("artist") or "")
+        released = work.get("year", 9999) if music else -work.get("year", 0)
+        return (work.get("unreleased", False), copy, -work["match_rank"], -links, released,
                 title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
 
     return key

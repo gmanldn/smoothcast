@@ -24,6 +24,7 @@ def clean_fields(row: dict, upload_id: str) -> dict:
                               or (upload_id if row.get("state") == "complete"
                                   and row.get("storage_only") is True else "")),
         "peer_received": row.get("peer_received") is True,
+        "owner": row.get("owner") is True,
         "verified_stat": ([int(value) for value in stat]
                           if isinstance(stat, list) and len(stat) == 3
                           and all(type(value) is int for value in stat) else None),
@@ -54,6 +55,29 @@ def record_recipient(owner, upload_id: str, node_id: str) -> bool:
             owner._save(strict=True)
         except OSError:
             entry["issued_to"] = issued
+            return False
+        return True
+
+
+def record_backup(owner, upload_id: str, node_id: str, sha256: str) -> bool:
+    """Like ``record_recipient``, for any completed owner upload and its full digest."""
+    if (not isinstance(node_id, str) or re.fullmatch(r"[0-9a-f]{32}", node_id) is None
+            or not isinstance(sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sha256) is None):
+        return False
+    with owner._lock:
+        entry = owner._entries.get(upload_id)
+        if (entry is None or entry.get("owner") is not True or entry["state"] != "complete"
+                or entry["source_digest"] not in ("", sha256)):
+            return False
+        previous = dict(entry)
+        issued = sorted({*entry.get("issued_to", []), node_id})
+        if len(issued) > 64:
+            return False
+        entry.update(source_digest=sha256, issued_to=issued)
+        try:
+            owner._save(strict=True)
+        except OSError:
+            owner._entries[upload_id] = previous
             return False
         return True
 

@@ -140,7 +140,8 @@ class ShareLedger:
     def note_started(self, upload_id: str, name: object, size: object,
                      contributor: object = "", participant: object = "", *,
                      storage_only: bool = False, source_digest: str = "",
-                     origin_node_id: str = "", origin_upload_id: str = "") -> None:
+                     origin_node_id: str = "", origin_upload_id: str = "",
+                     owner: bool = False) -> None:
         clean_name = _text(name, MAX_NAME)
         if not isinstance(upload_id, str) or not upload_id or not clean_name:
             return
@@ -155,7 +156,7 @@ class ShareLedger:
                 "source_digest": source_digest if re.fullmatch(r"[0-9a-f]{64}", source_digest or "") else "",
                 "origin_node_id": origin_node_id, "origin_upload_id": origin_upload_id,
                 "storage_upload_id": upload_id if storage_only else "", "issued_to": [],
-                "peer_received": False, "verified_stat": None,
+                "peer_received": False, "verified_stat": None, "owner": owner is True,
                 "started_at": now, "updated_at": now, "asked_by": "", "asked_at": 0.0}
             self._save()
 
@@ -264,6 +265,11 @@ class ShareLedger:
         """Persist a potential recipient before issuing a room-media ticket."""
         import share_ledger_transfer
         return share_ledger_transfer.record_recipient(self, upload_id, node_id)
+
+    def record_backup(self, upload_id: str, node_id: str, sha256: str) -> bool:
+        """Persist a backup holder before offering it one of the owner's files."""
+        import share_ledger_transfer
+        return share_ledger_transfer.record_backup(self, upload_id, node_id, sha256)
 
     def remove_with_revocation(self, public_id: str, origin_node_id: str,
                                content_key: str) -> list[str] | None:
