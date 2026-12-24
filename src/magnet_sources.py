@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import time
 
+import magnet_provider_defs
 import paths
 import tracker_book
 from store import Store
@@ -12,8 +13,7 @@ from magnet_settings_view import panel_html as panel_html, settings_script as se
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
 # from this file for a fetch. No search terms, guest identities or media names.
-ORIGINS = {"archive": "https://archive.org", "archive_texts": "https://archive.org",
-           "webtorrent": "https://webtorrent.io"}
+ORIGINS = magnet_provider_defs.origins()
 MAX_FAILURES = 8
 MAX_HISTORY = 8
 MAX_BACKOFF = 900
@@ -104,7 +104,7 @@ RECOMMENDED_TRACKERS = (
     "https://tracker.7471.top/announce",
     "https://tracker.zhuqiy.com/announce",
 )
-DEFAULT_POLICY = {"archive": True, "archive_texts": True, "webtorrent": True, "dht": True,
+DEFAULT_POLICY = {**magnet_provider_defs.defaults(), "dht": True,
                   "result_limit": MAX_RESULTS, "trackers": list(RECOMMENDED_TRACKERS)}
 # The exact key set shipped before the reviewed book catalogue joined the
 # fan-out (#7985): a stored policy with this set gains the new default instead
@@ -116,7 +116,7 @@ def validate_policy(value: object) -> dict:
     """Validate owner settings without network or DNS lookups."""
     if not isinstance(value, dict) or set(value) != set(DEFAULT_POLICY):
         raise ValueError("Supply all magnet discovery settings.")
-    for key in ("archive", "archive_texts", "webtorrent", "dht"):
+    for key in (*magnet_provider_defs.defaults(), "dht"):
         if type(value[key]) is not bool:
             raise ValueError("Catalogue and DHT settings must be on or off.")
     limit = value["result_limit"]

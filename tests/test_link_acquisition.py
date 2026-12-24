@@ -1206,6 +1206,24 @@ def test_archive_search_reports_provider_failure_instead_of_empty(monkeypatch, s
     assert exc.value.status == status
 
 
+def test_archive_search_reports_cooling_sources_instead_of_empty(monkeypatch):
+    recorded = []
+
+    class Cooling:
+        def ready(self, _provider):
+            return False
+
+        def record(self, *args, **kwargs):
+            recorded.append((args, kwargs))
+
+    monkeypatch.setattr(acquisition, "_archive_fetch",
+                        lambda *_: pytest.fail("a cooling source was contacted"))
+    with pytest.raises(acquisition.LinkError) as exc:
+        acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False, Cooling())
+    assert exc.value.status == 503 and "cooling down" in str(exc.value)
+    assert not recorded  # skipping a source is not a new failure against it
+
+
 def test_archive_search_empty_when_all_metadata_is_incompatible(monkeypatch):
     def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
         return _archive_search_rows(2) if "advancedsearch" in url else b"invalid torrent"
