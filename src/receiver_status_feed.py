@@ -15,7 +15,11 @@ class ReceiverWatch(Protocol):
 
     item: Any
 
-    def feed(self, info: Any) -> Any: ...
+    def bind_feed(self, token: object) -> None: ...
+
+    def retire_feed(self, token: object) -> None: ...
+
+    def feed(self, info: Any, *, feed_token: object | None = None) -> Any: ...
 
 POLL_INTERVAL = 1.0     # status poll while armed, only when the backend has no push
 CONFIRM_INTERVAL = 0.5  # reads that confirm a pushed loss (about 1.5 s to report)
@@ -37,6 +41,7 @@ class StatusFeed:
         self._info = info or (lambda device: castctl.info(device, timeout=2))
         self._runtime = runtime or task_runtime.shared()
         self._suspect = threading.Event()
+        self._token: object | None = None
         self._scope: task_runtime.Scope | None = None
         self._thread: threading.Thread | None = None
         self._push: castctl.CastStatusWatch | None = None
@@ -44,18 +49,21 @@ class StatusFeed:
     def start(self, device: str) -> None:
         if self._scope is not None:
             return
+        token = self._token = object()
+        self._suspect.clear()
+        self._watch.bind_feed(token)
         if castctl.supports_push_status():
-            push = castctl.CastStatusWatch(self._pushed)
+            push = castctl.CastStatusWatch(lambda info: self._pushed(info, token))
             if push.select(device, True):
                 self._push = push
         self._scope = self._runtime.scope()
         self._thread = self._runtime.spawn_daemon(
-            "receiver-watch", self._scope, lambda scope: self._run(scope, device),
+            "receiver-watch", self._scope, lambda scope: self._run(scope, device, token),
             thread_name="sc-receiver-watch")
 
-    def _pushed(self, info: dict | None) -> None:
-        self._watch.feed(info)
-        if castctl.player_state(info) == "OFFLINE":
+    def _pushed(self, info: dict | None, token: object) -> None:
+        self._watch.feed(info, feed_token=token)
+        if token is self._token and castctl.player_state(info) == "OFFLINE":
             self._suspect.set()  # push goes quiet once the link is gone: confirm by reads
 
     def _read(self, device: str) -> dict | None:
@@ -64,18 +72,18 @@ class StatusFeed:
         except Exception:  # noqa: BLE001 - a failed read is an unavailable read
             return None
 
-    def _run(self, scope: task_runtime.Scope, device: str) -> None:
+    def _run(self, scope: task_runtime.Scope, device: str, token: object) -> None:
         while not scope.cancelled:
             if self._push is None:
                 if not scope.wait(self._interval) and self._watch.item is not None:
-                    self._watch.feed(self._read(device))
+                    self._watch.feed(self._read(device), feed_token=token)
                 continue
             if not self._suspect.wait(0.5):
                 continue
             self._suspect.clear()
             while not scope.wait(self._confirm_interval) and self._watch.item is not None:
                 info = self._read(device)
-                self._watch.feed(info)
+                self._watch.feed(info, feed_token=token)
                 if castctl.player_state(info) != "OFFLINE":
                     break  # alive again (or settled): back to push
 
@@ -85,6 +93,9 @@ class StatusFeed:
         return thread is not None and thread.is_alive()
 
     def close(self) -> None:
+        token, self._token = self._token, None
+        if token is not None:
+            self._watch.retire_feed(token)  # before cancellation or a blocking close
         scope, self._scope = self._scope, None
         if scope is not None:
             scope.cancel()
