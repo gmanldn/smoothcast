@@ -72,7 +72,7 @@ def resolve_allowed(requested: object) -> Path:
     return real
 
 
-PLAYLIST_EXTS = {".m3u", ".m3u8"}
+PLAYLIST_EXTS = {".m3u", ".m3u8", ".pls", ".xspf"}
 
 
 def _file_exts(kind: object) -> set[str]:
@@ -85,10 +85,10 @@ def resolve_playlist_file(requested: object) -> Path:
     if not isinstance(requested, str) or not requested or len(requested) > MAX_PATH or "\0" in requested \
             or not os.path.isabs(requested):
         raise FolderError("Choose a playlist from the list.")
-    real = _real(requested, "Choose an existing .m3u or .m3u8 playlist.")
+    real = _real(requested, "Choose an existing .m3u, .m3u8, .pls or .xspf playlist.")
     if real.suffix.lower() not in PLAYLIST_EXTS or not real.is_file() \
             or not any(_inside(real, root) for root in roots()):
-        raise FolderError("Choose an existing .m3u or .m3u8 playlist.")
+        raise FolderError("Choose an existing .m3u, .m3u8, .pls or .xspf playlist.")
     return real
 
 
@@ -109,7 +109,7 @@ def browse(requested: object = None, files: object = False) -> dict:
     """List sub-folders of *requested* (the home folder by default).
 
     ``files`` is ``True``/``"subtitle"`` to list subtitle files too, or ``"playlist"`` to list
-    .m3u/.m3u8 playlists, so the host can pick one.
+    .m3u/.m3u8/.pls/.xspf playlists, so the host can pick one.
     """
     exts = _file_exts(files)
     base = resolve_allowed(requested) if requested else roots()[0]
