@@ -92,6 +92,13 @@ class Catalogue:
         if not clean:
             return 0
         with closing(self._connect()) as db, db:
+            # Build the existing index while empty, not after a large first import.
+            if not db.execute("SELECT 1 FROM observations LIMIT 1").fetchone():
+                try:
+                    self._ensure_title_index(db, empty_only=True)
+                except sqlite3.OperationalError as exc:
+                    if "no such module: fts5" not in str(exc).casefold():
+                        raise
             db.executemany("""INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(infohash, provider) DO UPDATE SET
                     title = CASE WHEN (excluded.last_seen, excluded.title, excluded.license, excluded.size) >=
@@ -210,13 +217,15 @@ class Catalogue:
             (*allowed, *("%" + escape(t) + "%" for t in terms))).fetchall()
 
     @staticmethod
-    def _ensure_title_index(db):
+    def _ensure_title_index(db, *, empty_only=False):
         # Serialize initial migration across processes; DDL and backfill commit together.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
             return
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
+                return
+            if empty_only and db.execute("SELECT 1 FROM observations LIMIT 1").fetchone():
                 return
             db.execute("""CREATE TABLE title_keys (
                 rowid INTEGER PRIMARY KEY, infohash BLOB NOT NULL, provider TEXT NOT NULL,
