@@ -244,6 +244,7 @@ py-modules = [
     "find_suggest",
     "find_watch",
     "fingerprint",
+    "flow_counter_source",
     "flow_counters",
     "flow_ring",
     "follow_me",
