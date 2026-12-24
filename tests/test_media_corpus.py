@@ -74,6 +74,14 @@ def test_the_properties_encoders_would_otherwise_drop(media_corpus):
             "bt2020", "smpte2084", "bt2020nc")
     if "mpeg2_576i25_mp2.ts" in entries:
         assert video("mpeg2_576i25_mp2.ts")["field_order"] in {"tt", "tb"}
+    name = "h264_dvd_bitmap_subs.mkv"
+    if name in entries:
+        data = _ffprobe(directory / name, "-select_streams", "s",
+                        "-show_entries", "packet=pts_time,duration_time:format=duration")
+        assert float(data["format"]["duration"]) == pytest.approx(10, abs=0.1)
+        packet, = data["packets"]
+        assert float(packet["pts_time"]) == pytest.approx(1, abs=0.05)
+        assert float(packet["duration_time"]) == pytest.approx(3, abs=0.05)
     if "h264_vfr.mkv" in entries:
         packets = _ffprobe(directory / "h264_vfr.mkv", "-select_streams", "v",
                            "-show_entries", "packet=pts_time")["packets"]
@@ -82,3 +90,25 @@ def test_the_properties_encoders_would_otherwise_drop(media_corpus):
     if "h264_rotated_720x405.mov" in entries:
         data = video("h264_rotated_720x405.mov")["side_data_list"]
         assert any(abs(int(item.get("rotation", 0))) == 90 for item in data)
+
+
+def test_hd_video_has_ten_seconds_of_evenly_spaced_frames(media_corpus):
+    rates = {
+        "h264_high40_1080p30_aac.mp4": 30,
+        "h264_high42_1080p60_aac.mkv": 60,
+        "hevc_main10_2160p24_hdr10_eac3.mkv": 24,
+        "hevc_main_1080p30_ac3.mp4": 30,
+        "vp9_1080p30_opus.webm": 30,
+        "av1_1080p30_opus.mkv": 30,
+    }
+    for entry in media_corpus["files"]:
+        name = entry["name"]
+        if not entry["generated"] or name not in rates:
+            continue
+        fps = rates[name]
+        packets = _ffprobe(media_corpus["directory"] / name, "-select_streams", "v",
+                           "-show_entries", "packet=pts_time")["packets"]
+        times = sorted(float(packet["pts_time"]) for packet in packets)
+        assert len(times) == 10 * fps, name
+        # Matroska rounds timestamps to milliseconds. Allow a constant mux offset.
+        assert all(abs(t - times[0] - i / fps) <= 0.0011 for i, t in enumerate(times)), name

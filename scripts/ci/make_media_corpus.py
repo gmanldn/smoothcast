@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 SECONDS = "10"
 _ASS = (
@@ -73,8 +74,14 @@ def _pgs() -> bytes:
     ))
 
 
-def _specs(work: Path, encoders: set[str]) -> list[tuple[str, tuple[str, ...], list[str]]]:
-    """(file name, encoders needed, FFmpeg arguments before the output path)."""
+class _Fixture(NamedTuple):
+    name: str
+    encoders: tuple[str, ...]
+    arguments: list[str]
+    video_loop: list[str] | None = None
+
+
+def _specs(work: Path, encoders: set[str]) -> list[_Fixture]:
     srt, ass, sup = work / "text.srt", work / "styled.ass", work / "bitmap.sup"
     srt.write_text(_SRT, encoding="utf-8")
     ass.write_text(_ASS, encoding="utf-8")
@@ -86,44 +93,60 @@ def _specs(work: Path, encoders: set[str]) -> list[tuple[str, tuple[str, ...], l
            "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):"
            "max-cll=1000,400")
     return [
-        ("h264_high40_1080p30_aac.mp4", ("libx264", "aac"),
-         _video("1920x1080", "30") + _tone() + _x264("-level", "4.0") + _audio("aac")),
-        ("h264_high42_1080p60_aac.mkv", ("libx264", "aac"),
-         _video("1920x1080", "60") + _tone() + _x264("-level", "4.2") + _audio("aac")),
-        ("hevc_main10_2160p24_hdr10_eac3.mkv", ("libx265", "eac3"),
-         _video("3840x2160", "24", "format=yuv420p10le,setparams=color_primaries=bt2020:"
-                "color_trc=smpte2084:colorspace=bt2020nc") + _tone()
-         + _x265("yuv420p10le", hdr) + _audio("eac3", "5.1")),
-        ("hevc_main_1080p30_ac3.mp4", ("libx265", "ac3"),
-         _video("1920x1080", "30") + _tone() + _x265("yuv420p") + ["-tag:v", "hvc1"]
-         + _audio("ac3", "5.1")),
-        ("vp9_1080p30_opus.webm", ("libvpx-vp9", "libopus"),
-         _video("1920x1080", "30") + _tone()
-         + ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
-            "-pix_fmt", "yuv420p"] + _audio("libopus")),
-        ("av1_1080p30_opus.mkv", (av1, "libopus"),
-         _video("1920x1080", "30") + _tone() + ["-c:v", av1, *av1_speed, "-pix_fmt", "yuv420p"]
-         + _audio("libopus")),
-        ("mpeg2_576i25_mp2.ts", ("mpeg2video", "mp2"),
-         _video("720x576", "50", "tinterlace=interleave_top,fieldorder=tff") + _tone()
-         + ["-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-b:v", "5M", "-pix_fmt", "yuv420p"]
-         + _audio("mp2")),
-        ("h264_vfr.mkv", ("libx264", "aac"),
-         _video("1280x720", "30", r"select=lt(t\,5)+not(mod(n\,3))") + _tone() + _x264()
-         + ["-fps_mode", "vfr"] + _audio("aac")),
+        _Fixture(
+            "h264_high40_1080p30_aac.mp4", ("libx264", "aac"),
+            _tone() + _audio("aac"),
+            _video("1920x1080", "30") + _x264("-level", "4.0")),
+        _Fixture(
+            "h264_high42_1080p60_aac.mkv", ("libx264", "aac"),
+            _tone() + _audio("aac"),
+            _video("1920x1080", "60") + _x264("-level", "4.2")),
+        _Fixture(
+            "hevc_main10_2160p24_hdr10_eac3.mkv", ("libx265", "eac3"),
+            _tone() + _audio("eac3", "5.1"),
+            _video("3840x2160", "24", "format=yuv420p10le,setparams=color_primaries=bt2020:"
+                   "color_trc=smpte2084:colorspace=bt2020nc") + _x265("yuv420p10le", hdr)),
+        _Fixture(
+            "hevc_main_1080p30_ac3.mp4", ("libx265", "ac3"),
+            _tone() + _audio("ac3", "5.1") + ["-tag:v", "hvc1"],
+            _video("1920x1080", "30") + _x265("yuv420p")),
+        _Fixture(
+            "vp9_1080p30_opus.webm", ("libvpx-vp9", "libopus"),
+            _tone() + _audio("libopus"),
+            _video("1920x1080", "30") + ["-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1",
+               "-pix_fmt", "yuv420p"]),
+        _Fixture(
+            "av1_1080p30_opus.mkv", (av1, "libopus"),
+            _tone() + _audio("libopus"),
+            _video("1920x1080", "30") + ["-c:v", av1, *av1_speed, "-pix_fmt", "yuv420p"]),
+        _Fixture(
+            "mpeg2_576i25_mp2.ts", ("mpeg2video", "mp2"),
+            _video("720x576", "50", "tinterlace=interleave_top,fieldorder=tff") + _tone()
+            + ["-c:v", "mpeg2video", "-flags", "+ildct+ilme", "-b:v", "5M", "-pix_fmt", "yuv420p"]
+            + _audio("mp2")),
+        _Fixture(
+            "h264_vfr.mkv", ("libx264", "aac"),
+            _video("1280x720", "30", r"select=lt(t\,5)+not(mod(n\,3))") + _tone() + _x264()
+            + ["-fps_mode", "vfr"] + _audio("aac")),
         # Rotation is a container tag, so it is added by a second, copying pass.
-        ("h264_rotated_720x405.mov", ("libx264", "aac"),
-         _video("720x406", "30", "crop=720:405:0:0:exact=1") + _tone()
-         + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p"] + _audio("aac")),
-        ("h264_multitrack_text_subs.mkv", ("libx264", "aac", "srt", "ass"),
-         small + _tone(880) + ["-i", str(srt), "-i", str(ass),
-                               "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3", "-map", "4"]
-         + _x264() + _audio("aac") + ["-c:s:0", "srt", "-c:s:1", "ass"]),
-        ("h264_dvd_bitmap_subs.mkv", ("libx264", "aac", "dvdsub"),
-         small + ["-i", str(sup), "-map", "0:v", "-map", "1:a", "-map", "2:s"]
-         + _x264() + _audio("aac") + ["-c:s", "dvdsub"]),
-        ("flac_stereo.flac", ("flac",), _tone() + _audio("flac")),
-        ("mp3_stereo.mp3", ("libmp3lame",), _tone() + _audio("libmp3lame")),
+        _Fixture(
+            "h264_rotated_720x405.mov", ("libx264", "aac"),
+            _video("720x406", "30", "crop=720:405:0:0:exact=1") + _tone()
+            + ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p"] + _audio("aac")),
+        _Fixture(
+            "h264_multitrack_text_subs.mkv", ("libx264", "aac", "srt", "ass"),
+            small + _tone(880) + ["-i", str(srt), "-i", str(ass),
+                                  "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3", "-map", "4"]
+            + _x264() + _audio("aac") + ["-c:s:0", "srt", "-c:s:1", "ass"]),
+        _Fixture(
+            "h264_dvd_bitmap_subs.mkv", ("libx264", "aac", "dvdsub"),
+            # FFmpeg zeroes the first PGS timestamp. Restore the start and
+            # use the clear event for duration instead of UINT32_MAX.
+            small + ["-itsoffset", "1", "-fix_sub_duration", "-i", str(sup),
+                     "-map", "0:v", "-map", "1:a", "-map", "2:s"]
+            + _x264() + _audio("aac") + ["-c:s", "dvdsub"]),
+        _Fixture("flac_stereo.flac", ("flac",), _tone() + _audio("flac")),
+        _Fixture("mp3_stereo.mp3", ("libmp3lame",), _tone() + _audio("libmp3lame")),
     ]
 
 
@@ -167,13 +190,19 @@ def generate(out: Path) -> dict:
     files = []
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        for name, needed, arguments in _specs(work, encoders):
+        for name, needed, arguments, video_loop in _specs(work, encoders):
             missing = sorted(set(needed) - encoders)
             if missing:
                 files.append({"name": name, "generated": False,
                               "reason": f"missing FFmpeg encoder: {', '.join(missing)}"})
                 continue
             target = out / name
+            if video_loop:
+                # One second is an integral number of frames at each HD/UHD
+                # rate. Copy whole GOPs while encoding audio continuously.
+                clip = work / "loop.mp4"
+                _run([*ffmpeg, *video_loop, "-t", "1", str(clip)])
+                arguments = ["-stream_loop", "-1", "-i", str(clip), *arguments, "-c:v", "copy"]
             rotate = name.endswith(".mov")
             first = work / name if rotate else target
             _run([*ffmpeg, *arguments, "-t", SECONDS, str(first)])
