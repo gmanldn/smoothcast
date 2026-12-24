@@ -411,3 +411,44 @@ def test_try_again_works_through_the_pages_own_recover_operation():
     assert host._portal_handle("recover", {"token": pressed})
     rig.run()
     assert rig.item() == "bob.mp4"
+
+
+def test_a_return_that_also_fails_leaves_the_failed_caster_their_try_again():
+    rig = stuck_then_jumped_unsent()
+    rig.tv.fail.update({"ann.mp4", "bob.mp4"})  # a dead TV refuses the return too (#9160)
+    rig.run()
+    assert rig.card() == {"waiting": "", "failed": FAILURE, "remembered": None}
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    assert rig.owner.recover(offer(rig)["token"]) is None
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4", "bob.mp4"] and rig.item() == "bob.mp4"
+
+
+def test_a_refused_seek_of_the_returned_cast_is_recovered_as_its_own():
+    rig = bob_fails()
+    rig.tv.fail.add("ann.mp4")
+    assert rig.owner.handle("play", {"media": "ann.mp4"})["accepted"]  # reloaded, then refused
+    rig.run()
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    assert rig.owner.recover(offer(rig)["token"]) is None
+    rig.run()
+    assert rig.item() == "ann.mp4"
+
+
+@pytest.mark.parametrize("away", [{"is_stand_by": True}, {"is_active_input": False}])
+def test_an_error_on_a_tv_that_says_it_is_away_only_offers_the_remembered_cast(away):
+    rig = stuck_then_jumped()
+    watch = rw.ReceiverWatch(lambda event: rig.owner._apply_status(event, rig.owner._load_generation))
+    watch.arm("bob.mp4")
+    watch.feed({"player_state": "PLAYING", "content_id": "x"})
+    watch.feed({"player_state": "IDLE", "content_id": "x", "idle_reason": "ERROR", **away})
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4"] and rig.item() is None  # returning Ann would wake the TV
+    assert rig.card()["remembered"]["label"] == "Ann: waiting"
+    assert offer(rig)["label"] == "Try again"  # Bob's own, as for any failure
+    rig.wait(ct.COOLDOWN)
+    assert rig.owner.recover(token(rig)) is None  # Play now
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4"] and rig.item() == "ann.mp4"
