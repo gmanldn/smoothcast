@@ -57,6 +57,8 @@ class PersistentStageRunner:
             return False
         try:
             if self._page_open() is False:
+                # Seen closed: a page opened later gets its own full hold.
+                self._held_since, self._expiry_logged = None, False
                 return False
         except Exception as exc:  # noqa: BLE001 - never report closed when unsure
             self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
