@@ -12,8 +12,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition as la  # noqa: E402
-import magnet_sources  # noqa: E402
-import tracker_book  # noqa: E402
+import magnet_sources
+import tracker_book
 import torrent_frontier as tf  # noqa: E402
 
 
