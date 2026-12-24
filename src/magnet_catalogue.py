@@ -141,17 +141,20 @@ class Catalogue:
             deadline = time.monotonic() + _SEARCH_DEADLINE
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             db.row_factory = sqlite3.Row
+            index_ready = False
             try:
                 self._ensure_title_index(db)
+                index_ready = True
                 rows = self._fts_rows(db, expression, allowed, limit, ranked=True)
             except sqlite3.OperationalError as exc:
                 message = str(exc).casefold()
                 if "interrupted" in message:
-                    # Deadline hit on a broad query: return cheap unranked partial rows.
+                    # A cold index build may have rolled back: use the base table.
                     fallback_deadline = time.monotonic() + 0.05
                     db.set_progress_handler(lambda: int(time.monotonic() >= fallback_deadline), 1000)
                     try:
-                        rows = self._fts_rows(db, expression, allowed, limit, ranked=False)
+                        rows = (self._fts_rows(db, expression, allowed, limit, ranked=False)
+                                if index_ready else self._like_rows(db, terms, allowed))
                     except sqlite3.OperationalError:
                         rows = []
                 elif "fts5" in message:
