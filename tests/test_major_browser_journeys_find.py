@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import pytest
 
@@ -17,7 +18,7 @@ from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
-OBSERVED = 1_796_000_000  # any non-empty observation time marks a measured count
+OBSERVED = time.time()
 
 
 def _row(n: int, title: str, kind: str, seeders: int | None) -> dict:
@@ -35,6 +36,12 @@ FIXTURE = [
     _row(5, "Sherlock Holmes 1892", "book", 5),
     _row(6, "Sherlock Holmes 1950", "film", 0),
 ]
+
+
+def _fresh_rows(rows):
+    now = time.time()
+    return [{**row, "seeders_observed_at": now if row.get("seeders") is not None else None}
+            for row in rows]
 
 
 class FixtureProvider:
@@ -56,11 +63,12 @@ class FixtureProvider:
 
     def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
         self.queries.append(value)
-        return [dict(row) for row in FIXTURE]
+        return _fresh_rows(FIXTURE)
 
 
 def _final_event(route, payload: dict) -> None:
     """Answer the progressive search (#8679) with one final result."""
+    payload = {**payload, "results": _fresh_rows(payload.get("results", [])), "seed_clock": time.time()}
     route.fulfill(content_type="text/event-stream",
                   body=f"event: final\ndata: {json.dumps(payload)}\n\nevent: done\ndata: {{}}\n\n")
 
@@ -228,7 +236,7 @@ class SlowFixtureProvider(FixtureProvider):
         self.queries.append(value)
         if self.hold:
             assert self.release.wait(10), "test never released the provider"
-        return [dict(row) for row in self.rows]
+        return _fresh_rows(self.rows)
 
 
 @pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
@@ -319,7 +327,7 @@ class FailingRefreshProvider(FixtureProvider):
         self.queries.append(value)
         if len(self.queries) > 1:
             raise RuntimeError("provider timed out")
-        return [dict(row) for row in FIXTURE]
+        return _fresh_rows(FIXTURE)
 
 
 @pytest.mark.parametrize("search_button", ["magnetSearch", "findSubmit"])
