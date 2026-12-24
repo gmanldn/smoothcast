@@ -1186,6 +1186,7 @@ def test_archive_search_checks_fallback_candidates_after_failures(monkeypatch):
         return raw
 
     monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
     results = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
     assert [result["id"] for result in results] == [digest]
     assert results[0]["archive_id"] == "film-4"
@@ -1599,6 +1600,7 @@ def test_retained_catalogue_preserves_provider_failure_warning(monkeypatch):
 
     monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
     monkeypatch.setattr(acquisition, "_archive_search_results", unavailable)
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
     policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "webtorrent": False}
     results = acquisition._archive_search_command(
         "launcher", "curl", "Open film", lambda: False, policy=policy,
@@ -1677,6 +1679,7 @@ def test_archive_paging_prefers_later_exact_title_and_reports_partial(monkeypatc
                 "size": 8, "source": "Internet Archive"}
 
     monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
     monkeypatch.setattr(acquisition, "archive_torrent_result", result)
     rows = acquisition._archive_search_command("launcher", "curl", "Open Film", lambda: False)
     assert calls == ([1, 2, 3] if mode == "page-cap" else [1, 2])
