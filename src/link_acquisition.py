@@ -1668,13 +1668,18 @@ class CommandProvider:
         self._warm_public_catalogue(policy)
         return found
 
-    def _warm_public_catalogue(self, policy):
+    def maintain_public_catalogue(self, active):
+        """Room maintenance may refresh reviewed identities without a user query."""
+        if active() and self.magnet_search_available():
+            self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
+
+    def _warm_public_catalogue(self, policy, *, active=lambda: True):
         if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
         def enabled():
-            return (self.launcher == launcher and str(self.archive_curl) == curl
+            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
                     and self.magnet_search_available()
                     and magnet_sources.Policy().read().get("webtorrent") is True)
 
