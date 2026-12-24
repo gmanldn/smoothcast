@@ -16,7 +16,8 @@ import subprocess
 
 import media_tools
 from subtitle_encoding import (MAX_SUBTITLE_BYTES, SubtitleEncodingError,
-                               _cue_time, _read_regular, decode_srt)
+                               _cue_time, _read_regular, decode_srt, decode_text,
+                               name_language)
 
 
 # Scrub-time sidecar previews are parsed once in a worker, never on GTK motion.
@@ -103,13 +104,10 @@ def load_timed_cues(source: Path) -> TimedCues:
         raise SubtitleEncodingError("Unsupported timed subtitle preview format")
     raw = _read_regular(source, MAX_SUBTITLE_BYTES + 1)
     if source.suffix.lower() == ".srt":
-        data, _encoding = decode_srt(raw)
+        data, _encoding = decode_srt(raw, name_language(source))
         text = data.decode("utf-8")
     else:
-        try:
-            text = raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = raw.decode("cp1252")
+        text, _encoding = decode_text(raw, name_language(source))
     return _parse_timed_cues(text, source.suffix.lower())
 
 

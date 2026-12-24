@@ -1,4 +1,4 @@
-"""Portable M3U playlist I/O for local SmoothCast media files.
+"""Portable playlist I/O for local SmoothCast media files (M3U, PLS, XSPF in; M3U out).
 
 Never alter playback preferences when importing a playlist. Parsing is pure
 relative to the playlist location and does not probe media or invoke GTK.
@@ -9,6 +9,7 @@ import os
 import re
 from pathlib import Path
 
+import playlist_formats
 import store
 
 
@@ -20,17 +21,19 @@ MAX_ENTRIES = 10_000  # lines examined: each costs a resolve() and stat on the o
 
 
 def load_playlist(path: Path) -> tuple[list[str], int]:
-    """Return (unique existing local paths, skipped entries) from an M3U.
+    """Return (unique existing local paths, skipped entries) from a playlist.
 
-    Resolve relative entries against the playlist directory, not the current
-    working directory. Ignore metadata/comments, non-local URLs and missing
-    entries. Bound parsing size to avoid hanging the GTK event loop.
+    Reads M3U/M3U8, PLS and XSPF. Resolve relative entries against the
+    playlist directory, not the current working directory. Accept ``file://``
+    entries (VLC) and, off Windows, relative paths written with backslashes.
+    Ignore metadata/comments, non-local URLs and missing entries. Bound
+    parsing size to avoid hanging the GTK event loop.
     """
     path = Path(path).expanduser()
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
             raise PlaylistError("Playlist is too large (maximum 4 MiB)")
-        lines = re.split(r"\r\n|\r|\n", path.read_text(encoding="utf-8-sig"))
+        entries = playlist_formats.entries(playlist_formats.read_text(path), path.suffix.lower())
     except PlaylistError:
         raise
     except (OSError, UnicodeError) as exc:
@@ -40,31 +43,23 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     seen: set[str] = set()
     skipped = 0
     examined = 0
-    for raw in lines:
-        # Only CR/LF end an entry; str.splitlines()/strip() would also cut a file
-        # name at U+2028, U+0085, VT, FF or 0x1c-0x1e, which save_playlist writes verbatim.
-        entry = raw.strip(" \t")
-        if not entry or entry.startswith("#"):
+    for raw, is_uri in entries:
+        if not raw:
             continue
         examined += 1
         if examined > MAX_ENTRIES:
             skipped += 1        # surplus is reported as skipped, never resolved
             continue
-        if "://" in entry or "\0" in entry:
+        entry = playlist_formats.local(raw, is_uri)
+        if entry is None or not entry or "\0" in entry:
             skipped += 1
             continue
         try:
-            # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
-            # also raises it from resolve() on a symlink loop. Skip such entries.
-            candidate = Path(entry)
-            # Test the raw entry: Path drops a leading "./", which anchors a
-            # literal "~name" file that must not be expanded as a home directory.
-            if entry.startswith("~"):
-                candidate = candidate.expanduser()
-            if not candidate.is_absolute():
-                candidate = path.parent / candidate
-            candidate = candidate.resolve()
-            if not candidate.is_file():
+            candidate = _resolve(path.parent, entry)
+            if candidate is None and os.sep == "/" and "\\" in entry and ":" not in entry[:3]:
+                # A playlist made on Windows: the same relative path, other separator.
+                candidate = _resolve(path.parent, entry.replace("\\", "/"))
+            if candidate is None:
                 skipped += 1
                 continue
         except (OSError, ValueError, RuntimeError):
@@ -75,6 +70,21 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
             seen.add(normalized)
             result.append(normalized)
     return result, skipped
+
+
+def _resolve(folder: Path, entry: str) -> Path | None:
+    """The existing file an entry names, relative to the playlist's folder."""
+    # expanduser raises RuntimeError for an unknown "~user"; Python 3.10
+    # also raises it from resolve() on a symlink loop. The caller skips such entries.
+    candidate = Path(entry)
+    # Test the raw entry: Path drops a leading "./", which anchors a
+    # literal "~name" file that must not be expanded as a home directory.
+    if entry.startswith("~"):
+        candidate = candidate.expanduser()
+    if not candidate.is_absolute():
+        candidate = folder / candidate
+    candidate = candidate.resolve()
+    return candidate if candidate.is_file() else None
 
 
 def save_playlist(path: Path, items: list[str]) -> None:
