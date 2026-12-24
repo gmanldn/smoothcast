@@ -17,6 +17,7 @@ import magnet_sources
 import portal_host_maintenance
 import portal_routing
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from test_major_browser_journeys_find import FixtureProvider
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -541,6 +542,8 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
     """#9139: both lists are pre-filled, ticking survives a reload, and Find offers the ticked links."""
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)  # a fresh install each width
     room = Room([])
+    # A synthetic provider: the real Magnet button, no catalogue or peer contacted.
+    room.server.link_readiness_provider = FixtureProvider()
     try:
         with chromium() as browser:
             host = _settled_host(browser, room, (width, 900))
@@ -563,11 +566,14 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input:checked').length === 9")
             assert page.locator("#magnetLinkRows input:checked").count() == 1
             assert url in page.evaluate("() => trackerDraft()")
-            found = page.evaluate("() => { paintMagnetSearchLinks('a b&c');"
-                                  " return [...document.querySelectorAll('#magnetSearchLinks a')]"
-                                  ".map(a => [a.textContent, a.href, a.target, a.rel]); }")
-            assert found == [["Search Internet Archive", "https://archive.org/search.php?query=a%20b%26c",
-                              "_blank", "noopener noreferrer"]]
+            page.locator('nav a[href="#findPanel"]').first.click()
+            page.locator("#findInput").fill("a b&c")
+            page.locator("#magnetSearch").click()
+            link = page.locator("#magnetSearchLinks a")
+            link.wait_for(state="visible")
+            assert link.all_inner_texts() == ["Search Internet Archive"]
+            assert [link.get_attribute(k) for k in ("href", "target", "rel")] == [
+                "https://www.archive.org/search.php?query=a%20b%26c", "_blank", "noopener noreferrer"]
             host.assert_clean()
     finally:
         room.close()

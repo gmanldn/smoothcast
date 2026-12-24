@@ -436,9 +436,12 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
 #magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px;font-size:.84rem}
 #magnetSettingsPanel .magnet-ticks{gap:0;min-width:0}
-#magnetSettingsPanel .magnet-ticks-scroll{max-height:22rem;overflow-y:auto}
-#magnetSettingsPanel .magnet-ticks li{display:flex;align-items:center;gap:var(--sc-space-sm);border-bottom:var(--hair)}
-#magnetSettingsPanel .magnet-ticks label{display:flex;flex:1;align-items:center;gap:var(--sc-space-md);min-width:0;min-height:44px;margin:0;padding:0}
+#magnetSettingsPanel .magnet-ticks-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));column-gap:var(--sc-space-xl)}
+#magnetSettingsPanel .magnet-ticks li{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--sc-space-sm);border-bottom:var(--hair)}
+#magnetSettingsPanel .host-setting.magnet-link-field{grid-template-columns:minmax(0,1fr)}
+#magnetSettingsPanel .host-setting.magnet-link-field>input{grid-column:1;grid-row:auto;justify-self:stretch}
+#magnetSettingsPanel .tracker-heading h6{margin:0;font-size:.88rem}
+#magnetSettingsPanel .magnet-ticks label{display:flex;flex:1 1 220px;align-items:center;gap:var(--sc-space-md);min-width:0;min-height:44px;margin:0;padding:0}
 #magnetSettingsPanel .magnet-ticks input{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
 #magnetSettingsPanel .magnet-ticks span{min-width:0;overflow-wrap:anywhere;color:var(--text);font-size:.86rem}
 #magnetSettingsPanel .magnet-ticks small{display:block;margin:0;font-size:.74rem}

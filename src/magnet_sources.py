@@ -164,13 +164,13 @@ MAX_LINK_NAME = 60
 MAX_LINK_URL = 512
 # Open and lawful catalogues only, all unticked. Each form was read on 2026-12-24 from the
 # operator's own help page or search form.
-_ARCHIVE_SEARCH = "https://archive.org/search.php?query={query}"
+_ARCHIVE_SEARCH = "https://www.archive.org/search.php?query={query}"
 DEFAULT_SEARCH_LINKS = (
     ("Internet Archive", _ARCHIVE_SEARCH),
-    ("Internet Archive feature films", _ARCHIVE_SEARCH + "+AND+collection%3Afeature_films"),
-    ("Prelinger Archives films", _ARCHIVE_SEARCH + "+AND+collection%3Aprelinger"),
-    ("Live Music Archive", _ARCHIVE_SEARCH + "+AND+collection%3Aetree"),
-    ("LibriVox audiobooks", _ARCHIVE_SEARCH + "+AND+collection%3Alibrivoxaudio"),
+    ("Internet Archive feature films", _ARCHIVE_SEARCH + "%20AND%20collection%3Afeature_films"),
+    ("Prelinger Archives films", _ARCHIVE_SEARCH + "%20AND%20collection%3Aprelinger"),
+    ("Live Music Archive", _ARCHIVE_SEARCH + "%20AND%20collection%3Aetree"),
+    ("LibriVox audiobooks", _ARCHIVE_SEARCH + "%20AND%20collection%3Alibrivoxaudio"),
     ("Academic Torrents", "https://academictorrents.com/browse.php?search={query}"),
     ("LinuxTracker", "https://linuxtracker.org/torrents/?q={query}"),
     ("FOSS Torrents", "https://fosstorrents.com/search/?query={query}"),

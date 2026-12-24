@@ -12,15 +12,15 @@ def panel_html() -> str:
 <div class="tracker-heading"><h5>Torrent search links</h5><span id="magnetLinkCount" class="field-hint"></span></div>
 <p class="field-hint">Ticked links appear in Find, under Magnet search results, as “Search …” links that open in your browser. SmoothCast never fetches them. The starting list is open and lawful catalogues.</p>
 <ul id="magnetLinkRows" class="magnet-ticks" aria-label="Torrent search links"></ul>
-<label class="host-setting" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" type="text" maxlength="60" autocomplete="off"></label>
-<label class="host-setting" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
+<label class="host-setting magnet-link-field" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" type="text" maxlength="60" autocomplete="off"></label>
+<label class="host-setting magnet-link-field" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
 <div class="queue-actions"><button id="magnetLinkAdd" type="button" class="secondary">Add link</button><button id="magnetLinkAll" type="button" class="secondary">Tick all links</button><button type="submit">Save links</button></div>
 <p id="magnetLinkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>
 <div class="tracker-manager">
 <div class="tracker-heading"><h5>Trackers</h5><span id="magnetTickCount" class="field-hint"></span></div>
 <p class="field-hint">Public announce endpoints from SmoothCast’s bundled and published lists. Ticked trackers are tried first. Each one learns your IP and the selected infohash.</p>
-<ul id="magnetTrackerTicks" class="magnet-ticks magnet-ticks-scroll" aria-label="Public trackers"></ul>
+<ul id="magnetTrackerTicks" class="magnet-ticks magnet-ticks-grid" aria-label="Public trackers"></ul>
 <div class="queue-actions"><button id="magnetTrackerAll" type="button" class="secondary">Tick all trackers</button><button type="submit">Save trackers</button></div>
 <p id="magnetTickFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>

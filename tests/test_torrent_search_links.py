@@ -26,7 +26,7 @@ def test_prefill_is_full_unticked_and_valid(tmp_path):
     assert len(rows) == 8 and not any(row["on"] for row in rows)
     assert magnet_sources.validate_search_links(rows) == rows
     hosts = {urlsplit(row["url"]).hostname for row in rows}
-    assert hosts == {"archive.org", "academictorrents.com", "linuxtracker.org", "fosstorrents.com"}
+    assert hosts == {"www.archive.org", "academictorrents.com", "linuxtracker.org", "fosstorrents.com"}
 
 
 @pytest.mark.parametrize("url", [
