@@ -645,6 +645,12 @@ def pytest_make_collect_report(collector):
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
 
 
+# Node starting on a loaded hosted Windows runner has passed 30 s for scripts that
+# finish in milliseconds. A caller's timeout there only guards against a hang, and
+# this stays inside pytest-timeout's 180 s.
+_WINDOWS_NODE_TIMEOUT_FLOOR = 120
+
+
 def _run_node_from_file(real_run, args, *a, **kw):
     """Windows Node stdin workaround; recognise bare and absolute executables."""
     import ntpath
@@ -666,6 +672,8 @@ def _run_node_from_file(real_run, args, *a, **kw):
         return real_run(args, *a, **kw)
     if isinstance(source, bytes):
         source = source.decode("utf-8")
+    if kw.get("timeout") is not None:
+        kw["timeout"] = max(kw["timeout"], _WINDOWS_NODE_TIMEOUT_FLOOR)
     with tempfile.TemporaryDirectory() as directory:
         script = os.path.join(directory, "script.js")
         with open(script, "w", encoding="utf-8", newline="\n") as handle:
