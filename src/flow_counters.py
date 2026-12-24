@@ -30,6 +30,12 @@ class AggregateCounterWindow:
             self._baseline = None
             self._rate = None
 
+    def invalidate(self) -> None:
+        """Forget an interrupted counter epoch without reopening a closed window."""
+        with self._lock:
+            self._baseline = None
+            self._rate = None
+
     def sample(self, total_bytes: int, *, now: float) -> bool:
         """Accept a cumulative byte count on the local monotonic clock."""
         if (type(total_bytes) is not int or not 0 <= total_bytes <= COUNTER_MAX
@@ -117,6 +123,25 @@ class AggregateCounterRegistry:
             capability = object()
             self._grants[device] = (capability, now, AggregateCounterWindow(authorised=True))
             return capability
+
+    def authorised(self, device: str, capability: object) -> bool:
+        """Check a live grant before any adapter I/O."""
+        if not self._valid_device(device):
+            return False
+        with self._lock:
+            grant = self._live(device, self._clock())
+            return grant is not None and grant[0] is capability
+
+    def invalidate(self, device: str, capability: object) -> bool:
+        """Clear only the matching live epoch, never a replacement grant."""
+        if not self._valid_device(device):
+            return False
+        with self._lock:
+            grant = self._live(device, self._clock())
+            if grant is None or grant[0] is not capability:
+                return False
+            grant[2].invalidate()
+            return True
 
     def sample(self, device: str, capability: object, total_bytes: int) -> bool:
         if not self._valid_device(device):
