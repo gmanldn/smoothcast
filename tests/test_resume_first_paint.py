@@ -161,3 +161,14 @@ def test_a_kept_length_never_crosses_to_another_file():
     assert host.status()["duration"] == 7200.0
     assert owner.handle("play", {"media": "/other/film.mp4"})["accepted"]
     assert host.status()["duration"] == 0.0  # unknown stays unknown
+
+
+def test_stop_forgets_the_kept_length():
+    owner, host, work = _world()
+    assert owner.handle("play", {"media": "/m/film.mp4", "start": 1800.0})["accepted"]
+    assert host.status()["duration"] == 7200.0
+    assert owner.handle("stop", {})["accepted"]
+    work.pop()()
+    assert not host.status()["active"]
+    assert owner.handle("play", {"media": "/m/film.mp4"})["accepted"]
+    assert host.status()["duration"] == 0.0  # the file may have changed: unknown again

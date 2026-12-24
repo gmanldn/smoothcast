@@ -341,6 +341,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         """A retry or restart of the same file must not lose its length while preparing:
         the last one shown stands in, provisional and never seekable, until the LOAD reports."""
         if item is None:
+            if self.owner.recovery.pending is None:  # stopped or finished: forget it
+                self._last_length = None
             return duration, provisional
         if duration > 0:
             self._last_length = (item, duration)
