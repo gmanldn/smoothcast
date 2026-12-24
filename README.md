@@ -4,7 +4,7 @@
 
 A headless media service for Chromecast, DLNA and browser screens, with one responsive web UI. The canonical launcher `sc.py` starts or attaches to the windowless daemon and opens the browser; GTK is not a runtime prerequisite, and there is no native-window fallback (#2007). Linux MPRIS uses dbus-fast. Tray, desktop notifications, global shortcuts and native drag/drop were retired. See [architecture](docs/MESH2_LIFECYCLE.md), [manual](docs/SmoothCast_Manual.md) and [release flow](docs/RELEASE_FLOW.md).
 
-**Release status (9 December 2026):** the 2.7.0 release is in qualification preparation, not published. The latest confirmed promoted baseline at this review was 2.6.820; inspect [live qualification runs](https://github.com/gmanldn/smoothcast/actions/workflows/qualify-test.yml) for subsequent evidence. The installed updater follows official `develop`, not `test`. [Platform evidence](docs/PLATFORM_STATUS.md).
+**Release status (9 December 2026):** the 2.7.0 release is in qualification preparation, not published. The latest confirmed promoted baseline at this review was 2.6.820; inspect [live qualification runs](https://github.com/gmanldn/smoothcast/actions/workflows/qualify-test.yml) for subsequent evidence. The installed updater follows official `develop`, not `test`. [Platform evidence](docs/PLATFORM_STATUS.md). [Outcome scoreboard](docs/SCOREBOARD.md).
 
 ## Why SmoothCast
 
