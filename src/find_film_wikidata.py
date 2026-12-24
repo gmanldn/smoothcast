@@ -191,7 +191,7 @@ class CastLookup:
             # cancellation race before the worker enters its own finally.
             thread = runtime.spawn_daemon("find-person", runtime.scope(), work,
                                           thread_name="find-person", run_after_cancel=True)
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - release the acquired slot, then re-raise
             _CAST_SLOTS.release()
             raise
         if thread is None:
