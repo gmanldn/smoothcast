@@ -22,7 +22,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_agent  # noqa: E402
 import cast_agent_protocol as proto  # noqa: E402
-from test_sc_core_daemon import _signal_again_at_every_line  # noqa: E402
 
 SHA = "a" * 40
 
@@ -1070,6 +1069,8 @@ def test_subscription_ack_and_backlog_leave_owner_free_and_preserve_live_boundar
 @pytest.mark.skipif(os.name == "nt", reason="Unix socket, as test_cast_agent.py")
 def test_a_stop_signal_arriving_inside_the_agent_stop_handler_cannot_deadlock(monkeypatch):
     """A second signal during the first handler used to block the main thread for good (#9148)."""
+    from test_sc_core_daemon import _signal_again_at_every_line
+
     handlers, results = [], []
     monkeypatch.setenv(cast_agent.FLAG_ENV, "1")
     monkeypatch.setattr(cast_agent.signal, "signal", lambda n, h: handlers.append(h))
