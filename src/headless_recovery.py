@@ -21,6 +21,7 @@ import web_recovery
 
 MODE = "transcode"  # CastReceiverPort always runs the HLS transcode session
 TRIED_LIMIT = 16
+UNREACHABLE = "The TV didn't answer. Check it is on, then Try again."  # cast.load_unreachable (#9047)
 
 
 class Recovery:
@@ -35,12 +36,16 @@ class Recovery:
         """Plan the one offer for a failed LOAD or a failed/lost playback; never raises."""
         if media != self._media:
             self._media, self._tried = media, []
+        # Nothing reached an unanswering TV, so it says nothing about this media on it:
+        # the message asks for Try again, which therefore never runs out (#9047).
+        unreachable = message == UNREACHABLE
         plan = cast_recovery.plan_recovery(cast_recovery.FailureContext(
             device=receiver, mode=MODE, stage="transfer",
             error_code=cast_recovery.classify_message(message), position=position,
             duration=duration,
-            tried=tuple(self._tried)))
-        self._tried = (self._tried + [(receiver, MODE)])[-TRIED_LIMIT:]
+            tried=() if unreachable else tuple(self._tried)))
+        if not unreachable:
+            self._tried = (self._tried + [(receiver, MODE)])[-TRIED_LIMIT:]
         self.token += 1
         option = plan.primary
         self.pending = None if option is None or not receiver else web_recovery.Pending(
