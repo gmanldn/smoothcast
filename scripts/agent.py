@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_adopt
 import agent_dispatch
 import agent_repair
 import agent_leases
@@ -3832,6 +3834,10 @@ def cmd_recover(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_adopt(a: argparse.Namespace) -> int:
+    return agent_adopt.run(sys.modules[__name__], a)
+
+
 def own_stash_entries(branch: str | None) -> list[str]:
     """Shared-stash entries this worktree's branch created (#3562).
 
@@ -5473,6 +5479,10 @@ def build_parser() -> argparse.ArgumentParser:
     rec = sub.add_parser("recover", help="non-force recovery: merge the pushed remote ticket branch into this worktree")
     rec.add_argument("number", type=int)
     rec.set_defaults(fn=cmd_recover)
+    adopt = sub.add_parser("adopt", help="take over an idle open ticket PR this host has no worktree for")
+    adopt.add_argument("number", type=int, help="issue number")
+    adopt.add_argument("--why", required=True, help="recorded on the PR")
+    adopt.set_defaults(fn=cmd_adopt)
     d = sub.add_parser("done")
     d.add_argument("number", type=int)
     d.add_argument("--why", required=True)
