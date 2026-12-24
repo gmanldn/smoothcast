@@ -73,14 +73,20 @@ def local_rows(query: str, page, cached) -> list[dict]:
 
 def merge(local: list[dict], remote: list[dict]) -> list[dict]:
     """At most ``LIMIT`` rows, one per title and year, local first."""
+    def key(row) -> str:  # "Robin Hood, Prince" and "Robin Hood - Prince" are one title
+        return " ".join(re.findall(r"[^\W_]+", _folded(row["title"])))
+
+    # #8924: cached catalogue years can be upload years; Wikidata's win.
+    online = {key(row) for row in remote}
+    local = [row for row in local if row["source"] != "catalogue" or key(row) not in online]
     share = _LOCAL_SHARE if remote else LIMIT
     seen: dict[str, set] = {}
     out = []
     for row in [*local[:share], *remote, *local[share:]]:
-        name = _folded(row["title"])
+        name = key(row)
         years = seen.get(name)
-        if not name or (years is not None and (row["year"] is None or row["year"] in years
-                                                or None in years)):
+        if not name or (years is not None and (row["source"] == "catalogue" or row["year"] is None
+                                                or row["year"] in years or None in years)):
             continue
         seen.setdefault(name, set()).add(row["year"])
         out.append(row)
