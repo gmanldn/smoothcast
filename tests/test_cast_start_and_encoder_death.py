@@ -5,7 +5,7 @@ import pytest
 
 import castctl
 import streamer
-from test_encode_pace import make_owner
+from test_encode_pace import MEDIA, make_owner
 
 URL = "http://192.0.2.1:8000/stream.m3u8"
 
@@ -97,3 +97,12 @@ def test_the_daemon_reports_the_death_releases_and_offers_no_silent_playing(monk
     assert owner.last_error == "The media converter stopped unexpectedly."
     assert owner.room.snapshot()["playback"]["status"] == "idle"
     assert ("stop", False) in log, "the dead stream was not retired"
+
+
+def test_an_older_streams_death_never_ends_a_newer_play(monkeypatch):
+    owner, port, _log = make_owner(monkeypatch)
+    stale = port._session.on_encoder_death
+    assert owner.handle("play", {"media": MEDIA})["accepted"]
+    stale()
+    assert owner.last_error == ""
+    assert owner.room.snapshot()["playback"]["status"] == "playing"

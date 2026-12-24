@@ -714,6 +714,19 @@ def test_scenario6_refused_load_and_receiver_drop_are_reported_not_silent(refuse
     assert main.status()["room"]["playback"]["owner"] is None
 
 
+def kill_own_encoders(root: Path) -> None:
+    """Kill the sandbox's FFmpeg processes, on Linux, macOS and Windows."""
+    for process in psutil.process_iter(["cmdline"]):
+        try:
+            argv = process.info["cmdline"] or []
+            if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == "ffmpeg"
+                    and any(os.path.normcase(str(root)) in os.path.normcase(a)
+                            for a in argv)):
+                process.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+
 def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_service):
     """The source of a stream (a lost mesh peer included, #7954) ends as an encoder exit while
     the receiver stays up: the room must stop claiming playback and say why, never sit on
@@ -735,15 +748,7 @@ def test_encoder_death_mid_play_is_reported_not_left_playing(auto_advance_servic
     assert until(lambda: own_processes(service.sandbox.root, "ffmpeg"), LOAD_WAIT, 0.2), \
         f"no encoder started\nstatus={service.status()}\n{service.failure()}"
     assert until(lambda: portal_state().get("active"), LOAD_WAIT, 0.5)
-    for process in psutil.process_iter(["cmdline"]):
-        try:
-            argv = process.info["cmdline"] or []
-            if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == "ffmpeg"
-                    and any(os.path.normcase(str(service.sandbox.root)) in os.path.normcase(a)
-                            for a in argv)):
-                process.kill()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
+    kill_own_encoders(service.sandbox.root)
     seen = []
 
     def settled():
@@ -768,11 +773,8 @@ def test_encoder_death_after_playing_is_reported(auto_advance_service):
     status = PacedPortalStatus(portal)
     assert until(lambda: (lambda doc: doc.get("state") == "PLAYING" and not doc.get("starting"))(status()),
                  LOAD_WAIT), service.failure()
-    encoders = [process for process in psutil.process_iter(["cmdline"])
-                if any(str(clip) in arg for arg in process.info["cmdline"] or [])]
-    assert encoders, "the encoder had already finished"
-    for process in encoders:
-        process.kill()
+    assert own_processes(service.sandbox.root, "ffmpeg"), "the encoder had already finished"
+    kill_own_encoders(service.sandbox.root)
     assert until(lambda: status().get("last_error") == "The media converter stopped unexpectedly.",
                  TRANSPORT_WAIT), service.failure()
 

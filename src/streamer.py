@@ -1909,9 +1909,9 @@ class _ReceiverUpdates:
         self._matched: progress_model.ReceiverInfo | None = None
 
     def publish(self, info: progress_model.ReceiverInfo) -> None:
-        matched = self._matches(info)
+        matched = self._matched is None and self._matches(info)
         with self._changed:
-            if matched and self._matched is None:
+            if matched:
                 self._matched = info
             self._latest = info
             self._changed.notify()
