@@ -5,10 +5,14 @@ from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition
@@ -470,3 +474,22 @@ def test_network_panel_radii_use_shared_web_tokens():
     css = portal_network_panel.panel_html()
     assert "var(--sc-radius-pill)" in css and "var(--sc-radius-sm)" in css
     assert "border-radius:999px" not in css and "border-radius:12px" not in css
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_source_uploads_lists_magnet_downloads_like_uploads():
+    """#9122: the Source filter must not hide magnets under Uploads."""
+    html = portal_pool_panel.panel_html()
+    start = "  function visibleRows(){"
+    visible = start + html.split(start, 1)[1].split("  function renderRows(){", 1)[0]
+    script = """
+const availability={value:"all"},source={value:"all"},sort={value:"title-asc"};
+const loaded=[{id:"a",title:"a",source:"shared"},{id:"b",title:"b",source:"magnet"},
+  {id:"c",title:"c",source:"library"}];
+""" + visible + """
+const ids=value=>(source.value=value,visibleRows().map(row=>row.id).join(""));
+console.log(["all","shared","library"].map(ids).join(","));
+"""
+    shown = subprocess.run(["node", "-"], input=script, text=True, check=True, timeout=30,
+                           capture_output=True).stdout.strip()
+    assert shown == "abc,ab,c"
