@@ -196,7 +196,10 @@ class ReceiverWatch:
                 ours = armed and self._youtube_session is not None and (
                     event is not None or native_youtube.session(info) == self._youtube_session)
             active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
-            if ours and self.on_sample is not None:
+            # Sparse active status is not evidence of this exact LOAD's clock.
+            # Keep inactive/terminal samples so the established clock can freeze.
+            if (ours and self.on_sample is not None
+                    and (not active or not self._require_content or content == self._ours)):
                 self.on_sample(info, active)
         if event is not None:
             self._on_event(event)
