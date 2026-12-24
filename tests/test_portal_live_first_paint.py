@@ -43,7 +43,7 @@ const LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
 """
 
 LIFTED = ("clock", "nowPlayingTitle", "renderNowIdentity", "mediaKindLabel", "monitorText", "playbackToggleCopy", "upNextStart",
-          "renderPlaybackToggle", "liveSnapshotOf", "readLiveSnapshot", "paintLiveSnapshot",
+          "renderPlaybackToggle", "sourceResumeStart", "renderTimelineStart", "liveSnapshotOf", "readLiveSnapshot", "paintLiveSnapshot",
           "clearLiveSnapshotMarker")
 
 PAINT_CASES = r"""
