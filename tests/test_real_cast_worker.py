@@ -586,3 +586,59 @@ def test_real_worker_cannot_confirm_command_after_reservation_loss(tmp_path, com
     assert not call(agent, command, "new-operation", generation, **args)["ok"]
     assert not agent.handle("sessions", {})["ok"]
     assert port.calls == effects
+
+
+@pytest.mark.parametrize("answer", [False, None, 1])
+def test_real_dispatch_rejects_nonpositive_authenticated_owner(tmp_path, answer):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    worker = RealWorker(port, TARGET)
+    agent = cast_agent.Agent(real_worker=worker)
+    args = {"session": "s1", "op_id": "load", "expected_generation": 0, "media": str(file)}
+
+    def authorize():
+        assert worker._dispatch.locked()
+        return answer
+
+    assert agent.handle("load", args, authorize=authorize)["error"]["code"] == "unauthorized"
+    assert port.calls == []
+    assert agent.handle("load", args, authorize=lambda: True)["ok"]
+    assert agent.handle("load", args, authorize=lambda: False)["error"]["code"] == "unauthorized"
+    assert port.calls == ["load"]
+
+
+def test_owner_lost_during_load_preflight_never_reaches_receiver(tmp_path):
+    file = tmp_path / "film.mp4"
+    file.touch()
+    port = Port()
+    agent = cast_agent.Agent(real_worker=RealWorker(port, TARGET))
+    observations = iter([True, False])
+    args = {"session": "s1", "op_id": "load", "expected_generation": 0, "media": str(file)}
+    assert agent.handle("load", args, authorize=lambda: next(observations))["error"]["code"] == "unauthorized"
+    assert port.calls == [] and not agent.real_worker.uncertain
+
+
+def test_owner_lost_during_receiver_observation_never_sends_stop(tmp_path, monkeypatch):
+    agent, port, _ = _loaded_agent(tmp_path)
+    active = [True]
+    original = port.external_info
+
+    def observe():
+        active[0] = False
+        return original()
+
+    monkeypatch.setattr(port, "external_info", observe)
+    args = {"session": "s1", "op_id": "stop", "expected_generation": 1, "send_stop": True}
+    assert agent.handle("stop", args, authorize=lambda: active[0])["error"]["code"] == "unauthorized"
+    assert port.calls == ["load"] and not agent.real_worker.uncertain
+
+
+def test_unavailable_owner_proof_cannot_read_cached_events():
+    agent = cast_agent.Agent(real_worker=RealWorker(Port(), TARGET))
+
+    def unavailable():
+        raise OSError("kernel proof unavailable")
+
+    assert agent.handle("events_since", {"seq": 0}, authorize=unavailable)["error"]["code"] == "unauthorized"
+    assert agent.handle("events_since", {"seq": 0}, authorize=lambda: True)["ok"]
