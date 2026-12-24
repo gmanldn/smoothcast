@@ -23,8 +23,9 @@ carry `error_detail`, counted over the same window as `errors`:
 
 - `runtime.shutdown_slow`: one count per slow or failed shutdown step, keyed by
   the step name (the closed set `shutdown_plan.STEPS`), plus `over_budget` when
-  the whole exit went over its budget and a step was named, and
-  `over_budget_only` when it went over with no step over its own limit.
+  the whole exit went over its budget and a step was named. When it went over
+  with no step over its own limit the key is `longest_<step>`, the step that
+  took longest, or `over_budget_only` if the build that logged it did not say.
 - `runtime.background_job_failed`: one count per job label from the closed set
   `error_log.BACKGROUND_SITES`, or `unlabelled`.
 
