@@ -415,7 +415,10 @@ class StreamerReliabilityTests(unittest.TestCase):
     def test_failed_server_process_is_detected_immediately(self):
         self._server_env()
         session = streamer.Session()
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
         with mock.patch.object(streamer, "_port_open", return_value=False), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_server_healthy", return_value=False), \
              mock.patch.object(streamer.subprocess, "Popen") as popen:
             popen.return_value.poll.return_value = 1
