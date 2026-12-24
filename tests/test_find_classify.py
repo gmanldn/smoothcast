@@ -200,7 +200,8 @@ class Element {
   replaceChildren(...items){this.children=items}
   querySelectorAll(selector){
     const key=selector.includes("data-work-id")?"workId":"kind",found=[];
-    function walk(node){for(const e of node.children){if(e.tag==="details"&&e.dataset[key])found.push(e);walk(e)}}
+    const hit=selector==="img"?e=>e.tag==="img":e=>e.tag==="details"&&e.dataset[key];
+    function walk(node){for(const e of node.children||[]){if(hit(e))found.push(e);walk(e)}}
     walk(this);return found;
   }
 }
