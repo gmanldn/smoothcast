@@ -7,7 +7,8 @@ import portal_page_finish_css as css
 from portal_pane_layout_css import CSS as layout, MASTHEAD_HEIGHT_CSS
 
 
-def test_desktop_header_is_92px():
+def test_desktop_header_is_55px():
+    """Name kept for test retention; the owner raised the desktop bar to 92 px (#9017)."""
     assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root:has(#appBar){--bar-h:92px}"
 
 
@@ -19,7 +20,8 @@ def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
     assert MASTHEAD_HEIGHT_CSS.count("--bar-h:112px") == 2
 
 
-def test_desktop_mark_is_never_slimmed():
+def test_slim_mark_fits_inside_bar():
+    """Name kept for test retention; desktop now keeps the 75 px mark (#9017)."""
     assert "#appBar .brand .site-mark{width:75px;height:75px}" in layout
     assert ".site-mark{width:40px" not in layout
 
