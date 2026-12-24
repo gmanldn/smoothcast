@@ -134,6 +134,8 @@ class ReceiverStatusMixin:
                     self._recovery_evidence = None
             # Keep cleanup ordered with the next LOAD: Session.stop clears
             # shared HLS state, so retiring outside this fence could erase it.
+            if port is not None:
+                self._on_tv = False
             retire = getattr(port, "retire", None)
             if retire is not None:
                 retire()

@@ -99,6 +99,10 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._detaching = False
         self._closing = False
         self._load_dispatched = False
+        # Stop while a LOAD is pending: the receiver is stopped by the load worker, once it settles.
+        self._owed_stop: ReceiverPort | None = None
+        self._withdrawn = False
+        self._on_tv = False  # a LOAD of ours was accepted and nothing has ended it since
         # Told, off the owner lock, when the receiver refused a LOAD that was still ours (#5510).
         self.on_load_failed: Callable[[str], None] | None = None
         self._init_status(status, settings)  # receiver status watch (#3369)
@@ -137,7 +141,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._detaching = True
             port, self._port = self._port, None
             self._cancel_preparing_load(port)
-            self._load_dispatched = False
+            self._load_dispatched = self._on_tv = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
@@ -305,6 +309,10 @@ class HeadlessOwner(ReceiverStatusMixin):
         if command == "queue.add":
             with self._lock:
                 return _refuse("closing", command) if self._closing else self._queue_add(args["media"])
+        if command == "stop" and self._port is not None and not self._load_idle.is_set():
+            reply = self._withdraw_load(expected_port)
+            if reply is not None:
+                return reply
         observed = self._port
         generation = self._load_generation
         deadline = time.monotonic() + max(0.0, load_wait)
@@ -333,6 +341,46 @@ class HeadlessOwner(ReceiverStatusMixin):
                     return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
             return self._receiver_command(port, command, args)
+
+    def _withdraw_load(self, expected_port: ReceiverPort | None) -> dict | None:
+        """Stop always works: withdraw our pending LOAD instead of waiting for it. Nothing
+        is sent to the receiver while it prepares; the load worker stops it afterwards.
+        None means this is not ours to withdraw."""
+        with self._lock:
+            port = self._port
+            if self._closing or port is None or self._load_idle.is_set():
+                return None
+            if expected_port is not None and port is not expected_port:
+                return _refuse("receiver_changed", "stop")
+            state = self.room.snapshot()["playback"]
+            if state["owner"] == OWNER_ID and state["status"] != "idle":
+                self._load_generation += 1
+                self._queued_load = self._pending_status = None
+                self._cancel_preparing_load(port)
+                if self._load_dispatched:  # something of ours was sent: it may be on the TV
+                    self._owed_stop = port
+                self._load_dispatched = False
+                self._withdrawn = True
+                self._disarm()
+                self.recovery.clear()
+                _record("cast_stop")
+                self._send("stop")
+                self._send("release")
+            elif state["owner"] is not None or not self._withdrawn:
+                return None
+            return {"accepted": True, "command": "stop"}
+
+    def _send_owed_stop(self, port: ReceiverPort) -> None:
+        """On the load worker, after a withdrawn LOAD settled."""
+        try:
+            ok = port.stop()
+        except Exception:  # noqa: BLE001 - report an unconfirmed Stop instead of losing the worker
+            error_log.log("Stop after a withdrawn load failed", exc_info=True)
+            ok = False
+        with self._lock:
+            if not ok and self._on_tv:  # a refused STOP is not proof that playback ended
+                self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
+            self._on_tv = False
 
     def step(self, delta: int) -> dict:
         """Play the queue neighbour ``delta`` places from the current item (next/previous)."""
@@ -407,7 +455,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             ok = port.stop()
             if ok:
                 self._disarm()
-                self._load_dispatched = False
+                self._load_dispatched = self._on_tv = False
                 self._load_generation += 1
                 _record("cast_stop")
                 self._send("stop")
@@ -525,6 +573,7 @@ class HeadlessOwner(ReceiverStatusMixin):
         self._start_status(port)
         self._load_dispatched = True
         if _load(port, media, start, self.settings, recovery_guard):
+            self._on_tv = True
             self._send("play", item=media)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
@@ -539,12 +588,18 @@ class HeadlessOwner(ReceiverStatusMixin):
         """One worker per owner, one replaceable pending intent; no concurrent LOADs."""
         while True:
             with self._lock:
-                request, self._queued_load = self._queued_load, None
-                if request is None:
-                    event, self._pending_status = self._pending_status, None
-                    self._load_idle.set()
-                    break
-            self._finish_load(*request)
+                owed, self._owed_stop = self._owed_stop, None  # before any newer LOAD
+                if owed is None:
+                    request, self._queued_load = self._queued_load, None
+                    if request is None:
+                        event, self._pending_status = self._pending_status, None
+                        self._withdrawn = False
+                        self._load_idle.set()
+                        break
+            if owed is not None:
+                self._send_owed_stop(owed)
+            else:
+                self._finish_load(*request)
         if event is not None:
             self._apply_status(*event)
         elif self.on_change is not None and not self._closing:
@@ -569,6 +624,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         except Exception:  # noqa: BLE001 - report a refused LOAD instead of losing the worker
             ok = False
         with self._lock:
+            if ok:
+                self._on_tv = True  # even when withdrawn: it landed
             if port is not self._port or generation != self._load_generation:
                 return
             if not ok:
