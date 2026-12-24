@@ -108,6 +108,7 @@ _PANEL = r"""
     }catch(error){if(error&&error.name!=="AbortError"){failures=Math.min(failures+1,4);retryAt=Date.now()+Math.min(60000,5000*2**failures)}}
     finally{if(request===controller)request=null}
   }
+  window.addEventListener("sc-rejoined",()=>{request?.abort();request=null;failures=0;retryAt=0;poll()});
   function sync(){clearInterval(timer);timer=setInterval(poll,15000);poll()}
   new MutationObserver(()=>poll()).observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
