@@ -451,3 +451,37 @@ def test_superseded_candidate_in_the_worktree_is_dropped_not_refused(
         assert task["pending_pr"]["sha"] == source
     assert subprocess.run(["git", "-C", str(worker), "merge-base", "--is-ancestor",
                            stale, "HEAD"]).returncode == 1
+
+
+def test_generated_patch_commits_are_history_and_hand_edits_are_refused(monkeypatch, tmp_path):
+    _remote, coordinator, worker = seed_git(tmp_path)
+    monkeypatch.setattr(agent, "ROOT", worker)
+    ticket(worker)
+    commit(worker, "feature.txt", "source\n")
+    base = run(worker, "rev-parse", "origin/develop")
+    version = worker / "src/version.py"
+
+    def allocate(text: str) -> str:
+        version.write_text(text, encoding="utf-8")
+        run(worker, "add", "src/version.py")
+        run(worker, "commit", "-qm", f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+        return run(worker, "rev-parse", "HEAD")
+
+    def next_patch() -> str:
+        return agent.ship_patch.shipment_source(version.read_text(encoding="utf-8"),
+                                                run(worker, "rev-parse", "HEAD"))
+
+    # A superseded candidate: generated, on no remote branch any more.
+    allocate(next_patch())
+    assert agent.release_metadata_edit(base, "HEAD", "") == ""
+    # Develop's own PATCH commit arriving by merge is history too.
+    run(coordinator, "fetch", "-q", "origin", "develop")
+    (coordinator / "src/version.py").write_text("MAJOR = 1\nMINOR = 2\nPATCH = 60\n")
+    run(coordinator, "commit", "-qam", f"chore(version): advance shipment PATCH {agent.ship_patch.MARKER}")
+    run(coordinator, "push", "-q", "origin", "develop")
+    run(worker, "fetch", "-q", "origin", "develop")
+    run(worker, "merge", "-q", "-X", "theirs", "--no-edit", "origin/develop")
+    assert agent.release_metadata_edit(run(worker, "rev-parse", "origin/develop"), "HEAD", "") == ""
+    # The marker subject does not make a hand edit generated.
+    allocate(version.read_text(encoding="utf-8").replace("PATCH = 60", "PATCH = 99"))
+    assert agent.release_metadata_edit(base, "HEAD", "") == "src/version.py"

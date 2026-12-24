@@ -107,16 +107,23 @@ let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingU
 
 const roomInviteLink=location.origin+"/";
 $("roomLinkText").value=roomInviteLink;
-$("roomLinkCopy").addEventListener("click",async()=>{
-  try{
-    if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
-    await navigator.clipboard.writeText($("roomLinkText").value);
-    $("roomLinkStatus").textContent="Room link copied. Share it with someone on the same Wi-Fi.";
-  }catch(_){
-    $("roomLinkText").focus();
-    $("roomLinkText").select();
-    $("roomLinkStatus").textContent="Link selected. Copy it manually and share it on the same Wi-Fi.";
+// #8950: plain-http LAN pages have no navigator.clipboard, so fall back to copying the selected field.
+async function copyField(field){
+  try{await navigator.clipboard.writeText(field.value);return true}catch(_){}
+  field.hidden=false;field.focus();field.select();
+  try{return document.execCommand("copy")===true}catch(_){return false}
+}
+// #8950: the queue may have changed while Find was away, so a finished add is offered again.
+addEventListener("hashchange",()=>{
+  if(location.hash!=="#findPanel")return;
+  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
+    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
   }
+});
+$("roomLinkCopy").addEventListener("click",async()=>{
+  $("roomLinkStatus").textContent=await copyField($("roomLinkText"))
+    ?"Room link copied. Share it with someone on the same Wi-Fi."
+    :"Link selected. Copy it manually and share it on the same Wi-Fi.";
 });
 
 async function post(path,body){
@@ -1932,6 +1939,7 @@ function applyStatus(d){
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
+    {const w=$("takeoverWaiting"),box=$("takeoverRemembered"),t=s.cast_takeover||{},r=t.remembered;if(w){w.textContent=t.waiting||"";w.hidden=!t.waiting}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     const appPresence=externalAppPresenceText(s);
     monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
@@ -3295,6 +3303,7 @@ async function saveRoomName(event){
   finally{if(roomRenameEdit===request){roomRenameEdit=null;button.disabled=false}}
 }
 $("roomNameForm").addEventListener("submit",saveRoomName);
+$("takeoverPlayNow").addEventListener("click",()=>{const token=Number($("takeoverPlayNow").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("recoverCast").addEventListener("click",()=>{const token=Number($("recoverCast").dataset.token);if(Number.isInteger(token)&&token>0)act("recover",undefined,{token})});
 $("musicAutogain").addEventListener("change",()=>act("music_autogain",$("musicAutogain").checked));
 """ + UPLOAD_JS + r"""// Smart Upload is storage-only; never fall through to the room uploader.
@@ -3795,7 +3804,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
         feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
         if(d.duplicate){add.textContent="Add to Up Next";add.disabled=false;offerDuplicate(d.duplicate);void refresh();return}
-        add.textContent=d.message==="Added to the queue."?"Added":"Requested";
+        add.textContent=d.message==="Added to the queue."?"Added":"Requested";add.dataset.added="Add to Up Next";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
@@ -4027,16 +4036,19 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const actions=document.createElement("div");actions.className="queue-actions";
         const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
         add.setAttribute("aria-label","Add "+title.textContent+" to Up Next");
-        const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        const freshId=()=>"yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        let request_id=freshId();
         add.addEventListener("click",async()=>{
           if(add.disabled||current!==generation||csrf!==session)return;
           // Cached readiness is advisory; the authenticated server admits or rejects the request.
           add.disabled=true;add.textContent="Submitting…";
+          // A deliberate second add needs a new id; a retry after failure keeps the first one.
+          if(add.dataset.again){delete add.dataset.again;request_id=freshId()}
           try{
             const native=typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true;
             const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
               ...(native?{title:title.textContent.slice(0,120)}:{})});
-            add.textContent=native?"Queued":"Download requested";
+            add.textContent=native?"Queued":"Download requested";add.dataset.added="Add to queue";
             if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
             void refresh();
           }catch(err){
@@ -4222,8 +4234,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
     copy.addEventListener("click",async()=>{
       if(!alive())return;
-      try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(alive())status.textContent="Magnet copied."}
-      catch(_){if(alive()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+      const copied=await copyField(link);
+      if(!alive())return;
+      if(copied){copy.textContent="Copied";status.textContent="Magnet copied.";setTimeout(()=>{copy.textContent="Copy magnet"},2000)}
+      else status.textContent="Select and copy the magnet link."
     });
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);

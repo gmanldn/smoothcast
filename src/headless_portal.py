@@ -83,6 +83,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._save = save
         self._room_service = owner.room
         self._closing = False
+        self._casting = threading.local()  # the caster of the portal operation on this thread
         self._portal: object | None = None
         self._preview_scope = None
         self._youtube_metadata = youtube_queue_metadata.QueueYouTubeMetadata(
@@ -219,6 +220,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
+        caster = getattr(self._casting, "caster", None)
+        if caster is not None:  # who asked: a different person may wait as next up (#8818)
+            kwargs["caster"] = caster
         reply = self.owner.handle("play", {"media": str(path), "start": start}, **kwargs)
         self._publish_portal_status()
         if reply.get("accepted"):
@@ -260,7 +264,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         display = self.owner.playback_display(item) if active else None
         position, rate, observed = display if display is not None else (room["position"], 1.0, None)
         session_id, revision, _owner = self.fence.snapshot()
-        receiver = self.owner.snapshot()["receiver"] or ""
+        receiver = self.receivers.display_name()  # the port only knows an address
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
@@ -294,6 +298,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
+                "cast_takeover": self.owner.takeover_view(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
@@ -301,8 +306,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
-        external = self._external_status(active)
-        doc["external_app_presence"] = (self.owner.external.app_presence()
+        external = self.receivers.relabel(self._external_status(active))
+        doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())
                                         if not active and external is None else None)
         if external is not None:
             # Another app plays on our receiver (#3920): show it, never as our session

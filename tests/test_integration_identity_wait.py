@@ -514,3 +514,22 @@ def test_an_already_allocated_head_is_never_polled(monkeypatch, lane):
     monkeypatch.setattr(q, "gh", lambda *args: lane.append(args[:2] + args[-2:]))
     assert q.integrate(7, True, "holder", wait=90) is True   # lane fixture: head is the candidate
     assert ("sleep", q.PUBLISH_SETTLE_POLL) not in lane
+
+
+def test_a_red_hosted_check_is_explained_once_and_not_retried_at_once(monkeypatch, lane, tmp_path):
+    comments = []
+    monkeypatch.setattr(q, "_holds_path", lambda: tmp_path / q.hold_ledger.HOLDS_NAME)
+    monkeypatch.setattr(q.hold_ledger, "hosted_failure",
+                        lambda *args: {"reason": "Debt ratchets failed: x", "tests": [], "url": "u"})
+    monkeypatch.setattr(q.review_handoff, "report", lambda *args: None)
+    monkeypatch.setattr(q.review_handoff, "report_test_impact", lambda *args: None)
+    monkeypatch.setattr(q, "hosted_identity_state", lambda _sha: "fail")
+    monkeypatch.setattr(q, "gh", lambda *args: comments.append(args))
+
+    with pytest.raises(q.Refused, match="Debt ratchets failed"):
+        q.integrate(7, True, "holder", wait=90)
+    with pytest.raises(q.Unchanged, match="backing off"):
+        q.integrate(7, True, "holder", wait=90)
+
+    assert [c[:2] for c in comments] == [("pr", "comment")]
+    assert "agent.py start 7" in comments[0][-1]

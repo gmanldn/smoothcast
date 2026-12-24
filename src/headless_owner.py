@@ -19,6 +19,7 @@ import error_log
 import headless_external
 import native_youtube
 from headless_owner_status import ReceiverStatusMixin
+from headless_takeover import Caster, TakeoverMixin
 from room_service import RoomService
 import task_runtime
 
@@ -77,14 +78,16 @@ def run_in_thread(work: Callable[[], None]) -> bool:
         "owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load") is not None
 
 
-class HeadlessOwner(ReceiverStatusMixin):
+class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
                  spawn: Callable[[Callable[[], None]], bool | None] | None = None, *,
                  status: Callable[[Callable[[object], None]], object] | None = None,
-                 settings: Callable[[], dict] | None = None) -> None:
+                 settings: Callable[[], dict] | None = None,
+                 clock: Callable[[], float] = time.monotonic, schedule=None) -> None:
+        self._init_takeover(clock, schedule)
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
@@ -145,6 +148,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
+            self._clear_takeover_locked()
             if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
                 self._send("release")
         try:
@@ -166,6 +170,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             generation = self._load_generation
             self._pending_status = None
             self._disarm()
+            self._clear_takeover_locked()
             if state["owner"] == OWNER_ID:
                 self._send("release")
         installed = False
@@ -215,6 +220,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
+            self._clear_takeover_locked()
             self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
                 self._send("release")
@@ -299,10 +305,11 @@ class HeadlessOwner(ReceiverStatusMixin):
 
     # -- commands -----------------------------------------------------------
     def handle(self, command: str, args: dict, *, load_wait: float = LOAD_WAIT,
-               expected_port: ReceiverPort | None = None) -> dict:
+               expected_port: ReceiverPort | None = None, caster: Caster | None = None) -> dict:
         """Run one command. A transport command waits at most ``load_wait`` seconds in
         total for a pending LOAD to settle, then is refused as ``loading`` and never runs
-        late. Callers on the room owner thread pass a wait shorter than their own
+        late. A ``play`` with a ``caster`` may wait as next up (#8818). Callers on the room
+        owner thread pass a wait shorter than their own
         request budget, so a slow LOAD cannot freeze every other room operation (#5502)."""
         if self._closing:
             return _refuse("closing", command)
@@ -340,7 +347,12 @@ class HeadlessOwner(ReceiverStatusMixin):
                 if observer is not None:
                     return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
-            return self._receiver_command(port, command, args)
+            if command == "play" and caster is not None:
+                return self._cast_locked(port, args["media"], args.get("start", 0.0), caster)
+            reply = self._receiver_command(port, command, args)
+            if command == "stop" and reply.get("reason") == "not_playing":
+                self._clear_takeover_locked()  # Stop leaves no card behind
+            return reply
 
     def _withdraw_load(self, expected_port: ReceiverPort | None) -> dict | None:
         """Stop always works: withdraw our pending LOAD instead of waiting for it. Nothing
@@ -363,6 +375,7 @@ class HeadlessOwner(ReceiverStatusMixin):
                 self._withdrawn = True
                 self._disarm()
                 self.recovery.clear()
+                self._clear_takeover_locked()
                 _record("cast_stop")
                 self._send("stop")
                 self._send("release")
@@ -455,6 +468,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             ok = port.stop()
             if ok:
                 self._disarm()
+                self._clear_takeover_locked()
                 self._load_dispatched = self._on_tv = False
                 self._load_generation += 1
                 _record("cast_stop")
@@ -533,7 +547,8 @@ class HeadlessOwner(ReceiverStatusMixin):
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
 
     def _play(self, port: ReceiverPort, media: str, start: float = 0.0, *,
-              expected_revision: int | None = None, recovery_guard: dict | None = None) -> dict:
+              expected_revision: int | None = None, recovery_guard: dict | None = None,
+              cast=None) -> dict:
         if self._closing:
             return _refuse("closing", "play")
         _record("cast_start")
@@ -551,6 +566,7 @@ class HeadlessOwner(ReceiverStatusMixin):
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
         self._load_generation += 1
+        self._track_locked(media, cast)
         if self._spawn is not None:
             self._disarm()
             # Supersede old preparation promptly, but let the single worker
@@ -575,9 +591,12 @@ class HeadlessOwner(ReceiverStatusMixin):
         if _load(port, media, start, self.settings, recovery_guard):
             self._on_tv = True
             self._send("play", item=media)
+            self._confirmed_locked(port)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
+        if self._outcome_locked(port):
+            return _refuse("receiver_rejected", "play")
         self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
                            if native_youtube.video_id(media) else "The receiver did not accept the media.")
         if recovery_guard is None:  # a failed guarded recovery is never re-offered (#8142)
@@ -631,15 +650,18 @@ class HeadlessOwner(ReceiverStatusMixin):
             if not ok:
                 _record("cast_failed")
             state = self.room.snapshot()["playback"]
+            if ok:
+                self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
-            self._disarm()
-            self._pending_status = None
-            self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
-                           if native_youtube.video_id(media) else "The receiver did not accept the media.")
-            self._send("release")
-            if guard is None:  # a failed guarded recovery is never re-offered (#8142)
-                self._offer_recovery(port, media, start)
+            if not self._outcome_locked(port):  # else someone was waiting: they have the TV now
+                self._disarm()
+                self._pending_status = None
+                self.last_error = ("YouTube playback was not confirmed. Choose a compatible Cast TV or open it in YouTube."
+                               if native_youtube.video_id(media) else "The receiver did not accept the media.")
+                self._send("release")
+                if guard is None:  # a failed guarded recovery is never re-offered (#8142)
+                    self._offer_recovery(port, media, start)
         if self.on_load_failed is not None and not self._closing:
             try:
                 self.on_load_failed(media)

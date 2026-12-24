@@ -151,3 +151,26 @@ def test_malformed_operation_and_phase_cannot_create_intent(journal):
     for phase in (None, [], "idle", "committed"):
         assert not journal.record(FIRST, phase)
     assert journal.read() == Receipt(0, "idle", None)
+
+
+@pytest.mark.parametrize("phase", ["intent", "committed"])
+@pytest.mark.parametrize("trigger", [
+    "BEFORE UPDATE ON rollout BEGIN SELECT RAISE(IGNORE); END",
+    "AFTER UPDATE ON rollout BEGIN UPDATE rollout SET previous_instance='wrong-birth'; END",
+    "AFTER UPDATE ON rollout BEGIN DELETE FROM rollout; END",
+])
+def test_unconfirmed_write_rolls_back_and_never_claims_receipt(journal, phase, trigger):
+    if phase == "committed":
+        assert journal.record(FIRST, "intent")
+    previous = journal.read()
+    # A schema anomaly may allow UPDATE to succeed without the expected row.
+    # Exercise the real SQLite transaction, not a mocked cursor.
+    with closing(sqlite3.connect(journal.path)) as db, db:
+        db.execute("CREATE TRIGGER unexpected_receipt " + trigger)
+    with pytest.raises(RuntimeError, match="rollout"):
+        journal.record(FIRST, phase)
+    assert journal.read() == previous
+    with closing(sqlite3.connect(journal.path)) as db, db:
+        db.execute("DROP TRIGGER unexpected_receipt")
+    assert journal.record(FIRST, phase)
+    assert journal.read() == Receipt(1, phase, FIRST)

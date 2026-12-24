@@ -9,6 +9,7 @@ from collections.abc import Callable
 import guest_messages
 from headless_mesh_cast import HeadlessMeshCastMixin
 from headless_portal_youtube import HeadlessYouTubeMixin
+from headless_takeover import Caster
 import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
@@ -32,9 +33,11 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
 
     def _portal_upload_target(self) -> dict:
         view = self.owner.receiver_view()
-        return portal_host_ops.upload_target(
+        target = portal_host_ops.upload_target(
             self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
             state=view["state"], has_info=view["has_info"], active=view["active"])
+        # The identity stays bound to the address; the confirmation names the TV.
+        return {**target, "receiver": self.receivers.display_name()}
 
     def _cast_upload(self, payload: dict) -> str:
         """A guest's upload, cast now: the desktop's ``portal_cast_upload`` (#3507).
@@ -102,6 +105,15 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
         server = getattr(self._portal, "server", None)
         if key is not None and (server is None or not server.session_key_active(key)):
             raise PortalRequestError(401, guest_messages.ACCESS_REMOVED)
+        if key is not None:
+            name = PortalQueueController(self)._portal_contributor(payload)
+            self._casting.caster = Caster(key, name or "Guest")
+        try:
+            return self._portal_route(operation, payload, server, key)
+        finally:
+            self._casting.caster = None
+
+    def _portal_route(self, operation: str, payload: dict, server, key) -> object:
         if operation in {"queue_youtube", "youtube_watch"}:
             return self._portal_youtube_operation(operation, payload, key)
         if operation == "settings_shared_read":

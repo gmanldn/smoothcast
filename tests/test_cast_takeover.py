@@ -310,3 +310,34 @@ def test_jump_lets_stop_past_a_stuck_cast_but_never_jumps_a_control():
     assert reducer.jump(a) and reducer.dispatched(stop)
     reducer.propose(cast(3))
     assert not reducer.jump(stop)
+
+
+def test_recast_replaces_at_once_and_keeps_the_waiting_casts_deadline(policy, clock):
+    start(policy.admit(cast(1)))
+    policy.admit(cast(2))
+    clock.now += ct.STUCK_AFTER - 1
+    again = start(policy.recast(cast(3))).cast
+    assert again.intent == cast(3) and view(policy).waiting == cast(2)
+    assert view(policy).takeover_in == 1 and view(policy).cooldown_in == 0
+
+
+def test_recast_of_a_playing_cast_restarts_the_stuck_clock(policy, clock):
+    policy.confirmed(start(policy.admit(cast(1))).cast)
+    clock.now += ct.STUCK_AFTER
+    policy.recast(cast(2))
+    policy.admit(cast(3))
+    assert view(policy).takeover_in == ct.STUCK_AFTER
+
+
+def test_release_forgets_current_and_waiting_but_keeps_the_primed_cast(policy, clock):
+    jumped(policy, clock)
+    policy.admit(cast(3))
+    policy.release("room", "tv")
+    assert view(policy).current is None and view(policy).waiting is None
+    assert view(policy).primed == cast(1)
+
+
+def test_discarding_the_primed_cast_leaves_the_others(policy, clock):
+    _a, b = jumped(policy, clock)
+    assert kinds(policy.discard_primed("room", "tv")) == [DISCARD]
+    assert view(policy).primed is None and view(policy).current == b

@@ -305,6 +305,21 @@ class ReceiverDirectory:
                     return renderer.name
         return ""
 
+    def display_name(self) -> str:
+        """What people call the bound receiver: discovered name, else saved name, else address.
+
+        A saved name counts only with its UUID; without one ``cfg["device"]`` may be
+        another target than the one bound."""
+        bound, targets = self._bound(), self._targets()
+        saved = targets.device if bound and targets.device_uuid else ""
+        return self.bound_name() or saved or bound
+
+    def relabel(self, doc: dict | None) -> dict | None:
+        """``doc`` with the bound receiver's address replaced by its name for display."""
+        if not doc or doc.get("receiver") != self._bound():
+            return doc
+        return {**doc, "receiver": self.display_name()}
+
     def _refresh_saved_name(self) -> None:
         """A receiver keeps its UUID when renamed (Living Room TV -> Google TV): follow it."""
         targets = self._targets()

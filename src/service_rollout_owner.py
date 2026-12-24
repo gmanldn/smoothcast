@@ -8,6 +8,7 @@ bridge does not confer isolation on in-process services or grant media authority
 from __future__ import annotations
 
 from contextlib import contextmanager
+from threading import current_thread
 from typing import ContextManager, Protocol
 
 import service_rollout as rollout
@@ -32,10 +33,15 @@ class _Transaction:
     def __init__(self, journal: Journal, lifecycle: Lifecycle, request: rollout.Request, intent: Intent):
         self.journal, self.lifecycle, self.request, self.intent = journal, lifecycle, request, intent
         self.active = True
+        self._owner_thread = current_thread()
+        self._replace_attempted = False
+        self._restore_attempted = False
 
     def _check(self, *, pending=False):
         if not self.active:
             raise RuntimeError("service lifecycle fence released")
+        if current_thread() is not self._owner_thread:
+            raise RuntimeError("service transaction belongs to the reserving thread")
         if pending and self.journal.read() != Receipt(self.intent.serial, "intent", self.intent):
             raise RuntimeError("service mutation has no exact durable intent")
 
@@ -53,10 +59,18 @@ class _Transaction:
 
     def replace(self):
         self._check(pending=True)
+        if self._replace_attempted:
+            raise RuntimeError("service replacement already attempted")
+        # Consume the attempt before calling the manager: an exception may
+        # follow a successful effect, so retrying is not safe.
+        self._replace_attempted = True
         self.lifecycle.replace(self.request)
 
     def restore(self):
         self._check(pending=True)
+        if not self._replace_attempted or self._restore_attempted:
+            raise RuntimeError("service restoration out of sequence or already attempted")
+        self._restore_attempted = True
         self.lifecycle.restore(self.request)
 
 
