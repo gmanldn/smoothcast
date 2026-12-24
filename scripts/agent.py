@@ -2603,6 +2603,40 @@ def mypy_owed_note(cmd: list[str]) -> str:
     return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
 
 
+RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the base
+
+
+def debt_ratchets(base: str) -> tuple[str, set[str], str]:
+    """The hosted "Debt ratchets" job, run before queueing (#8387): same list, same base-red rule.
+
+    Returns ("ok" | "baseline" | "red" | "unverified" | "absent", files proven here, report).
+    """
+    listing = ROOT / "tests" / "static_ratchets.txt"
+    if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
+        return "absent", set(), ""
+    said, proven = [], True
+    for script, extra in (("pr_ratchets.py", []), ("weak_test_delta.py", ["--head", "HEAD"])):
+        res, unavailable = run_headless_check(
+            [sys.executable, f"scripts/ci/{script}", "--base", base, *extra], RATCHET_SECONDS)
+        if res is None:
+            return "unverified", set(), unavailable
+        if script == "pr_ratchets.py":
+            # Only a named new hit is red: a killed run or failed base checkout proves nothing.
+            if res.returncode and "NEW ratchet hit" not in res.stdout:
+                return "unverified", set(), res.stdout.strip()[-240:]
+            proven = "already red on develop" not in res.stdout
+        elif res.returncode not in (0, 1):
+            return "unverified", set(), res.stdout.strip()[-240:]
+        if res.returncode:
+            said.append(res.stdout)
+    if said:
+        return "red", set(), "".join(said)
+    if not proven:
+        return "baseline", set(), ""
+    lines = listing.read_text(encoding="utf-8").splitlines()
+    return "ok", {s for line in lines if (s := line.strip()) and not s.startswith("#")}, ""
+
+
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
                 skip: list[str] = ()) -> list[tuple[str, list[str]]]:
     """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
@@ -4091,7 +4125,22 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
             ship_telemetry.mark("check_results")
-            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
+            debt, ratcheted, report = debt_ratchets(guard_base)
+            if debt == "red":
+                print(summarize_output(report, "", 1, label="debt ratchets",
+                                       log_path=private_log_path("debt-ratchets", report)))
+                print("DEBT RATCHETS RED (new at this head; the hosted job would hold the PR); refusing shipment")
+                return abandon_generated(remote_before, 1)
+            if debt == "unverified":
+                unverified_checks.append("debt ratchets")
+                print(f"  debt ratchets: UNVERIFIED ({report}); the hosted job still enforces them")
+            elif debt == "ok":
+                checks_run.append("debt ratchets")
+                print("  debt ratchets: ok")
+            elif debt == "baseline":
+                unverified_checks.append("debt ratchets (red: baseline only)")
+                print("  debt ratchets: no new hit; some are already red on develop")
+            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central, *(ratcheted - set(own))]):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
                 if res is None and label == "mypy":

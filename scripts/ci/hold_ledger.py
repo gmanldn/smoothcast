@@ -18,8 +18,11 @@ HOLDS_NAME = "sc-integration-holds.json"
 THRESHOLD = 3          # identical refusals before the owner is notified and backoff begins
 BACKOFF_BASE = 300     # seconds; doubles per refusal past THRESHOLD
 BACKOFF_CAP = 6 * 3600  # a develop change may fix a hold, so never stop retrying entirely
+HOSTED_CAP = 3600      # hosted check holds: a develop fix or a rerun is retried within the hour
 MAX_ENTRIES = 256
 _SHA = re.compile(r"[0-9a-f]{40}")
+_NEW_HIT = re.compile(r"NEW ratchet hit, holding the PR: (\S+)")
+_STAMP = re.compile(r"^.*?\d{4}-\d\d-\d\dT[\d:.]+Z ?")
 
 
 def load(path: Path | None) -> dict:
@@ -39,7 +42,8 @@ def store(data: dict, path: Path | None) -> None:
     os.replace(tmp, path)
 
 
-def record(path: Path | None, number: int, head: str, reason: str, now: float) -> dict | None:
+def record(path: Path | None, number: int, head: str, reason: str, now: float, *,
+           hosted: dict | None = None) -> dict | None:
     """Count one refusal of (*number*, *head*) for *reason*; returns the stored entry."""
     if path is None or not _SHA.fullmatch(head) or type(number) is not int or number < 1:
         return None
@@ -49,7 +53,12 @@ def record(path: Path | None, number: int, head: str, reason: str, now: float) -
     same = isinstance(old, dict) and old.get("head") == head and old.get("reason") == reason
     entry = {"head": head, "reason": reason, "count": (old.get("count", 0) + 1) if same else 1,
              "since": old.get("since", now) if same else now, "last": now,
-             "notified": bool(same and old.get("notified"))}
+             # One notice per head, even if the failing list changes between reruns.
+             "notified": bool(isinstance(old, dict) and old.get("head") == head
+                              and old.get("notified"))}
+    if hosted is not None:
+        entry["hosted"] = {"tests": list(hosted.get("tests") or [])[:20],
+                           "url": str(hosted.get("url") or "")}
     data[str(number)] = entry
     store(data, path)
     return entry
@@ -63,8 +72,19 @@ def mark_notified(path: Path | None, number: int, head: str) -> None:
         store(data, path)
 
 
+def carry(path: Path | None, number: int, old: str, new: str) -> None:
+    """Keep a hold on the coordinator's own rewrite of the same author head (not a push)."""
+    data = load(path)
+    entry = data.get(str(number))
+    if isinstance(entry, dict) and entry.get("head") == old and _SHA.fullmatch(new):
+        entry["head"] = new
+        store(data, path)
+
+
 def delay(entry: dict) -> float:
     """Seconds to wait after the last refusal before the next attempt."""
+    if "hosted" in entry:  # a red check will not turn green by asking again every minute
+        return min(BACKOFF_BASE * 2 ** min(max(int(entry.get("count", 1)) - 1, 0), 20), HOSTED_CAP)
     extra = int(entry.get("count", 0)) - THRESHOLD
     return 0.0 if extra < 0 else min(BACKOFF_BASE * 2 ** min(extra, 20), BACKOFF_CAP)
 
@@ -80,13 +100,77 @@ def suppressed(path: Path | None, number: int, head: str, now: float) -> dict | 
 
 
 def needs_owner(entry: dict | None) -> bool:
-    return bool(entry) and entry.get("count", 0) >= THRESHOLD and not entry.get("notified")
+    return bool(entry) and not entry.get("notified") and (
+        "hosted" in entry or entry.get("count", 0) >= THRESHOLD)
 
 
-def owner_comment(number: int, entry: dict) -> str:
+def recovery(number: int, branch: str, tests: list[str]) -> str:
+    """Copyable steps for the author; the ticket branch may carry coordinator commits."""
+    ticket = re.match(r"sc/issue-([1-9][0-9]*)-", branch or "")
+    start = f"python3 scripts/agent.py start {ticket[1]}" if ticket else "python3 scripts/agent.py start <ticket>"
+    files = sorted({name.split("::")[0] for name in tests if re.fullmatch(r"tests/[\w./:\[\]-]+", name)})
+    check = "python3 -m pytest -q " + (" ".join(files) if files else "<failing tests>")
+    return "\n".join((
+        "On the machine that shipped this PR (`start` will not fork a second branch elsewhere; a PR "
+        "opened without ship is fixed by pushing to its branch the way it was opened):",
+        "```sh",
+        f"{start}   # resume this ticket's worktree, then cd into the printed path",
+        f"git fetch origin develop {branch} && git merge --ff-only origin/{branch}   # coordinator commits",
+        "git merge origin/develop   # if src/version.py conflicts:",
+        "#   git checkout origin/develop -- src/version.py && git commit --no-edit",
+        f"{check}   # fix, then commit",
+        f'python3 scripts/agent.py ship --message "fix: clear held checks on #{number}"',
+        "```",
+        "If ship refuses `src/version.py` (unlanded PATCH), follow the steps it prints. Never force-push."))
+
+
+def owner_comment(number: int, entry: dict, branch: str = "") -> str:
+    hosted = entry.get("hosted")
+    if hosted is None:
+        why = (f"The coordinator has refused the same head {entry['count']} times. This is a fix only "
+               "the author can make")
+    else:
+        why = f"Failed run: {hosted.get('url') or 'see the PR checks'}\n\nThe coordinator holds this head"
+    steps = recovery(number, branch, (hosted or {}).get("tests", []))
     return (f"Integration cannot admit this PR at source head `{entry['head']}`: {entry['reason']}.\n\n"
-            f"The coordinator has refused the same head {entry['count']} times. This is a fix only the "
-            "author can make; retries now back off and a new push is retried at once.")
+            f"{why}; retries now back off and a new push is retried at once.\n\n{steps}")
+
+
+def hosted_failure(gh, repo: str, candidate: str) -> dict:
+    """Which hosted jobs and ratchet tests are red for *candidate*; best effort, never raises.
+
+    *gh* runs one ``gh`` command and returns its stdout.
+    """
+    out = {"reason": "hosted identity workflow did not succeed", "tests": [], "url": ""}
+    try:
+        runs = json.loads(gh("api", f"repos/{repo}/actions/runs?head_sha={candidate}"
+                                    "&event=pull_request&per_page=100"))["workflow_runs"]
+        run = max((r for r in runs if r.get("path") == ".github/workflows/pr-identity.yml"),
+                  key=lambda r: r["id"])
+        out["url"] = run.get("html_url", "")
+        jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run['id']}/jobs"))["jobs"]
+        red = [j for j in jobs if j.get("conclusion") == "failure"]
+        if not red:
+            out["reason"] = (f"hosted check {run.get('conclusion')}; rerun it: "
+                             f"gh run rerun {run['id']} --failed --repo {repo}")
+            return out
+        parts = []
+        for job in red:
+            try:
+                log = gh("run", "view", "--repo", repo, "--job", str(job["id"]), "--log-failed")
+            except Exception:  # noqa: BLE001 - the job name alone is still a true reason
+                log = ""
+            lines = [_STAMP.sub("", line) for line in log.splitlines()]
+            hits = [m[1] for line in lines if (m := _NEW_HIT.search(line))]
+            out["tests"] += hits
+            if not hits:  # the last thing the job said before GitHub's own error marker
+                said = [s for s in lines if s.strip() and not s.startswith(("##[", " "))]
+                hits = said[-1:]
+            parts.append(f"{job['name']} failed" + (": " + ", ".join(hits) if hits else ""))
+        out["reason"] = "; ".join(parts)
+    except Exception:  # noqa: BLE001 - explaining a hold must never break the sweep
+        pass
+    return out
 
 
 def describe(entry: dict, now: float) -> str:

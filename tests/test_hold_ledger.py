@@ -1,6 +1,7 @@
 """Author-only integration refusals are remembered, backed off and reported (#8387)."""
 from __future__ import annotations
 
+import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,3 +71,47 @@ def test_report_reads_the_installed_coordinators_state_when_it_exists(tmp_path, 
     assert q._memo_path() != tmp_path / q.CONFLICTS_NAME  # absent: falls back to this checkout
     (tmp_path / q.CONFLICTS_NAME).write_text("{}")
     assert q._memo_path() == tmp_path / q.CONFLICTS_NAME
+
+
+def _gh(log, conclusion="failure"):
+    run = {"path": ".github/workflows/pr-identity.yml", "id": 5, "conclusion": "failure",
+           "html_url": "https://example.invalid/run/5"}
+
+    def gh(*args):
+        if args[0] == "run":
+            return log
+        if args[1].endswith("/jobs"):
+            return json.dumps({"jobs": [{"id": 9, "name": "Debt ratchets", "conclusion": conclusion}]})
+        return json.dumps({"workflow_runs": [run]})
+
+    return gh
+
+
+def test_a_red_hosted_job_names_the_failing_ratchets():
+    log = ("Debt ratchets\tstep\t2026-12-24T01:00:48.46Z NEW ratchet hit, holding the PR: "
+           "tests/test_complexity_budget.py::test_budget\n")
+    why = h.hosted_failure(_gh(log), "o/r", HEAD)
+    assert why["tests"] == ["tests/test_complexity_budget.py::test_budget"]
+    assert why["reason"] == "Debt ratchets failed: tests/test_complexity_budget.py::test_budget"
+    cancelled = h.hosted_failure(_gh(log, "cancelled"), "o/r", HEAD)
+    assert "gh run rerun 5 --failed" in cancelled["reason"]
+    assert "did not succeed" in h.hosted_failure(lambda *a: "junk", "o/r", HEAD)["reason"]
+
+
+def test_a_hosted_hold_is_told_once_with_commands_and_backs_off_at_once(tmp_path):
+    p = tmp_path / h.HOLDS_NAME
+    hosted = {"tests": ["tests/test_complexity_budget.py::test_budget"], "url": "u"}
+    entry = h.record(p, 7, HEAD, REASON, 100.0, hosted=hosted)
+    assert h.needs_owner(entry) and h.suppressed(p, 7, HEAD, 101.0)
+    body = h.owner_comment(7, entry, "sc/issue-12-abc")
+    for step in (REASON, "agent.py start 12", "git merge --ff-only origin/sc/issue-12-abc",
+                 "pytest -q tests/test_complexity_budget.py", "agent.py ship"):
+        assert step in body
+    h.mark_notified(p, 7, HEAD)
+    h.carry(p, 7, HEAD, OTHER)  # the coordinator merged develop into the same author head
+    again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
+    assert not h.needs_owner(again) and again["head"] == OTHER
+    for _ in range(9):
+        again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
+    assert h.delay(again) == h.HOSTED_CAP
+    assert h.suppressed(p, 7, HEAD, 501.0) is None  # an author push is retried at once
