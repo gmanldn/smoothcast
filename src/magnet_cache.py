@@ -20,7 +20,8 @@ class Cache:
     def __init__(self, *, ttl: float = TTL, size: int = MAX_ENTRIES, clock=time.monotonic, wall=time.time):
         # Seed stamps are wall-clock: they age even while the monotonic TTL stands still (suspend).
         self.ttl, self.size, self.clock, self.wall = ttl, size, clock, wall
-        self._rows: OrderedDict[tuple, tuple[float, list]] = OrderedDict()
+        self._rows: OrderedDict[tuple, tuple[float, int, list]] = OrderedDict()
+        self._write_serial = 0
         self._lock = threading.Lock()
 
     def get(self, key: tuple) -> list | None:
@@ -33,13 +34,14 @@ class Cache:
                 return None
             self._rows.move_to_end(key)
             now = self.wall()
-            return [find_schema.expire_seeds(row, now) for row in copy.deepcopy(hit[1])]
+            return [find_schema.expire_seeds(row, now) for row in copy.deepcopy(hit[2])]
 
     def put(self, key: tuple, rows: list) -> None:
         if not rows:
             return
         with self._lock:
-            self._rows[key] = (self.clock(), copy.deepcopy(list(rows)))
+            self._write_serial += 1
+            self._rows[key] = (self.clock(), self._write_serial, copy.deepcopy(list(rows)))
             self._rows.move_to_end(key)
             while len(self._rows) > self.size:
                 self._rows.popitem(last=False)
@@ -48,7 +50,8 @@ class Cache:
         """Copy an exact, unexpired public search result without retaining a new query."""
         with self._lock:
             now = self.clock()
-            for stamp, rows in reversed(self._rows.values()):
+            # LRU reads change eviction priority, not observation recency.
+            for stamp, _, rows in sorted(self._rows.values(), key=lambda entry: -entry[1]):
                 if now - stamp >= self.ttl:
                     continue
                 for row in rows:
