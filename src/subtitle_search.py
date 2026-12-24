@@ -81,9 +81,10 @@ def language_of(path: Path | str, media_stem: str = "", *, loose: bool = False) 
     tokens = [token for token in _tags(path, media_stem, loose) if token not in _FLAGS]
     if "hi" in tokens and any(language_prefs.known(token) for token in tokens if token != "hi"):
         tokens.remove("hi")
-    for token in tokens:
-        if language_prefs.known(token):
-            return token
+    named = [token for token in tokens if language_prefs.known(token)]
+    if named:
+        # Plain words from a loose name: "My Film in English" is English, not Burmese ("my").
+        return named[0] if dotted else max(named, key=len)
     for token in tokens:
         if dotted and _LANGUAGE.fullmatch(token):
             return token  # an unlisted code such as "xx": still a tag, never a title word

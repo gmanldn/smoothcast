@@ -40,23 +40,61 @@ MAX_LANGUAGE_LEN = 40
 MAX_OVERRIDES = 64
 MAX_SERIES_LEN = 120
 
-# Canonical code is ISO 639-2/T. Each row lists every alias we accept.
+# Canonical code is ISO 639-2/T. Each row lists every alias we accept: the
+# 639-1 code, the 639-2/B code where it differs, legacy tags still written by
+# muxers, the English name and the common native name.
 _LANGUAGES = {
-    "eng": "en english", "fra": "fr fre french", "deu": "de ger german",
-    "spa": "es spanish castilian", "ita": "it italian", "por": "pt portuguese",
-    "jpn": "ja japanese", "kor": "ko korean", "zho": "zh chi chinese mandarin cmn yue cantonese",
-    "rus": "ru russian", "ara": "ar arabic", "hin": "hi hindi", "nld": "nl dut dutch flemish",
-    "swe": "sv swedish", "nor": "no norwegian nob nno", "dan": "da danish",
-    "fin": "fi finnish", "pol": "pl polish", "tur": "tr turkish", "ces": "cs cze czech",
-    "ell": "el gre greek", "heb": "he hebrew", "hun": "hu hungarian",
-    "ron": "ro rum romanian", "tha": "th thai", "vie": "vi vietnamese",
-    "ind": "id indonesian", "ukr": "uk ukrainian", "cat": "ca catalan",
-    "bul": "bg bulgarian", "hrv": "hr croatian", "srp": "sr serbian",
-    "slk": "sk slo slovak", "slv": "sl slovenian", "fas": "fa per persian farsi",
-    "isl": "is ice icelandic", "lav": "lv latvian", "lit": "lt lithuanian",
-    "est": "et estonian", "msa": "ms may malay", "tam": "ta tamil", "tel": "te telugu",
+    "eng": "en english", "fra": "fr fre french français francais", "deu": "de ger german deutsch",
+    "spa": "es spanish castilian español espanol castellano", "ita": "it italian italiano",
+    "por": "pt portuguese português portugues",
+    "jpn": "ja japanese 日本語", "kor": "ko korean 한국어",
+    "zho": "zh chi chinese mandarin cmn yue cantonese 中文",
+    "rus": "ru russian русский", "ara": "ar arabic العربية", "hin": "hi hindi हिन्दी",
+    "nld": "nl dut dutch flemish nederlands",
+    "swe": "sv swedish svenska", "nor": "no norwegian nob nno nb nn norsk bokmål bokmal nynorsk",
+    "dan": "da danish dansk", "fin": "fi finnish suomi", "pol": "pl polish polski",
+    "tur": "tr turkish türkçe turkce", "ces": "cs cze czech čeština cestina",
+    "ell": "el gre greek ελληνικά", "heb": "he iw hebrew עברית", "hun": "hu hungarian magyar",
+    "ron": "ro rum romanian română romana moldavian mo mol", "tha": "th thai ไทย",
+    "vie": "vi vietnamese", "ind": "id indonesian", "ukr": "uk ukrainian українська",
+    "cat": "ca catalan català valencian", "bul": "bg bulgarian български",
+    "hrv": "hr croatian hrvatski scr", "srp": "sr serbian scc српски srpski",
+    "slk": "sk slo slovak slovenčina", "slv": "sl slovenian slovene", "fas": "fa per persian farsi فارسی",
+    "isl": "is ice icelandic íslenska", "lav": "lv latvian latviešu", "lit": "lt lithuanian lietuvių",
+    "est": "et estonian eesti", "msa": "ms may malay", "tam": "ta tamil", "tel": "te telugu",
+    # South Asia
+    "ben": "bn bengali bangla বাংলা", "urd": "ur urdu اردو", "pan": "pa punjabi panjabi",
+    "mar": "mr marathi", "guj": "gu gujarati", "kan": "kn kannada", "mal": "ml malayalam",
+    "ori": "or ory odia oriya", "asm": "as assamese", "nep": "ne nepali", "sin": "si sinhala sinhalese",
+    "snd": "sd sindhi", "pus": "ps pashto pushto",
+    # Europe and the Caucasus
+    "sqi": "sq alb albanian shqip", "hye": "hy arm armenian", "aze": "az azerbaijani azeri",
+    "eus": "eu baq basque euskara", "bel": "be belarusian", "bos": "bs bosnian", "bre": "br breton",
+    "cos": "co corsican", "cym": "cy wel welsh", "epo": "eo esperanto", "fao": "fo faroese",
+    "fry": "fy frisian", "gla": "gd gaelic", "gle": "ga irish", "glg": "gl galician",
+    "kat": "ka geo georgian", "lat": "la latin", "ltz": "lb luxembourgish", "mkd": "mk mac macedonian",
+    "mlt": "mt maltese", "oci": "oc occitan", "sme": "sami", "yid": "yi ji yiddish",
+    # Central, East and South-East Asia, Pacific
+    "kaz": "kk kazakh", "kir": "ky kyrgyz", "mon": "mn mongolian", "tat": "tt tatar",
+    "tgk": "tg tajik", "tuk": "tk turkmen", "uig": "ug uyghur", "uzb": "uz uzbek",
+    "bod": "bo tib tibetan", "mya": "my bur burmese", "khm": "km khmer cambodian",
+    "lao": "lo laotian", "jav": "jv javanese", "tgl": "tl tagalog fil filipino",
+    "mri": "mi mao maori", "kur": "ku kurdish",
+    # Africa and the Americas
+    "afr": "af afrikaans", "amh": "am amharic", "hau": "ha hausa", "ibo": "ig igbo",
+    "kin": "rw kinyarwanda", "mlg": "mg malagasy", "sna": "sn shona", "som": "so somali",
+    "swa": "sw swahili kiswahili", "xho": "xh xhosa", "yor": "yo yoruba", "zul": "zu zulu",
+    "hat": "ht haitian", "kal": "kl greenlandic",
 }
 _ALIASES = {alias: code for code, row in _LANGUAGES.items() for alias in (code, *row.split())}
+# Names of more than one word, after any bracketed region has been dropped.
+_PHRASES = {
+    "brazilian portuguese": "por", "european portuguese": "por", "latin american spanish": "spa",
+    "castilian spanish": "spa", "norwegian bokmål": "nor", "norwegian bokmal": "nor",
+    "norwegian nynorsk": "nor", "simplified chinese": "zho", "traditional chinese": "zho",
+    "mandarin chinese": "zho", "modern greek": "ell", "scottish gaelic": "gla",
+    "haitian creole": "hat", "tiếng việt": "vie", "bahasa indonesia": "ind", "bahasa melayu": "msa",
+}
 _UNDETERMINED = frozenset({"", "und", "mis", "mul", "zxx", "qaa", "unknown", "undetermined"})
 _COMMENTARY = re.compile(r"commentary|audio description|descriptive|\bAD\b|visually impaired", re.I)
 _EPISODE = re.compile(r"^(?P<name>.+?)[\s\-]+(?:s\d{1,2}\s?e\d{1,3}|\d{1,2}x\d{2,3})(?![0-9a-z])", re.I)
@@ -66,16 +104,23 @@ def normalize(language: object) -> str:
     """Canonical lower-case code for a language tag or name; '' if undetermined."""
     if not isinstance(language, str):
         return ""
-    text = re.split(r"[-_]", language.strip().lower(), maxsplit=1)[0]
+    text = _tag(language)
     if text in _UNDETERMINED:
         return ""
     return _ALIASES.get(text, text if len(text) <= MAX_LANGUAGE_LEN else "")
 
 
+def _tag(language: str) -> str:
+    """Lower-case language part of a tag or name: ``pt-BR`` and ``Portuguese (Brazil)`` are ``por``."""
+    whole = re.sub(r"\s*[(\[].*$", "", language.strip().lower())
+    if whole in _PHRASES:
+        return _PHRASES[whole]
+    return re.split(r"[-_]", whole, maxsplit=1)[0]
+
+
 def known(language: object) -> bool:
     """Whether *language* is a code or English name this module recognises."""
-    return isinstance(language, str) and re.split(
-        r"[-_]", language.strip().lower(), maxsplit=1)[0] in _ALIASES
+    return isinstance(language, str) and _tag(language) in _ALIASES
 
 
 def series_key(path: object) -> str | None:
