@@ -2615,7 +2615,8 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
     if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
         return "absent", set(), ""
     said, proven = [], True
-    for script, extra in (("pr_ratchets.py", []), ("weak_test_delta.py", ["--head", "HEAD"])):
+    head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
+    for script, extra in (("pr_ratchets.py", []), ("weak_test_delta.py", ["--head", head])):
         res, unavailable = run_headless_check(
             [sys.executable, f"scripts/ci/{script}", "--base", base, *extra], RATCHET_SECONDS)
         if res is None:

@@ -105,6 +105,8 @@ def test_ship_runs_the_hosted_ratchets_before_queueing(monkeypatch, codes, verdi
     assert status == verdict
     assert bool(proven) == (verdict == "ok")
     assert ran[0] == ["scripts/ci/pr_ratchets.py", "--base", "b" * 40]
+    if len(ran) > 1:
+        assert len(ran[1][-1]) == 40  # weak_test_delta refuses "HEAD"
 
 
 @pytest.mark.parametrize("code, out, verdict", [
