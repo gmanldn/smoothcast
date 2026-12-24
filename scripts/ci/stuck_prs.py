@@ -23,18 +23,21 @@ def notify(title: str, body: str) -> None:
                        check=False, timeout=10, capture_output=True)
 
 
-def reason_for(number: int, head: str, conflicts: dict, approvals: dict) -> str:
+def reason_for(number: int, head: str, conflicts: dict, approvals: dict, holds: dict) -> str:
     entry = conflicts.get(str(number))
     if isinstance(entry, dict) and entry.get("head") == head:
         return "conflicts with develop"
     notice = approvals.get(str(number))
     if isinstance(notice, dict) and notice.get("head") == head:
         return "needs your visual approval: python3 scripts/approve_visual.py " + str(number)
+    held = holds.get(str(number))
+    if isinstance(held, dict) and held.get("head") == head:
+        return f"held: {held.get('reason', '')}"
     return "still queued"
 
 
 def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: dict,
-          now: float, tell=notify, log=print) -> dict:
+          now: float, holds: dict | None = None, tell=notify, log=print) -> dict:
     """Notify and release stuck PRs; return the updated once-only memo."""
     rows = json.loads(gh("pr", "list", "--repo", repo, "--base", "develop", "--state", "open",
                          "--limit", "100", "--json",
@@ -45,7 +48,7 @@ def check(*, gh, repo: str, label: str, conflicts: dict, approvals: dict, seen: 
         created = datetime.fromisoformat(row["createdAt"].replace("Z", "+00:00")).timestamp()
         if now - created < STUCK_AFTER:
             continue
-        reason = reason_for(number, head, conflicts, approvals)
+        reason = reason_for(number, head, conflicts, approvals, holds or {})
         if label not in {entry.get("name") for entry in row.get("labels") or []}:
             reason = f"has no {label} label, so it will never merge by itself"
         since = (conflicts.get(str(number)) or {}).get("since")
