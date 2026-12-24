@@ -119,6 +119,7 @@ def test_failed_restart_offers_the_same_origin_and_one_retry_restores_it():
     receiver = owner.bound_port()
     receiver.load = lambda media, start=0.0: False
     assert owner.handle("play", {"media": "/m/film.mp4", "start": 1800.0})["accepted"]
+    assert host.status()["duration"] == 7200.0  # the page polls while it prepares
     work.pop()()
     failed = host.status()
     assert not failed["active"] and failed["source_start"] is None
@@ -127,6 +128,7 @@ def test_failed_restart_offers_the_same_origin_and_one_retry_restores_it():
     assert owner.recover(token) is None
     retrying = host.status()
     assert (retrying["source_start"], retrying["position"], retrying["duration"]) == (1800.0, 1800.0, 7200.0)
+    assert retrying["duration_provisional"] and not retrying["can_seek"]  # not yet reconfirmed
     assert owner.recover(token)  # a repeated or stale click starts nothing
     assert len(work) == 1
 
@@ -151,3 +153,11 @@ def test_superseded_failing_load_cannot_move_the_newer_timeline():
     assert loads == [1800.0, 2400.0]
     assert (status["source_start"], status["position"]) == (2400.0, 2402.0)
     assert status["cast_recovery"] is None and not status["last_error"]
+
+
+def test_a_kept_length_never_crosses_to_another_file():
+    owner, host, work = _world()
+    assert owner.handle("play", {"media": "/m/film.mp4", "start": 1800.0})["accepted"]
+    assert host.status()["duration"] == 7200.0
+    assert owner.handle("play", {"media": "/other/film.mp4"})["accepted"]
+    assert host.status()["duration"] == 0.0  # unknown stays unknown

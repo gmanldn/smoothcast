@@ -1737,7 +1737,8 @@ function quickCastDestinationCopy(receiver){
 function roomTimelineCopy(s){
   if(!s.active||s.external_view||s.state==="EXTERNAL")return "";
   const known=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0,length=known(s.duration)&&s.duration>0?s.duration:0,parts=[];
-  if(known(s.source_start)&&s.source_start>0&&(!length||s.source_start<=length))parts.push("Resume from "+clock(s.source_start));
+  const start=sourceResumeStart(s);
+  if(start!==null)parts.push("Resume from "+clock(start));
   if(known(s.position))parts.push("Position "+clock(s.position));
   if(length)parts.push("Length "+clock(length)+(s.duration_provisional?" (estimated)":""));
   return parts.join(" · ");

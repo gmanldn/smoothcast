@@ -18,11 +18,12 @@ def _assert_node(program):
 def test_room_playback_names_resume_position_and_length_for_our_cast_only():
     page = portal._HTML
     target = page[page.index("function playbackFeedback("):page.index("let networkActivityKey")]
+    origin = page[page.index("function sourceResumeStart(s)"):page.index("function renderTimelineStart(")]
     _assert_node(r'''
 const assert=require("node:assert/strict"),nodes={};
 const $=id=>nodes[id]??={textContent:"",hidden:false};
-const clock=s=>String(s),quickCastDestinationCopy=String;
-''' + target + r'''
+const clock=s=>String(s);
+''' + origin + target + r'''
 const film={active:true,state:"PLAYING",state_label:"Playing",title:"Film",receiver:"Lounge TV",
   source_start:1800,position:2550,duration:7200};
 const line=patch=>{renderQueueDestination({...film,...patch});return $("liveRoomPlayback").textContent};
@@ -68,9 +69,9 @@ def test_screen_row_labels_position_and_length():
     update = _function(portal_screen_page.panel_html(), "updateScreenRow")
     _assert_node(r'''
 const assert=require("node:assert/strict");
-const node=()=>({dataset:{},textContent:"",className:"",value:"",disabled:false,children:[],replaceChildren(){}});
+const node=()=>({dataset:{},textContent:"",className:"",value:"",disabled:false,children:[],replaceChildren(){},setAttribute(){}});
 const label={playing:"Playing"},items=[],queueOptionsKey="",screenById=new Map(),clock=String;
-const el=node,updateScreenPlayButton=()=>{};
+const el=()=>({...node(),setAttribute(){}}),updateScreenPlayButton=()=>{},markScreenPending=()=>{},choice={};
 ''' + update + r'''
 const head=node(),info=node(),box=node(),actions=node(),li=node();
 box.children=[head,info];actions.children=[node(),node(),node(),node()];li.children=[box,actions];li.dataset.optionsKey="";

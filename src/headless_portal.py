@@ -65,6 +65,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     _upload_contributor: str | None = None  # the guest behind the cast-now upload (#3507)
     _entry_name: object | None = None  # the house entry name, set by HostedPortal (room_presence)
     _cast_accepted: tuple[tuple, float] | None = None  # ((item, LOAD generation), monotonic) (#4000)
+    _last_length: tuple[str, float] | None = None  # (item, seconds) last shown; bridges a restart (#9085)
 
     def toast(self, message: str, *, error: bool = False) -> None:
         """The desktop's toast, as a stderr line: copy and queue paths report through it."""
@@ -278,6 +279,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             cast_first_paint.known_duration(self, item))
         if active and confirmed <= 0 and youtube.get("duration"):
             duration, provisional = youtube["duration"], True
+        duration, provisional = self._keep_length(item if active else None, duration, provisional)
         # The clock runs from the first starting frame of this LOAD, however the play
         # arrived (page, local socket, recovery); it is forgotten once the LOAD settles.
         load = (item, getattr(self.owner, "_load_generation", None))
@@ -334,6 +336,17 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
         self._publish_preview(doc, room["item"] if active else None)
         return doc
+
+    def _keep_length(self, item: str | None, duration: float, provisional: bool) -> tuple[float, bool]:
+        """A retry or restart of the same file must not lose its length while preparing:
+        the last one shown stands in, provisional and never seekable, until the LOAD reports."""
+        if item is None:
+            return duration, provisional
+        if duration > 0:
+            self._last_length = (item, duration)
+        elif self._last_length is not None and self._last_length[0] == item and self.owner.loading():
+            return self._last_length[1], True
+        return duration, provisional
 
     def _bound_display_name(self, key: str) -> str | None:
         port = self.owner.bound_port()
