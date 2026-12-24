@@ -431,6 +431,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self._upload_index_lock = threading.Lock()
         self._event_lock = threading.Lock()
         self._event_streams: dict[str, int] = {}
+        self._page_seen: float | None = None  # last page status read or stream close (#9009)
         self._search_streams: dict[str, int] = {}
         self.room_events = room_event_replay.RoomEventLedger()
         self.external_matches = ConfirmedMatches()
@@ -625,6 +626,18 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 self._event_streams[participant_id] = left
             else:
                 self._event_streams.pop(participant_id, None)
+        self.note_page()
+
+    def note_page(self) -> None:
+        self._page_seen = self.clock()
+
+    def page_open(self) -> bool:
+        """Is a joined page visible? Hidden tabs close their stream and stop polling."""
+        with self._event_lock:
+            if self._event_streams:
+                return True
+        # The linger covers reloads, stream reconnects (15 s) and backed-off polls (30 s).
+        return self._page_seen is not None and self.clock() - self._page_seen < 60.0
 
     def acquire_search_stream(self, participant_id: str) -> bool:
         """Admit one more house-search stream: at most 16 in total and 2 per participant."""
@@ -1868,6 +1881,7 @@ class _Handler(BaseHTTPRequestHandler):
         participant_id = self.server.session_participant(session_token)
         if participant_id is None:
             return self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
+        self.server.note_page()
         try:
             payload = self._room_payload(
                 participant_id, host=self.server.session_is_host(session_token))
