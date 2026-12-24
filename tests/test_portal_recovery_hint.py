@@ -41,6 +41,7 @@ $("scBoot").appendChild=function(n){n.parentNode=this};
 $("recoveryStrip").parentNode=$("scBoot");
 function setText(n,t){n.textContent=t}
 const location={origin:"http://smoothcast.local:8080"};const window={};
+const OFFLINE_COPY="Connection lost";
 let lastRoomStatusAt=now-125000,csrf="paired";
 """
 
@@ -69,7 +70,7 @@ window.scBootPending=()=>true;renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").parentNode,$("scBoot"));
 window.scBootPending=()=>false;renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").parentNode,main);
-assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · last update \d+ min ago\. Showing the room as it was\.$/);
+assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351 · Last seen \d+ min ago$/);
 assert.equal($("recoveryDirect").hidden,false);assert.equal($("recoveryDirect").attrs.href,"http://192.168.0.200:8080/");
 // #5499: while an update rollover is being observed the strip stays out of the
 // way in both placements, and returns once that bounded observation ends.
@@ -97,7 +98,7 @@ renderRecoveryStrip(false,"");
 assert.equal($("recoveryStrip").hidden,false,"rollover gave up: recovery help returns");
 assert.match($("recoveryLine").textContent,/^Restarting for an update to v2\.6\.351/);
 scRecovery.update=null;renderRecoveryStrip(false,"");
-assert.match($("recoveryLine").textContent,/^Can't reach SmoothCast/);
+assert.match($("recoveryLine").textContent,/^Reconnecting to SmoothCast/);
 assert.match($("recoveryDetail").textContent,/v2\.6\.350/);
 scRecovery.direct_url="http://smoothcast.local:8080/";renderRecoveryStrip(false,"");
 assert.equal($("recoveryDirect").hidden,true,"same origin: no direct link");
@@ -152,27 +153,28 @@ now+=4000;reportRoomInterruption("busy","host busy");
 now=second[0];second[1]();
 assert.equal($("recoveryStrip").hidden,false);
 assert.match($("recoveryLine").textContent,/^Updates are busy/);
-assert.deepEqual(errors,[["errorDash","host busy"]]);
+assert.deepEqual(errors,[],"one recovery surface, no duplicate dashboard error");
 renderRecoveryStrip(true);
 // A delayed callback must never publish into another authenticated room.
 reportRoomInterruption("","old session");
 const old=timers.at(-1);csrf="replacement";
 now=old[0];old[1]();
 assert.equal($("recoveryStrip").hidden,true);
-assert.equal(errors.length,1);
+assert.equal(errors.length,0);
 // A stale-page reload fence is not bypassed by a pending notification.
 reportRoomInterruption("","old build");
 const build=timers.at(-1);stalePage=true;
 now=build[0];build[1]();
 assert.equal($("recoveryStrip").hidden,true);
-assert.equal(errors.length,1);
+assert.equal(errors.length,0);
 stalePage=false;
 // Initial connection still shows recovery help immediately.
 $("dashboard").hidden=true;
 reportRoomInterruption("","initial connection");
 assert.equal($("recoveryStrip").hidden,false);
 assert.equal($("recoveryStrip").parentNode,$("scBoot"));
-assert.deepEqual(errors.at(-1),["errorDash","initial connection"]);
+assert.deepEqual(errors,[]);
+assert.match($("recoveryDetail").textContent,/initial connection/);
 console.log("ok");
 """
 
