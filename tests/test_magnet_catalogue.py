@@ -332,3 +332,34 @@ def test_reviewed_publisher_observation_expires_and_future_timestamps_refuse_fre
     assert not has_observation("webtorrent", row["id"], max_age=100, now=1101)
     assert not has_observation("webtorrent", row["id"], max_age=100, now=999)
     assert not has_observation("webtorrent", "cd" * 20, max_age=100, now=1000)
+
+
+def test_every_reviewed_provider_survives_fts_and_fallback(tmp_path, monkeypatch):
+    import sqlite3
+    import magnet_catalogue as mc
+
+    providers = ("archive", "publisher-a", "publisher-b", "webtorrent")
+    monkeypatch.setattr(mc, "_PROVIDERS", frozenset(providers))
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite", clock=lambda: 100)
+    common = {"id": "aa" * 20, "title": "Open film", "size": 42,
+              "license": "https://creativecommons.org/licenses/by/4.0/"}
+    for provider in providers:
+        assert db.observe(provider, [common]) == 1
+    for provider, digest in zip(providers[1:], ("bb", "cc", "dd")):
+        assert db.observe(provider, [{**common, "id": digest * 20}]) == 1
+    assert db.observe("unreviewed", [common]) == 0
+
+    expected = {digest * 20 for digest in ("aa", "bb", "cc", "dd")}
+    assert {r["id"] for r in db.search("open film", limit=4)} == expected
+    assert len(db.search("open film", limit=2)) == 2
+    assert {r["id"] for r in db.search("open film", providers=("publisher-b",))} == {
+        "aa" * 20, "cc" * 20}
+    assert db.search("open film", providers=("unreviewed",)) == []
+
+    def no_fts(_db):
+        raise sqlite3.OperationalError("no such module: fts5")
+
+    monkeypatch.setattr(Catalogue, "_ensure_title_index", staticmethod(no_fts))
+    assert {r["id"] for r in db.search("open film", providers=providers, limit=4)} == expected
+    assert len(db.search("open film", limit=2)) == 2
+    assert all(r["seeders"] is None for r in db.search("open film"))
