@@ -738,13 +738,16 @@ def test_failed_load_after_handoff_keeps_the_previous_cast(rig):
     assert receiver(rig)["player_state"] == "IDLE"
 
 
-def test_failed_handoff_does_not_reclaim_another_load_with_the_same_title(rig):
+def test_failed_load_after_handoff_drops_the_previous_cast(rig):
+    # Only when another load owns the TV (#3251), even one with the same title.
     cast_film(rig, 0)
+    previous = rig.session
     rig.cast.update(DEVICE, content_id="other-app", title="A")
     rig.cast.fail("cast", "Failed to connect", times=1)
     with mock.patch.object(streamer.Session, "start_transcode",
                            side_effect=streamer.StreamError("no ffmpeg in this test")):
         cast_film(rig, 1)
+    assert previous.state is None
     assert rig.session is None and rig.now_playing is None
     assert not rig.tracker.known
     assert receiver(rig)["content_id"] == "other-app"
