@@ -109,7 +109,7 @@ def world(tmp_path, monkeypatch):
     return World(tmp_path, monkeypatch)
 
 
-def refused(world, capsys, why: str) -> None:
+def assert_refused(world, capsys, why: str) -> None:
     assert world.adopt() == 3
     assert why in capsys.readouterr().out
     assert not world.trees() and not world.posted
@@ -133,18 +133,18 @@ def test_adopts_idle_pr_without_touching_the_remote(world):
 
 def test_live_claim_refuses_before_claiming(world, capsys):
     world.comments = [claim(1, "other", 50, ttl=180)]
-    refused(world, capsys, "live claim")
+    assert_refused(world, capsys, "live claim")
     assert not world.claimed
 
 
 def test_recent_claim_and_release_refuse(world, capsys):
     world.comments = [claim(1, "other", 10), comment(2, "Released: other. done\n<!-- sc-release v1 agent=other -->", 5)]
-    refused(world, capsys, "claim activity")
+    assert_refused(world, capsys, "claim activity")
 
 
 def test_recent_progress_refuses(world, capsys):
     world.comments = [comment(1, "Progress: half done", 5)]
-    refused(world, capsys, "progress")
+    assert_refused(world, capsys, "progress")
 
 
 def test_a_deferred_start_does_not_count_as_author_activity(world):
@@ -157,7 +157,7 @@ def test_recent_source_commit_refuses(world, capsys):
     world.commit("src/y.py", "y\n", "more", 3)
     world.publish()
     world.pushes = [world.push_row(120)]
-    refused(world, capsys, "less than 30 minutes old")
+    assert_refused(world, capsys, "less than 30 minutes old")
 
 
 def test_coordinator_patch_commit_does_not_count(world):
@@ -183,7 +183,7 @@ def test_coordinator_develop_merge_does_not_count(world):
 def test_patch_subject_that_edits_source_is_the_authors(world, capsys):
     world.commit("src/y.py", "y\n", f"sneaky {agent.ship_patch.MARKER}", 3)
     world.publish()
-    refused(world, capsys, "less than 30 minutes old")
+    assert_refused(world, capsys, "less than 30 minutes old")
 
 
 @pytest.mark.parametrize("rows,why", [
@@ -195,26 +195,26 @@ def test_patch_subject_that_edits_source_is_the_authors(world, capsys):
 ])
 def test_push_history_fails_closed(world, capsys, rows, why):
     world.pushes = rows(world)
-    refused(world, capsys, why)
+    assert_refused(world, capsys, why)
 
 
 def test_forks_and_ambiguous_prs_refuse(world, capsys):
     world.repo_name = "someone/fork"
-    refused(world, capsys, "same-repository")
+    assert_refused(world, capsys, "same-repository")
     world.prs = [(11, BRANCH), (12, "sc/issue-7-two")]
-    refused(world, capsys, "found 2")
+    assert_refused(world, capsys, "found 2")
     world.prs = []
-    refused(world, capsys, "found 0")
+    assert_refused(world, capsys, "found 0")
 
 
 def test_existing_worktree_refuses(world, capsys, tmp_path):
     world.sh(world.root, "worktree", "add", "-q", "-b", "sc/issue-7-mine", str(tmp_path / "mine"))
-    refused(world, capsys, "already has a worktree")
+    assert_refused(world, capsys, "already has a worktree")
 
 
 def test_differing_local_branch_is_left_alone(world, capsys):
     world.sh(world.root, "branch", BRANCH, "origin/develop")
-    refused(world, capsys, "differs from the PR head")
+    assert_refused(world, capsys, "differs from the PR head")
     assert world.sh(world.root, "rev-parse", BRANCH) != world.head
 
 
@@ -223,7 +223,7 @@ def test_change_during_claim_releases_and_creates_nothing(world, capsys, monkeyp
         world.comments = [claim(1, "rival", 0)]
         return world.claim(a)
     monkeypatch.setattr(agent, "cmd_claim", race)
-    refused(world, capsys, "live claim")
+    assert_refused(world, capsys, "live claim")
     assert world.released == ["adopt aborted: Refused"]
 
 
