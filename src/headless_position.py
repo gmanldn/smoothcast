@@ -91,7 +91,12 @@ class StreamClock:
                 return
             self._set_display_state(state)
             if position is not None:
-                self._display_base = max(0.0, position)
+                position = max(0.0, position)
+                if self._duration is not None:
+                    position = min(position, self._duration)
+                # An acknowledged seek is the new confirmed place: a stale
+                # sample must not rewind to, nor a recovery resume, the old one.
+                self._position = self._display_base = position
                 self._display_at = time.monotonic()
                 self._sample = None
 
