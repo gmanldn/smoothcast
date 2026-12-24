@@ -49,7 +49,7 @@ class FakeCastReceiver:
 
     def __init__(
         self, host: str = "127.0.0.1", port: int = 0, *, profile: str = "generic",
-        advertise: bool = False,
+        advertise: bool = False, name: str | None = None,
     ) -> None:
         if host != "127.0.0.1":
             raise ValueError("FakeCastReceiver may bind only to loopback")
@@ -61,6 +61,7 @@ class FakeCastReceiver:
         self.port = port
         self.profile = profile
         self.advertise = advertise
+        self.name = name
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self._lock = threading.RLock()
         self._stopped = threading.Event()
@@ -187,6 +188,7 @@ class FakeCastReceiver:
         if self.advertise:
             self._advertiser = CastAdvertiser(
                 self.host, self.port, self.profile, identifier=self._advertisement_id,
+                name=self.name,
             )
             self._advertiser.start()
         return self
