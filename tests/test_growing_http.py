@@ -306,24 +306,23 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     # (low-bitrate media under -readrate), must not be cut off mid-body (#3042).
     import os
 
-    # A 1 MiB chunk takes longer than the read wait, a 64 KiB send slice far less.
-    # The wait leaves a hosted runner's scheduling stalls (macOS cut this off with
-    # a 0.5 s wait, run 51594839167) well inside one slice.
-    body = os.urandom(2 * 1024 * 1024)
+    body = os.urandom(3 * 1024 * 1024)
     g = Growing(str(tmp_path / "slow.partial"), len(body), "id")
     g.append(body, 0, "id")
-    srv = GrowingServer(wait=2.0)
+    srv = GrowingServer(wait=0.5)
     url = srv.add(g)
     srv.start()
-    sock = _raw_get(url)
+    # Not the 32 KiB default: that is two loopback segments on macOS, where the
+    # body stopped at the same byte on two runs (51516144713, 51594839167).
+    sock = _raw_get(url, rcvbuf=64 * 1024)
     received = bytearray()
     try:
-        while True:  # ~330 KiB/s: each 1 MiB chunk takes about 3 s
+        while True:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
             data = sock.recv(16 * 1024)
             if not data:
                 break
             received += data
-            time.sleep(0.048)
+            time.sleep(0.024)
     finally:
         sock.close()
         srv.close()
