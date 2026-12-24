@@ -3434,6 +3434,39 @@ def published_patch_commit(sha: str, remote_tip: str) -> bool:
         and git("diff", "--name-only", sha + "^", sha, check=False).split() == ["src/version.py"])
 
 
+def generated_patch_commit(sha: str) -> bool:
+    """An exact coordinator PATCH allocation, wherever it now sits (e.g. a superseded candidate).
+
+    The content must be what ``ship_patch`` derives from the commit's own parent; a hand edit,
+    even under the marker subject, is not.
+    """
+    parents = git("show", "-s", "--format=%P", sha, check=False).split()
+    if (len(parents) != 1
+            or not git("show", "-s", "--format=%s", sha, check=False).strip().endswith(ship_patch.MARKER)
+            or git("diff", "--name-only", parents[0], sha, check=False).split() != ["src/version.py"]):
+        return False
+    before = git("show", f"{parents[0]}:src/version.py", check=False)
+    after = git("show", f"{sha}:src/version.py", check=False).strip()
+    try:
+        floor = ship_patch.parsed(after)[2] - 1  # the coordinator may skip published numbers
+        current = ship_patch.parsed(before)[2]
+        return after == ship_patch.shipment_source(
+            before, parents[0], patch_floor=floor if floor > current else None).strip()
+    except ship_patch.PatchAllocationError:
+        return False
+
+
+def release_metadata_edit(base: str, head: str, remote_tip: str) -> str:
+    """The first of src/version.py or CHANGELOG.md that *base*..*head* edits by hand, or ""."""
+    for path in ("src/version.py", "CHANGELOG.md"):
+        edits = git("log", "--full-history", "--no-merges", "--format=%H",
+                    f"{base}..{head}", "--", path).split()
+        if any(not (published_patch_commit(sha, remote_tip) or generated_patch_commit(sha))
+               for sha in edits):
+            return path
+    return ""
+
+
 def queued_followup(task: dict) -> str | None:
     """The open PR's head when this worktree only fast-forwards it with its owner's new work (#8842).
 
@@ -4022,12 +4055,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
             print("cannot establish source ancestry; preserving worktree")
             return 6
-        for path in ("src/version.py", "CHANGELOG.md"):
-            edits = git("log", "--full-history", "--no-merges", "--format=%H",
-                        f"{remote_before}..{before}", "--", path).split()
-            if any(not published_patch_commit(sha, remote_branch_sha) for sha in edits):
-                print(f"RELEASE METADATA REFUSED: source history edits {path}")
-                return 6
+        if path := release_metadata_edit(remote_before, before, remote_branch_sha):
+            print(f"RELEASE METADATA REFUSED: source history edits {path}")
+            return 6
         if guard_base != remote_before:
             print("  source-only submission: coordinator will merge current develop")
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
