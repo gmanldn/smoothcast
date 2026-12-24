@@ -32,9 +32,11 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
 
     def _portal_upload_target(self) -> dict:
         view = self.owner.receiver_view()
-        return portal_host_ops.upload_target(
+        target = portal_host_ops.upload_target(
             self.cfg, receiver=self.owner.snapshot()["receiver"] or "", host=view["host"],
             state=view["state"], has_info=view["has_info"], active=view["active"])
+        # The identity stays bound to the address; the confirmation names the TV.
+        return {**target, "receiver": self.receivers.display_name()}
 
     def _cast_upload(self, payload: dict) -> str:
         """A guest's upload, cast now: the desktop's ``portal_cast_upload`` (#3507).
