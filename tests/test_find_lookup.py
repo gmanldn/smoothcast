@@ -278,6 +278,22 @@ def test_metadata_coverage_survives_cache_fallback_and_acquisition_outage():
     assert "works" not in payload
 
 
+def test_busy_magnet_search_with_coverage_only_retains_429(monkeypatch):
+    import pytest
+    from find_lookup import MetadataMatches, with_live_fallback
+
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
+
+    def search():
+        raise la.LinkError(429, "Magnet search is busy.")
+
+    lookup = with_live_fallback(None, lambda *_: MetadataMatches([], {"film": "searched"}),
+                                lambda: False, broad=True)
+    with pytest.raises(la.LinkError) as error:
+        la.magnet_discovery_response(search, "Example", None, lookup, lambda: False)
+    assert error.value.status == 429
+
+
 def test_metadata_coverage_does_not_leak_between_requests():
     from find_lookup import MetadataMatches, with_live_fallback
 
