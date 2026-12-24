@@ -264,7 +264,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         display = self.owner.playback_display(item) if active else None
         position, rate, observed = display if display is not None else (room["position"], 1.0, None)
         session_id, revision, _owner = self.fence.snapshot()
-        receiver = self.owner.snapshot()["receiver"] or ""
+        receiver = self.receivers.display_name()  # the port only knows an address
         # The room reads "playing" the moment a play is accepted, but the TV has nothing yet:
         # say so until the LOAD settles instead of showing "Playing" (never fake readiness).
         starting = active and room["status"] == "playing" and self.owner.loading()
@@ -306,8 +306,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
-        external = self._external_status(active)
-        doc["external_app_presence"] = (self.owner.external.app_presence()
+        external = self.receivers.relabel(self._external_status(active))
+        doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())
                                         if not active and external is None else None)
         if external is not None:
             # Another app plays on our receiver (#3920): show it, never as our session
