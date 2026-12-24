@@ -95,6 +95,7 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/link-jobs/watch", "link_jobs_watch", throttle="read"),
     _get("/api/link-jobs/thumbnail", "youtube_queue_image", throttle="read"),
     _post("/api/link-jobs", "link_jobs", throttle="mutation", body_schema="LinkStart"),
+    _post("/api/link-jobs/inspect", "link_jobs_inspect", throttle="mutation", body_schema="TorrentFile"),
     _post("/api/link-jobs/playback", "link_jobs_playback", throttle="mutation", body_schema="YouTubeQueue"),
     _post("/api/link-jobs/cancel", "link_jobs_cancel", throttle="mutation", body_schema="LinkCancel"),
     _post("/api/link-jobs/retry", "link_jobs_retry", throttle="mutation", body_schema="LinkRetry"),
@@ -150,6 +151,22 @@ def match(method: str, path: str, routes: tuple[Route, ...] = ROUTES) -> Route |
         if r.prefix and prefix_hit is None and path.startswith(r.path):
             prefix_hit = r
     return prefix_hit
+
+
+# One path, read and change operations (#9022): the handler charges these after it parses the body.
+BODY_THROTTLED = frozenset({"update_apply", "mix_projects"})
+_UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
+
+
+def body_throttle(handler: str, body: dict) -> str:
+    """``read`` only for a listed read-only operation; everything else is a ``mutation``."""
+    action, op = body.get("action"), body.get("op")
+    if handler == "mix_projects":
+        read = op in ("list", "get")
+    else:
+        read = ((isinstance(action, str) and action in _UPDATE_READS)
+                or (action in ("playback", "folders") and op == "state"))
+    return "read" if read else "mutation"
 
 
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:

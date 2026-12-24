@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 
-from find_query import listed_once, release_mark, work_order
+from external_art_policy import canonical_external_art
+from find_query import listed_once, release_mark, title_relevance_rank, work_order
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
 import find_seasons
@@ -150,13 +151,10 @@ def matching_works(name, candidates, *, this_year=None):
         if kind not in MEDIA_KINDS or title is None:
             continue
         actual = external_identify._normal(title)
-        if wanted == actual:
-            rank = 2
-        elif f" {wanted} " in f" {actual} ":
-            rank = 1
-        elif row.get("query_match") is True:  # #8802: the catalogue matched on more than the title
-            rank = 0
-        else:
+        relevant = f" {wanted} " in f" {actual} " or (
+            kind in ("film", "show") and title_relevance_rank(name, title) > 0)
+        rank = 2 if wanted == actual else int(relevant)
+        if not rank and row.get("query_match") is not True:
             continue
         year = row.get("year")
         year = year if type(year) is int and 1800 <= year <= 2199 else None
@@ -175,6 +173,9 @@ def matching_works(name, candidates, *, this_year=None):
             person = _work_text(row.get("matched_person"), 160)
             if person:
                 work["matched_person"] = person
+        art = canonical_external_art(row.get("artwork"))
+        if art:
+            work["art_url"] = art  # host-only: the portal swaps it for a receipt
         identity = _catalogue_identity(row)
         if identity:
             work["identity_id"] = identity
@@ -186,6 +187,8 @@ def matching_works(name, candidates, *, this_year=None):
             previous = unique.setdefault(identity, work)
             if page and "catalogue_url" not in previous:
                 previous["catalogue_url"] = page
+            if art:
+                previous.setdefault("art_url", art)
             identified_signatures.add(signature)
         else:
             anonymous.setdefault(signature, work)
@@ -197,7 +200,7 @@ def matching_works(name, candidates, *, this_year=None):
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
-                         key=work_order(candidates[:MAX_WORK_CANDIDATES]))
+                         key=work_order(candidates[:MAX_WORK_CANDIDATES], name))
         output.extend(listed_once(ordered)[:MAX_WORKS_PER_KIND])
     return output
 

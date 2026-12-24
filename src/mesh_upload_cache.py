@@ -6,6 +6,10 @@ thread. The copy is admitted only while it fits the Mesh cache size setting:
 when it does not fit it is skipped, and nothing already cached is evicted for
 it. A hard link is used when the folders share a filesystem, so the usual case
 moves no bytes. ``forget`` removes that copy when the room deletes the upload.
+
+A finished link download joins the same way (``link_delivery``, #9123), but is
+always copied: a second hard link would fail the download's own single-link
+check, so the next request for that source would fetch it again.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ def _held_bytes(directory: Path) -> int:
 
 
 def store(path: Path, directory: Path, limit_bytes: int, *,
-          disk_usage=shutil.disk_usage) -> str:
+          disk_usage=shutil.disk_usage, link: bool = True) -> str:
     """Cache ``path`` under its content key; returns cached/present/full/unavailable."""
     import house_fetch  # network-capable module: loaded on first use, not at startup
     try:
@@ -62,8 +66,11 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
         part.unlink(missing_ok=True)
         try:
             try:
-                os.link(path, part)
+                if link:
+                    os.link(path, part)
             except OSError:
+                link = False
+            if not link:
                 if disk_usage(directory).free < size + house_fetch.MIN_FREE_BYTES:
                     return "full"
                 with open(path, "rb") as source, open(part, "wb") as target:
@@ -83,7 +90,8 @@ def store(path: Path, directory: Path, limit_bytes: int, *,
 
 
 def offer(server, path: object, *, limit: Callable[[], int] | None = None,
-          on_outcome: Callable[[str], None] | None = None) -> threading.Thread | None:
+          on_outcome: Callable[[str], None] | None = None,
+          link: bool = True) -> threading.Thread | None:
     """Cache a finished upload in the background; never blocks or raises."""
     directory = cache_dir_for(server)
     if directory is None or not isinstance(path, (str, os.PathLike)):
@@ -95,7 +103,7 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
         try:
             with _serial:
                 outcome = store(Path(path), directory,
-                                (limit or cache_policy.configured_mesh_cache_bytes)())
+                                (limit or cache_policy.configured_mesh_cache_bytes)(), link=link)
             if outcome in {"cached", "present"}:
                 unremember(server, key_of(path))
             if outcome in {"full", "unavailable"}:
@@ -113,6 +121,17 @@ def offer(server, path: object, *, limit: Callable[[], int] | None = None,
     if worker is None:
         _waiting.release()  # the runtime is closing: this copy is simply not cached
     return worker
+
+
+def link_delivery(server) -> Callable:
+    """The ``LinkJobs`` delivery callback: queue a finished download, then cache it."""
+    def deliver(owner, path, cast=None) -> None:
+        # The room's authenticated queue authority; casts only for "Cast now" (#8641).
+        server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
+                                      "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
+                                      "_portal_auth_key": owner})
+        offer(server, path, link=False)  # only once the queue accepted it, as for an upload
+    return deliver
 
 
 NOTE_LIMIT = 256

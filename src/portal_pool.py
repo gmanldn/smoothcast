@@ -2,7 +2,8 @@
 
 ``/api/pool`` is one read-only document over everything the room knows about:
 files in shared libraries on this computer and on peers (online or not), media
-people uploaded to this computer before, and uploads that never finished. Rows
+people uploaded to this computer before, uploads that never finished, and magnets
+from the acquisition journal (#9122). Rows
 that cannot be played right now say why and who they came from, so the room can
 ask for them again. ``/api/network`` reports this computer's measured link and
 which discovered SmoothCast computers have joined the mesh.
@@ -27,6 +28,19 @@ from portal_errors import PortalRequestError
 KINDS = ("video", "music", "pictures", "other")
 GET_PATHS = {"/api/pool", "/api/network"}
 ACTIONS = ("ask", "dismiss", "play", "want", "unwant", "remove")
+# Fixed words per journal stage: job errors are never forwarded into the pool.
+LINK_STATES = {
+    "pending": ("waiting", "Waiting to download"),
+    "resolving": ("downloading", "Looking up the torrent"),
+    "downloading": ("downloading", "Downloading to this computer"),
+    "verifying": ("downloading", "Checking the download"),
+    "queueing": ("downloading", "Adding to Up Next"),
+    # "ready" records delivery; _magnet_rows says "gone" when the bytes are no longer here.
+    "ready": ("ready", "Downloaded and added to Up Next"),
+    "failed": ("failed", "Download failed"),
+    "cancelled": ("failed", "Interrupted by a room restart"),
+    "delivery_uncertain": ("failed", "Queue delivery not confirmed · check Up Next"),
+}
 
 
 def ledger_for(server) -> share_ledger.ShareLedger | None:
@@ -146,6 +160,42 @@ def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
     return rows, asks
 
 
+def _magnet_rows(server) -> list[dict]:
+    """Journaled magnets, listed like uploads (#9122). Only what room state already shows."""
+    jobs = getattr(server, "link_jobs", None)
+    if jobs is None:
+        return []
+    rows: dict[object, dict] = {}
+    held = jobs.retained()
+    listed = jobs.snapshot()
+    live = {job["id"] for job in listed}
+    # Finished magnets whose receipt was evicted: listed only while the file is here.
+    older = [{"id": ident, "kind": "magnet", "stage": "ready", "title": "", "total": None,
+              "catalogue_size": None, "speculative": False, "superseded": False,
+              "interrupted": False} for ident in held if ident not in live]
+    for job in older + listed:
+        if (job["kind"] != "magnet" or job["speculative"] or job["superseded"]
+                or (job["stage"] == "cancelled" and not job["interrupted"])):
+            continue
+        state, note = LINK_STATES[job["stage"]]
+        title, size = job["title"], job["total"] or job["catalogue_size"]
+        if job["id"] in held:
+            title, size = held[job["id"]]
+        elif job["stage"] == "ready":
+            state, note = "gone", "No longer stored on this computer"
+        suffix = Path(title).suffix.casefold()
+        # A re-added download is one entry; unnamed jobs cannot be told apart.
+        key = job["id"] if title == "BitTorrent media" or size is None else (title, size)
+        rows.pop(key, None)
+        rows[key] = {
+            "id": "magnet-" + job["id"], "source": "magnet",
+            "kind": "music" if suffix in portal_uploads.AUDIO_SUFFIXES else "video",
+            "title": title, "size": size, "state": state, "note": note,
+            "from": "Magnet link",
+        }
+    return list(rows.values())
+
+
 def _library_row(item: dict, wants: dict[str, dict]) -> dict:
     copies = item.get("copies") or []
     online = [c for c in copies if c.get("online")]
@@ -170,6 +220,7 @@ def document(server, me: str, kind: str, text: str, cursor: int) -> dict:
     if kind not in KINDS:
         kind = "video"
     shared, asks = _shared_rows(server, me)
+    shared += _magnet_rows(server)
     needle = " ".join(text.split())[:80].casefold()
     counts = dict.fromkeys(KINDS, 0)
     for row in shared:

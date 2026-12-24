@@ -97,6 +97,8 @@ PATHS: dict[str, dict] = {
             "4XX": ERR}}},
     "/api/link-jobs": {"post": _op("Acquire a YouTube video or magnet into Up Next",
                                    csrf=True, method_body="LinkStart", tag="acquisition")},
+    "/api/link-jobs/inspect": {"post": _op("Recognise a .torrent file as its magnet link; creates no job",
+                                           csrf=True, method_body="TorrentFile", tag="acquisition")},
     "/api/link-jobs/cancel": {"post": _op("Cancel your pending or downloading acquisition",
                                           csrf=True, method_body="LinkCancel", tag="acquisition")},
     "/api/link-jobs/retry": {"post": _op("Retry an authorised failed or cancelled acquisition",
@@ -374,6 +376,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/uploads/{id}/complete", "post"): "uploads:manage",
     # Link acquisition.
     ("/api/link-jobs", "post"): "link:acquire",
+    ("/api/link-jobs/inspect", "post"): "link:acquire",
     ("/api/link-jobs/cancel", "post"): "link:acquire",
     ("/api/link-jobs/retry", "post"): "link:acquire",
     ("/api/link-jobs/remove", "post"): "link:acquire",
@@ -487,7 +490,7 @@ SCHEMAS = {
         "required": ["archive", "webtorrent", "archive_texts", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "archive_texts": {"type": "boolean"},
-            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 8},
+            "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
             "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
             "use_harvested_trackers": {"type": "boolean"},
             "tracker_lists": {"type": "object", "maxProperties": 8,
@@ -500,6 +503,8 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+    "TorrentFile": {"type": "object", "required": ["torrent"], "properties": {
+        "torrent": {"type": "string", "contentEncoding": "base64"}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {
         "url": {"type": "string", "maxLength": 1500},
         "request_id": {"type": "string", "maxLength": 80},

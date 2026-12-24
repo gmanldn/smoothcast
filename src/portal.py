@@ -54,6 +54,7 @@ import paths
 import portal_room
 import portal_find_suggest
 import portal_find_watch
+import torrent_intake
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
@@ -1792,7 +1793,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
 
-    def _throttle(self, route_class: str) -> bool:
+    def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
         participant = self.server.session_participant(self._cookie_token())
         if participant is None:
@@ -1804,7 +1805,8 @@ class _Handler(BaseHTTPRequestHandler):
         # The rate gate precedes body parsing. A small unread POST body can
         # reset TCP on Windows and discard the 429, just as for denied 403s.
         # Reuse the bounded drain; large/chunked bodies are never consumed.
-        if self.command in {"POST", "PUT", "DELETE"}:
+        # BODY_THROTTLED routes parse first to pick the bucket (#9022).
+        if self.command in {"POST", "PUT", "DELETE"} and not body_read:
             self._discard_denied_body()
         self._send(
             429, {"ok": False, "error": "Too many room requests. Try again shortly.",
@@ -2183,7 +2185,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "magnet_settings_update", "find_watch", "tmdb_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2195,7 +2197,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route.auth and handler_name not in delegated_guards:
             if not self._authorized(path, "POST", csrf=route.csrf):
                 return
-        if route.throttle and self._throttle(route.throttle):
+        if route.throttle and handler_name not in portal_routing.BODY_THROTTLED and self._throttle(route.throttle):
             return
         if handler_name == "update_apply" and portal_update_http.route(self, "POST", path):
             return
@@ -2402,9 +2404,16 @@ class _Handler(BaseHTTPRequestHandler):
             body = self._body(allow_queue_batch=handler_name == "action",
                               max_bytes=(IMPORT_MAX_BODY if handler_name == "state_import" else
                                          magnet_sources.SETTINGS_MAX_BODY
-                                         if handler_name == "magnet_settings_update" else None))
+                                         if handler_name == "magnet_settings_update" else
+                                         torrent_intake.MAX_BODY
+                                         if handler_name == "link_jobs_inspect" else None))
         except PortalRequestError as exc:
+            if handler_name == "mix_projects" and self._throttle("mutation"):
+                return
             return self._exception_error(exc)
+        if handler_name == "mix_projects" and self._throttle(
+                portal_routing.body_throttle(handler_name, body), body_read=True):
+            return
         if handler_name in portal_external_identify.HANDLERS:
             return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
@@ -2561,7 +2570,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 def on_source(source, rows):
                     if not cancelled():
-                        send_event("source", {"source": source, "results": rows})
+                        send_event("source", {"source": source, "results": rows, "seed_clock": time.time()})
 
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
@@ -2589,8 +2598,8 @@ class _Handler(BaseHTTPRequestHandler):
                     query, finish = body.get("q"), None
                     if progressive and isinstance(query, str) and 3 <= len(query.strip()) <= 200:
                         def classify(once, coverage):
-                            return find_classify.classify_with_works(
-                                query, once, body.get("kind"), coverage=coverage)[2]
+                            return portal_find_watch.catalogue_art(self.server, owner, find_classify.classify_with_works(
+                                query, once, body.get("kind"), coverage=coverage)[2])
                         lookup, finish = find_lookup.publish_early(
                             lookup, classify, lambda data: send_event("works", data),
                             partial(portal_find_watch.enrich_works, self.server, owner))
@@ -2611,6 +2620,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 portal_find_watch.decorate(self.server, owner, handler_name, payload)
+                if handler_name in {"search_magnets", "search_magnets_stream"}:
+                    payload["seed_clock"] = time.time()
                 if progressive:
                     self._send_sse_event("final", payload)
                     self._send_sse_event("done", {})
@@ -2623,6 +2634,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 return self._error(exc.status, exc.message)
+        if handler_name == "link_jobs_inspect":
+            return torrent_intake.post(self, body)
         if handler_name == "link_jobs_playback":
             return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
@@ -2959,13 +2972,8 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path, cast=None):
-                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
-                self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                                   "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
-                self.uploads.root / "link-acquisitions", provider, deliver,
+                self.uploads.root / "link-acquisitions", provider, mesh_upload_cache.link_delivery(self.server),
                 self.server.session_key_active)
         self.url = f"http://{self.bind_ip}:{self.port}/"
         self.friendly_url = f"http://{self.name}.local:{self.port}/"
@@ -3261,8 +3269,11 @@ __SC_OPEN_LOCAL__
 <div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden>__SC_LOCAL_PREVIEW__</div>
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Position</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">Length</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
+<div id="timelineTrack">
 <progress id="progress" max="1" value="0" aria-label="Playback progress" title="Playback position relative to a known duration."></progress>
 <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="Playback position" aria-describedby="seekHelp" title="Seek within the current film or track" disabled hidden>
+<span id="timelineResumeMarker" aria-hidden="true" hidden></span>
+</div>
 <p id="seekHelp" class="field-hint">Seeking needs a connected TV or speaker and a known length.</p>
 <p id="sourceTabHint" class="field-hint" hidden><span id="sourceTabText"></span> <a id="sourceTabLink" href="/companion" target="_blank" rel="noopener">Show the real title, artwork and length</a></p>
 <!--SC_IDENTIFY--><details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
@@ -3319,7 +3330,7 @@ __SC_ROOM_GLANCE__
 <div id="queueContribution" class="queue-contribution" role="group" aria-label="Media input and transfer controls">
 <section id="uploadCard" aria-labelledby="uploadHeading" data-review="idle" hidden><h3 id="uploadHeading" tabindex="-1">Add files from this device</h3>
 <p class="section-desc">Choose music or video stored on your phone or computer; SmoothCast sends it to the SmoothCast computer over your Wi-Fi.</p>
-<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka" multiple title="Choose media stored on this device">
+<label for="videoFile">Audio or video files</label><input id="videoFile" type="file" accept=".mp4,.m4v,.mkv,.mov,.avi,.webm,.ts,.mpeg,.mpg,.wmv,.mp3,.aac,.m4a,.flac,.ogg,.opus,.wav,.aiff,.aif,.m2ts,.mts,.vob,.flv,.ogv,.3gp,.3g2,.wma,.oga,.mka,.torrent" multiple title="Choose media or a .torrent file stored on this device">
 <p id="uploadSelectionHint" class="field-hint">Choose files or drop them anywhere in Queue. Filenames and transfer progress are visible to the room.</p>
 <p id="uploadSelectionSummary" class="field-hint" aria-live="polite">No files selected. Choose a video or audio file to begin.</p>
 <label class="toggle" for="uploadQueue"><input id="uploadQueue" type="checkbox" checked title="Keep existing playback uninterrupted by adding files to Up Next. Untick to request Play now for video. Audio always goes into Up Next."><span><strong>Add to Up Next</strong><span class="field-hint"> · untick for Play now (video only)</span></span></label>
