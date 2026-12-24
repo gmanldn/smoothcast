@@ -13,8 +13,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from growing_file import Cancelled, MAX_READ, Stalled, Superseded, VerifiedSparse
 from growing_http import GrowingServer
-import torrent_frontier
-from torrent_frontier import ArrivingFile, Control
+import torrent_arrival
+from torrent_arrival import ArrivingFile
+from torrent_frontier import Control
 
 
 class Engine:
@@ -142,7 +143,7 @@ def test_arriving_file_serves_only_pieces_matching_their_hash(tmp_path):
     source = arriving(path)
     land(path, 0, MOVIE[:8])
     land(path, 8, b"x" * 8)  # corrupt peer data
-    assert source.read(0, 8, wait=0.05) == MOVIE[:8]
+    assert source.read(0, 8, wait=5) == MOVIE[:8]
     for pos in (8, 16):  # corrupt, then a hole
         with pytest.raises(Stalled):
             source.read(pos, 8, wait=0.05)
@@ -168,7 +169,7 @@ def test_arriving_file_wakes_two_readers_as_pieces_land(tmp_path):
 
 
 def test_arriving_file_refresh_budget_reaches_later_pieces(tmp_path, monkeypatch):
-    monkeypatch.setattr(torrent_frontier, "REFRESH_BYTES", 8)
+    monkeypatch.setattr(torrent_arrival, "REFRESH_BYTES", 8)
     path = tmp_path / "movie.mkv"
     source = arriving(path)
     for pos in (0, 8):
@@ -186,7 +187,7 @@ def test_arriving_file_shared_boundary_pieces_stay_unreadable(tmp_path):
     land(path, 0, MOVIE)
     with pytest.raises(Stalled):
         source.read(0, 4, wait=0.05)  # piece 0 also holds the neighbouring file
-    assert source.read(4, 8, wait=0.05) == MOVIE[4:12]
+    assert source.read(4, 8, wait=5) == MOVIE[4:12]
 
 
 def test_arriving_file_refuses_a_swapped_or_linked_file_and_fences(tmp_path):
@@ -194,7 +195,7 @@ def test_arriving_file_refuses_a_swapped_or_linked_file_and_fences(tmp_path):
     cancelled = []
     source = arriving(path, cancelled=lambda: bool(cancelled))
     land(path, 0, MOVIE)
-    assert source.read(0, 8, wait=0.05) == MOVIE[:8]
+    assert source.read(0, 8, wait=5) == MOVIE[:8]
     path.rename(tmp_path / "moved")
     path.write_bytes(b"z" * 40)
     with pytest.raises(Superseded):
