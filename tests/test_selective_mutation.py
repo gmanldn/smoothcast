@@ -8,9 +8,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import selective_mutation as sm
 
 
-def test_baseline_passes_and_every_mutant_is_killed():
+def test_the_unmutated_tree_passes():
     assert sm.run_tests(None) == []
-    assert sm.survivors() == [], "a guard in selective_tree.py has no test; add one that fails without it"
+
+
+# One test per mutant: each is a whole run of the git-backed cases, and all of them
+# in one test outran the 180 s per-test limit on hosted macOS (run 51594839167).
+@pytest.mark.parametrize(("old", "new"), [m[1:] for m in sm.MUTANTS],
+                         ids=[m[0] for m in sm.MUTANTS])
+def test_every_mutant_is_killed(old, new):
+    mutated = sm.mutate(sm.SOURCE.read_text(encoding="utf-8"), old, new)
+    assert sm.run_tests(mutated, first_failure=True), (
+        "a guard in selective_tree.py has no test; add one that fails without it")
 
 
 def test_the_harness_detects_a_surviving_mutant():
