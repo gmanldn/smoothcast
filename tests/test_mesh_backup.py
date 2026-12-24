@@ -7,7 +7,6 @@ import threading
 from types import SimpleNamespace
 
 import mesh_backup
-import mesh_backup_node
 import mesh_share_app
 import mesh_share_revocation_delivery
 import mesh_share_rpc
@@ -183,7 +182,7 @@ def test_removal_is_still_owed_while_mesh_networking_is_off(tmp_path, monkeypatc
         upload = _upload(server)
         _place(holder, keeper)
         entry = server.share_ledger.entries()[0]
-        assert mesh_backup_node.prepare_removal_offline(server, share_ledger.entry_id(upload), entry)
+        assert mesh_backup.prepare_removal_offline(server.share_ledger, share_ledger.entry_id(upload), entry)
         assert server.share_ledger.pending_revocations(KEEPER)
     finally:
         close()

@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import mesh_backup
 import mesh_upload_cache
 import network_conditions
 import photo_slideshow
@@ -301,8 +302,7 @@ def post(handler, body: dict) -> None:
             def persist_revocation() -> None:
                 nonlocal persisted
                 if share_node is None:
-                    import mesh_backup_node  # network-capable: only needed for an owed backup removal
-                    owed = mesh_backup_node.prepare_removal_offline(server, item_id, entry)
+                    owed = mesh_backup.prepare_removal_offline(ledger, item_id, entry)
                 else:
                     owed = share_node.prepare_removal(item_id, entry)
                 if not owed:

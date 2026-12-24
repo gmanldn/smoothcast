@@ -266,13 +266,3 @@ class BackupNode:
             if self._pulling == key:
                 return False  # the pull is cancelling; the sender retries the removal
         return self.holding.forget(key)
-
-
-def prepare_removal_offline(server, public_id: str, entry: dict) -> bool:
-    """Owe the backup its removal even while mesh networking is not running."""
-    row = mesh_backup.Journal(mesh_backup.journal_path()).get(entry.get("upload_id", ""))
-    ledger = portal_pool.ledger_for(server)
-    if row is None or ledger is None or not row.get("node"):
-        return False
-    return ledger.remove_with_revocation(
-        public_id, row["node"], entry.get("source_digest", "")) is not None
