@@ -680,6 +680,14 @@ def note_hold(number, reason, *, head=None, hosted=None):
         print(f"PR #{number}: owner notice not posted ({exc})", flush=True)
 
 
+def hold_lifted(held, head):
+    """True once something other than a push can change a held verdict; retry now."""
+    if "approvals" in held:  # the owner reconfigured visual approval and restarted us (#9014)
+        return held["approvals"] != os.environ.get(visual_approval.APPROVAL_ENV, "")
+    # A hosted hold lifts at once when someone reruns the red check.
+    return "hosted" in held and hosted_identity_state(head) != "fail"
+
+
 def remembered_conflict(number, head, memo=None):
     """True while PR *number* at *head* still meets the same develop blobs that conflicted."""
     if memo is None and _conflicts_path() is None:
@@ -848,8 +856,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     branch, head = row["headRefName"], row["headRefOid"]
     _heads[number], _branches[number] = head, branch
     held = hold_ledger.suppressed(_holds_path(), number, head, time.time())
-    # A hosted hold lifts at once when someone reruns the red check.
-    if held and not ("hosted" in held and hosted_identity_state(head) != "fail"):
+    if held and not hold_lifted(held, head):
         raise Unchanged(f"refused {held['count']} times at this head ({held['reason'][:120]}); backing off")
     if remembered_conflict(number, head):
         review_handoff.report_test_impact(number, head, row.get("body"))
@@ -877,6 +884,9 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     except VisualApprovalRequired as exc:
         if apply:
             visual_approval_notice(number, head, str(exc))
+            # Back off only: that notice is the one comment, so never note_hold.
+            hold_ledger.record(_holds_path(), number, head, str(exc), time.time(),
+                               approvals=os.environ.get(visual_approval.APPROVAL_ENV, ""))
         raise
     except (InvalidTestSource, TestRemoval) as exc:
         if apply:
