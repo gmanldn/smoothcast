@@ -29,7 +29,7 @@ _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 def _query_url(search: str, language: str = "en") -> str:
     return "https://www.wikidata.org/w/api.php?" + urlencode({
         "action": "query", "format": "json", "generator": "search",
-        "gsrsearch": search, "gsrlimit": "20", "prop": "entityterms",
+        "gsrsearch": search, "gsrlimit": "20", "prop": "entityterms|pageprops", "ppprop": "wb-sitelinks",
         "wbetterms": "label|description", "wbetlanguage": language})
 
 
@@ -133,9 +133,13 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
                 or not _names_film(named, title, description, same)):
             continue
         index = page.get("index")
-        ranked.append((index if type(index) is int else len(pages), {
-            "kind": "film", "title": title, "year": int(year[1]),
-            "provider": "Wikidata", "query_match": True}))
+        row = {"kind": "film", "title": title, "year": int(year[1]),
+               "provider": "Wikidata", "query_match": True}
+        props = page.get("pageprops")
+        links = props.get("wb-sitelinks") if isinstance(props, dict) else None
+        if isinstance(links, str) and re.fullmatch(r"\d{1,6}", links):
+            row["sitelinks"] = int(links)  # #9016: how widely known the work is
+        ranked.append((index if type(index) is int else len(pages), row))
     return [row for _, row in sorted(ranked, key=lambda pair: pair[0])]
 
 

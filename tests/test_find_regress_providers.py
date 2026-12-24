@@ -159,7 +159,8 @@ def _variants(url, changes):
     (find_film_wikidata.url("alien"),
      [{"gsrlimit": "500"}, {"generator": "allpages"}, {"prop": "revisions"}, {"wbetlanguage": "de"},
       {"gsrsearch": "alien haswbstatement:P31=Q5"}, {"gsrsearch": " haswbstatement:P31=Q11424"},
-      {"wbetterms": "alias"}, {"srnamespace": "1"}]),
+      {"wbetterms": "alias"}, {"srnamespace": "1"}, {"ppprop": "wikibase_item"},
+      {"prop": "entityterms"}]),
 ])
 def test_the_allowlist_refuses_every_variation_of_the_two_find_routes(url, changes):
     catalogue_https.endpoint(url)

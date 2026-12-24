@@ -38,7 +38,7 @@ def endpoint(url):
     if parts.scheme != "https" or parts.fragment:
         raise ValueError("invalid catalogue scheme")
     host, path = parts.netloc, parts.path
-    raw = parse_qs(parts.query, strict_parsing=True, max_num_fields=8, keep_blank_values=True)
+    raw = parse_qs(parts.query, strict_parsing=True, max_num_fields=9, keep_blank_values=True)
     if any(len(values) != 1 for values in raw.values()):
         raise ValueError("duplicate catalogue parameter")
     params = {key: values[0] for key, values in raw.items()}
@@ -60,10 +60,11 @@ def endpoint(url):
     elif host == "www.wikidata.org" and path == "/w/api.php":
         if params.get("action") == "query":
             valid = (set(params) == {"format", "action", "generator", "gsrsearch", "gsrlimit",
-                                     "prop", "wbetterms", "wbetlanguage"}
+                                     "prop", "ppprop", "wbetterms", "wbetlanguage"}
                      and params["format"] == "json" and params["generator"] == "search"
                      and _wikidata_search(params["gsrsearch"])
-                     and params["gsrlimit"] == "20" and params["prop"] == "entityterms"
+                     and params["gsrlimit"] == "20" and params["prop"] == "entityterms|pageprops"
+                     and params["ppprop"] == "wb-sitelinks"
                      and params["wbetterms"] == "label|description" and params["wbetlanguage"] in ("en", "mul"))
         elif params.get("action") == "wbsearchentities":
             valid = (set(params) == {"format", "action", "search", "language", "type", "limit"}
