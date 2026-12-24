@@ -4090,7 +4090,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         });
         actions.append(add);row.append(info,actions);out.append(row);
       }
-      status.textContent=out.children.length?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
+      status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4184,9 +4184,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         syncPicks();
       });
       clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text};
+      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
   function applyKind(){
     applyWorkKind();
@@ -4197,7 +4198,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     const total=out.querySelectorAll(".queue-item").length;
     if(searchNote){
-      const previous=total?" Showing "+shown+" of "+total+" previous results.":"";
+      const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
       status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
       return;
     }
@@ -4293,6 +4294,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
+    // #9117: with no qualified download worker these can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
@@ -4422,6 +4425,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         group.append(credit);
       }
       sections.push(group);
+    }
+    if(sections.length){
+      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
     workBox.replaceChildren(...sections);applyWorkKind();
   }
@@ -4642,7 +4648,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           row._title.textContent=result.title||"Open media";
           row._meta.textContent=metaText(result);
         }
-        searchNote=progressRows.size?progressRows.size+" results found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
         applyKind();
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
@@ -4716,7 +4722,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){
