@@ -67,7 +67,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 .field-hint,.section-desc{font-size:.88rem;line-height:1.5;color:var(--muted);margin:0 0 var(--sc-space-md)}
 .field-hint{margin:6px 0}
 #activityLog{list-style:none;margin:6px 0;padding:6px 10px;max-height:7.5em;overflow-y:auto;font:12px/1.5 ui-monospace,monospace;border:1px solid rgba(128,128,128,.35);border-radius:var(--sc-radius-sm)}#activityLog:empty{display:none}#activityLog li[data-level="warn"]{color:var(--warn)}#activityLog li[data-level="error"]{color:var(--danger)}#activityLog li[data-level="ok"]{color:var(--ok)}#recoveryBanner{margin:var(--sc-space-sm) 0;padding:10px var(--sc-space-md);border-radius:var(--sc-radius-sm);border:1px solid currentColor;font-weight:600}
-#recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
+#takeoverFailed{color:var(--danger)}#recoveryBanner[data-level="warn"]{color:var(--warn)}#recoveryBanner[data-level="info"]{color:var(--info)}#recoveryBanner[data-level="error"]{color:var(--danger)}
 #dashboard{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 #dashboard>section,#dashboard>details,#dashboard>.welcome,#dashboard>p{margin:0;min-width:0}
 #dashboard>nav,#dashboard>.welcome,#dashboard>#errorDash,#dashboard>#advancedPanel,#dashboard>#castEntry,#dashboard>#meshPanel{grid-column:1/-1}

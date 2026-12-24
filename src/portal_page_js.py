@@ -1949,7 +1949,8 @@ function applyStatus(d){
     });
     {const al=$("activityLog"),a=Array.isArray(s.activity)?s.activity:[],sig=a.map(x=>x.seq+":"+x.text).join("|");if(al&&al.dataset.sig!==sig){al.dataset.sig=sig;const stick=al.scrollTop+al.clientHeight>=al.scrollHeight-4;al.replaceChildren(...a.map(x=>{const li=document.createElement("li");li.dataset.level=x.level;li.textContent=new Date(x.at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"})+"  "+x.text;return li}));if(stick)al.scrollTop=al.scrollHeight}}
     {const rc=$("recoverCast"),o=s.cast_recovery;if(rc){const on=!!(o&&typeof o.token==="number"&&o.label);rc.hidden=!on;rc.disabled=!on;rc.dataset.token=on?String(o.token):"";const text=on?String(o.label):"";if(rc.textContent!==text)rc.textContent=text;rc.title=on&&o.reason?String(o.reason):""}}
-    {const w=$("takeoverWaiting"),box=$("takeoverRemembered"),t=s.cast_takeover||{},r=t.remembered;if(w){w.textContent=t.waiting||"";w.hidden=!t.waiting}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
+    renderTakeoverWait(s);
+    {const box=$("takeoverRemembered"),f=$("takeoverFailed"),t=s.cast_takeover||{},r=t.remembered,failed=String(t.failed||"");if(f){if(f.textContent!==failed)f.textContent=failed;f.hidden=!failed}if(box){box.hidden=!r;$("takeoverName").textContent=r?String(r.label):"";$("takeoverPlayNow").dataset.token=r?String(r.token):""}}
     {const rb=$("recoveryBanner"),r=s.recovery;if(rb){const on=!!(r&&r.show);rb.hidden=!on;rb.dataset.level=on?r.level:"";rb.textContent=on?r.title+" — "+r.detail:""}}
     const appPresence=externalAppPresenceText(s);
     monitorText("state",appPresence?"External app · Playback unconfirmed":playbackFeedback(s)||(!s.active&&s.preparing?"Preparing playback":s.state_label||"State unavailable"));
@@ -2773,6 +2774,26 @@ const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","s
   back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
   forward.after(make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
 })();
+// #8818: who takes the TV next and in how many seconds. Status gives the seconds
+// once; this tab counts them down itself, so no request is made to tick.
+let takeoverTimer=null,takeoverDue=0,takeoverWho="";
+function paintTakeoverWait(){
+  clearTimeout(takeoverTimer);takeoverTimer=null;
+  const line=$("takeoverWaiting");if(!line)return;
+  const ms=takeoverDue-performance.now(),left=Math.ceil(ms/1000);
+  line.textContent=takeoverWho?takeoverWho+" can take the TV "+(left>0?"in "+left+" s":"now"):"";
+  line.hidden=!takeoverWho;
+  if(takeoverWho&&left>0)takeoverTimer=setTimeout(paintTakeoverWait,ms-(left-1)*1000+10);
+}
+function renderTakeoverWait(s){
+  takeoverWho=String((s.cast_takeover||{}).waiting||"");
+  // A resent frame re-reads an older snapshot: take its age off.
+  takeoverDue=performance.now()+(Number(s.cast_takeover_in)||0)*1000-(Number(s.snapshot_age_ms)||0);
+  // Announced once per person, not once per second.
+  const say=$("takeoverAnnounce"),text=takeoverWho?takeoverWho+" is waiting for the TV":"";
+  if(say&&say.textContent!==text)say.textContent=text;
+  paintTakeoverWait();
+}
 function renderExtraTransport(state){
   renderChapters(state);
   renderAudioTracks(state);

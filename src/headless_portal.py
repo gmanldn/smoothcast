@@ -299,6 +299,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
                 "cast_takeover": self.owner.takeover_view(),
+                "cast_takeover_in": self.owner.takeover_in(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
