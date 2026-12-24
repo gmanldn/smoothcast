@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 import media_activity
 import portal
 import portal_update_runner
+import portal_update_status
 import update_admission
 
 TIP = "c" * 40
@@ -181,3 +182,34 @@ def test_a_retried_updater_keeps_the_page_probe(monkeypatch, tmp_path):
                         lambda _cfg, **kw: seen.append(kw["page_open"]) or SimpleNamespace(check=lambda: {}))
     retry.check()
     assert seen == [probe]
+
+
+def test_a_page_seen_closed_gives_the_next_page_a_full_hold():
+    clock, opened, casting = Clock(), [True], [False]
+    runner, _, quits = _runner(clock, lambda: opened[0], busy=lambda: casting[0])
+    runner.check()
+    opened[0], casting[0] = False, True
+    runner.check()  # closed, but the cast still holds the restart
+    clock.now += 2 * LIMIT
+    opened[0], casting[0] = True, False
+    assert runner.check()["bounce_blocked"] == "page_open"
+    assert quits == []
+
+
+@pytest.mark.parametrize("blocked, interval", [("page_open", 30), ("uptime", 10)])
+def test_a_long_page_hold_does_not_recheck_the_update_server_fast(monkeypatch, blocked, interval):
+    monkeypatch.delenv("SMOOTHCAST_TEST_CONTEXT", raising=False)
+    clock = Clock()
+    runtime = SimpleNamespace(scope=lambda deadline: None,
+                              submit=lambda *_a: SimpleNamespace(done=lambda: True))
+    runner = SimpleNamespace(check=lambda: None)
+    snapshot = {"state": "deferred", "casting": False, "bounce_blocked": blocked}
+
+    def ask():
+        return portal_update_status.request_check(runner, snapshot, clock=clock, runtime=runtime)
+
+    assert ask() == "scheduled"
+    clock.now += interval - 1
+    assert ask() == "backoff"
+    clock.now += 1
+    assert ask() == "scheduled"
