@@ -200,7 +200,19 @@ def test_every_css_variable_in_use_is_defined_or_has_a_fallback():
     assert undefined == set(), f"var() with no definition: {sorted(undefined)}"
 
 
+def _hard_coded_hex_declarations(css):
+    declarations = re.findall(r"(?<![\w-])([a-z-]+)\s*:\s*([^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*)", css)
+    return [d for d in declarations if not d[0].startswith("--")]
+
+
 def test_hard_coded_hex_colours_never_grow():
-    declarations = re.findall(r"(?<![\w-])([a-z-]+)\s*:\s*([^;{}]*#[0-9a-fA-F]{3,8}\b[^;{}]*)", CSS)
-    hexes = [d for d in declarations if not d[0].startswith("--")]
+    hexes = _hard_coded_hex_declarations(CSS)
     assert len(hexes) <= HEX_COLOUR_BASELINE, f"{len(hexes)} hex colours; use tokens: {hexes[-5:]}"
+
+
+def test_local_preview_uses_shared_palette_without_hex_fallbacks():
+    import portal_local_preview
+
+    assert _hard_coded_hex_declarations(portal_local_preview.CSS) == []
+    assert "background:var(--media-surface)" in portal_local_preview.CSS
+    assert "border:1px solid var(--border)" in portal_local_preview.CSS
