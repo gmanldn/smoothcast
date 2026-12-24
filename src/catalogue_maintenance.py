@@ -4,7 +4,7 @@ from typing import Callable
 POLL_SECONDS = 300
 
 
-def run(scope, current_provider: Callable):
+def run(scope, current_provider: Callable, report: Callable):
     """Keep no network worker occupied between sweeps; stop on room revocation.
 
     The provider owns qualification, host policy and bounded refresh admission.
@@ -18,6 +18,9 @@ def run(scope, current_provider: Callable):
                 return not scope.cancelled and current_provider() is candidate
 
             if active():
-                maintain(active)
+                try:
+                    maintain(active)
+                except Exception as exc:  # noqa: BLE001 - retry on the next maintenance tick
+                    report("Catalogue maintenance failed: " + type(exc).__name__)
         if scope.wait(POLL_SECONDS):
             return
