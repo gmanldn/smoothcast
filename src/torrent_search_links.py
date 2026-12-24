@@ -34,7 +34,7 @@ def _search_url(value: object) -> str:
         raise bad
     try:
         url = urlsplit(value)
-        url.port  # noqa: B018 - raises for a malformed port
+        _ = url.port  # raises for a malformed port
     except ValueError:
         raise bad from None
     rest = value.replace("{query}", "")
