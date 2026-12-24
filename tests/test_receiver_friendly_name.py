@@ -65,3 +65,8 @@ def test_only_the_bound_address_is_renamed(monkeypatch):
     assert host.receivers.relabel({"receiver": ADDRESS, "app": "x"}) == {"receiver": "Google TV", "app": "x"}
     assert host.receivers.relabel({"receiver": "Kitchen"}) == {"receiver": "Kitchen"}
     assert host.receivers.relabel(None) is None
+
+
+def test_a_name_saved_without_a_uuid_matches_the_header_pill():
+    status = room({"device": "Bedroom TV", "device_uuid": ""}).status()
+    assert status["receiver"] == status["receiver_default"]["name"] == "Bedroom TV"

@@ -8,24 +8,33 @@ from __future__ import annotations
 
 import difflib
 import re
+import threading
+import time
 from urllib.parse import urlencode
 
 import task_runtime
 
 _FILM = "haswbstatement:P31=Q11424"
+_HUMAN = "haswbstatement:P31=Q5"
+_QID = re.compile(r"Q[1-9]\d{0,11}")
 _DESCRIBED = re.compile(r"((?:18|19|20|21)\d{2})\b.*\bfilm\b")
 _ADULT = re.compile(r"\b(?:porn\w*|erotic)\b", re.IGNORECASE)
 
 
 _PAIR_SECONDS = 8.0  # longer than any one bounded read
+_CAST_SLOTS = threading.BoundedSemaphore(2)
 _FILLER = {"a", "an", "and", "in", "of", "on", "the", "to"}
 
 
-def url(text: str, language: str = "en") -> str:
+def _query_url(search: str, language: str = "en") -> str:
     return "https://www.wikidata.org/w/api.php?" + urlencode({
         "action": "query", "format": "json", "generator": "search",
-        "gsrsearch": f"{text} {_FILM}", "gsrlimit": "20", "prop": "entityterms",
+        "gsrsearch": search, "gsrlimit": "20", "prop": "entityterms",
         "wbetterms": "label|description", "wbetlanguage": language})
+
+
+def url(text: str, language: str = "en") -> str:
+    return _query_url(f"{text} {_FILM}", language)
 
 
 def _words(value: str) -> list[str]:
@@ -83,7 +92,7 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
         year = _DESCRIBED.match(description)
         title = " ".join(title.split())[:160]
         # The title itself must carry the search; other words may name people.
-        if (not year or not title.isprintable() or _ADULT.search(description)
+        if (not year or not title or not title.isprintable() or _ADULT.search(description)
                 or sum(any(same(word, other) for other in _words(title))
                        for word in named) < min(2, len(named))):
             continue
@@ -94,13 +103,141 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
     return [row for _, row in sorted(ranked, key=lambda pair: pair[0])]
 
 
-def find_films(name: str, fetch, cancelled) -> list[dict]:
+def _person(pages: dict, wanted: list[str]) -> tuple[str, str] | None:
+    """Resolve a unique full name; do not guess from a partial name or a tie."""
+    candidates = {}
+    for page in pages.values():
+        if not isinstance(page, dict):
+            continue
+        qid, terms = page.get("title"), page.get("entityterms")
+        if not isinstance(qid, str) or not _QID.fullmatch(qid) or not isinstance(terms, dict):
+            continue
+        labels = terms.get("label")
+        label = labels[0] if isinstance(labels, list) and labels else None
+        if not isinstance(label, str) or not label.isprintable() or len(label) > 160:
+            continue
+        found = _words(label)
+        if len(found) != len(wanted):
+            continue
+        differences = [(a, b) for a, b in zip(wanted, found) if a != b]
+        if len(differences) > 1:
+            continue
+        if differences and not all(min(len(a), len(b)) >= 4 and _close(a, b)
+                                   for a, b in differences):
+            continue
+        candidates[qid] = (len(differences), label)
+    if not candidates:
+        return None
+    best = min(score for score, _ in candidates.values())
+    matches = [(qid, label) for qid, (score, label) in candidates.items() if score == best]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _cast_films(wanted: list[str], fetch, cancelled) -> list[dict]:
+    """Metadata-only reverse cast lookup, after a positively resolved human."""
+    if not 2 <= len(wanted) <= 3 or not all(len(word) >= 2 for word in wanted) or cancelled():
+        return []
+    name = " ".join(word + "~" if len(word) >= 4 else word for word in wanted)
+    resolved = _person(_pages(fetch(_query_url(f"{name} {_HUMAN}"))), wanted)
+    if resolved is None or cancelled():
+        return []
+    qid, label = resolved
+    # The fixed statement filter is provider evidence of a cast relationship.
+    search = f"{_FILM} haswbstatement:P161={qid}"
+    pages, shared = map(_pages, _both(lambda: fetch(_query_url(search)),
+                                      lambda: fetch(_query_url(search, "mul"))))
+    if cancelled():
+        return []
+    for key, page in pages.items():
+        if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label"):
+            fallback = ((shared.get(key) or {}).get("entityterms") or {}).get("label")
+            if fallback:
+                page.setdefault("entityterms", {})["label"] = fallback
+    rows = _rows(pages, [])
+    for row in rows:
+        row["matched_person"] = label
+    return rows[:20]
+
+
+class CastLookup:
+    """One bounded speculative person lookup; never hold up an exact Apple hit."""
+
+    def __init__(self, name, fetch, cancelled):
+        self._done = threading.Event()
+        self._stop = threading.Event()
+        self._rows = []
+        self._cancelled = cancelled
+        wanted = _words(name)
+        if (not 2 <= len(wanted) <= 3 or not all(len(word) >= 2 for word in wanted)
+                or cancelled() or not _CAST_SLOTS.acquire(blocking=False)):
+            self._done.set()
+            return
+        runtime = task_runtime.shared()
+
+        def stopped():
+            return self._stop.is_set() or cancelled()
+
+        def work(scope):
+            try:
+                def read(url):
+                    return None if scope.cancelled or stopped() else fetch(url)
+                self._rows = _cast_films(wanted, read, lambda: scope.cancelled or stopped())
+            finally:
+                self._done.set()
+                _CAST_SLOTS.release()
+
+        try:
+            # run_after_cancel ensures the acquired slot is released on a
+            # cancellation race before the worker enters its own finally.
+            thread = runtime.spawn_daemon("find-person", runtime.scope(), work,
+                                          thread_name="find-person", run_after_cancel=True)
+        except BaseException:  # noqa: BLE001 - release the acquired slot, then re-raise
+            _CAST_SLOTS.release()
+            raise
+        if thread is None:
+            _CAST_SLOTS.release()
+            self._done.set()
+
+    def ready(self):
+        return self._rows if self._done.is_set() and not self._cancelled() else []
+
+    def take(self):
+        end = time.monotonic() + _PAIR_SECONDS
+        while not self._done.is_set() and not self._cancelled():
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                break
+            self._done.wait(min(0.05, remaining))
+        return self.ready()
+
+    def close(self):
+        self._stop.set()
+
+
+def find_films(name: str, fetch, cancelled, *, cast_lookup=None) -> list[dict]:
     wanted = _words(name)
     if not wanted:
         return []
-    rows = _rows(_search(" ".join(wanted), fetch), wanted)
-    if rows or cancelled():
-        return rows
+    own_lookup = cast_lookup is None
+    cast_lookup = cast_lookup or CastLookup(name, fetch, cancelled)
+    try:
+        # A verified actor may already be available from the concurrent Apple
+        # phase. Otherwise keep the direct title lookup running alongside it.
+        cast = cast_lookup.ready()
+        if cast and not own_lookup:
+            return cast
+        pages = _search(" ".join(wanted), fetch)
+        if cancelled():
+            return []
+        rows = _rows(pages, wanted)
+        if rows:
+            return rows
+        cast = cast_lookup.take()
+        if cast or cancelled():
+            return cast
+    finally:
+        if own_lookup:
+            cast_lookup.close()
     # A trailing actor's name may not be indexed: try without the last word,
     # and at the same time near spellings of the longer words.
     fuzzy = " ".join(word + "~" if len(word) > 2 and word not in _FILLER else word
