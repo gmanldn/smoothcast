@@ -161,16 +161,20 @@ _PANEL = r"""
 <input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
 <button type="submit" id="tmdbSave">Save key</button>
 <button type="button" class="secondary" id="tmdbClear">Remove key</button></form>
-<p id="tmdbStatus" role="status" aria-live="polite">Configured: no</p>
+<p id="tmdbStatus" role="status" aria-live="polite">Checking the saved key…</p>
 <script type="text/javascript">
 (()=>{
 const box=document.getElementById("tmdbPanel"),form=document.getElementById("tmdbForm");
 const input=document.getElementById("tmdbKey"),status=document.getElementById("tmdbStatus");
 if(!box||!form||!input||!status)return;
-let loaded=false;
+let loaded=false,retryAt=0;
 const show=d=>{status.textContent="Configured: "+(d&&d.configured===true?"yes":"no")};
 async function load(){
-  try{show(await (await fetch("/api/settings/tmdb",{credentials:"same-origin"})).json());loaded=true}catch(e){status.textContent="Could not read the setting."}
+  try{
+    const response=await fetch("/api/settings/tmdb",{credentials:"same-origin"});
+    if(!response.ok)throw new Error("unavailable");
+    show(await response.json());
+  }catch(e){status.textContent="Could not read the setting. Retrying.";loaded=false;retryAt=Date.now()+15000}
 }
 async function save(key){
   try{show(await post("/api/settings/tmdb",{key}));input.value=""}catch(e){status.textContent=e.message||"Could not save the key."}
@@ -180,7 +184,7 @@ document.getElementById("tmdbClear").addEventListener("click",()=>{void save("")
 setInterval(()=>{
   const host=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true;
   if(box.hidden===host)box.hidden=!host;
-  if(host&&!loaded){loaded=true;void load()}
+  if(host&&!loaded&&Date.now()>=retryAt){loaded=true;void load()}
   if(!host)loaded=false;
 },1500);
 })();
