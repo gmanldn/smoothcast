@@ -1,4 +1,4 @@
-"""Slim reference header (#6850): desktop bar is ~55 px, narrow keeps touch layout."""
+"""Desktop masthead is 92 px with the 75 px mark (owner, 24 Dec, #9017); narrow keeps touch layout."""
 from __future__ import annotations
 
 import re
@@ -8,7 +8,8 @@ from portal_pane_layout_css import CSS as layout, MASTHEAD_HEIGHT_CSS
 
 
 def test_desktop_header_is_55px():
-    assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root:has(#appBar){--bar-h:55px}"
+    """Name kept for test retention; the owner raised the desktop bar to 92 px (#9017)."""
+    assert MASTHEAD_HEIGHT_CSS.strip().splitlines()[0] == ":root:has(#appBar){--bar-h:92px}"
 
 
 def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
@@ -20,7 +21,9 @@ def test_slim_block_is_last_desktop_override_and_narrow_layout_kept():
 
 
 def test_slim_mark_fits_inside_bar():
-    assert "@media(min-width:761px){\n #appBar .brand .site-mark{width:40px;height:40px}" in layout
+    """Name kept for test retention; desktop now keeps the 75 px mark (#9017)."""
+    assert "#appBar .brand .site-mark{width:75px;height:75px}" in layout
+    assert ".site-mark{width:40px" not in layout
 
 
 def test_left_rail_is_wide_only_and_additive():
