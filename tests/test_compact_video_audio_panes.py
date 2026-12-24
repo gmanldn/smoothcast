@@ -11,7 +11,7 @@ def browser():
     with sync_api.sync_playwright() as playwright:
         try:
             chromium = playwright.chromium.launch()
-        except Exception as error:  # the browser build is optional on some runners
+        except sync_api.Error as error:  # the browser build is optional on some runners
             pytest.skip(f"chromium unavailable: {error}")
         yield chromium
         chromium.close()
