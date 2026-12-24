@@ -13,6 +13,7 @@ import find_lookup
 import find_suggest
 import link_acquisition
 import portal_external_art
+import wikimedia_duration
 from test_portal import PIN, PortalRig, decode
 
 FILM_REPLY = {"search": [{"label": "Alien", "description": "1979 film by Ridley Scott"}]}
@@ -193,7 +194,9 @@ def test_cancelling_after_the_first_round_starts_no_fallback_round():
     sent = []
     assert find_film_wikidata.find_films(
         "jurasic park", lambda url: sent.append(url) or {}, lambda: bool(sent)) == []
-    assert len(sent) == 2 and not any("%7E" in url for url in sent)
+    films = [dict(parse_qsl(urlsplit(url).query))["gsrsearch"] for url in sent if "Q11424" in url]
+    # Only the words as typed: no near spelling and no shortened title.
+    assert sent and len(films) <= 2 and all(text.startswith("jurasic park ") for text in films)
 
 
 def test_adult_titles_are_filtered_from_near_spellings_too():
@@ -256,3 +259,61 @@ def test_nothing_is_published_after_the_final_reply_was_allowed_to_go(monkeypatc
         thread.join(5)  # a late publication would have happened by now
         assert not thread.is_alive()
     assert [p["works"] for p in published] == [[{"title": "Alien"}]]
+
+
+def _claim(value):
+    return {"rank": "normal", "mainsnak": {"snaktype": "value", "datavalue": {"value": value}}}
+
+
+def _wikidata(title, *, search=None, listed=None):
+    """One 1996 film called ``title``; ``search``/``listed`` override those two replies."""
+    entity = {"labels": {"en": {"value": title}}, "claims": {
+        "P31": [_claim({"id": "Q11424"})], "P345": [_claim("tt0117060")],
+        "P577": [_claim({"time": "+1996-05-22T00:00:00Z", "precision": 11})],
+        "P2047": [_claim({"amount": "+110", "unit": "http://www.wikidata.org/entity/Q7727"})]}}
+    sent = []
+
+    def fetch(url):
+        catalogue_https.endpoint(url)  # the production transport refuses anything else
+        sent.append(url)
+        if "wbsearchentities" in url:
+            return {"search": [{"id": "Q1", "label": title}]} if search is None else search
+        if "wbgetentities" in url:
+            return {"entities": {"Q1": entity}}
+        return listed
+
+    return fetch, sent
+
+
+@pytest.mark.parametrize("title", ["Mission: Impossible", "Face/Off", "Live @ Pompeii", "Alien: Covenant"])
+def test_a_punctuated_title_still_gets_its_runtime_and_imdb_id(title):
+    fetch, _ = _wikidata(title)
+    assert wikimedia_duration.film_duration(title, 1996, fetch, lambda: False) == 6600
+    assert wikimedia_duration.film_imdb_id(title, 1996, fetch, lambda: False) == "tt0117060"
+
+
+def _listing(*ids, described="1996 film"):
+    return {"query": {"pages": {qid: {"title": qid, "entityterms": {
+        "label": ["Heat"], "description": [described]}} for qid in ids}}}
+
+
+@pytest.mark.parametrize("listed", [
+    None, {}, {"query": {"pages": {"1": None, "2": {"title": "Q1"}}}},
+    _listing(*[f"Q{n}" for n in range(1, 8)]), _listing("Q1", described="1995 film"),
+    _listing("not-an-id")])
+def test_a_common_title_with_no_usable_film_listing_stays_unknown(listed):
+    fetch, sent = _wikidata("Heat", search={"search": [], "search-continue": 20}, listed=listed)
+    assert wikimedia_duration.film_duration("Heat", 1996, fetch, lambda: False) is None
+    assert not any("wbgetentities" in url for url in sent)
+
+
+def test_a_common_title_is_resolved_from_the_film_listing():
+    fetch, _ = _wikidata("Heat", search={"search": [], "search-continue": 20}, listed=_listing("Q1"))
+    assert wikimedia_duration.film_duration("Heat", 1996, fetch, lambda: False) == 6600
+    assert wikimedia_duration.film_duration("Heat", None, fetch, lambda: False) is None
+
+
+def test_cancelling_during_the_film_listing_reads_no_entities():
+    fetch, sent = _wikidata("Heat", search={"search": [], "search-continue": 20}, listed=_listing("Q1"))
+    assert wikimedia_duration.film_duration("Heat", 1996, fetch, lambda: len(sent) > 1) is None
+    assert not any("wbgetentities" in url for url in sent)
