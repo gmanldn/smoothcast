@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 import find_extras
 import find_extras_view
+import link_acquisition
 import magnet_sources
 import tracker_book
 
@@ -116,3 +118,20 @@ assert.deepEqual(seasonTitles("Show",0,2),[]);
 assert.deepEqual(seasonTitles("Show",1,99),[]);
 """
     subprocess.run(["node", "-"], input=pure + checks, text=True, check=True, timeout=20)
+
+
+def test_daily_check_neither_starts_nor_fetches_once_access_is_removed(monkeypatch):
+    """Room maintenance runs it too, behind the same fence as the tracker refresh (#8747)."""
+    started, sent, active = [], [], [False]
+    monkeypatch.setattr(find_extras, "refresh_in_background", started.append)
+    monkeypatch.setattr(link_acquisition, "_archive_fetch", lambda *a, **k: sent.append(a))
+    provider = SimpleNamespace(_read_only_verified=lambda *a: True, launcher="launcher", archive_curl="curl")
+    refresh = link_acquisition.CommandProvider.refresh_daily
+    refresh(provider, active=lambda: active[0])
+    assert started == []
+    active[0] = True
+    refresh(provider, active=lambda: active[0])
+    active[0] = False
+    with pytest.raises(link_acquisition.LinkError):
+        started[0]("https://archive.org/", 10)
+    assert sent == []
