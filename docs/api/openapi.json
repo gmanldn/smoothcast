@@ -194,6 +194,7 @@
               "loop_all",
               "lower_ffmpeg_priority",
               "mesh_accept_acquisition",
+              "mesh_backups",
               "mesh_cache_gb",
               "mesh_remote_acquisition",
               "music_autogain",

@@ -133,6 +133,7 @@ SETTING_WHY: dict[str, str] = {
     "portal_link_magnet": "you want to add authorised public torrents from the browser.",
     "mesh_remote_acquisition": "another computer in your mesh is better placed to fetch the file.",
     "mesh_accept_acquisition": "you want trusted peers to use this computer for downloads.",
+    "mesh_backups": "you want a second copy of your own files on another computer at home.",
     "idle_join_slate": "guests need an easy way to join the room from the TV.",
     "check_release_updates": "you want to hear about new versions without checking.",
     "release_check_verify": "you only want signed updates to be offered.",
@@ -634,6 +635,15 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "min": 0.0, "max": 1000000.0, "step": 256.0, "integer": True,
         "apply_timing": "Applies to the next conversion.",
     },
+    "mesh_backups": {
+        "group": "Shared room",
+        "title": "Back up my files to another computer",
+        "description": "Copies files you upload or torrent from this computer to another computer in "
+                       "your mesh, checked byte for byte. Guests' uploads are never copied. "
+                       "Each computer keeps at most 20 GB of backups.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies within a minute.",
+    },
     "mesh_cache_gb": {
         "group": "Shared room",
         "title": "Mesh cache size (GB)",
@@ -676,7 +686,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
 HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "portal_port", "hls_port", "house_pin_enabled", "portal_screens",
     "portal_link_youtube", "portal_link_magnet",
-    "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb",
+    "mesh_remote_acquisition", "mesh_accept_acquisition", "mesh_cache_gb", "mesh_backups",
     "cache_cap_mb", "auto_shutdown", "lower_ffmpeg_priority",
     "update_channel", "check_release_updates", "release_check_verify",
     "auto_update_installed", "external_duration_lookup",
@@ -934,6 +944,7 @@ ADVANCED_SETTING_REASONS = {
     "jank_watchdog": "Enable when investigating interface stalls; normally leave diagnostic logging off.",
     "mesh_remote_acquisition": "Disable if link downloads must stay on this computer.",
     "mesh_accept_acquisition": "Disable if this computer must not spend resources downloading for other rooms.",
+    "mesh_backups": "Enable to protect your files against one computer failing; it spends bandwidth and disk on the other computer.",
 }
 
 
