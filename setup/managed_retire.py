@@ -19,12 +19,14 @@ import shutil
 import stat
 import sys
 import time
+import uuid
 
 import managed_generations as mg
 
 import managed_activation as ma
 
 _COMMIT = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_RETIRED = re.compile(r"\.retired-([0-9a-f]{40}|[0-9a-f]{64})(?:-([0-9a-f]{32}))?\Z")
 DEFAULT_KEEP = 5
 PIN_DIRECTORY = ".playback-pins"
 STAGED_GRACE_S = 6 * 3600.0  # a newer-than-current generation this young may still be about to activate
@@ -251,19 +253,37 @@ def retire_generations(root: Path, *, keep: int = DEFAULT_KEEP, live: set[str] |
         # before selecting crash residue; never delete an arbitrary prefix match.
         active = ma.read_active(root)
         protected = live | pinned_generations(root) | {active["current"], active["previous"]}
+        residue_commits = set()
         for stale in releases.glob(".retired-*"):
-            commit = stale.name.removeprefix(".retired-")
-            if not _COMMIT.fullmatch(commit) or commit in protected:
+            match = _RETIRED.fullmatch(stale.name)
+            if match is None:
+                continue
+            commit, nonce = match.groups()
+            residue_commits.add(commit)
+            if commit in protected:
                 continue
             try:
                 info = stale.lstat()
             except OSError:
                 continue
             if stat.S_ISDIR(info.st_mode) and not ma._is_reparse(info):
+                if nonce is None:
+                    # Legacy names can be reused by an older cleanup worker.
+                    # Claim a unique path before releasing the activation lock.
+                    claimed = releases / f".retired-{commit}-{uuid.uuid4().hex}"
+                    try:
+                        if claimed.exists() or claimed.is_symlink():
+                            continue
+                        os.replace(stale, claimed)
+                    except OSError:
+                        continue
+                    stale = claimed
                 cleanup.append(stale)
         for commit in candidates:
+            if commit in residue_commits:
+                continue  # preserve a separate restaged copy until the next pass
             source = releases / commit
-            doomed = releases / f".retired-{commit}"
+            doomed = releases / f".retired-{commit}-{uuid.uuid4().hex}"
             try:
                 # Never replace an existing residue (possibly still in use).
                 if doomed.exists() or doomed.is_symlink():
