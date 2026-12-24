@@ -5,9 +5,14 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 from ci import hold_ledger as h
+import integration_queue as iq
 import queue_health as q
 
 HEAD, OTHER = "a" * 40, "b" * 40
@@ -125,3 +130,71 @@ def test_weak_test_findings_are_all_listed_with_their_own_check():
     assert "test_3 never" in why["reason"] and "test_9 never" in why["reason"]
     body = h.owner_comment(7, {"head": HEAD, "reason": why["reason"], "hosted": why}, "sc/issue-12-a")
     assert "weak_test_delta.py --base" in body and "<failing tests>" not in body
+
+
+def _oracle_refusal(tmp_path, monkeypatch):
+    """A coordinator that refuses PR 42 for its visual delta, with fake GitHub, Git and clock."""
+    sim = SimpleNamespace(now=1000.0, head=HEAD, prepared=0, comments=[],
+                          ledger=tmp_path / h.HOLDS_NAME)
+    memo = tmp_path / "sc-integration-conflicts.json"
+
+    def prepare(*_args):
+        sim.prepared += 1
+        raise iq.VisualApprovalRequired(
+            "visual acceptance oracle changed; owner approval required: " + "d" * 64)
+
+    monkeypatch.delenv("SC_INTEGRATION_SERVICE_REFRESH", raising=False)
+    monkeypatch.delenv(iq.visual_approval.APPROVAL_ENV, raising=False)
+    monkeypatch.setattr(iq, "_conflicts_path", lambda: memo)
+    monkeypatch.setattr(iq.time, "time", lambda: sim.now)
+    monkeypatch.setattr(iq, "require_lease", lambda _holder: None)
+    monkeypatch.setattr(iq, "inspect", lambda _n: {"headRefName": "sc/issue-42-x", "headRefOid": sim.head})
+    monkeypatch.setattr(iq, "remembered_conflict", lambda *args: False)
+    monkeypatch.setattr(iq, "refresh_ticket", lambda *args: OTHER)
+    monkeypatch.setattr(iq, "prepare", prepare)
+    monkeypatch.setattr(iq, "gh", lambda *args: sim.comments.append(args))
+    monkeypatch.setattr(iq, "git", lambda *args, **kwargs: pytest.fail("unexpected Git mutation"))
+
+    def attempt(apply=True):
+        with pytest.raises(iq.Refused) as refused:
+            iq.integrate(42, apply, "holder")
+        return type(refused.value)
+
+    sim.attempt = attempt
+    return sim
+
+
+def test_a_visual_oracle_refusal_backs_off_and_comments_once_per_head(tmp_path, monkeypatch):
+    sim = _oracle_refusal(tmp_path, monkeypatch)
+    for _ in range(h.THRESHOLD):
+        assert sim.attempt() is iq.VisualApprovalRequired
+    for wait in (h.BACKOFF_BASE, 2 * h.BACKOFF_BASE):
+        sim.now += wait - 1
+        assert sim.attempt() is iq.Unchanged
+        sim.now += 1
+        assert sim.attempt() is iq.VisualApprovalRequired
+    assert sim.prepared == h.THRESHOLD + 2 and len(sim.comments) == 1
+    assert "does not grant approval" in sim.comments[0][-1]
+    sim.head = "c" * 40  # a push is retried at once and gets its own notice
+    assert sim.attempt() is iq.VisualApprovalRequired
+    assert len(sim.comments) == 2
+
+
+def test_new_approval_configuration_retries_at_once_but_admits_nothing(tmp_path, monkeypatch):
+    sim = _oracle_refusal(tmp_path, monkeypatch)
+    for _ in range(h.THRESHOLD):
+        sim.attempt()
+    assert sim.attempt() is iq.Unchanged
+    monkeypatch.setenv(iq.visual_approval.APPROVAL_ENV, "e" * 64)  # not this delta's digest
+    assert sim.attempt() is iq.VisualApprovalRequired  # the real check ran and still refused
+    assert sim.attempt() is iq.Unchanged
+    assert len(sim.comments) == 1
+
+
+def test_publishing_drops_the_visual_hold_and_a_dry_run_records_none(tmp_path, monkeypatch):
+    sim = _oracle_refusal(tmp_path, monkeypatch)
+    sim.attempt(apply=False)
+    assert not sim.ledger.exists() and not sim.comments
+    sim.attempt()
+    h.carry(sim.ledger, 42, HEAD, "c" * 40)  # only reached once prepare() admits the head
+    assert h.load(sim.ledger) == {}

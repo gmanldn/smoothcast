@@ -22,6 +22,7 @@ WAITING = {
     "uptime": "SmoothCast restarted a moment ago. The update installs in a couple of minutes.",
     "prepare_refused": "Getting the update ready. This is retried automatically.",
     "prepare_busy": "Getting the update ready now that the room is free.",
+    "page_open": "Waiting for open SmoothCast pages to close; installs within 1 hour at the latest.",
     "admission_busy": "Waiting for playback and transfers to finish.",
     "admission_changed": "Something started in the room; waiting for it to finish.",
     "claim_refused": "Waiting for a safe moment to restart.",

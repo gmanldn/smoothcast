@@ -106,7 +106,7 @@ const pendingControls=new Map(),editingControls=new Set();
 let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingUpload=null,batchFiles=null,batchIndex=0,batchAdded=0,batchTotal=0,batchQueueOnly=true,activeUploadController=null,queueRevision=0,queueCommandSeq=0;const $=id=>document.getElementById(id),showError=(id,msg)=>$(id).textContent=msg;
 
 // #8950: the queue may have changed while Find was away, so a finished add is offered again.
-addEventListener("hashchange",()=>{
+window.addEventListener("hashchange",()=>{
   if(location.hash!=="#findPanel")return;
   for(const button of document.querySelectorAll("#findPanel button[data-added]")){
     button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
@@ -157,6 +157,16 @@ async function post(path,body){
     if(controller?.signal.aborted)throw Error(acquisition?"Download request timed out; check Queue before retrying. The request may have succeeded.":path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
+}
+// #8990: a 429 is refused before the request is read, so one retry is safe for writes too.
+async function postWhenAllowed(path,body,stillWanted){
+  try{return await post(path,body)}
+  catch(error){
+    if(error.status!==429)throw error;
+    await new Promise(resolve=>setTimeout(resolve,(error.retryAfter||1)*1000));
+    if(!stillWanted())throw error;
+    return post(path,body);
+  }
 }
 async function postMagnetStream(body,signal,onSource){
   if(stalePage)throw Error(STALE_PAGE_COPY);
@@ -4355,15 +4365,18 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
+        if(work.unreleased===true)title.textContent+=" · not released yet";
         // #8908: TMDB poster (same-origin receipt only) and synopsis.
+        // #9016: film rows without a poster keep the same height behind a blank tile.
+        const tile=()=>{const blank=document.createElement("span");blank.className="find-work-noposter";blank.setAttribute("aria-hidden","true");return blank};
         if(typeof work.poster==="string"&&work.poster.startsWith("/api/external/artwork?token=")){
           let poster=posters.get(work.poster);
           if(!poster){
             poster=document.createElement("img");poster.alt="";poster.width=46;poster.height=69;poster.loading="lazy";
-            poster.addEventListener("error",()=>{poster.hidden=true});poster.src=work.poster;
+            poster.addEventListener("error",()=>{poster.hidden=true;poster.after(tile())});poster.src=work.poster;
           }
-          summary.append(poster," ");
-        }
+          summary.append(poster.hidden?tile():poster," ");
+        }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);

@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 import error_log
+import magnet_index_migration
 import paths
 import task_runtime
 from cache_privacy import ensure_private_directory
@@ -92,6 +93,13 @@ class Catalogue:
         if not clean:
             return 0
         with closing(self._connect()) as db, db:
+            # Build the existing index while empty, not after a large first import.
+            if not db.execute("SELECT 1 FROM observations LIMIT 1").fetchone():
+                try:
+                    self._ensure_title_index(db, empty_only=True)
+                except sqlite3.OperationalError as exc:
+                    if "no such module: fts5" not in str(exc).casefold():
+                        raise
             db.executemany("""INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(infohash, provider) DO UPDATE SET
                     title = CASE WHEN (excluded.last_seen, excluded.title, excluded.license, excluded.size) >=
@@ -125,12 +133,12 @@ class Catalogue:
                 "FROM observations WHERE infohash = ? ORDER BY provider", (digest,))]
 
 
-    def search(self, query: object, *, providers=("archive", "webtorrent"), limit=8) -> list[dict]:
+    def search(self, query: object, *, providers=None, limit=8, on_cold_index=None) -> list[dict]:
         """Search retained public titles; historical metadata is not swarm evidence."""
         if not isinstance(query, str) or not 1 <= len(query) <= 200:
             return []
         terms = re.findall(r"[^\W_]+", query.casefold())[:12]
-        allowed = tuple(sorted(_PROVIDERS.intersection(providers)))
+        allowed = tuple(sorted(_PROVIDERS if providers is None else _PROVIDERS.intersection(providers)))
         if not terms or not allowed or type(limit) is not int or not 1 <= limit <= 100:
             return []
         if not self.path.exists():
@@ -141,16 +149,26 @@ class Catalogue:
             deadline = time.monotonic() + _SEARCH_DEADLINE
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             db.row_factory = sqlite3.Row
+            index_ready = False
             try:
-                self._ensure_title_index(db)
-                rows = self._fts_rows(db, expression, allowed, limit, ranked=True)
+                if on_cold_index is None:
+                    self._ensure_title_index(db)
+                    index_ready = True
+                else:
+                    index_ready = db.execute("SELECT 1 FROM sqlite_master WHERE name='title_index' AND type='table'").fetchone() is not None
+                    if not index_ready:
+                        on_cold_index()
+                rows = (self._fts_rows(db, expression, allowed, limit, ranked=True)
+                        if index_ready else self._like_rows(db, terms, allowed))
             except sqlite3.OperationalError as exc:
                 message = str(exc).casefold()
                 if "interrupted" in message:
-                    # Deadline hit on a broad query: return cheap unranked partial rows.
-                    db.set_progress_handler(None, 0)
+                    # A cold index build may have rolled back: use the base table.
+                    fallback_deadline = time.monotonic() + 0.05
+                    db.set_progress_handler(lambda: int(time.monotonic() >= fallback_deadline), 1000)
                     try:
-                        rows = self._fts_rows(db, expression, allowed, limit, ranked=False)
+                        rows = (self._fts_rows(db, expression, allowed, limit, ranked=False)
+                                if index_ready else self._like_rows(db, terms, allowed))
                     except sqlite3.OperationalError:
                         rows = []
                 elif "fts5" in message:
@@ -174,7 +192,8 @@ class Catalogue:
 
     @staticmethod
     def _fts_rows(db, expression, allowed, limit, *, ranked):
-        # A title may be held by both providers, so allow two rows per wanted result.
+        # Each infohash can occur once per enabled provider.
+        placeholders = ", ".join("?" for _ in allowed)
         order = "ORDER BY rank, o.last_seen DESC, id, o.provider" if ranked else ""
         return db.execute(
             """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
@@ -185,32 +204,35 @@ class Catalogue:
                LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider
                    AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen
                WHERE title_index MATCH ?
-                 AND k.provider IN (?, ?) """ + order + " LIMIT ?",
-            (expression, allowed[0], allowed[-1], limit * 2)).fetchall()
+                 AND k.provider IN (""" + placeholders + ") " + order + " LIMIT ?",
+            (expression, *allowed, limit * len(allowed))).fetchall()
 
     @staticmethod
     def _like_rows(db, terms, allowed):
         """Bounded parameterised fallback when SQLite lacks FTS5."""
         def escape(term):
             return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        placeholders = ", ".join("?" for _ in allowed)
         clauses = " AND ".join("lower(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
         return db.execute(
             "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen, "
             "d.kind, d.archive_id FROM observations AS o "
             "LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider "
             "AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen "
-            "WHERE o.provider IN (?, ?) AND " + clauses +
+            "WHERE o.provider IN (" + placeholders + ") AND " + clauses +
             " ORDER BY o.last_seen DESC, id, o.provider LIMIT 1000",
-            (allowed[0], allowed[-1], *("%" + escape(t) + "%" for t in terms))).fetchall()
+            (*allowed, *("%" + escape(t) + "%" for t in terms))).fetchall()
 
     @staticmethod
-    def _ensure_title_index(db):
+    def _ensure_title_index(db, *, empty_only=False):
         # Serialize initial migration across processes; DDL and backfill commit together.
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
             return
         with db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='title_index'").fetchone():
+                return
+            if empty_only and db.execute("SELECT 1 FROM observations LIMIT 1").fetchone():
                 return
             db.execute("""CREATE TABLE title_keys (
                 rowid INTEGER PRIMARY KEY, infohash BLOB NOT NULL, provider TEXT NOT NULL,
@@ -331,8 +353,9 @@ def cached_results(text: str, policy: dict) -> list[dict]:
     """Advisory retained results; live provider policy remains authoritative."""
     providers = tuple(name for name in _PROVIDERS if policy.get(name) is True)
     try:
-        return Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite").search(
-            text, providers=providers, limit=policy["result_limit"])
+        catalogue = Catalogue(paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
+        return catalogue.search(text, providers=providers, limit=policy["result_limit"],
+                                on_cold_index=lambda: magnet_index_migration.schedule(catalogue._connect, task_runtime.shared()))
     except (sqlite3.Error, OSError):
         error_log.log_throttled("magnet-catalogue-read", "Magnet catalogue retrieval unavailable",
                                 code="media.catalogue_read")

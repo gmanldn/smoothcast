@@ -219,6 +219,10 @@ have no network).
 - Ship's local checks run the impact-selected files with `-x` (stop at the first failure) and a
   `SMOOTHCAST_SHIP_CHECK_SECONDS` cap (default 90). Files not finished are UNVERIFIED and deferred to
   batch_certify / hosted CI (#3539); never a pass.
+- One exception (owner, #9010): ship's pytest ratchet step (`scripts/ci/pr_ratchets.py`) waits up to
+  180 s for a permit, in the same FIFO, on top of its run budget; then it reports UNVERIFIED as before.
+  The ship lease keeps beating meanwhile. The permit is never bypassed and other ship steps do not
+  wait longer.
 - Edit the plugin logic only in `scripts/ci/pytest_permit.py`; keep the root `conftest.py`
   static, because any conftest change makes `impact_select` run the full suite.
 

@@ -829,7 +829,7 @@ def test_youtube_find_browser_selects_and_retries_same_queue_request():
     harness = r"""
 const assert=require("node:assert/strict");
 class Element{
-  constructor(){this.children=[];this.events={};this.checked=false;this.hidden=true;this.value="";}
+  constructor(){this.children=[];this.events={};this.dataset={};this.checked=false;this.hidden=true;this.value="";}
   addEventListener(name,cb){this.events[name]=cb}
   setAttribute(){}
   append(...items){this.children.push(...items)}
@@ -2010,3 +2010,75 @@ def test_link_jobs_suppresses_provider_progress_after_owner_revocation():
         jobs.search_magnets("guest", "Sintel", on_source=lambda *item: delivered.append(item))
     assert error.value.status == 403
     assert delivered == []
+
+
+@pytest.fixture
+def reviewed_publisher_versions(monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    films = (("Open Film One", "one", "a" * 40),
+             ("Open Film Two", "two", "b" * 40))
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", films)
+    monkeypatch.setattr(acquisition, "inspect_torrent",
+                        lambda *_: SimpleNamespace(size=42, relative=Path("film.mp4")))
+    return films
+
+
+@pytest.mark.parametrize("status", [413, 422, 502, 503, 504])
+def test_publisher_partial_failure_keeps_verified_rows_and_coverage(monkeypatch, reviewed_publisher_versions, status):
+    import time
+
+    def fetch(*args):
+        if args[2].endswith("/two.torrent"):
+            raise acquisition.LinkError(status, "fixture failure")
+        return b"fixture"
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    rows = acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: False,
+                                           time.monotonic() + 20)
+    assert [row["id"] for row in rows] == [reviewed_publisher_versions[0][2]]
+    assert rows.partial_sources == ("webtorrent",)
+    assert rows[0]["seeders"] is None
+    policy = {**acquisition.magnet_sources.DEFAULT_POLICY, "archive": False}
+    merged = acquisition._archive_search_command("launcher", "curl", "Open Film", lambda: False,
+                                                  policy=policy)
+    assert merged.partial_sources == ("webtorrent",)
+    assert [row["id"] for row in merged] == [reviewed_publisher_versions[0][2]]
+
+
+def test_publisher_complete_success_has_no_partial_warning(monkeypatch, reviewed_publisher_versions):
+    import time
+    monkeypatch.setattr(acquisition, "_archive_fetch", lambda *_: b"fixture")
+    rows = acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: False,
+                                           time.monotonic() + 20)
+    assert len(rows) == 2 and not rows.partial_sources
+
+
+def test_publisher_total_failure_retains_original_error(monkeypatch, reviewed_publisher_versions):
+    import time
+
+    def fail(*args):
+        raise acquisition.LinkError(503, "fixture failure")
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fail)
+    with pytest.raises(acquisition.LinkError) as exc:
+        acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: False,
+                                        time.monotonic() + 20)
+    assert exc.value.status == 503
+
+
+def test_publisher_cancel_during_final_fetch_refuses_rows(monkeypatch, reviewed_publisher_versions):
+    import time
+    cancelled = [False]
+
+    def fetch(*args):
+        if args[2].endswith("/two.torrent"):
+            cancelled[0] = True
+        return b"fixture"
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    with pytest.raises(acquisition.LinkError) as exc:
+        acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: cancelled[0],
+                                        time.monotonic() + 20)
+    assert exc.value.status == 403

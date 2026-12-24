@@ -19,10 +19,13 @@ class PersistentStageRunner:
     # receipt spaces claims; this spaces a bounce from the daemon's own start, so a
     # freshly restarted service always stays up at least this long.
     MIN_UPTIME_S = 120.0
+    # Owner ruling 2026-12-24 (#9009): an open page holds the restart, but not for ever.
+    # Live playback and transfers are a separate fence and are never overridden.
+    PAGE_HOLD_LIMIT_S = 3600.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
                  clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
-                 restart_required=None, release_bounce=None):
+                 restart_required=None, release_bounce=None, page_open=None):
         self.runner, self.enabled = runner, enabled
         self._bounce, self._busy, self._quit = bounce, busy, quit_app
         # Staging, verification and the release export run here, while the previous
@@ -34,6 +37,8 @@ class PersistentStageRunner:
         self._step_diagnostic_failed = False
         # A click during a cast arms the restart for when casting stops (#3987).
         self._restarting = self._armed = False
+        # First page deferral. A newer tip does not reset it: develop moves too often.
+        self._page_open, self._held_since, self._expiry_logged = page_open, None, False
         self._clock, self._min_uptime = clock, min_uptime
         self._started, self._refuse = clock(), update_admission.RefusalLog(clock)  # last refusal (#4081)
 
@@ -45,6 +50,26 @@ class PersistentStageRunner:
             return self._busy() is not False
         except Exception:  # noqa: BLE001 - never report idle when unsure
             return True
+
+    def _page_holds(self) -> bool:
+        """An open web page defers the restart up to the limit; an unreadable probe counts as open."""
+        if self._page_open is None:
+            return False
+        try:
+            if self._page_open() is False:
+                # Seen closed: a page opened later gets its own full hold.
+                self._held_since, self._expiry_logged = None, False
+                return False
+        except Exception as exc:  # noqa: BLE001 - never report closed when unsure
+            self._step_diagnostic_failed = not update_admission.log_failure("update_page_probe", exc)
+        now = self._clock()
+        if self._held_since is None:
+            self._held_since = now
+        if now - self._held_since < self.PAGE_HOLD_LIMIT_S:
+            return True
+        if not self._expiry_logged:
+            self._expiry_logged = update_admission.log_hold_expired()
+        return False
 
     def _needs_restart(self, snapshot):
         # A positive live-code proof overrides an advisory scope for this
@@ -107,7 +132,7 @@ class PersistentStageRunner:
                 and snapshot.get("rechecking") is not True
                 and self.runner.tip == tip)
 
-    def _advance(self) -> bool:
+    def _advance(self, *, asked: bool = False) -> bool:
         """With the operation lock held, settle or bounce the same candidate."""
         self._restart_proven_tip = None
         tip = getattr(self.runner, "tip", None)
@@ -118,6 +143,7 @@ class PersistentStageRunner:
         settlement_failed = False
         try:
             if self._settle is not None and self._settle(tip) is True:
+                self._held_since = None
                 return True
         except Exception as exc:  # noqa: BLE001 - settlement is not restart authority
             settlement_failed = True
@@ -144,7 +170,7 @@ class PersistentStageRunner:
         except Exception as exc:  # noqa: BLE001 - failed proof cannot authorise restart
             self._step_diagnostic_failed = not update_admission.log_failure("update_settle", exc)
             return self._refuse("restart_unproven")
-        self._try_bounce(tip, proof_key)
+        self._try_bounce(tip, proof_key, asked or self._armed)
         return False
 
     def _prepare_ahead(self, tip) -> bool:
@@ -167,7 +193,7 @@ class PersistentStageRunner:
                 and proof_key == update_admission.prepared_key(tip, self._baseline)
                 and (self._prepare is None or self._prepared == proof_key))
 
-    def _try_bounce(self, tip, proof_key):
+    def _try_bounce(self, tip, proof_key, asked):
         if self._bounce is None or self._busy is None or self._quit is None:
             return self._refuse("not_wired")
         if (not self._ready_tip(tip)
@@ -179,6 +205,9 @@ class PersistentStageRunner:
             return self._refuse("preparation_stale")
         if self._clock() - self._started < self._min_uptime:
             return self._refuse("uptime")
+        # A click asks for the restart, so only the automatic one waits for pages to close.
+        if not asked and self._page_holds():
+            return self._refuse("page_open")
         if not update_admission.shared.reserve(self._casting):
             return self._refuse("admission_busy")
         claimed = False
@@ -211,7 +240,7 @@ class PersistentStageRunner:
             return {"ok": True, "restarted": False, "message": "Update check already in progress."}
         try:
             ready = self.enabled() and self.runner.snapshot().get("state") == "available"
-            if ready and not self._restarting and self._advance():
+            if ready and not self._restarting and self._advance(asked=True):
                 return {"ok": True, "restarted": False, "message": "Update applied without restarting."}
             if self._restarting:
                 return {"ok": True, "restarted": True, "message": "Restarting SmoothCast for the update…"}

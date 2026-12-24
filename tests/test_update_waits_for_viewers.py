@@ -378,7 +378,7 @@ def daemon(activity, monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "linux")
     made = {}
 
-    def build(cfg, *, root, busy, quit_app, idle_only):
+    def build(cfg, *, root, busy, quit_app, idle_only, page_open):
         made.update(busy=busy, quit=quit_app, idle_only=idle_only)
         return SimpleNamespace(snapshot=lambda: {"state": "available"}, check=lambda: {},
                                apply=lambda **_: {"ok": True})

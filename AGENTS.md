@@ -14,8 +14,8 @@ Only passed runner snapshots certify candidates; owner-directed
 
 ## Transport (P0)
 
-Keep moving (owner 2026-12-23): don't idle on CI, the coordinator, test permits or
-claims; run focused tests, ship, take the next item. No bypasses; unrun stays UNVERIFIED.
+Keep moving (owner 2026-12-23): don't idle on CI, coordinator, claims or
+test permits (ratchets: #9010); focused tests, ship, next item. No bypasses; unrun is UNVERIFIED.
 
 Only `develop` receives agent changes; never push it. Hosted: [connector](docs/agents/sandbox-network.md).
 `main` is owner-controlled: never auto-promote, tag or publish main. Never edit

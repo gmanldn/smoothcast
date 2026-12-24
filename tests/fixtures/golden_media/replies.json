@@ -1431,6 +1431,157 @@
 }
 ]
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"108150066": {
+"entityterms": {
+"description": [
+"2022 film by Jan Bušta"
+],
+"label": [
+"a-B-C-D-e-F-G-H-i-JONESTOWN"
+]
+},
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q113362710"
+},
+"123650947": {
+"entityterms": {
+"description": [
+"2007 documentary"
+],
+"label": [
+"Notorious B.I.G. Bigger Than Life"
+]
+},
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q129681477"
+},
+"1741133": {
+"entityterms": {
+"description": [
+"2009 film directed by George Tillman, Jr."
+],
+"label": [
+"Notorious"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "17"
+},
+"title": "Q1809958"
+},
+"29664666": {
+"entityterms": {
+"description": [
+"1923 film by G. B. Samuelson"
+],
+"label": [
+"I Pagliacci"
+]
+},
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "3"
+},
+"title": "Q27959181"
+},
+"566197": {
+"entityterms": {
+"description": [
+"1960 film by Norman Taurog, Hal B. Wallis"
+],
+"label": [
+"G.I. Blues"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "23"
+},
+"title": "Q601537"
+},
+"7404684": {
+"entityterms": {
+"description": [
+"1925 film by G. B. Samuelson, Leander de Cordova"
+],
+"label": [
+"She"
+]
+},
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "6"
+},
+"title": "Q7491916"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"108150066": {
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q113362710"
+},
+"123650947": {
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q129681477"
+},
+"1741133": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "17"
+},
+"title": "Q1809958"
+},
+"29664666": {
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "3"
+},
+"title": "Q27959181"
+},
+"566197": {
+"entityterms": {
+"label": [
+"G.I. Blues"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "23"
+},
+"title": "Q601537"
+},
+"7404684": {
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "6"
+},
+"title": "Q7491916"
+}
+}
+}
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
 "query": {
@@ -1546,10 +1697,22 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
@@ -1558,13 +1721,28 @@
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
@@ -1572,6 +1750,151 @@
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1186965": {
+"entityterms": {
+"description": [
+"1999 film by Søren Kragh-Jacobsen"
+],
+"label": [
+"Mifune's Last Song"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "20"
+},
+"title": "Q1245864"
+},
+"14255774": {
+"entityterms": {
+"description": [
+"1984 film by Nazim Rzayev"
+]
+},
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838678"
+},
+"14255775": {
+"entityterms": {
+"description": [
+"1960 film by Mukhtar Dadashev"
+]
+},
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838679"
+},
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+},
+"616943": {
+"entityterms": {
+"description": [
+"1999 film by Jean-Marc Barr"
+],
+"label": [
+"Lovers"
+]
+},
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "8"
+},
+"title": "Q655478"
+},
+"729049": {
+"entityterms": {
+"description": [
+"1997 film directed by Peter Cattaneo"
+],
+"label": [
+"The Full Monty"
+]
+},
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "48"
+},
+"title": "Q775970"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1186965": {
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "20"
+},
+"title": "Q1245864"
+},
+"14255774": {
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838678"
+},
+"14255775": {
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838679"
+},
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+},
+"616943": {
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "8"
+},
+"title": "Q655478"
+},
+"729049": {
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "48"
+},
+"title": "Q775970"
+}
+}
+}
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
@@ -1682,6 +2005,88 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+smith+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+smith+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+smith+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
 "query": {
@@ -1717,8 +2122,249 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"14255774": {
+"entityterms": {
+"description": [
+"1984 film by Nazim Rzayev"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838678"
+},
+"14255775": {
+"entityterms": {
+"description": [
+"1960 film by Mukhtar Dadashev"
+]
+},
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838679"
+},
+"14255778": {
+"entityterms": {
+"description": [
+"1954 film"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "1"
+},
+"title": "Q12838682"
+},
+"4198838": {
+"entityterms": {
+"description": [
+"1989 film by Abdül Mahmudov"
+]
+},
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "3"
+},
+"title": "Q4395980"
+},
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+},
+"616943": {
+"entityterms": {
+"description": [
+"1999 film by Jean-Marc Barr"
+],
+"label": [
+"Lovers"
+]
+},
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "8"
+},
+"title": "Q655478"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"14255774": {
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838678"
+},
+"14255775": {
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q12838679"
+},
+"14255778": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "1"
+},
+"title": "Q12838682"
+},
+"4198838": {
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "3"
+},
+"title": "Q4395980"
+},
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+},
+"616943": {
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "8"
+},
+"title": "Q655478"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+kevin~+smith~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+kevin~+smith~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "44"
+},
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+kevin~+smith~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+kevin~+smith~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"123650947": {
+"entityterms": {
+"description": [
+"2007 documentary"
+],
+"label": [
+"Notorious B.I.G. Bigger Than Life"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q129681477"
+},
+"1741133": {
+"entityterms": {
+"description": [
+"2009 film directed by George Tillman, Jr."
+],
+"label": [
+"Notorious"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "17"
+},
+"title": "Q1809958"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"123650947": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "0"
+},
+"title": "Q129681477"
+},
+"1741133": {
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "17"
+},
+"title": "Q1809958"
+}
+}
+}
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
@@ -1766,13 +2412,28 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big+hypnotize~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big+hypnotize~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
@@ -1781,10 +2442,22 @@
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
@@ -1793,13 +2466,28 @@
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
@@ -1807,6 +2495,167 @@
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
 "batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1007319": {
+"entityterms": {
+"description": [
+"1987 film directed by Paul Michael Glaser"
+],
+"label": [
+"The Running Man"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "43"
+},
+"title": "Q1058512"
+},
+"119574764": {
+"entityterms": {
+"description": [
+"2025 film directed by Edgar Wright"
+],
+"label": [
+"The Running Man"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "26"
+},
+"title": "Q125449414"
+},
+"359689": {
+"entityterms": {
+"description": [
+"1958 film by Vincente Minnelli"
+],
+"label": [
+"Some Came Running"
+]
+},
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "22"
+},
+"title": "Q377923"
+},
+"586478": {
+"entityterms": {
+"description": [
+"2006 film by Wayne Kramer"
+],
+"label": [
+"Running Scared"
+]
+},
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "21"
+},
+"title": "Q623518"
+},
+"724238": {
+"entityterms": {
+"description": [
+"1972 film directed by Douglas Trumbull"
+],
+"label": [
+"Silent Running"
+]
+},
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "32"
+},
+"title": "Q770904"
+},
+"7691232": {
+"entityterms": {
+"description": [
+"1915 film by James Durkin"
+],
+"label": [
+"The Running Fight"
+]
+},
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "7"
+},
+"title": "Q7761863"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1007319": {
+"entityterms": {
+"label": [
+"The Running Man"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "43"
+},
+"title": "Q1058512"
+},
+"119574764": {
+"entityterms": {
+"label": [
+"The Running Man"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "26"
+},
+"title": "Q125449414"
+},
+"3076224": {
+"index": 6,
+"pageprops": {
+"wb-sitelinks": "8"
+},
+"title": "Q3222253"
+},
+"359689": {
+"index": 4,
+"pageprops": {
+"wb-sitelinks": "22"
+},
+"title": "Q377923"
+},
+"724238": {
+"entityterms": {
+"label": [
+"Silent Running"
+]
+},
+"index": 3,
+"pageprops": {
+"wb-sitelinks": "32"
+},
+"title": "Q770904"
+},
+"7691232": {
+"index": 5,
+"pageprops": {
+"wb-sitelinks": "7"
+},
+"title": "Q7761863"
+}
+}
+}
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
@@ -1933,6 +2782,64 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1820673": {
+"entityterms": {
+"description": [
+"1972 film by Peter Medak"
+],
+"label": [
+"The Ruling Class"
+]
+},
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "19"
+},
+"title": "Q1890531"
+},
+"55668996": {
+"entityterms": {
+"description": [
+"2018 Family Movie directed by David L. Cunningham"
+],
+"label": [
+"Running for Grace"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "5"
+},
+"title": "Q55687283"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1820673": {
+"index": 2,
+"pageprops": {
+"wb-sitelinks": "19"
+},
+"title": "Q1890531"
+},
+"55668996": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "5"
+},
+"title": "Q55687283"
+}
+}
+}
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
 "query": {
@@ -1979,8 +2886,47 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q6112415"
+}
+}
+}
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
@@ -2007,6 +2953,42 @@
 "pages": {
 "5904056": {
 "index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+jack+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+jack+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
 "title": "Q6112415"
 }
 }
@@ -2042,6 +3024,42 @@
 }
 }
 },
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"pageprops": {
+"wb-sitelinks": "2"
+},
+"title": "Q6112415"
+}
+}
+}
+},
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": "",
 "query": {
@@ -2071,6 +3089,9 @@
 }
 }
 }
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms%7Cpageprops&ppprop=wb-sitelinks&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
 },
 "https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
 "batchcomplete": ""

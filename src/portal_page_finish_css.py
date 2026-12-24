@@ -473,13 +473,13 @@ CSS += r"""
 """
 
 
-# Slim reference masthead (#6850): at desktop widths the room header is a single
-# ~55 px bar with a compact mark, so the active pane gets the remaining height.
+# Reference masthead (#6850): at desktop widths the room header is a single
+# 92 px bar with the 75 px mark (#9017, owner 24 Dec; this replaces the 55 px reference).
 # Height and mark geometry belong to portal_pane_layout_css; this block styles controls.
 CSS += r"""
 @media(min-width:761px){
  #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
- #appBar .brand h1{font-size:clamp(1.55rem,2.8vw,2.35rem)}
+ #appBar .brand h1{font-size:clamp(1.8rem,3.2vw,2.9rem)}
  #appBar .brand .sc-version{font-size:.72rem}
  #appBar .home-btn,#appBar #barTransfers{min-height:40px}
 }
@@ -661,7 +661,7 @@ CSS += r"""
 # One owner of update-control geometry and connection notice presentation (#8870).
 # Status attributes affect text, never the size, radius, border or base fill.
 CSS += r"""
-#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px;margin:0;padding:3px 8px;box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px;margin:0;padding:3px var(--sc-space-sm);box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
 #appBar #updateBtn:not([hidden]){display:block}
 #appBar #updateBtn[hidden]{display:none}
 #appBar #updateBtn::before,#appBar #updateBtn::after{display:block;height:11px;line-height:11px;font-size:.67rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

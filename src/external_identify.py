@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
@@ -135,7 +136,11 @@ def valid_catalogue(url, result) -> bool:
                 # for a genuine zero-result generator response.
                 return "batchcomplete" in result and "continue" not in result
             query = result["query"]
-            return isinstance(query, dict) and isinstance(query.get("pages"), dict)
+            pages = query.get("pages") if isinstance(query, dict) else None
+            # Pages that all carry unreadable terms are a garbled reply, not "no films".
+            return isinstance(pages, dict) and not (pages and all(
+                not isinstance(page, dict) or not isinstance(page.get("entityterms", {}), dict)
+                for page in pages.values()))
         if action == "wbsearchentities":
             return isinstance(result.get("search"), list)
         if action == "wbgetentities":
@@ -185,6 +190,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                      "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
             if distinct:
                 entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
+            if released[:10] > time.strftime("%Y-%m-%d", time.gmtime()):
+                entry["unreleased"] = True
             entry["artwork"] = (row.get("artworkUrl600") or row.get("artworkUrl512")
                                 or row.get("artworkUrl100"))
             if not isinstance(entry["artwork"], str):

@@ -283,3 +283,21 @@ def test_sqlite_inventory_is_fixed_and_integrated_into_bundle(tmp_path, monkeypa
     assert not (tmp_path / "cache").exists()
     assert not (tmp_path / "data").exists()
     assert str(tmp_path) not in json.dumps(result)
+
+
+def test_diagnostic_export_includes_only_coarse_owned_flow_aggregates(monkeypatch):
+    import media_activity
+
+    activity = media_activity.StreamActivity()
+    peer = "private-peer-192.168.1.9"
+    with activity.serving(peer) as sent:
+        sent.add(150_000)
+    monkeypatch.setattr(media_activity, "shared", activity)
+    with mock.patch.object(diagnostics, "tool_version", return_value=""):
+        summary = diagnostics.collect()["network_flows"]
+    assert summary["coverage"] == "smoothcast_owned_flows"
+    assert summary["sample_count"] == 3
+    assert summary["data_64kib_blocks"]["media"] == 2
+    assert summary["event_counts"]["media"]["close"] == 1
+    assert peer not in json.dumps(summary)
+    assert "flows" not in summary

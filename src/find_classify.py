@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import re
 
+from find_query import listed_once, release_mark, work_order
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
-import find_query
 import find_seasons
 
 _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback|novel)(?![a-z0-9])", re.I)
@@ -128,7 +128,7 @@ def _catalogue_identity(row):
     return None
 
 
-def matching_works(name, candidates):
+def matching_works(name, candidates, *, this_year=None):
     """Project reviewed title candidates, without making any availability claim.
 
     Direct title and whole-phrase matches are evidence of relevance, not
@@ -166,6 +166,7 @@ def matching_works(name, candidates):
         work = {"kind": kind, "title": title, "match_rank": rank}
         if year is not None:
             work["year"] = year
+        work.update(release_mark(row, year, this_year))
         if artist:
             work["artist"] = artist
         if author:
@@ -196,11 +197,8 @@ def matching_works(name, candidates):
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
-                         key=lambda work: (-work["match_rank"], -work.get("year", 0),
-                                           external_identify._normal(work["title"]),
-                                           external_identify._normal(work.get("artist") or work.get("author")),
-                                           work.get("identity_id", "")))
-        output.extend(find_query.listed_once(ordered)[:MAX_WORKS_PER_KIND])
+                         key=work_order(candidates[:MAX_WORK_CANDIDATES]))
+        output.extend(listed_once(ordered)[:MAX_WORKS_PER_KIND])
     return output
 
 

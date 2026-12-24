@@ -825,6 +825,11 @@ async function tick(extra){payload={...base,...extra};now+=60001;window.updateTi
     assert.equal(btn.dataset.updateHint,"Press to check again now");
     assert.ok(btn.title.endsWith("Press to check again now"),btn.title);
   }
+  // Only open pages hold it (#9009): the press must apply, not merely check again.
+  await tick({...queued,bounce_blocked:"page_open",can_start:true});
+  assert.equal(btn.dataset.updateAction,undefined);
+  assert.equal(btn.dataset.updateHint,"Press to restart now");
+  assert.equal(btn.disabled,false);
   // A guest cannot check, so nothing invites them to.
   await tick({...queued,can_start:false});
   assert.equal(btn.textContent,"Update ready");

@@ -89,14 +89,16 @@ JS = r"""(function(){
       // Pressing it still fires a manual check, announced in the tooltip and
       // accessible name; the bounded window acknowledges the click (#3987).
       btn.hidden=false;btn.disabled=busy||!d.can_start||manualChecking;btn.dataset.updateReady="queued";
-      if(d.can_start)btn.dataset.updateAction="check";
+      // Only open pages hold it (#9009): a press is the request to restart now.
+      const held=d.bounce_blocked==="page_open"&&d.casting!==true;
+      if(d.can_start&&!held)btn.dataset.updateAction="check";
       const detail=d.message||"Applies automatically when the room is ready";
       const pending=d.bounce_blocked==="restart_unproven"?"Verifying update":
         d.needs_restart===false?"Update pending":"Update ready";
       name(manualChecking?"Checking updates…":pending,
            manualChecking?"Asking the host for a fresh check":detail);
       btn.title=[d.candidate_label||d.target_version||"",detail,d.message||""].filter(Boolean).join(" — ");
-      if(d.can_start&&!manualChecking)btn.dataset.updateHint="Press to check again now";
+      if(d.can_start&&!manualChecking)btn.dataset.updateHint=held?"Press to restart now":"Press to check again now";
       if(line)line.hidden=true;
     }
     else if(d.state==="deferred"&&d.can_start&&d.needs_restart===true&&d.casting===true){btn.hidden=false;btn.disabled=busy;btn.dataset.updateReady="cast";name("Update ready",d.message||"Applies automatically when the room is ready")}
@@ -141,7 +143,7 @@ JS = r"""(function(){
       detail=h?.detail||btn.title;
     }else if(d.state==="available"||d.state==="deferred"){
       const blockers={restart_unproven:"Checking update",not_wired:"Restart unavailable",
-        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",
+        candidate_changed:"Checking newer update",no_candidate:"Checking update",uptime:"Installs in a moment",page_open:"Waiting for open pages",
         prepare_refused:"Getting ready",prepare_busy:"Waiting for room",admission_busy:"Waiting for room",
         admission_changed:"Waiting for room",claim_refused:"Waiting to restart",preparation_stale:"Getting ready",
         settlement_pending:"Finishing update",bounce_error:"Retrying restart"};

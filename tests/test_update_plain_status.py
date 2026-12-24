@@ -541,7 +541,7 @@ REASONS = sorted({*words.FIRST, *words.WAITING})
 def test_every_reason_the_runner_can_give_has_its_own_plain_sentence():
     known = {"restart_unproven", "not_wired", "candidate_changed", "no_candidate", "uptime",
              "prepare_refused", "prepare_busy", "admission_busy", "admission_changed",
-             "claim_refused", "preparation_stale", "settlement_pending", "bounce_error"}
+             "claim_refused", "preparation_stale", "settlement_pending", "bounce_error", "page_open"}
     assert set(REASONS) == known
     sentences = [words.deferred(reason, casting=False, needs_restart=True) for reason in REASONS]
     assert len(set(sentences)) == len(sentences)

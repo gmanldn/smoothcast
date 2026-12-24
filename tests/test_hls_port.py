@@ -201,8 +201,11 @@ class PortSelectionTests(unittest.TestCase):
         session = streamer.Session(port=port)
         proc = mock.MagicMock(pid=999)
         proc.poll.return_value = None
+        # The real worker selection pins a snapshot under ROOT for the whole process
+        # lifetime, which keeps the temp ROOT undeletable on Windows.
         with tempfile.TemporaryDirectory() as work, \
              mock.patch.object(streamer, "ROOT", Path(work)), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_port_open", side_effect=lambda p: p in open_ports), \
              mock.patch.object(streamer, "_server_probe",
                                side_effect=lambda p, *, deadline=None: (p in healthy, *(healthy.get(p) or (None, None)))), \
@@ -249,6 +252,7 @@ class PortSelectionTests(unittest.TestCase):
         proc.poll.return_value = None
         with tempfile.TemporaryDirectory() as work, \
              mock.patch.object(streamer, "ROOT", Path(work)), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_port_open", side_effect=lambda p: next(calls) if p == 8768 else False), \
              mock.patch.object(streamer, "_server_probe", return_value=(True, "10.9.9.9", 4242)), \
              mock.patch.object(streamer, "_pid_is_ours", return_value=True), \
@@ -267,6 +271,7 @@ class PortSelectionTests(unittest.TestCase):
         proc.poll.return_value = None
         with tempfile.TemporaryDirectory() as work, \
              mock.patch.object(streamer, "ROOT", Path(work)), \
+             mock.patch.object(streamer, "_hls_server_script", return_value=str(streamer.SERVER_SCRIPT)), \
              mock.patch.object(streamer, "_port_open", side_effect=[True, False]), \
              mock.patch.object(streamer, "_server_probe", return_value=(True, None, 4242)), \
              mock.patch.object(streamer, "_pid_is_ours", return_value=True), \

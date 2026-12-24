@@ -331,6 +331,7 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
     import shutdown_plan
     import startup_timeline
     import receiver_memory
+    import media_activity
 
     home_value = str(home) if home is not None else str(paths.home())
     config_root = (Path(home_value) / ".config" / paths.APP_DIR if home is not None
@@ -363,6 +364,8 @@ def collect(*, error_log=None, activity=None, config=None, home=None, server_log
         "reliability": recent_reliability(reliability),
         # Deliberately excludes paths, media titles, receiver names and payloads.
         "command_traces": command_trace.recent(),
+        # Process-local, coarse counters only; never include the host-only flow rows.
+        "network_flows": media_activity.shared.flows.aggregate_summary(time.monotonic()),
         # Main-loop jank: stall count and p99 lag when the detector is wired (#442).
         "jank": jank_watchdog.diagnostics_summary(),
         # Milliseconds since SmoothCast code started: where the first second goes.

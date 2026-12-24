@@ -70,3 +70,36 @@ def test_malformed_adapter_or_observation_clock_is_rejected():
     assert _go(_raw(), adapter=[]) is None
     assert _go(_raw(observed_at=10**400)) is None
     assert _go(_raw(), now=float("nan")) is None
+
+
+@pytest.mark.parametrize("state", [None, "UNKNOWN", "playing", [], True, 3])
+def test_reported_iplayer_title_alone_is_not_playback_confirmation(state):
+    r = _go(_raw(appName="BBC iPlayer", title="Example Show", playback_state=state))
+    assert r["title"] == "Example Show"
+    assert r["playback_state"] == "UNKNOWN"
+    assert r["playback_confirmed"] is False
+
+
+@pytest.mark.parametrize("state, confirmed", [("PLAYING", True), ("PAUSED", True), ("BUFFERING", False)])
+def test_explicit_adapter_playback_state_is_independent_of_title(state, confirmed):
+    for title in ("Example Show", None):
+        r = _go(_raw(appName="BBC iPlayer", title=title, playback_state=state))
+        assert r["playback_state"] == state
+        assert r["playback_confirmed"] is confirmed
+        assert ("title" in r) is (title is not None)
+        assert not any(r[key] for key in ("can_pause", "can_seek", "can_stop"))
+
+
+@pytest.mark.parametrize("state", ["IDLE", "STOPPED"])
+def test_inactive_native_session_discards_previous_metadata(state):
+    r = _go(_raw(appName="BBC iPlayer", playback_state=state))
+    assert r["app"] == "BBC iPlayer" and r["playback_state"] == state
+    assert r["playback_confirmed"] is False
+    assert not {"title", "art", "duration", "position"} & r.keys()
+
+
+def test_bravia_unsupported_playback_state_does_not_invent_playing():
+    r = _go({"observed_at": 999, "appTitle": "BBC iPlayer", "programTitle": "Example Show",
+             "durationSec": 1800}, adapter="bravia_pro_rest")
+    assert r["title"] == "Example Show" and r["playback_state"] == "UNKNOWN"
+    assert r["playback_confirmed"] is False
