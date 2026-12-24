@@ -100,6 +100,7 @@ _PANEL = STYLE + r"""
     const b=el("button","tiny secondary");b.type="button";
     // The shared primary-action component owns fill, outline, glow and states.
     const primary=()=>{b.className="tiny";b.setAttribute("data-entry-action","true")};
+    if(item.source==="magnet")return null;
     if(item.source==="shared"){
       if(item.storage_only){
         if(item.state==="not_local"&&item.mine){
@@ -167,13 +168,14 @@ _PANEL = STYLE + r"""
     words.append(el("strong","",item.title));
     if(item.credit)words.append(el("span","media-meta",item.credit));
     title.append(glyph(item.kind),words);
-    const from=item.source==="shared"?"From "+item.from+(item.from_here&&!playable?" · here now":""):item.from+(item.copies>1?" · "+item.copies+" copies":"");
+    const stateWord={ready:"",receiving:"Receiving · ",waiting:"Waiting · ",downloading:"Downloading · ",failed:"Failed · "}[item.state]??"Unavailable · ";
+    const from=item.source==="magnet"?item.from:item.source==="shared"?"From "+item.from+(item.from_here&&!playable?" · here now":""):item.from+(item.copies>1?" · "+item.copies+" copies":"");
     row.append(title,cell("Size",size(item.size)||"Unknown"),cell("Duration",length(item.duration)||"Unknown"),cell("Source",from||"Unknown"));
     const foot=el("div","media-action");
     const note=item.wanted_by&&playable&&!item.local?"Back online · requested by "+item.wanted_by:
       item.wanted_by?"Requested by "+item.wanted_by+" · waiting for "+item.from:
       item.asked_by?item.note+" · asked for by "+item.asked_by:item.note;
-    row.append(cell("Availability",(playable?"":item.state==="receiving"?"Receiving · ":"Unavailable · ")+note,"media-state"));
+    row.append(cell("Availability",stateWord+note,"media-state"));
     const button=action(item);if(button)foot.append(button);
     if(item.source==="shared"&&item.state!=="receiving"){
       const remove=el("button","tiny secondary media-delete","Delete");remove.type="button";
@@ -196,7 +198,7 @@ _PANEL = STYLE + r"""
     const numeric=field==="size"||field==="duration";
     const byTitle=(a,b)=>String(a.title||"").localeCompare(String(b.title||""),undefined,{numeric:true,sensitivity:"base"});
     return loaded.filter(item=>(origin==="all"||item.source===origin)&&
-      (state==="all"||(state==="unavailable"?item.state!=="ready":item.state===state))).sort((a,b)=>{
+      (state==="all"||(state==="unavailable"?item.state!=="ready":state==="receiving"?["receiving","waiting","downloading"].includes(item.state):item.state===state))).sort((a,b)=>{
       const av=a[field],bv=b[field];
       if(numeric){
         const ak=Number.isFinite(av)&&av>0,bk=Number.isFinite(bv)&&bv>0;

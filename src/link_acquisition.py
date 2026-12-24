@@ -36,6 +36,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
 from torrent_arrival import ArrivingFile
@@ -1119,16 +1120,14 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
     try:
         deadline = time.monotonic() + SEARCH_SECONDS
         policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
-        providers = (("webtorrent", _webtorrent_results, 6),
-                     ("archive", _archive_search_results, SEARCH_SECONDS),
-                     ("archive_texts", _archive_texts_search_results, SEARCH_SECONDS))
+        adapters = {"webtorrent": _webtorrent_results, "archive": _archive_search_results,
+                    "archive_texts": _archive_texts_search_results}
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
         results = {}
-        for provider, search, budget in providers:
-            if not policy[provider]:
-                continue
+        for provider, budget in magnet_provider_defs.search_plan(policy, SEARCH_SECONDS):
+            search = adapters[provider]
             if provider == "webtorrent":
                 terms = set(re.findall(r"[^\W_]+", text.casefold()))
                 if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
@@ -1669,13 +1668,18 @@ class CommandProvider:
         self._warm_public_catalogue(policy)
         return found
 
-    def _warm_public_catalogue(self, policy):
+    def maintain_public_catalogue(self, active):
+        """Room maintenance may refresh reviewed identities without a user query."""
+        if active() and self.magnet_search_available():
+            self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
+
+    def _warm_public_catalogue(self, policy, *, active=lambda: True):
         if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
         def enabled():
-            return (self.launcher == launcher and str(self.archive_curl) == curl
+            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
                     and self.magnet_search_available()
                     and magnet_sources.Policy().read().get("webtorrent") is True)
 

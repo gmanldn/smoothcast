@@ -154,6 +154,7 @@ async function post(path,body){
   }catch(error){
     if(controller?.signal.aborted&&joining)throw Error("Joining timed out. Try again.");
     if(controller?.signal.aborted&&updating)throw Error("Update response timed out. Checking the running update status; the request may have succeeded.");
+    if(controller?.signal.aborted&&path==="/api/link-jobs/inspect")throw Error("Checking the torrent file timed out. Nothing was added; choose the file again.");
     if(controller?.signal.aborted)throw Error(acquisition?"Download request timed out; check Queue before retrying. The request may have succeeded.":path==="/api/profile"?"Name update timed out; check your current name and retry.":path==="/api/room/rename"?"Room rename timed out; check the displayed room name before retrying.":path==="/api/settings"?"Setting update timed out; reload Preferences to confirm its value.":"Command response timed out; playback may have changed. Check Now Playing before retrying.");
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
@@ -3683,19 +3684,28 @@ function magnetFromText(text){
   const xt=new URLSearchParams(match[1]).getAll("xt");
   return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
 }
+// Panes switch on the hash, so act only once the box's pane is on screen.
+function revealLinkBox(then){
+  openLinkAcquisition();
+  if(location.hash==="#linkAcquisition"){then();return}
+  addEventListener("hashchange",()=>setTimeout(then,0),{once:true});
+  location.hash="#linkAcquisition";
+}
 function stageMagnet(url,message){
   openLinkAcquisition();
   const input=$("linkInput"),button=$("linkSubmit");
   input.value=url;input.dispatchEvent(new Event("input"));
   showError("linkFeedback",message);
-  input.scrollIntoView({block:"nearest"});
-  if(!button.disabled)button.focus({preventScroll:true});
+  revealLinkBox(()=>{
+    input.scrollIntoView({block:"nearest"});
+    if(!button.disabled)button.focus({preventScroll:true});
+  });
 }
 async function stageTorrentFiles(files){
   const file=files[0],session=csrf;
   const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
   if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
-  openLinkAcquisition();
+  revealLinkBox(()=>{});
   say("Checking "+file.name+"…");
   try{
     const bytes=new Uint8Array(await file.arrayBuffer());
