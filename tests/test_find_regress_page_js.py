@@ -29,13 +29,13 @@ const start=async q=>{input.value=q;search.listeners.click[0]();await settle()};
 """
 
 
-def _case(body: str) -> None:
+def _check_page(body: str) -> None:
     head, tail = PRELUDE.split("//CASE")
     _run_find(head + body + tail)
 
 
 def test_a_second_401_for_the_same_search_is_shown_not_retried_forever():
-    _case(r"""
+    _check_page(r"""
 replies=[expired];await start("open film");
 assert.deepEqual(sent,["open film","open film"]);assert.equal(rejoins,1);
 assert.match(status.textContent,/Session expired/);
@@ -43,14 +43,14 @@ assert.match(status.textContent,/Session expired/);
 
 
 def test_a_refused_rejoin_does_not_resend():
-    _case(r"""
+    _check_page(r"""
 replies=[expired];rejoin=async()=>false;await start("open film");
 assert.deepEqual(sent,["open film"]);assert.match(status.textContent,/Session expired/);
 """)
 
 
 def test_typing_while_rejoining_abandons_the_old_search():
-    _case(r"""
+    _check_page(r"""
 replies=[expired];
 rejoin=async()=>{input.value="something else";input.dispatchEvent({type:"input"});csrf="rejoined";return true};
 await start("open film");
@@ -59,7 +59,7 @@ assert.deepEqual(sent,["open film"]);
 
 
 def test_a_successful_search_allows_one_retry_again_later():
-    _case(r"""
+    _check_page(r"""
 replies=[expired,reply([],[row("a","Open film")]),expired,reply([],[row("a","Open film")])];
 await start("open film");await start("open film");
 assert.equal(sent.length,4);assert.equal(rejoins,2);
@@ -67,7 +67,7 @@ assert.equal(sent.length,4);assert.equal(rejoins,2);
 
 
 def test_the_automatic_search_stops_after_one_corrected_title():
-    _case(r"""
+    _check_page(r"""
 replies=[reply([film("Jaws")]),reply([film("Jaws",2)])];await start("jaws spielberg");
 assert.deepEqual(sent,["jaws spielberg","Jaws"]);assert.equal(input.value,"Jaws");
 """)
@@ -83,14 +83,14 @@ assert.deepEqual(sent,["jaws spielberg","Jaws"]);assert.equal(input.value,"Jaws"
     ('"not a list"', "[]"),
 ])
 def test_no_automatic_search_without_one_clear_film_and_no_downloads(works, results):
-    _case(rf"""
+    _check_page(rf"""
 replies=[reply({works},{results})];await start("jaws spielberg");
 assert.deepEqual(sent,["jaws spielberg"]);assert.equal(input.value,"jaws spielberg");
 """)
 
 
 def test_editions_of_one_title_are_searched_once():
-    _case(r"""
+    _check_page(r"""
 replies=[reply([film("The Godfather",0,1972),film("Godfather",0,1991)]),reply([])];
 await start("godfather coppola");
 assert.equal(sent.length,2);assert.equal(sent[1],"The Godfather");
@@ -98,7 +98,7 @@ assert.equal(sent.length,2);assert.equal(sent[1],"The Godfather");
 
 
 def test_a_late_reply_for_an_old_query_neither_renders_nor_researches():
-    _case(r"""
+    _check_page(r"""
 let release;
 replies=[()=>new Promise(resolve=>{release=resolve}),reply([],[row("b","New")])];
 await start("jaws spielberg");

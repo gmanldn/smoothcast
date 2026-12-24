@@ -249,8 +249,10 @@ def test_nothing_is_published_after_the_final_reply_was_allowed_to_go(monkeypatc
     _, finish = find_lookup.publish_early(
         lambda name: [], lambda once, coverage: [{"title": "Alien"}], published.append, enrich)
     finish()
+    early = [t for t in threading.enumerate() if t.name == "find-early-works"]
     release.set()
-    assert done.wait(5)
-    finish()
-    time.sleep(0.05)
+    assert done.wait(5) and early
+    for thread in early:
+        thread.join(5)  # a late publication would have happened by now
+        assert not thread.is_alive()
     assert [p["works"] for p in published] == [[{"title": "Alien"}]]
