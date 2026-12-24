@@ -131,11 +131,13 @@ def test_status_connection_binds_routing_but_never_launches_receiver(monkeypatch
 def test_cast_helper_test_context_refuses_real_destination(monkeypatch, capsys):
     from types import SimpleNamespace
     import headless_cast_helper
+    from test_headless_cast_helper_connect import fake_pychromecast
 
     calls = []
     monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
-    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
-        get_chromecast_from_cast_info=lambda *a, **k: calls.append(a)))
+    # The full fake (with `models`): a guard that let a host through must reach the recorded call.
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pychromecast(lambda *a, **k: calls.append(a)))
+    monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=OSError))
     for host in ("192.0.2.1", "chromecast.local", "0.0.0.0", "::ffff:192.0.2.1"):
         assert headless_cast_helper.main([
             host + ":8009", "-d", "dev", "cast", "http://127.0.0.1/media.mp4",
