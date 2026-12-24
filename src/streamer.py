@@ -2345,8 +2345,8 @@ class Session:
         # The failed candidate's local cleanup may have removed the resume file.
         try:
             _save_session(state)
-        except OSError:
-            pass
+        except OSError as exc:
+            _ATTEMPT_LOG.warning("Could not restore the previous cast resume file (errno %s)", exc.errno)
         return True
 
     def stop(self, device: str, *, send_stop: bool = True, replaced: bool = False,
