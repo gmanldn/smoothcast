@@ -41,7 +41,7 @@ class FakeHandler:
     def _authorized(self, *_a, **_k):
         return True
 
-    def _throttle(self, *_a):
+    def _throttle(self, *_a, **_k):
         return False
 
     def _body(self):

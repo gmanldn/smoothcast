@@ -1,7 +1,10 @@
 """POST /api/mix-projects: session, CSRF and host authority over HTTP (#6851)."""
 import json
 
+import pytest
+
 import portal
+import portal_commands
 import portal_mix_projects
 from test_portal import PIN, PortalRig
 
@@ -83,5 +86,47 @@ def test_mix_project_media_save_is_bound_to_the_current_queue_snapshot(tmp_path,
         status, body = post({"op": "save_media", "id": pid, "base_revision": 2,
                              "queue_revision": 8, "media": ["m1"]})
         assert (status, body["error"], body["missing"]) == (409, "media_changed", ["m1"])
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("path,body,read", [
+    ("/api/mix-projects", {"op": "list"}, True),
+    ("/api/mix-projects", {"op": "get", "id": "none"}, True),
+    ("/api/mix-projects", {"op": "create", "name": "Night"}, False),
+    ("/api/mix-projects", {"op": ["list"]}, False),
+    ("/api/mix-projects", b"not json", False),
+    ("/api/update", {"action": "threads"}, True),
+    ("/api/update", {"action": "failures", "since": 0}, True),
+    ("/api/update", {"action": "console"}, True),
+    ("/api/update", {"action": "store_notice"}, True),
+    ("/api/update", {"action": "folders", "op": "state"}, True),
+    ("/api/update", {"action": "playback", "op": "state"}, True),
+    ("/api/update", {"action": "folders", "op": "library_remove"}, False),
+    ("/api/update", {"action": "playback", "op": "bookmark_clear"}, False),
+    ("/api/update", {"action": "check"}, False),
+    ("/api/update", {"action": "signal"}, False),
+    ("/api/update", {"action": ["threads"]}, False),
+    ("/api/update", {}, False),
+    ("/api/update", b"not json", False),
+])
+def test_only_listed_reads_leave_the_change_budget_alone(tmp_path, monkeypatch, path, body, read):
+    """#9022: read bursts 16 and a change bursts 12, each in its own bucket (frozen clock)."""
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix.json")
+    rig = PortalRig()
+    try:
+        rig.server.request_limiter = portal_commands.ParticipantRateLimiter(clock=lambda: 0.0)
+        token, csrf, _ = rig.server.login("127.0.0.1", PIN, "Host")
+        participant = rig.server.session_participant(token)
+
+        def post():
+            return rig.request("POST", path, body, cookie=f"sc_portal_session={token}", csrf=csrf,
+                               origin=f"http://{rig.host}")[0]
+
+        burst = 16 if read else 12
+        assert 429 not in [post() for _ in range(burst)]
+        assert post() == 429
+        untouched = rig.server.request_limiter.retry_after(participant, "mutation" if read else "read")
+        assert untouched == 0
     finally:
         rig.close()
