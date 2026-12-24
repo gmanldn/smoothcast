@@ -2564,7 +2564,7 @@ class _Handler(BaseHTTPRequestHandler):
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 def on_source(source, rows):
                     if not cancelled():
-                        send_event("source", {"source": source, "results": rows})
+                        send_event("source", {"source": source, "results": rows, "seed_clock": time.time()})
 
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
@@ -2614,6 +2614,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 portal_find_watch.decorate(self.server, owner, handler_name, payload)
+                if handler_name in {"search_magnets", "search_magnets_stream"}:
+                    payload["seed_clock"] = time.time()
                 if progressive:
                     self._send_sse_event("final", payload)
                     self._send_sse_event("done", {})
@@ -2964,13 +2966,8 @@ class Portal:
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
-            def deliver(owner, path, cast=None):
-                # Existing authenticated GTK queue authority; casts only for "Cast now" (#8641).
-                self.server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                                   "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                                   "_portal_auth_key": owner})
             self.server.link_jobs = link_acquisition.LinkJobs(
-                self.uploads.root / "link-acquisitions", provider, deliver,
+                self.uploads.root / "link-acquisitions", provider, mesh_upload_cache.link_delivery(self.server),
                 self.server.session_key_active)
         self.url = f"http://{self.bind_ip}:{self.port}/"
         self.friendly_url = f"http://{self.name}.local:{self.port}/"
