@@ -43,6 +43,9 @@ def parse(message: object) -> dict:
                 or not isinstance(message["job"], str) or not _JOB.fullmatch(message["job"])
                 or not isinstance(message["request"], str) or not _REQUEST.fullmatch(message["request"])):
             raise ShareWireError("invalid revoke request")
+    elif kind == "backup":
+        if not _valid_backup(message):
+            raise ShareWireError("invalid backup offer")
     elif kind == "media_revoke":
         try:
             return revocation_rpc.parse(message)
@@ -53,14 +56,30 @@ def parse(message: object) -> dict:
     return message
 
 
+def _valid_backup(message: dict) -> bool:
+    ticket = message.get("ticket")
+    return (set(message) - {"ticket"} == {"v", "t", "upload", "name", "size", "sha256", "request"}
+            and isinstance(message["upload"], str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", message["upload"]) is not None
+            and isinstance(message["name"], str) and 0 < len(message["name"]) <= 512
+            and type(message["size"]) is int and 0 < message["size"] <= (1 << 53) - 1
+            and isinstance(message["sha256"], str) and re.fullmatch(r"[0-9a-f]{64}", message["sha256"]) is not None
+            and isinstance(message["request"], str) and _REQUEST.fullmatch(message["request"]) is not None
+            and (ticket is None or (isinstance(ticket, dict) and set(ticket) == {"job", "port", "token"}
+                                    and isinstance(ticket["job"], str) and _JOB.fullmatch(ticket["job"]) is not None
+                                    and type(ticket["port"]) is int and 1 <= ticket["port"] <= 65535
+                                    and isinstance(ticket["token"], str)
+                                    and _REQUEST.fullmatch(ticket["token"]) is not None)))
+
+
 class ShareWorker:
     """Source-node handler; recipient identity/address come from RPC auth."""
 
     def __init__(self, issue: Callable[[str, str, str], dict | None],
                  revoke: Callable[[str, str], bool],
-                 revoke_media: Callable[[str, str, str], bool] | None = None) -> None:
+                 revoke_media: Callable[[str, str, str], bool] | None = None,
+                 backup: Callable[[dict, str, str], str] | None = None) -> None:
         self.issue, self.revoke_ticket = issue, revoke
-        self.revoke_media = revoke_media
+        self.revoke_media, self.backup = revoke_media, backup
 
     def handle(self, message: object, *, sender: str, sender_ip: str) -> dict:
         try:
@@ -74,6 +93,9 @@ class ShareWorker:
             if not isinstance(ticket, dict):
                 return {"ok": False, "verdict": "unavailable", "request": parsed["request"]}
             return {"ok": True, "verdict": "ticket", "request": parsed["request"], **ticket}
+        if parsed["t"] == "backup":
+            verdict = self.backup(parsed, sender, sender_ip) if self.backup is not None else "refused"
+            return {"ok": verdict != "refused", "verdict": verdict, "request": parsed["request"]}
         if parsed["t"] == "media_revoke":
             return revocation_rpc.worker_reply(self.revoke_media, parsed, sender)
         revoked = self.revoke_ticket(parsed["job"], sender)

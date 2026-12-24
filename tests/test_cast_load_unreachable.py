@@ -26,6 +26,7 @@ import portal_page_js
 import streamer
 from headless_takeover import Caster
 from portal_errors import PortalRequestError
+from test_headless_cast_helper_connect import fake_pychromecast
 
 ARGS = ["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]
 
@@ -74,7 +75,7 @@ class Helper:
         monkeypatch.setattr(cast_connect_retry, "time", clock)
         monkeypatch.setattr(headless_cast_helper, "retry_while_connecting", recorded)
         monkeypatch.setitem(sys.modules, "pychromecast",
-                            SimpleNamespace(get_chromecast_from_host=build))
+                            fake_pychromecast(build))
         monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
 
 
@@ -104,7 +105,7 @@ def test_a_refused_load_is_neither_resent_nor_called_a_connection_failure(monkey
 
 @pytest.mark.parametrize("waits,attempt_s,expected", [
     ([True], 5.0, 20.0),
-    ([False, True], 5.0, 14.5),   # 5 s attempt plus the 0.5 s pause
+    ([False, True], cast_connect_retry.CONNECT_WAIT_S, 10.5),   # 9 s attempt plus the 0.5 s pause
     ([False, True], 10.0, 9.5),
 ])
 def test_the_retry_spends_from_the_start_up_budget(monkeypatch, waits, attempt_s, expected):
@@ -114,11 +115,21 @@ def test_the_retry_spends_from_the_start_up_budget(monkeypatch, waits, attempt_s
 
 
 def test_a_slow_first_failure_is_not_retried(monkeypatch, capsys):
-    """An unanswered device probe can hold the constructor for most of the window."""
+    """An attempt that somehow held for most of the window is not repeated."""
     fake = Helper(monkeypatch, [False, True], attempt_s=35.0)
     assert headless_cast_helper.main(ARGS) == 1
     assert fake.events == ["connect", "disconnect"]
     assert capsys.readouterr().err.rstrip().endswith(cast_connect_retry.CONNECT_FAILED_MARK)
+
+
+def test_a_full_length_first_wait_still_gets_the_one_retry(monkeypatch):
+    """#9013: a longer wait must stay under the retry rule and inside the streamer's window."""
+    wait = cast_connect_retry.CONNECT_WAIT_S
+    assert 9.0 <= wait < cast_connect_retry.CONNECT_RETRY_WITHIN_S
+    assert 2 * wait + cast_connect_retry.CONNECT_RETRY_PAUSE_S < 20.0  # half of the 40 s window
+    fake = Helper(monkeypatch, [False, False, True], attempt_s=wait)
+    assert headless_cast_helper.main(ARGS) == 1
+    assert fake.events == ["connect", "disconnect", "connect", "disconnect"]
 
 
 @pytest.mark.parametrize("last_line,unreachable", [

@@ -8,6 +8,14 @@ class Down(Exception):
     pass
 
 
+def fake_pychromecast(build):
+    """The parts of PyChromecast the helper's connection uses (14 layout)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(get_chromecast_from_cast_info=build, models=SimpleNamespace(
+        HostServiceInfo=lambda *a: a, CastInfo=lambda *a: a))
+
+
 class Clock:
     def __init__(self):
         self.now = 0.0
@@ -267,8 +275,8 @@ def test_scoped_real_helper_checks_target_at_dispatch(monkeypatch, identities, e
                                          kw["callback_function"](True, {"type": "MEDIA_STATUS"})),
             block_until_active=lambda **kw: seen.append("active")))
     monkeypatch.setattr(h, "verify_target_uuid", verify)
-    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
-        get_chromecast_from_host=lambda *a, **kw: cast))
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pychromecast(
+        lambda *a, **kw: cast))
     monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
     rc = h.main(["127.0.0.1:8009", "--sc-target-uuid", target, "-d", "TV", "cast",
                  "--stream-type", "BUFFERED", "-l", "Film", "http://host/movie.m3u8"])
@@ -332,8 +340,8 @@ def test_helper_fails_at_once_only_on_an_explicit_load_refusal(monkeypatch, repl
                                          block_until_active=lambda **kw: None))
     monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
     monkeypatch.setattr(cast_connect_retry, "LOAD_REPLY_TIMEOUT", 0.01)
-    monkeypatch.setitem(sys.modules, "pychromecast", SimpleNamespace(
-        get_chromecast_from_host=lambda *a, **kw: cast))
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pychromecast(
+        lambda *a, **kw: cast))
     monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
     assert h.main(["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]) == expected
 
@@ -356,3 +364,39 @@ def test_real_library_reply_from_fake_receiver_decides_exit_status(monkeypatch, 
         receiver.stop()
     assert rc == expected
     assert ("receiver refused the LOAD" in capsys.readouterr().err) is refused
+
+
+@pytest.mark.parametrize("port,cast_type", [(8009, "cast"), (8010, "group")])
+def test_connecting_never_probes_the_device_type_over_http(monkeypatch, port, cast_type):
+    """#9013: the real constructor, with every HTTP route recording instead of connecting."""
+    pychromecast = pytest.importorskip("pychromecast")
+    dial = pytest.importorskip("pychromecast.dial")
+    import headless_cast_helper as h
+
+    probes = []
+
+    def probe(*args, **_kwargs):
+        probes.append(args)
+        raise OSError("no HTTP in tests")
+
+    monkeypatch.setattr(dial, "_get_status", probe)
+    cast = h.cast_from_host(pychromecast, "127.0.0.1", port, "TV")  # not started: no socket
+    assert probes == []
+    assert cast.cast_info.cast_type == cast_type
+    assert (cast.cast_info.host, cast.cast_info.port, cast.name) == ("127.0.0.1", port, "TV")
+    assert cast.socket_client.timeout == h.CONNECT_WAIT_S
+
+
+def test_pychromecast_13_gets_its_own_host_service_shape():
+    from types import SimpleNamespace
+    import headless_cast_helper as h
+
+    built = []
+    library = SimpleNamespace(
+        const=SimpleNamespace(SERVICE_TYPE_HOST="host"),
+        models=SimpleNamespace(ServiceInfo=lambda *a: a, CastInfo=lambda *a: a),
+        get_chromecast_from_cast_info=lambda *a, **kw: built.append((a, kw)))
+    h.cast_from_host(library, "127.0.0.1", 8009, "TV")
+    (info, zconf), options = built[0]
+    assert info[0] == [("host", ("127.0.0.1", 8009))] and info[6] == "cast" and zconf is None
+    assert options == {"tries": 1, "retry_wait": 0.2, "timeout": h.CONNECT_WAIT_S}

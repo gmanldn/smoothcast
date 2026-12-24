@@ -326,6 +326,12 @@ is requested. The per-job maximum is 2 GiB, with a 512 MiB disk reserve and a
 Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
+A `.torrent` file (up to 2 MiB) chosen or dropped in the existing file picker,
+or a magnet dropped or pasted onto the page, fills the add-link box; nothing
+downloads until the existing add button is pressed. The file is reduced to its
+bare v1 infohash, so its trackers and webseeds are never used and metadata is
+fetched again exactly as for a pasted magnet.
+
 Available workers advertise `acquire-youtube-local` and/or
 `acquire-magnet-local` in existing mesh node capabilities. These mean the
 node can run the indicated local provider, not that it accepts remote jobs.
