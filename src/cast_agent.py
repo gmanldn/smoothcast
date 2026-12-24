@@ -290,10 +290,10 @@ class Agent:
 
     # -- commands --------------------------------------------------------------------
 
-    def handle(self, cmd: str, args: dict) -> dict:
+    def handle(self, cmd: str, args: dict, *, authorize=None) -> dict:
         """Reply envelope body: ``{"ok": True, "result": ...}`` or ``{"ok": False, "error"}``."""
         if self.real_worker is not None:
-            return self.real_worker.handle(self, cmd, args)
+            return self.real_worker.handle(self, cmd, args, authorize=authorize)
         with self.lock:
             op_id = args.get("op_id") if cmd in proto.MUTATING else None
             try:
@@ -722,7 +722,9 @@ class AgentServer(local_api_transport.LocalApiServer):
             if cmd == "subscribe":
                 self._subscribe(conn, args.get("since"), rid)
                 return
-            reply = self.agent.handle(cmd, args)
+            # Bind the live ownership check to the authenticated peer, not command arguments.
+            authorize = (lambda identity=owner: is_profile_core_owner(*identity)) if owner is not None else None
+            reply = self.agent.handle(cmd, args, authorize=authorize)
             self._send(conn, proto.ok(reply["result"], rid) if reply["ok"] else
                        proto.error(reply["error"]["code"], reply["error"]["message"], rid))
 

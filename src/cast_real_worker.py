@@ -62,17 +62,37 @@ class RealWorker:
         self._dispatch = threading.Lock()
         self._receipts = OrderedDict()
 
-    def handle(self, agent, command, args):
+    @staticmethod
+    def _require_authorized(authorize):
+        # In-memory tests do not use the IPC transport. A real connection
+        # supplies its kernel-verified peer proof for every dispatch.
+        if authorize is None:
+            return
+        try:
+            allowed = authorize() is True
+        except Exception:  # noqa: BLE001 - unavailable ownership is not permission
+            allowed = False
+        if not allowed:
+            raise proto.ProtocolError("unauthorized", "Profile core ownership changed.")
+
+    def handle(self, agent, command, args, *, authorize=None):
         if command == "events_since":
+            try:
+                self._require_authorized(authorize)
+            except proto.ProtocolError as exc:
+                return _refusal(exc.code, str(exc))
             return {"ok": True, "result": agent.events_since(args["seq"])}
         if not self._dispatch.acquire(blocking=False):
             return _refusal("busy", "Real receiver command is unsettled.")
         try:
-            return self._handle(agent, command, args)
+            self._require_authorized(authorize)
+            return self._handle(agent, command, args, authorize=authorize)
+        except proto.ProtocolError as exc:
+            return _refusal(exc.code, str(exc))
         finally:
             self._dispatch.release()
 
-    def _handle(self, agent, command, args):
+    def _handle(self, agent, command, args, *, authorize=None):
         op = args.get("op_id")
         digest = hashlib.sha256(proto.encode({"cmd": command, "args": args})).digest()
         if op in self._receipts:
@@ -82,7 +102,7 @@ class RealWorker:
             self._receipts.move_to_end(op)
             return deepcopy(reply)
         try:
-            result = self._execute(agent, command, args)
+            result = self._execute(agent, command, args, authorize=authorize)
             reply = {"ok": True, "result": result}
         except proto.ProtocolError as exc:
             reply = _refusal(exc.code, str(exc))
@@ -106,7 +126,7 @@ class RealWorker:
             self.fenced = True
             raise proto.ProtocolError("busy", "Real worker was fenced; a replacement must own the target.") from None
 
-    def _execute(self, agent, command, args):
+    def _execute(self, agent, command, args, *, authorize=None):
         if command in {"load", "pause", "resume", "stop"} or self.fenced:
             self._fence()
         if self.uncertain:
@@ -130,8 +150,8 @@ class RealWorker:
         if type(generation) is not int or generation != self.row["generation"]:
             raise proto.ProtocolError("bad_arguments", "Exact playback generation required.")
         if command == "load":
-            return self._load(agent, args)
-        return self._transport(agent, command, args)
+            return self._load(agent, args, authorize=authorize)
+        return self._transport(agent, command, args, authorize=authorize)
 
     def _observe(self, agent=None):
         if self.row["state"] not in {"playing", "paused"}:
@@ -180,7 +200,7 @@ class RealWorker:
             else:
                 self.row.pop(key, None)
 
-    def _load(self, agent, args):
+    def _load(self, agent, args, *, authorize=None):
         if self.row["state"] in {"playing", "paused"}:
             # A natural finish nobody has polled yet; anything else keeps the refusal below.
             with suppress(OSError):
@@ -192,6 +212,7 @@ class RealWorker:
         if (type(start) not in (int, float) or not math.isfinite(start) or start < 0
                 or not media.is_absolute() or not media.is_file() or args.get("options")):
             raise proto.ProtocolError("bad_arguments", "Only local files and explicit start are qualified.")
+        self._require_authorized(authorize)
         self.uncertain = True
         if self.port.load(str(media), start) is not True:
             raise OSError("LOAD unconfirmed")
@@ -228,7 +249,7 @@ class RealWorker:
                     raise
                 pause.wait(min(0.05, remaining))
 
-    def _transport(self, agent, command, args):
+    def _transport(self, agent, command, args, *, authorize=None):
         if command == "stop" and args.get("send_stop") is not True:
             raise proto.ProtocolError("bad_arguments", "Only explicit STOP is qualified.")
         if self.row["state"] not in {"playing", "paused"}:
@@ -236,6 +257,7 @@ class RealWorker:
         self._observe(agent)
         if self.row["state"] == "ended":
             raise proto.ProtocolError("bad_arguments", "No confirmed live receiver media.")
+        self._require_authorized(authorize)
         self.uncertain = True
         if getattr(self.port, command)() is not True:
             raise OSError("Receiver command unconfirmed")
