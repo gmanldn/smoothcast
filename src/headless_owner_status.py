@@ -16,7 +16,7 @@ import error_log
 import headless_recovery
 import native_youtube
 import web_recovery
-from headless_takeover import PLAY_NOW
+from headless_takeover import PLAY_NOW, RETRY
 
 OWNER_ID = "core"
 
@@ -30,7 +30,8 @@ def _record_failure() -> None:
 
 class ReceiverStatusMixin:
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
-    ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``."""
+    ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``. The takeover mixin keeps
+    a displaced caster's offer beside this one (#8818)."""
 
     def _init_status(self, status, settings) -> None:
         """``status(on_event)`` builds the watcher (``receiver_watch.ReceiverStatus`` in
@@ -121,7 +122,12 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
-            if self._outcome_locked(port):
+            how = ("failed" if event.kind == receiver_watch.FAILED
+                   else "stopped" if event.stopped_at_receiver else "ended")
+            failure = ("" if event.kind == receiver_watch.FINISHED
+                       else event.detail or "The receiver stopped playing.")
+            if self._outcome_locked(port, how, failure, getattr(port, "position", lambda: None)(),
+                                    retry=event.allow_recovery):
                 port = None  # a waiting cast owns the stream now: nothing to retire
                 if event.kind == receiver_watch.FAILED:
                     _record_failure()
@@ -195,6 +201,7 @@ class ReceiverStatusMixin:
         """After a failure was reported in ``last_error``: plan the room page's one offer,
         at ``position`` or else the stream's last confirmed second (the desktop's tracker)."""
         self._recovery_evidence = None
+        self._forget_failure_locked()  # one unlabelled offer at a time
         if evidence is not None:
             resolve = getattr(port, "recovery_position", None)
             confirmed = resolve(media, evidence) if callable(resolve) else None
@@ -227,11 +234,14 @@ class ReceiverStatusMixin:
 
     def recovery_offer(self, *, closing: bool = False) -> dict | None:
         """``status.cast_recovery`` for the room page; None when stale or unsafe."""
-        return self.recovery.offer(self._recovery_facts(closing))
+        return (self.recovery.offer(self._recovery_facts(closing))
+                or self.takeover_retry_offer(closing=closing))
 
     def recover(self, token: object, *, closing: bool = False) -> str | None:
         """Run the offered recovery for ``token`` once; a refusal message, or None.
         The remembered cast's Play now (#8818) shares this action with its own token range."""
+        if type(token) is int and token >= RETRY:
+            return self.takeover_retry(token - RETRY)
         if type(token) is int and token >= PLAY_NOW:
             return self.takeover_play_now(token - PLAY_NOW)
         with self._lock:
