@@ -1,16 +1,21 @@
 """Pure presentation of the host magnet discovery settings."""
 from __future__ import annotations
 
+import find_extras_view
 import torrent_search_links_view
 
 
 def panel_html() -> str:
-    return """
+    return _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
+
+
+_PANEL = """
 <section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
 <h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
 <p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
 <form id="magnetSettingsForm">
 <!--SC_SEARCH_LINKS-->
+<!--SC_FIND_EXTRAS-->
 <h5>Catalogues and peer discovery</h5>
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingArchive"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox" aria-describedby="magnetArchiveHelp"><span id="magnetArchiveHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds public-domain and openly licensed films held by the Internet Archive. <span id="magnetHealthArchive"></span></span></label>
@@ -41,7 +46,7 @@ def panel_html() -> str:
 
 def settings_script() -> str:
     """Host Settings script for the magnet panel, spliced into the room page's main script scope."""
-    return (torrent_search_links_view.script() + _SETTINGS_SCRIPT).rstrip("\n")
+    return torrent_search_links_view.script() + _SETTINGS_SCRIPT + find_extras_view.script()
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
@@ -150,6 +155,7 @@ function renderMagnetSettings(data){
   paintTrackerTicks();
   if(data.tracker_book){$("magnetSettingHarvested").checked=data.tracker_book.enabled;renderManagedTrackers(data.tracker_book);renderTrackerLists(data.tracker_book)}
   renderMagnetHealth(health);
+  if(data.find_features)paintFindExtras(data);
 }
 function renderMagnetHealth(health){
   for(const [key,id] of [["archive","magnetHealthArchive"],["archive_texts","magnetHealthBooks"],["webtorrent","magnetHealthWebtorrent"]]){
@@ -208,6 +214,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
     use_harvested_trackers:$("magnetSettingHarvested").checked};
   if(Object.keys(lists).length)policy.tracker_lists=lists;
   policy.search_links=magnetLinkDraft;
+  policy.find_features=Object.fromEntries([...document.querySelectorAll("input[data-find-feature]")].map(box=>[box.dataset.findFeature,box.checked]));
   try{
     const data=await post("/api/settings/magnets",policy);
     if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}

@@ -36,6 +36,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import find_extras
 import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
@@ -786,11 +787,12 @@ def _curl_reason(code: int) -> str:
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
-                   deadline: float, *, user_agent: str | None = None, etag: str | None = None) -> bytes:
+                   deadline: float, *, user_agent: str | None = None, etag: str | None = None,
+                   max_seconds: int = 6) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
-            seconds = max(1, min(6, int(deadline - time.monotonic())))
+            seconds = max(1, min(max_seconds, int(deadline - time.monotonic())))
             command = [launcher, curl, "--disable", "--silent", "--show-error",
                        "--fail", "--location", "--max-redirs", "2", "--proto", "=https",
                        "--proto-redir", "=https", "--max-time", str(seconds),
@@ -1746,6 +1748,7 @@ class CommandProvider:
 
     def _refresh_trackers(self, *, active=lambda: True) -> None:
         """Re-harvest reviewed feeds without delaying search or room maintenance."""
+        self.refresh_daily(active=active)
         book = tracker_book.Book()
         if not active() or not book.enabled():
             return
@@ -1762,6 +1765,21 @@ class CommandProvider:
                                   time.monotonic() + 8, etag=etag)
 
         tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
+
+    def refresh_daily(self, *, active=lambda: True) -> None:
+        """Start the day's source check through the qualified curl, or not at all."""
+        if not active() or not self._read_only_verified("curl", self.archive_curl):
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def fetch(url: str, limit: int) -> bytes:
+            # GitHub and Wikimedia ask for a named agent; the SPARQL query takes about 8 s.
+            if not active():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not active(), time.monotonic() + 25,
+                                  user_agent="SmoothCast/2 (https://github.com/gmanldn/smoothcast)", max_seconds=20)
+
+        find_extras.refresh_in_background(fetch)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]

@@ -70,7 +70,7 @@ PATHS: dict[str, dict] = {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
-    "/api/find/links": {"get": _op("The ticked torrent search links the host shows to guests",
+    "/api/find/links": {"get": _op("Ticked search links the host shows to guests, list switches and new releases",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
                                       csrf=True, method_body="FindSuggest", tag="search")},
@@ -501,6 +501,8 @@ SCHEMAS = {
                 "properties": {"name": {"type": "string", "maxLength": 60},
                                "url": {"type": "string", "maxLength": 512}, "on": {"type": "boolean"},
                                "guests": {"type": "boolean"}}}},
+            "find_features": {"type": "object", "maxProperties": 12,
+                              "additionalProperties": {"type": "boolean"}},
             "tracker_lists": {"type": "object", "maxProperties": 8,
                               "additionalProperties": {"type": "boolean"}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {

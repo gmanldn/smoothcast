@@ -360,6 +360,13 @@
           "dht": {
             "type": "boolean"
           },
+          "find_features": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 12,
+            "type": "object"
+          },
           "result_limit": {
             "maximum": 50,
             "minimum": 1,
@@ -1502,7 +1509,7 @@
             "session": []
           }
         ],
-        "summary": "The ticked torrent search links the host shows to guests",
+        "summary": "Ticked search links the host shows to guests, list switches and new releases",
         "tags": [
           "search"
         ]
