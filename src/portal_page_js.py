@@ -4509,7 +4509,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
     const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;

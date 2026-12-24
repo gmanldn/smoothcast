@@ -314,6 +314,15 @@ assert.ok(note.includes("Live metadata not checked: Books"));
 assert.ok(note.includes("Partial live metadata: TV"));
 assert.ok(note.includes("Internet Archive unavailable"));
 assert.ok(!note.includes("Movies"));
+const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
+for(const [id,label] of sources){
+  assert.equal(coverageNote({unavailable_sources:[id]}),"Incomplete search: "+label+" unavailable. Other sources may have more results.");
+  assert.equal(coverageNote({partial_sources:[id]}),"Partial catalogue coverage: "+label+". More candidates may exist.");
+  assert.equal(coverageNote({unavailable_sources:[id],partial_sources:[id]}),"Incomplete search: "+label+" unavailable. Other sources may have more results.");
+}
+assert.equal(coverageNote({unavailable_sources:["archive_texts"],partial_sources:["archive","webtorrent"]}),
+  "Incomplete search: Internet Archive books unavailable. Other sources may have more results. Partial catalogue coverage: Internet Archive and WebTorrent. More candidates may exist.");
+assert.equal(coverageNote({unavailable_sources:"archive_texts",partial_sources:null}),"");
 """
     subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
                    check=True, timeout=10)
