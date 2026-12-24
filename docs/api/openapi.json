@@ -1474,6 +1474,37 @@
         ]
       }
     },
+    "/api/find/links": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The host's ticked torrent search links, for anyone who may search",
+        "tags": [
+          "search"
+        ]
+      }
+    },
     "/api/find/suggest": {
       "post": {
         "requestBody": {

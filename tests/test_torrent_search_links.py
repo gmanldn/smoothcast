@@ -21,9 +21,9 @@ def _stores(tmp_path):
                 links=magnet_sources.SearchLinks(tmp_path / "links.json"))
 
 
-def test_prefill_is_full_unticked_and_valid(tmp_path):
+def test_prefill_is_full_ticked_and_valid(tmp_path):
     rows = magnet_sources.SearchLinks(tmp_path / "links.json").read()
-    assert len(rows) == 8 and not any(row["on"] for row in rows)
+    assert len(rows) == 8 and all(row["on"] for row in rows)
     assert magnet_sources.validate_search_links(rows) == rows
     hosts = {urlsplit(row["url"]).hostname for row in rows}
     assert hosts == {"www.archive.org", "academictorrents.com", "linuxtracker.org", "fosstorrents.com"}
@@ -92,3 +92,12 @@ def test_snapshot_and_route_contract(tmp_path, monkeypatch):
     schema = api_spec.SCHEMAS["MagnetSettings"]["properties"]["search_links"]
     assert schema["maxItems"] == magnet_sources.MAX_SEARCH_LINKS
     assert schema["items"]["properties"]["url"]["maxLength"] == magnet_sources.MAX_LINK_URL
+
+
+def test_guests_share_only_ticked_links_and_cannot_edit_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    magnet_sources.SearchLinks().save([_link(), _link(url="https://example.org/off?q={query}", on=False)])
+    assert magnet_sources.shared_snapshot() == {"search_links": [_link()]}
+    assert magnet_sources.SearchLinks().read()[1]["on"] is False, "a saved choice is kept"
+    assert api_spec.ROUTE_CAPABILITIES[("/api/find/links", "get")] == "link:search"
+    assert ("/api/find/links", "post") not in api_spec.ROUTE_CAPABILITIES

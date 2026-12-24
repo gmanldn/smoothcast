@@ -1934,6 +1934,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
+    def _get_find_links(self) -> None:
+        if not self._authorized("/api/find/links", "GET") or self._throttle("read"):
+            return
+        return self._send(200, {"ok": True, **magnet_sources.shared_snapshot()})
+
     def _get_tmdb_settings(self) -> None:
         if not self._authorized("/api/settings/tmdb", "GET") or self._throttle("read"):
             return
@@ -1987,6 +1992,7 @@ class _Handler(BaseHTTPRequestHandler):
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
+        "find_links": lambda self, path: self._get_find_links(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),

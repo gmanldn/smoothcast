@@ -96,11 +96,24 @@ function addMagnetLink(){
   else magnetLinkDraft.push({name,url,on:true});
   resetMagnetLinkEditor();paintMagnetLinks();feedback.textContent="Unsaved changes. Save links to apply.";
 }
+let findShownQuery="",findSharedAfter=0;
+// Guests read the ticked links; the host's own copy arrives with Settings.
+async function loadSharedFind(){
+  if(!csrf||stalePage||Date.now()<findSharedAfter)return;
+  findSharedAfter=Date.now()+60000;const session=csrf;
+  try{
+    const response=await fetch("/api/find/links",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=response.ok?await response.json():{};
+    if(session!==csrf||lastRoom?.can_rename===true)return;
+    magnetSavedLinks=data.search_links||[];paintMagnetSearchLinks(findShownQuery);
+  }catch(_){findSharedAfter=Date.now()+10000}
+}
 // Find calls this for the shown query. The browser opens these; nothing here requests them.
 function paintMagnetSearchLinks(q){
   const box=$("magnetSearchLinks");if(!box)return;
   box.replaceChildren();
-  if(!q||lastRoom?.can_rename!==true)return;
+  findShownQuery=q;
+  if(!q)return;
   for(const link of magnetSavedLinks){
     const href=link.url.split("{query}").join(encodeURIComponent(q));
     if(!link.on||!/^https?:\/\//i.test(href))continue;

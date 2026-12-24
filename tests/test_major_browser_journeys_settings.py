@@ -551,29 +551,55 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
             _select_group(page, "roomAccessPanel")
             links, trackers = page.locator("#magnetLinkRows input"), page.locator("#magnetTrackerTicks input")
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input').length >= 20")
-            assert links.count() == 8 and not any(box.is_checked() for box in links.all())
+            assert links.count() == 8 and all(box.is_checked() for box in links.all())
             ticked = sum(box.is_checked() for box in trackers.all())
             assert ticked == 8  # the owner's enabled trackers stay ticked; new rows are not
             extra = page.locator("#magnetTrackerTicks input:not(:checked)").first
             url = extra.evaluate("el => el.closest('label').textContent")
             extra.check()
-            links.first.check()
+            links.first.uncheck()
             page.locator("#magnetSettingsSave").click()
             page.wait_for_function("() => document.getElementById('magnetSettingsStatus').textContent.startsWith('Saved')")
             assert page.evaluate("() => ['magnetLinkRows','magnetTrackerTicks'].every(id => {"
                                  " const el = document.getElementById(id); return el.scrollWidth <= el.clientWidth + 1; })")
             page.reload()
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input:checked').length === 9")
-            assert page.locator("#magnetLinkRows input:checked").count() == 1
+            assert page.locator("#magnetLinkRows input:checked").count() == 7
+            assert not page.locator("#magnetLinkRows input").first.is_checked()
             assert url in page.evaluate("() => trackerDraft()")
             page.locator('nav a[href="#findPanel"]').first.click()
             page.locator("#findInput").fill("a b&c")
             page.locator("#magnetSearch").click()
             link = page.locator("#magnetSearchLinks a")
-            link.wait_for(state="visible")
-            assert link.all_inner_texts() == ["Search Internet Archive"]
-            assert [link.get_attribute(k) for k in ("href", "target", "rel")] == [
-                "https://www.archive.org/search.php?query=a%20b%26c", "_blank", "noopener noreferrer"]
+            link.first.wait_for(state="visible")
+            assert link.count() == 7 and "Search Internet Archive" not in link.all_inner_texts()
+            assert [link.first.get_attribute(k) for k in ("target", "rel")] == ["_blank", "noopener noreferrer"]
+            assert link.first.get_attribute("href") == (
+                "https://www.archive.org/search.php?query=a%20b%26c%20AND%20collection%3Afeature_films")
             host.assert_clean()
+    finally:
+        room.close()
+
+
+def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monkeypatch):
+    """#9139: guests may use the links; editing them stays with the host."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = _join(browser, room, "Guest", (320, 900), host=False)
+            page = guest.page
+            guest.open("findPanel")
+            page.locator("#findInput").fill("a b&c")
+            page.locator("#magnetSearch").click()
+            link = page.locator("#magnetSearchLinks a")
+            link.first.wait_for(state="visible")
+            assert link.count() == 8 and link.first.inner_text() == "Search Internet Archive"
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            guest.assert_clean()
     finally:
         room.close()

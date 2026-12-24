@@ -162,7 +162,7 @@ class Policy:
 MAX_SEARCH_LINKS = 24
 MAX_LINK_NAME = 60
 MAX_LINK_URL = 512
-# Open and lawful catalogues only, all unticked. Each form was read on 2026-12-24 from the
+# Open and lawful catalogues only, all ticked (owner, #9139). Each form was read on 2026-12-24 from the
 # operator's own help page or search form.
 _ARCHIVE_SEARCH = "https://www.archive.org/search.php?query={query}"
 DEFAULT_SEARCH_LINKS = (
@@ -222,10 +222,15 @@ class SearchLinks:
         try:
             return validate_search_links(self.store.read().get("links"))
         except ValueError:
-            return [{"name": name, "url": url, "on": False} for name, url in DEFAULT_SEARCH_LINKS]
+            return [{"name": name, "url": url, "on": True} for name, url in DEFAULT_SEARCH_LINKS]
 
     def save(self, value: list[dict]) -> bool:
         return self.store.write({"links": value})
+
+
+def shared_snapshot() -> dict:
+    """What anyone who may search sees: the ticked links only. Editing stays with the host."""
+    return {"search_links": [link for link in SearchLinks().read() if link["on"]]}
 
 
 def tracker_catalogue(*groups) -> list[str]:
