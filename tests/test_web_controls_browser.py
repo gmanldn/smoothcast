@@ -38,6 +38,7 @@ class ControlsHost(RoomHost):
         self.repeat = ab_repeat.ABRepeat()
         self.offer = None
         self.recovered: list[int] = []
+        self.takeover: dict = {}  # cast_takeover status fields (#8818)
 
     def dispatch(self, action, payload):
         if action == "ab_repeat":
@@ -63,6 +64,7 @@ class ControlsHost(RoomHost):
         out = super().status()
         out["ab_repeat"] = ab_repeat_marks.view(self.repeat)
         out["cast_recovery"] = self.offer
+        out.update(self.takeover)
         return out
 
 
@@ -149,6 +151,31 @@ def test_recovery_offer_renders_one_click_button_that_sends_the_token(room):
         button.click()
         wait_until(lambda: room.app.recovered == [TOKEN], "recovery token on host", pump=g.page)
         button.wait_for(state="hidden", timeout=8000)
+        g.assert_clean()
+
+
+def test_takeover_countdown_ticks_locally_beside_the_failure_line(room):
+    failure = "Bob: The receiver did not accept the media."
+    # A 13 s wait published 5 s ago: the page must show what is left, not what was sent.
+    room.app.takeover = {"cast_takeover": {"waiting": "Sam", "failed": failure, "remembered": None},
+                         "cast_takeover_in": 13.0, "snapshot_age_ms": 5000}
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("homePanel")
+        line, failed = g.page.locator("#takeoverWaiting"), g.page.locator("#takeoverFailed")
+        expect(line).to_have_text("Sam can take the TV in 8 s", timeout=8000)
+        expect(failed).to_have_text(failure)
+        expect(failed).to_be_visible()
+        expect(g.page.locator("#takeoverAnnounce")).to_have_text("Sam is waiting for the TV")
+        assert line.get_attribute("role") == "timer"  # ticks are not read out one by one
+        # The host keeps sending the same 8 s, so only the page's own clock reaches 6.
+        expect(line).to_have_text("Sam can take the TV in 6 s", timeout=8000)
+        _shot(g.page, "takeover-countdown")
+        room.app.takeover = {"cast_takeover": None, "cast_takeover_in": None}
+        room.app._changed()
+        expect(line).to_be_hidden(timeout=15000)
+        expect(failed).to_be_hidden()
         g.assert_clean()
 
 
