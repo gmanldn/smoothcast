@@ -17,11 +17,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import developer_command_telemetry  # noqa: E402
-import error_log  # noqa: E402
+import error_log
 import error_tail  # noqa: E402
 import errors  # noqa: E402
 import install_store  # noqa: E402
-import shutdown_plan  # noqa: E402
+import shutdown_plan
 import store  # noqa: E402
 import version  # noqa: E402
 
