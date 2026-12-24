@@ -2367,7 +2367,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
         calls.append(action)
         if len(calls) == 1:
             entered.set()
-            if not release.wait(2):
+            if not release.wait(60):
                 raise RuntimeError("test did not release dispatch")
             raise portal.PortalRequestError(503, "Receiver is temporarily unavailable")
         return original(action, payload)
@@ -2390,12 +2390,14 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
 
         worker = threading.Thread(target=complete, daemon=True)
         worker.start()
-        assert entered.wait(1)
+        # As PortalRig.request: completing an upload hashes and fsyncs, which is slow on
+        # loaded Windows runners. These waits only bound a hang.
+        assert entered.wait(30), responses
         status, raw, _ = rig.request("POST", path + "/complete", {}, **auth)
         assert status == 409 and "still processing" in decode(raw)["error"]
         assert decode(rig.request("GET", path, cookie=cookie)[1])["dispatch_state"] == "pending"
         release.set()
-        worker.join(3)
+        worker.join(30)
         assert responses[0][0] == 503
         assert decode(rig.request("GET", path, cookie=cookie)[1])["dispatch_state"] == "not_submitted"
 
@@ -2407,7 +2409,7 @@ def test_concurrent_upload_completion_never_acknowledges_unaccepted_action(tmp_p
     finally:
         release.set()
         if worker is not None:
-            worker.join(3)
+            worker.join(30)
         rig.close()
         uploads.close()
 
