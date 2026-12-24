@@ -198,7 +198,7 @@ class World:
         world = self
         return SimpleNamespace(cancel=lambda: setattr(world, "cancelled", world.cancelled + 1))
 
-    def _build(self, cfg, *, root, busy, quit_app, idle_only):
+    def _build(self, cfg, *, root, busy, quit_app, idle_only, page_open=None):
         assert idle_only is True
         return update_installed.InstalledRunner(
             self.installed, stage_root=self.stage, installed_rev=lambda _r: OLD,
