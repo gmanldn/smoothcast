@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from threading import current_thread
 from typing import ContextManager, Protocol
 
+import service_lifecycle_fence
 import service_rollout as rollout
 from service_rollout_journal import Intent, Journal, Receipt, RecoveryProof
 
@@ -74,7 +75,24 @@ class _Transaction:
         self.lifecycle.restore(self.request)
 
 
+class NativeLifecycleOwner:
+    """Concrete OS-backed fence; the supplied lifecycle factory owns manager I/O."""
+
+    def __init__(self, journal: Journal, factory):
+        self.journal, self.factory = journal, factory
+
+    @contextmanager
+    def fence(self):
+        with service_lifecycle_fence.reserve(self.journal.path.parent, self.journal.service) as owned:
+            yield self.factory() if owned else None
+
+
 class JournalledOwner:
+    @classmethod
+    def native(cls, journal: Journal, factory):
+        """Bind the exact same durable journal and native fence to the executor."""
+        return cls(journal, NativeLifecycleOwner(journal, factory))
+
     def __init__(self, journal: Journal, owner: LifecycleOwner):
         self.journal, self.owner = journal, owner
 
