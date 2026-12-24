@@ -153,5 +153,21 @@ def match(method: str, path: str, routes: tuple[Route, ...] = ROUTES) -> Route |
     return prefix_hit
 
 
+# One path, read and change operations (#9022): the handler charges these after it parses the body.
+BODY_THROTTLED = frozenset({"update_apply", "mix_projects"})
+_UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
+
+
+def body_throttle(handler: str, body: dict) -> str:
+    """``read`` only for a listed read-only operation; everything else is a ``mutation``."""
+    action, op = body.get("action"), body.get("op")
+    if handler == "mix_projects":
+        read = op in ("list", "get")
+    else:
+        read = ((isinstance(action, str) and action in _UPDATE_READS)
+                or (action in ("playback", "folders") and op == "state"))
+    return "read" if read else "mutation"
+
+
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:
     return {r.path for r in routes if not r.auth and not r.prefix}

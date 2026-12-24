@@ -533,6 +533,9 @@ def _find_store_titles(name, kind, fetch, cancelled):
         entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
+        art = row.get("artworkUrl100")
+        if isinstance(art, str):
+            entry["artwork"] = art
         about = row.get("description")
         if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
             entry["query_match"] = True  # named by title plus creator or subject words
@@ -563,8 +566,15 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return f" {wanted} " in f" {_normal(row.get('title'))} "
 
     matches = [row for row in rows if wanted and (phrase(row) or row.get("query_match"))]
-    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, not phrase(row),
-                                  -(row.get("year") or 0)))
+    def order(row):
+        # #9188: the cut below must not drop an original in favour of later copies.
+        music = kind == "music"
+        copy = music and find_query.copy_of_another(title, row["title"], row.get("artist") or "")
+        year = row.get("year")
+        return (copy, _normal(row["title"]) != wanted, not phrase(row),
+                (year or 9999) if music else -(year or 0))
+
+    matches.sort(key=order)
     return matches[:20]
 
 

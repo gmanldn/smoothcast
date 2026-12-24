@@ -63,7 +63,7 @@ class DaemonLinks:
         self._log = log
         self._lock = threading.Lock()
         self._closed = False
-        self._catalogue_scope = None
+        self._catalogue_scope: task_runtime.Scope | None = None
         self.provider: Any = None
 
     def attach(self) -> None:

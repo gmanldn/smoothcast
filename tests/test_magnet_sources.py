@@ -286,6 +286,13 @@ def test_expanded_result_policy_preserves_existing_owner_choice(tmp_path):
     assert settings.read()["result_limit"] == 50
 
 
+def test_api_document_allows_every_result_limit_the_policy_accepts():
+    import api_spec
+
+    limit = api_spec.spec()["components"]["schemas"]["MagnetSettings"]["properties"]["result_limit"]
+    assert (limit["minimum"], limit["maximum"]) == (1, magnet_sources.MAX_RESULTS)
+
+
 @pytest.mark.parametrize("limit", [8, 30, 50])
 def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatch, limit):
     live = {"id": "f" * 40, "title": "Open film", "source": "Internet Archive"}

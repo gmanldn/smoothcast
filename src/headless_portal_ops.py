@@ -68,7 +68,9 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
 
         Runs on the owner's load worker. Only a refusal reaches here; a cast that someone
         replaced is left alone. While the upload is still arriving its completion casts
-        it (the receipt is released); a finished one is re-submitted here."""
+        it (the receipt is released); a finished one is re-submitted here. Neither happens
+        once the takeover gave the TV to another person's cast (#9160): the receipt is kept
+        and the refused caster casts again by hand (or with Try again, when offered)."""
         casting = getattr(self, "_portal_cast_uploads", None) or {}
         server = getattr(self._portal, "server", None)
         uploads = getattr(server, "uploads", None)
@@ -76,10 +78,15 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
             if path != media or casting.pop(upload_id, None) is None:
                 continue
             key, name = self._early_cast_keys.pop(upload_id, (None, None))
-            getattr(self, "_portal_accepted_uploads", set()).discard(upload_id)
+            # Someone else has the TV, or a dead TV refused their return as well.
+            taken = self.now_playing not in (None, media) or self.owner.takeover_returned()
+            if not taken:
+                getattr(self, "_portal_accepted_uploads", set()).discard(upload_id)
             if uploads is None:
                 continue
             uploads.mark_early_cast(upload_id, accepted=False)
+            if taken:
+                continue
             target = uploads.recovery_target(upload_id, path)
             if target:  # all bytes arrived and its completion was already answered
                 try:

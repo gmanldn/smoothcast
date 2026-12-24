@@ -361,7 +361,7 @@
             "type": "boolean"
           },
           "result_limit": {
-            "maximum": 8,
+            "maximum": 50,
             "minimum": 1,
             "type": "integer"
           },

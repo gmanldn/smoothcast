@@ -122,7 +122,7 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
-            how = ("failed" if event.kind == receiver_watch.FAILED
+            how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
             failure = ("" if event.kind == receiver_watch.FINISHED
                        else event.detail or "The receiver stopped playing.")

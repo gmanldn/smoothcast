@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from external_art_policy import canonical_external_art
 from find_query import listed_once, release_mark, title_relevance_rank, work_order
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
@@ -172,6 +173,9 @@ def matching_works(name, candidates, *, this_year=None):
             person = _work_text(row.get("matched_person"), 160)
             if person:
                 work["matched_person"] = person
+        art = canonical_external_art(row.get("artwork"))
+        if art:
+            work["art_url"] = art  # host-only: the portal swaps it for a receipt
         identity = _catalogue_identity(row)
         if identity:
             work["identity_id"] = identity
@@ -183,6 +187,8 @@ def matching_works(name, candidates, *, this_year=None):
             previous = unique.setdefault(identity, work)
             if page and "catalogue_url" not in previous:
                 previous["catalogue_url"] = page
+            if art:
+                previous.setdefault("art_url", art)
             identified_signatures.add(signature)
         else:
             anonymous.setdefault(signature, work)
@@ -194,7 +200,7 @@ def matching_works(name, candidates, *, this_year=None):
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
-                         key=work_order(candidates[:MAX_WORK_CANDIDATES]))
+                         key=work_order(candidates[:MAX_WORK_CANDIDATES], name))
         output.extend(listed_once(ordered)[:MAX_WORKS_PER_KIND])
     return output
 

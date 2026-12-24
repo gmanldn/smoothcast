@@ -163,3 +163,47 @@ def test_painted_videos_do_not_move_under_the_pointer(find):
     page.locator(".find-work-group").first.wait_for()
     assert not _leads(page)
     assert first.bounding_box()["y"] == before
+
+
+_HELD_STREAM = """() => {
+  const real = window.fetch;
+  window.fetch = (url, options) => url !== "/api/search/magnets/stream" ? real(url, options)
+    : Promise.resolve(new Response(new ReadableStream({start(c) { window.findStream = c }})));
+}"""
+_SEND = """([event, payload]) => {
+  const block = `event: ${event}\\ndata: ${JSON.stringify(payload)}\\n\\n`;
+  window.findStream.enqueue(new TextEncoder().encode(block));
+  if (event === "done") window.findStream.close();
+}"""
+
+
+def test_a_card_opened_while_results_arrive_stays_open_until_a_new_query(find):
+    """#9237: progress draws the cards; the final answer must redraw, not replace, them."""
+    page = find.page
+    page.route("**/api/find/watch", lambda route: route.fulfill(json={"providers": []}))
+    page.evaluate(_HELD_STREAM)
+    works = [{"kind": "film", "title": "Elf", "year": 2003, "match_rank": 2}]
+    card = page.locator(".find-work-details")
+
+    def progress(query: str) -> None:
+        page.evaluate("window.findStream = null")
+        page.locator("#findInput").fill(query)
+        page.locator("#magnetSearch").click()
+        page.wait_for_function("window.findStream !== null")
+        page.evaluate(_SEND, ["works", {"works": works}])
+        card.wait_for()
+
+    def final(row: str) -> None:
+        results = [{"id": "a" * 40, "title": row, "kind": "film"}]
+        page.evaluate(_SEND, ["final", {"results": results, "works": works}])
+        page.evaluate(_SEND, ["done", {}])
+        page.get_by_text(row).wait_for()
+
+    progress("elf")
+    card.locator("summary").click()
+    final("First download")
+    assert card.evaluate("el => el.open")
+    progress("elf the musical")
+    assert not card.evaluate("el => el.open")
+    final("Second download")
+    assert not card.evaluate("el => el.open")
