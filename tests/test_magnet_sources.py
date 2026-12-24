@@ -87,8 +87,10 @@ def test_provider_selection_and_result_limit(monkeypatch):
     rows = [{"id": str(i), "title": "Sintel"} for i in range(4)]
     monkeypatch.setattr(acquisition, "_archive_search_results",
                         lambda *_: pytest.fail("disabled provider called"))
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results",
+                        lambda *_: pytest.fail("disabled provider called"))
     monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: rows)
-    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "result_limit": 2}
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False, "archive_texts": False, "result_limit": 2}
     assert acquisition._archive_search_command("launcher", "curl", "Sintel", lambda: False,
                                                 policy=policy) == rows[:2]
     policy["webtorrent"] = False
@@ -251,6 +253,7 @@ def test_combined_search_respects_owner_limit_without_archive_ceiling(monkeypatc
     retained = [{"id": f"{n:040x}", "title": "Open film",
                  "source": "Cached archive", "seeders": None} for n in range(60)]
     monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [live])
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
     policy = {**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "result_limit": limit}
     results = acquisition._archive_search_command(
         "launcher", "curl", "Open film", lambda: False, policy=policy,
@@ -289,6 +292,7 @@ def test_provider_progress_precedes_slow_source_and_respects_revocation(monkeypa
 
     monkeypatch.setattr(acquisition, "_webtorrent_results", lambda *_: [first])
     monkeypatch.setattr(acquisition, "_archive_search_results", archive)
+    monkeypatch.setattr(acquisition, "_archive_texts_search_results", lambda *_: [])
 
     def discover():
         return acquisition._archive_search_command(

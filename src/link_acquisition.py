@@ -184,7 +184,7 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
         retained = []
         if isinstance(query, str) and 3 <= len(query.strip()) <= 200:
             policy = magnet_sources.Policy().read()
-            if any(policy[name] for name in magnet_sources.ORIGINS):
+            if any(policy.get(name) for name in magnet_sources.ORIGINS):
                 retained = magnet_catalogue.cached_results(_search_text(query), policy)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
@@ -299,6 +299,67 @@ class TorrentMedia:
     piece_hashes: bytes = b""
 
 
+def _parse_torrent(data: bytes, identity: str, *, max_files: int = MAX_FILES) -> tuple[bytes, dict, list, bytes, int]:
+    """Authenticate one v1 torrent and validate every path before any use.
+
+    Shared by the playback selection and the copy-only document selection;
+    ``max_files`` bounds the scan count without weakening any per-file check.
+    """
+    if len(data) > 2 * 1024**2:
+        raise ValueError("metadata size")
+    parser = _Bencode(data)
+    root = parser.read()
+    if parser.pos != len(data) or not isinstance(root, dict) or parser.info is None:
+        raise ValueError("metadata")
+    if hashlib.sha1(parser.info).hexdigest() != identity:  # BitTorrent v1 identity
+        raise ValueError("infohash")
+    info = root[b"info"]
+    if not isinstance(info, dict) or info.get(b"private") or b"meta version" in info:
+        raise ValueError("private or unsupported torrent")
+    name = _component(info[b"name"])
+    # Alternative UTF-8 names could be interpreted differently by a tool.
+    if b"name.utf-8" in info or b"symlink path" in info or b"attr" in info:
+        raise ValueError("alternate or linked path")
+    files = info.get(b"files")
+    if files is None:
+        files = [{b"length": info[b"length"], b"path": [info[b"name"]]}]
+        prefix = ()
+    else:
+        if b"length" in info:
+            raise ValueError("ambiguous single/multi file")
+        prefix = (name,)
+    if not isinstance(files, list) or not 1 <= len(files) <= max_files:
+        raise ValueError("file count")
+    if type(info.get(b"piece length")) is not int or not 0 < info[b"piece length"] <= 16 * 1024**2:
+        raise ValueError("piece length")
+    total = 0
+    seen = set()
+    entries = []
+    for index, item in enumerate(files, 1):
+        if not isinstance(item, dict) or any(k in item for k in (b"attr", b"symlink path", b"path.utf-8")):
+            raise ValueError("linked or alternate file")
+        parts = item[b"path"]
+        size = item[b"length"]
+        if (not isinstance(parts, list) or not 1 <= len(parts) <= 12
+                or type(size) is not int or size < 0):
+            raise ValueError("file metadata")
+        relative = Path(*prefix, *(_component(part) for part in parts))
+        key = unicodedata.normalize("NFC", str(relative)).casefold()
+        if key in seen:
+            raise ValueError("duplicate filename")
+        seen.add(key)
+        before = total
+        total += size
+        if total > MAX_BYTES:
+            raise LinkError(413, "That torrent is larger than the 2 GiB download limit.")
+        entries.append((size, -index, relative, before))
+    pieces = info.get(b"pieces")
+    if (not isinstance(pieces, bytes) or not total
+            or len(pieces) != 20 * ((total + info[b"piece length"] - 1) // info[b"piece length"])):
+        raise ValueError("piece hashes")
+    return parser.info, info, entries, pieces, total
+
+
 def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
     """Authenticate metadata; choose the largest supported media file.
 
@@ -307,64 +368,46 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
     and webseed fields are not reused: only the authenticated info survives.
     """
     try:
-        if len(data) > 2 * 1024**2:
-            raise ValueError("metadata size")
-        parser = _Bencode(data)
-        root = parser.read()
-        if parser.pos != len(data) or not isinstance(root, dict) or parser.info is None:
-            raise ValueError("metadata")
-        if hashlib.sha1(parser.info).hexdigest() != identity:  # BitTorrent v1 identity
-            raise ValueError("infohash")
-        info = root[b"info"]
-        if not isinstance(info, dict) or info.get(b"private") or b"meta version" in info:
-            raise ValueError("private or unsupported torrent")
-        name = _component(info[b"name"])
-        # Alternative UTF-8 names could be interpreted differently by a tool.
-        if b"name.utf-8" in info or b"symlink path" in info or b"attr" in info:
-            raise ValueError("alternate or linked path")
-        files = info.get(b"files")
-        if files is None:
-            files = [{b"length": info[b"length"], b"path": [info[b"name"]]}]
-            prefix = ()
-        else:
-            if b"length" in info:
-                raise ValueError("ambiguous single/multi file")
-            prefix = (name,)
-        if not isinstance(files, list) or not 1 <= len(files) <= MAX_FILES:
-            raise ValueError("file count")
-        if type(info.get(b"piece length")) is not int or not 0 < info[b"piece length"] <= 16 * 1024**2:
-            raise ValueError("piece length")
-        total = 0
-        seen = set()
-        candidates = []
-        for index, item in enumerate(files, 1):
-            if not isinstance(item, dict) or any(k in item for k in (b"attr", b"symlink path", b"path.utf-8")):
-                raise ValueError("linked or alternate file")
-            parts = item[b"path"]
-            size = item[b"length"]
-            if (not isinstance(parts, list) or not 1 <= len(parts) <= 12
-                    or type(size) is not int or size < 0):
-                raise ValueError("file metadata")
-            relative = Path(*prefix, *(_component(part) for part in parts))
-            key = unicodedata.normalize("NFC", str(relative)).casefold()
-            if key in seen:
-                raise ValueError("duplicate filename")
-            seen.add(key)
-            before = total
-            total += size
-            if total > MAX_BYTES:
-                raise LinkError(413, "That torrent is larger than the 2 GiB download limit.")
-            if size and relative.suffix.lower() in MEDIA_SUFFIXES:
-                candidates.append((size, -index, relative, before))
-        pieces = info.get(b"pieces")
-        if (not isinstance(pieces, bytes) or not total
-                or len(pieces) != 20 * ((total + info[b"piece length"] - 1) // info[b"piece length"])):
-            raise ValueError("piece hashes")
+        info_bytes, info, entries, pieces, total = _parse_torrent(data, identity)
+        candidates = [entry for entry in entries
+                      if entry[0] and entry[2].suffix.lower() in MEDIA_SUFFIXES]
         if not candidates:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
         size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
-        return TorrentMedia(parser.info, relative, -neg_index, size, offset,
+        return TorrentMedia(info_bytes, relative, -neg_index, size, offset,
                             info[b"piece length"], total, pieces)
+    except LinkError:
+        raise
+    except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
+        raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
+
+
+# Documents are discovery-only: no download, extraction or playback is offered
+# until a separate bounded path exists (#2070). These suffixes are never added
+# to the playback allowlist and never inferred from untrusted filenames.
+_DOCUMENT_SUFFIXES = (".epub", ".pdf", ".djvu", ".mobi", ".txt")
+
+
+def _document_rank(relative: Path) -> int:
+    return _DOCUMENT_SUFFIXES.index(relative.suffix.lower()) if relative.suffix.lower() in _DOCUMENT_SUFFIXES else -1
+
+
+def inspect_document(data: bytes, identity: str) -> tuple[Path, int]:
+    """Authenticate metadata; choose the preferred supported book document.
+
+    Same path, size and duplicate-name validation as the playback selection,
+    with a wider file bound because page scans may carry many files. Selecting
+    a document here is not a claim that it can be downloaded or opened.
+    """
+    try:
+        _, _, entries, _, _ = _parse_torrent(data, identity, max_files=ARCHIVE_TEXT_MAX_FILES)
+        candidates = [(_document_rank(relative), size, neg_index, relative)
+                      for size, neg_index, relative, _ in entries if size]
+        candidates = [item for item in candidates if item[0] >= 0]
+        if not candidates:
+            raise LinkError(422, "Torrent contains no supported book document.")
+        _, size, _, relative = min(candidates, key=lambda item: (item[0], -item[1], -item[2]))
+        return relative, size
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
@@ -583,6 +626,14 @@ ARCHIVE_PAGE_SIZE = 30
 ARCHIVE_MAX_PAGES = 3
 ARCHIVE_METADATA_RESERVE = 7.0
 ARCHIVE_RESULT_LIMIT = 8
+# Copy-only reviewed book catalogue (Internet Archive texts, #7985): the same
+# qualified origin and licence proof as the media lanes, with separate health,
+# budget and result bounds. Documents are never offered for download here.
+ARCHIVE_TEXT_MAX_PAGES = 2
+ARCHIVE_TEXT_CANDIDATE_LIMIT = 8
+ARCHIVE_TEXT_METADATA_RESERVE = 6.0
+ARCHIVE_TEXT_RESULT_LIMIT = 8
+ARCHIVE_TEXT_MAX_FILES = 512  # page scans may carry many files; copy-only scan
 _ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 _ARCHIVE_LICENSE = re.compile(
     r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
@@ -666,7 +717,7 @@ def _rank_archive_candidates(rows: list, query: str) -> list[dict]:
             title_rank = 1
         else:
             title_rank = 0
-        kind = {"movies": "film", "audio": "music"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
+        kind = {"movies": "film", "audio": "music", "texts": "book"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
         downloads = row.get("downloads")
         downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
         seen.add(ident)
@@ -694,6 +745,28 @@ def archive_torrent_result(candidate: dict, data: bytes) -> dict:
     return {**candidate, "id": digest, "size": media.size, "source": "Internet Archive",
             "format": media.relative.suffix[1:].upper(),  # the verified file the worker would take
             "seeders": None, "seed_provenance": "unknown"}
+
+
+def archive_text_result(candidate: dict, data: bytes) -> dict:
+    """A copy-only book magnet from authenticated public torrent metadata.
+
+    Discovery only: Find can show and copy it, and nothing here authorises a
+    download, extraction or playback action for the document.
+    """
+    if len(data) > 2 * 1024**2:
+        raise LinkError(422, "Archive torrent metadata is too large.")
+    try:
+        parser = _Bencode(data)
+        parser.read()
+        if parser.info is None or parser.pos != len(data):
+            raise ValueError("missing info")
+        digest = hashlib.sha1(parser.info).hexdigest()
+    except (ValueError, TypeError, RecursionError, IndexError):
+        raise LinkError(422, "Invalid Archive torrent metadata.") from None
+    relative, size = inspect_document(data, digest)
+    return {**candidate, "id": digest, "size": size, "source": "Internet Archive books",
+            "format": relative.suffix[1:].upper(), "seeders": None,
+            "seed_provenance": "unknown", "discovery_only": True}
 
 
 _CURL_REASONS = {6: "could not resolve archive.org", 7: "could not connect", 22: "archive.org refused the request",
@@ -936,6 +1009,91 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
     return MagnetSearchResults(results, partial_sources=("archive",) if partial or failure else ())
 
 
+def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled,
+                                  deadline: float) -> list[dict]:
+    """Books from the reviewed Archive texts catalogue; copy-only discovery rows.
+
+    Lending-restricted items are excluded before any fetch: the torrent file of
+    a restricted item is private and cannot be read anonymously. Torrent
+    metadata is still authenticated per candidate, and one bounded document is
+    selected; anything else is skipped without failing healthy providers.
+    """
+    terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
+    if not terms:
+        return []
+    fields = ("title", "creator", "subject", "description")
+    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
+               for term in terms]
+    query = ('format:"Archive BitTorrent" AND mediatype:texts AND licenseurl:* '
+             'AND NOT access-restricted-item:true AND NOT collection:loggedin AND '
+             + " AND ".join(clauses))
+    params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
+    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
+                                             "creator", "subject", "description")]
+    raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
+                         SEARCH_OUTPUT_LIMIT, cancelled, deadline)
+    rows, total = _archive_page(raw)
+    partial = False
+    failure: LinkError | None = None
+    for page in range(2, ARCHIVE_TEXT_MAX_PAGES + 1):
+        if total is None or total <= (page - 1) * ARCHIVE_PAGE_SIZE:
+            break
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < ARCHIVE_TEXT_METADATA_RESERVE:
+            partial = True
+            break
+        try:
+            raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?"
+                                 + urlencode([*params, ("page", str(page))]),
+                                 SEARCH_OUTPUT_LIMIT, cancelled, deadline - ARCHIVE_TEXT_METADATA_RESERVE)
+            more, _ = _archive_page(raw)
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            partial, failure = True, exc
+            break
+        if not more:
+            partial = True
+            break
+        rows.extend(more)
+    if total is not None and len(rows) < min(total, ARCHIVE_PAGE_SIZE * ARCHIVE_TEXT_MAX_PAGES):
+        partial = True
+    results = []
+    seen = set()
+    for candidate in _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]:
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if deadline - time.monotonic() < 1:
+            failure = LinkError(504, "Archive book search timed out before all candidates could be checked.")
+            break
+        ident = quote(candidate["archive_id"], safe="")
+        url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
+        try:
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+        except LinkError as exc:
+            if exc.status not in (502, 503, 504):
+                raise
+            failure = exc
+            continue
+        try:
+            row = archive_text_result(candidate, data)
+        except LinkError as exc:
+            if exc.status not in (413, 422):
+                raise
+            continue
+        if row["id"] not in seen:
+            seen.add(row["id"])
+            results.append(row)
+            if len(results) >= ARCHIVE_TEXT_RESULT_LIMIT:
+                break
+    if cancelled():
+        raise LinkError(403, guest_messages.ACCESS_REMOVED)
+    if not results and failure is not None:
+        raise failure
+    return MagnetSearchResults(results, partial_sources=("archive_texts",) if partial or failure else ())
+
+
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None, *, observe=None, cached=None,
@@ -949,7 +1107,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         deadline = time.monotonic() + SEARCH_SECONDS
         policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
         providers = (("webtorrent", _webtorrent_results, 6),
-                     ("archive", _archive_search_results, SEARCH_SECONDS))
+                     ("archive", _archive_search_results, SEARCH_SECONDS),
+                     ("archive_texts", _archive_texts_search_results, SEARCH_SECONDS))
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
@@ -1474,8 +1633,8 @@ class CommandProvider:
         if not self.magnet_search_available():
             raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
         policy = magnet_sources.Policy().read()
-        if not any(policy[key] for key in magnet_sources.ORIGINS):
-            raise LinkError(503, "Both magnet catalogues are disabled in host Settings.")
+        if not any(policy.get(key) for key in magnet_sources.ORIGINS):
+            raise LinkError(503, "Magnet catalogues are disabled in host Settings.")
         self._refresh_trackers()
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
