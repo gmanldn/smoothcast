@@ -18,6 +18,7 @@ ADAPTERS = {
     "android_media_session": {"title": ("title",), "app": ("appName",),
                               "duration": ("duration",), "position": ("position",)},
 }
+_REPORTED_STATES = frozenset({"PLAYING", "PAUSED", "BUFFERING", "IDLE", "STOPPED"})
 MAX_AGE = 15.0  # seconds a report may be older than "now" before it is stale
 _COUNTER = re.compile(r"[\d\s.,:/#-]+|(?:ch|channel|input|hdmi)\s*\d+", re.I)
 
@@ -45,7 +46,9 @@ def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
     """Return a read-only record, an app-only record, or None.
 
     None for unsupported adapters, unenrolled/revoked/expired devices, stale or
-    malformed reports. Control flags are always False.
+    malformed reports. Control flags are always False. The trusted adapter
+    may supply a normalised playback_state from explicit native status only;
+    absent or unsupported state is UNKNOWN, not evidence of active playback.
     """
     now = _seconds(now)
     spec = ADAPTERS.get(adapter) if isinstance(adapter, str) else None
@@ -60,13 +63,17 @@ def normalise_native_status(raw, *, adapter, device_id, enrollment, now):
     app = pick(spec["app"])
     if app is None or len(app) > 80 or not app.isprintable():
         return None
+    reported = raw.get("playback_state")
+    state = reported if isinstance(reported, str) and reported in _REPORTED_STATES else "UNKNOWN"
+    record = {"app": app.strip(), "provenance": "native", "device_id": device_id,
+              "can_pause": False, "can_seek": False, "can_stop": False,
+              "playback_state": state, "playback_confirmed": state in ("PLAYING", "PAUSED")}
+    if state in ("IDLE", "STOPPED"):
+        return record  # native source explicitly inactive; discard stale media fields
     title = pick(spec["title"])
     if title is not None and (_COUNTER.fullmatch(title.strip())
                               or _sender_media_title({"title": title, "display_name": app}) is None):
         title = None
-    record = {"app": app.strip(), "provenance": "native", "device_id": device_id,
-              "can_pause": False, "can_seek": False, "can_stop": False,
-              "playback_confirmed": title is not None}
     if title is None:
         return record  # app-only presence, no false title
     from headless_external import _public_https
