@@ -1793,7 +1793,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
 
-    def _throttle(self, route_class: str) -> bool:
+    def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
         participant = self.server.session_participant(self._cookie_token())
         if participant is None:
@@ -1805,7 +1805,8 @@ class _Handler(BaseHTTPRequestHandler):
         # The rate gate precedes body parsing. A small unread POST body can
         # reset TCP on Windows and discard the 429, just as for denied 403s.
         # Reuse the bounded drain; large/chunked bodies are never consumed.
-        if self.command in {"POST", "PUT", "DELETE"}:
+        # BODY_THROTTLED routes parse first to pick the bucket (#9022).
+        if self.command in {"POST", "PUT", "DELETE"} and not body_read:
             self._discard_denied_body()
         self._send(
             429, {"ok": False, "error": "Too many room requests. Try again shortly.",
@@ -2196,7 +2197,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route.auth and handler_name not in delegated_guards:
             if not self._authorized(path, "POST", csrf=route.csrf):
                 return
-        if route.throttle and self._throttle(route.throttle):
+        if route.throttle and handler_name not in portal_routing.BODY_THROTTLED and self._throttle(route.throttle):
             return
         if handler_name == "update_apply" and portal_update_http.route(self, "POST", path):
             return
@@ -2407,7 +2408,12 @@ class _Handler(BaseHTTPRequestHandler):
                                          torrent_intake.MAX_BODY
                                          if handler_name == "link_jobs_inspect" else None))
         except PortalRequestError as exc:
+            if handler_name == "mix_projects" and self._throttle("mutation"):
+                return
             return self._exception_error(exc)
+        if handler_name == "mix_projects" and self._throttle(
+                portal_routing.body_throttle(handler_name, body), body_read=True):
+            return
         if handler_name in portal_external_identify.HANDLERS:
             return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
