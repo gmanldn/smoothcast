@@ -115,3 +115,18 @@ def names_work(query: str, title: str, creator: str, about: str = "") -> bool:
     if len(heading) > 1:  # short words such as "uk" appear in almost any description
         known |= {word for word in _work_words(about) if len(word) > 3}
     return named - heading <= known
+
+
+def listed_once(works: list[dict]) -> list[dict]:
+    """A store lists one song or book under several IDs: rows that read alike are one.
+
+    Films and shows stay distinct by catalogue ID.
+    """
+    once = {}
+    for index, work in enumerate(works):
+        key = index
+        if work["kind"] in ("music", "book"):
+            creator = work.get("artist") or work.get("author") or ""
+            key = (work["title"].casefold(), work.get("year"), creator.casefold())
+        once.setdefault(key, work)
+    return list(once.values())

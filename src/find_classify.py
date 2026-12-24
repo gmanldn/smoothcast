@@ -12,6 +12,7 @@ import re
 
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
+import find_query
 import find_seasons
 
 _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback|novel)(?![a-z0-9])", re.I)
@@ -192,25 +193,14 @@ def matching_works(name, candidates):
     for signature, work in anonymous.items():
         if signature not in identified_signatures:
             unique[signature] = work
-    output, shown = [], set()
+    output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
                          key=lambda work: (-work["match_rank"], -work.get("year", 0),
                                            external_identify._normal(work["title"]),
                                            external_identify._normal(work.get("artist") or work.get("author")),
                                            work.get("identity_id", "")))
-        if kind in ("music", "book"):
-            # A store lists one song or book under several catalogue IDs; rows that
-            # read the same are one entry. Films and shows stay distinct by ID.
-            once = []
-            for work in ordered:
-                key = (kind, work["title"].casefold(), work.get("year"),
-                       external_identify._normal(work.get("artist") or work.get("author")))
-                if key not in shown:
-                    shown.add(key)
-                    once.append(work)
-            ordered = once
-        output.extend(ordered[:MAX_WORKS_PER_KIND])
+        output.extend(find_query.listed_once(ordered)[:MAX_WORKS_PER_KIND])
     return output
 
 
@@ -254,8 +244,7 @@ def classify_with_works(query, lookup=None, override=None, *, coverage=None, vet
                  if external_identify._normal(row.get("title")) == wanted}
         if len(kinds) == 1 and kinds <= set(MEDIA_KINDS):
             classification = _result(kinds.pop(), 0.85, "exact title match in reviewed catalogue")
-    # A classifier shortcut or manual kind override must not erase the
-    # independent catalogue categories.
+    # A shortcut or manual kind override must still list the other categories.
     if callable(lookup) and not attempted:
         observe(name)
     return classification, work, matching_works(name, candidates)
