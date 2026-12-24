@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import stat
+
 import store
+import subtitle_charset
 
 MAX_SUBTITLE_BYTES = 16 * 1024 * 1024
 
@@ -18,16 +20,15 @@ class SubtitleEncodingError(ValueError):
     """Subtitle data is unreadable, unsafe or exceeds the staging limit."""
 
 
-def decode_srt(data: bytes) -> tuple[bytes, str]:
-    """Return validated UTF-8 SRT bytes and detected source encoding.
+def decode_text(data: bytes, language: str = "") -> tuple[str, str]:
+    """Decode subtitle bytes strictly; return the text and detected encoding.
 
     Explicit BOMs take precedence; a strong NUL-position pattern identifies
-    UTF-16 without a BOM. Otherwise prefer strict UTF-8, falling back to the
-    common Windows-1252 encoding only when UTF-8 decoding fails. Do not
-    silently replace undecodable characters.
+    UTF-16 without a BOM. Otherwise prefer strict UTF-8. Anything else is a
+    legacy code page: ``subtitle_charset`` recognises the common regional ones
+    and keeps Windows-1252 unless another is clearly better. ``language`` is
+    an optional ISO 639-2/T hint. Undecodable characters are never replaced.
     """
-    if not data or len(data) > MAX_SUBTITLE_BYTES:
-        raise SubtitleEncodingError("Subtitle file must be between 1 byte and 16 MiB")
     if data.startswith(b"\xef\xbb\xbf"):
         codec = "utf-8-sig"
     elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -42,15 +43,35 @@ def decode_srt(data: bytes) -> tuple[bytes, str]:
             codec = "utf-16-be"
         else:
             try:
-                data.decode("utf-8")
+                return data.decode("utf-8"), "utf-8"
             except UnicodeDecodeError:
-                codec = "cp1252"
-            else:
-                codec = "utf-8"
+                codec = subtitle_charset.detect(data, language)
     try:
-        text = data.decode(codec, errors="strict").lstrip("\ufeff")
+        return data.decode(codec, errors="strict").lstrip("\ufeff"), codec
     except UnicodeError as exc:
-        raise SubtitleEncodingError("Unsupported or damaged SRT text encoding") from exc
+        if codec not in subtitle_charset.CODECS or codec == subtitle_charset.DEFAULT:
+            raise SubtitleEncodingError("Unsupported or damaged subtitle text encoding") from exc
+    try:  # the sample looked regional but the file is not: keep the old reading
+        return data.decode(subtitle_charset.DEFAULT, errors="strict"), subtitle_charset.DEFAULT
+    except UnicodeError as exc:
+        raise SubtitleEncodingError("Unsupported or damaged subtitle text encoding") from exc
+
+
+def name_language(source: Path) -> str:
+    """Language tag near the end of a sidecar name (``Film.ru.srt``), as a detection hint."""
+    import language_prefs
+    for token in reversed(Path(source).stem.casefold().split(".")[1:][-3:]):
+        code = language_prefs.normalize(token)
+        if code in subtitle_charset.LANGUAGES:
+            return code
+    return ""
+
+
+def decode_srt(data: bytes, language: str = "") -> tuple[bytes, str]:
+    """Return validated UTF-8 SRT bytes and detected source encoding (see ``decode_text``)."""
+    if not data or len(data) > MAX_SUBTITLE_BYTES:
+        raise SubtitleEncodingError("Subtitle file must be between 1 byte and 16 MiB")
+    text, codec = decode_text(data, language)
     if not text or "-->" not in text:
         raise SubtitleEncodingError("Subtitle file has no SRT timestamp cues")
     if any(ord(ch) < 32 and ch not in "\t\r\n" for ch in text):
@@ -98,9 +119,12 @@ def _cue_time(value: str) -> float | None:
 
 
 def _whole_characters(raw: bytes) -> bytes:
-    """Drop a UTF-8 character cut by the preview read limit (it would read as cp1252)."""
+    """Drop a character cut by the preview read limit (it would decode as the wrong text)."""
     if len(raw) < _PREVIEW_BYTES or raw.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\0" in raw[:256]:
         return raw  # short, or UTF-16 (whole code units are read already)
+    line_end = raw.rfind(b"\n")  # never a trail byte in UTF-8 or any legacy code page
+    if line_end > 0:
+        return raw[:line_end + 1]
     for cut in range(4):
         try:
             raw[:len(raw) - cut].decode("utf-8")
@@ -115,8 +139,10 @@ def cue_preview(source: Path) -> str:
     try:
         raw = _whole_characters(_read_regular(source, _PREVIEW_BYTES))
         if source.suffix.lower() == ".srt":
-            raw, _ = decode_srt(raw)
-        text = raw.decode("utf-8-sig")
+            raw, _ = decode_srt(raw, name_language(source))
+            text = raw.decode("utf-8")
+        else:
+            text, _ = decode_text(raw, name_language(source))
     except (OSError, UnicodeError, SubtitleEncodingError):
         return ""
 
@@ -150,7 +176,7 @@ def stage_srt(source: Path, destination: Path) -> tuple[Path, str]:
     destination = Path(destination)
     try:
         raw = _read_regular(Path(source), MAX_SUBTITLE_BYTES + 1)
-        normalised, codec = decode_srt(raw)
+        normalised, codec = decode_srt(raw, name_language(Path(source)))
         _stage_bytes(destination, normalised)
         return destination, codec
     except OSError as exc:
