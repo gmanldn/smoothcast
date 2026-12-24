@@ -125,12 +125,12 @@ class Catalogue:
                 "FROM observations WHERE infohash = ? ORDER BY provider", (digest,))]
 
 
-    def search(self, query: object, *, providers=("archive", "webtorrent"), limit=8) -> list[dict]:
+    def search(self, query: object, *, providers=None, limit=8) -> list[dict]:
         """Search retained public titles; historical metadata is not swarm evidence."""
         if not isinstance(query, str) or not 1 <= len(query) <= 200:
             return []
         terms = re.findall(r"[^\W_]+", query.casefold())[:12]
-        allowed = tuple(sorted(_PROVIDERS.intersection(providers)))
+        allowed = tuple(sorted(_PROVIDERS if providers is None else _PROVIDERS.intersection(providers)))
         if not terms or not allowed or type(limit) is not int or not 1 <= limit <= 100:
             return []
         if not self.path.exists():
@@ -174,7 +174,8 @@ class Catalogue:
 
     @staticmethod
     def _fts_rows(db, expression, allowed, limit, *, ranked):
-        # A title may be held by both providers, so allow two rows per wanted result.
+        # Each infohash can occur once per enabled provider.
+        placeholders = ", ".join("?" for _ in allowed)
         order = "ORDER BY rank, o.last_seen DESC, id, o.provider" if ranked else ""
         return db.execute(
             """SELECT lower(hex(o.infohash)) AS id, o.provider, o.title,
@@ -185,23 +186,24 @@ class Catalogue:
                LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider
                    AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen
                WHERE title_index MATCH ?
-                 AND k.provider IN (?, ?) """ + order + " LIMIT ?",
-            (expression, allowed[0], allowed[-1], limit * 2)).fetchall()
+                 AND k.provider IN (""" + placeholders + ") " + order + " LIMIT ?",
+            (expression, *allowed, limit * len(allowed))).fetchall()
 
     @staticmethod
     def _like_rows(db, terms, allowed):
         """Bounded parameterised fallback when SQLite lacks FTS5."""
         def escape(term):
             return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        placeholders = ", ".join("?" for _ in allowed)
         clauses = " AND ".join("lower(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
         return db.execute(
             "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen, "
             "d.kind, d.archive_id FROM observations AS o "
             "LEFT JOIN observation_details AS d ON d.infohash=o.infohash AND d.provider=o.provider "
             "AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen "
-            "WHERE o.provider IN (?, ?) AND " + clauses +
+            "WHERE o.provider IN (" + placeholders + ") AND " + clauses +
             " ORDER BY o.last_seen DESC, id, o.provider LIMIT 1000",
-            (allowed[0], allowed[-1], *("%" + escape(t) + "%" for t in terms))).fetchall()
+            (*allowed, *("%" + escape(t) + "%" for t in terms))).fetchall()
 
     @staticmethod
     def _ensure_title_index(db):
