@@ -1,6 +1,8 @@
 """Owner torrent search links and the tickable tracker catalogue (#9139). No network."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -8,6 +10,7 @@ import pytest
 
 import api_spec
 import find_extras
+import magnet_settings_view
 import magnet_sources
 import tracker_book
 from store import Store
@@ -128,3 +131,37 @@ def test_an_owner_address_never_reaches_guests_until_ticked_for_them(tmp_path, m
     assert [row["guests"] for row in magnet_sources.SearchLinks().read()] == [False, False, True]
     magnet_sources.SearchLinks().save([{**private, "guests": True}, {**public, "guests": False}])
     assert magnet_sources.shared_snapshot()["search_links"] == [private]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_refused_refresh_keeps_the_guests_links_and_lists_and_asks_again_soon():
+    """#9293: one 429 or restart must not blank a guest's Find links and lists for a minute."""
+    source = magnet_settings_view.settings_script()
+    body = source[source.index('let findShownQuery=""'):source.index("// Find calls this for the shown query")]
+    script = """
+let csrf="s",stalePage=false,lastRoom={can_rename:false},magnetSavedLinks=[],now=1000,reply;
+const window={},clientHeaders={},lists={hidden:false},$=()=>lists;
+Date.now=()=>now;
+function paintMagnetSearchLinks(){}
+function paintFindExtras(){lists.hidden=false}
+async function fetch(){return reply}
+""" + body + """
+const assert=require("assert");
+(async()=>{
+  reply={ok:true,status:200,json:async()=>({search_links:[{name:"A"}],find_features:{}})};
+  await loadSharedFind();
+  for(const status of [429,503]){
+    now+=60000;reply={ok:false,status,json:async()=>({})};
+    await loadSharedFind();
+    assert.deepStrictEqual(magnetSavedLinks,[{name:"A"}],"links after "+status);
+    assert.strictEqual(lists.hidden,false,"lists after "+status);
+    assert.ok(findSharedAfter<=now+10000,"retry after "+status);
+  }
+  now+=60000;reply={ok:false,status:403,json:async()=>({})};
+  await loadSharedFind();
+  assert.deepStrictEqual(magnetSavedLinks,[],"a withdrawn permission removes the links");
+  assert.strictEqual(lists.hidden,true);
+})().catch(error=>{console.error(error.message);process.exit(1)});
+"""
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
