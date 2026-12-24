@@ -603,3 +603,27 @@ def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monke
             guest.assert_clean()
     finally:
         room.close()
+
+
+def test_my_tracker_rows_hold_their_text_and_buttons_at_320px(tmp_path, monkeypatch):
+    """#9139: the capped list must not squeeze rows until addresses and buttons collide."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (320, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerRows .tracker-row').length >= 8")
+            spills = page.evaluate(
+                "() => [...document.querySelectorAll('#magnetTrackerRows .tracker-row')].flatMap((row, i) => {"
+                " const box = row.getBoundingClientRect();"
+                " return [...row.querySelectorAll('.tracker-url, button')].filter(el => {"
+                "  const r = el.getBoundingClientRect();"
+                "  return r.top < box.top - 1 || r.bottom > box.bottom + 1;"
+                " }).map(el => (i + 1) + ': ' + el.textContent); })")
+            assert spills == []
+            host.assert_clean()
+    finally:
+        room.close()
