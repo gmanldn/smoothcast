@@ -27,7 +27,7 @@ class Provider:
 def test_maintenance_runs_without_a_query_and_cancels_inflight_authority():
     provider = Provider()
     scope = Scope()
-    run(scope, lambda: provider)
+    run(scope, lambda: provider, lambda message: None)
     assert len(provider.callbacks) == 2
     assert scope.waits == [POLL_SECONDS, POLL_SECONDS]
     assert not any(active() for active in provider.callbacks)
@@ -42,7 +42,7 @@ def test_replacement_revokes_old_provider_and_uses_new_one():
         assert not first.callbacks[0]()
 
     scope = Scope(replace)
-    run(scope, lambda: current[0])
+    run(scope, lambda: current[0], lambda message: None)
     assert len(first.callbacks) == len(second.callbacks) == 1
     assert not second.callbacks[0]()
 
@@ -51,7 +51,7 @@ def test_absent_provider_can_become_available_later():
     provider = Provider()
     current = [None]
     scope = Scope(lambda: current.__setitem__(0, provider))
-    run(scope, lambda: current[0])
+    run(scope, lambda: current[0], lambda message: None)
     assert len(provider.callbacks) == 1
 
 
@@ -59,5 +59,21 @@ def test_cancelled_scope_never_starts_work():
     provider = Provider()
     scope = Scope()
     scope.cancelled = True
-    run(scope, lambda: provider)
+    run(scope, lambda: provider, lambda message: None)
     assert not provider.callbacks and not scope.waits
+
+
+def test_failed_tick_is_reported_and_retried():
+    provider = Provider()
+    calls = []
+    messages = []
+
+    def maintain(active):
+        calls.append(active())
+        if len(calls) == 1:
+            raise OSError("private details")
+
+    provider.maintain_public_catalogue = maintain
+    run(Scope(), lambda: provider, messages.append)
+    assert calls == [True, True]
+    assert messages == ["Catalogue maintenance failed: OSError"]
