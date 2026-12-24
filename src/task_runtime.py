@@ -123,6 +123,7 @@ class Runtime:
         self._futures: set[Future] = set()
         self._threads: list[threading.Thread] = []
         self._future_labels: dict[Future, str] = {}
+        self._worker_context = threading.local()
         self._lock = threading.Lock()
         self._closed = False
         self.errors = ErrorJournal()
@@ -150,7 +151,7 @@ class Runtime:
 
         ``Future.result()`` returns the value produced by ``fn``.
         """
-        def run():
+        def perform():
             result, error = None, None
             try:
                 scope.check()
@@ -169,6 +170,15 @@ class Runtime:
                 except Exception as exc:  # noqa: BLE001 - dispatcher failure is observable by the owner
                     self.errors.append(("dispatcher", exc))
             return result
+
+        def run():
+            # submit holds this lock until its exact Future is assigned.
+            with self._lock:
+                self._worker_context.future = future
+            try:
+                return perform()
+            finally:
+                del self._worker_context.future
 
         with self._lock:
             if self._closed or scope.cancelled:
@@ -244,11 +254,12 @@ class Runtime:
         # expires, even though their scopes have already been cancelled.
         for future in futures:
             future.cancel()
+        calling_future = getattr(self._worker_context, "future", None)
         for future in futures:
             if future.done():
                 continue
             left = end - time.monotonic()
-            if left <= 0 or not _wait(future, left):
+            if future is calling_future or left <= 0 or not _wait(future, left):
                 clean = False
                 overdue.append(f"pool:{labels.get(future, 'unknown')}")
         for thread in threads:
