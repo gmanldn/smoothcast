@@ -38,6 +38,7 @@ from typing import Callable
 import media_tools
 import magnet_sources
 import magnet_catalogue
+from torrent_arrival import ArrivingFile
 import torrent_bandwidth
 import torrent_frontier
 import mp4_index
@@ -298,6 +299,7 @@ class TorrentMedia:
     piece_length: int = 0
     total_length: int = 0
     piece_hashes: bytes = b""
+    files: tuple = ()  # (relative path, torrent offset, size) of every file
 
 
 def _parse_torrent(data: bytes, identity: str, *, max_files: int = MAX_FILES) -> tuple[bytes, dict, list, bytes, int]:
@@ -376,7 +378,8 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
         size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
         return TorrentMedia(info_bytes, relative, -neg_index, size, offset,
-                            info[b"piece length"], total, pieces)
+                            info[b"piece length"], total, pieces,
+                            tuple((path, start, length) for length, _, path, start in entries))
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
@@ -1828,9 +1831,10 @@ class CommandProvider:
 
     supports_frontier = True
     supports_early_metadata = True
+    supports_arrival = True  # hands up the download's layout for a verified reader (#8196)
 
     def acquire(self, source: Source, directory: Path, stage, progress, cancelled, frontier=None,
-                metadata=None, byte_cap=None) -> Path:
+                metadata=None, byte_cap=None, arrival=None) -> Path:
         limit = MAX_BYTES if byte_cap is None else min(MAX_BYTES, byte_cap)  # speculative ceiling (#8193)
         if not self.capabilities().get(source.kind):
             raise LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
@@ -1892,6 +1896,8 @@ class CommandProvider:
             payload.mkdir(mode=0o700)
             stage("downloading")
             progress(0, selected.size)
+            if arrival is not None:
+                arrival(payload, selected)
             watch = None
             if frontier is not None or metadata is not None:
                 control = payload / (str(selected.relative) + ".aria2")
@@ -2174,6 +2180,7 @@ class LinkJobs:
         self._revision = 0
         self._journal = None
         self._journal_error = False
+        self._arriving: dict[str, ArrivingFile] = {}  # memory only, while "downloading"
         try:
             self._journal = _JobJournal(self.root)
             self._jobs.update((job.id, job) for job in self._journal.load())
@@ -2518,7 +2525,36 @@ class LinkJobs:
                 job.ended_at = time.monotonic()   # freezes the elapsed timer
             self._revision += 1
 
+    def arriving(self, job_id: str) -> ArrivingFile | None:
+        """The verified reader of a job that is downloading now; closed once the download ends."""
+        with self._lock:
+            return self._arriving.get(job_id)
+
+    def _arrive(self, job, payload: Path, media: TorrentMedia):
+        try:
+            reader = ArrivingFile(
+                payload / media.relative, size=media.size, offset=media.offset,
+                torrent_size=media.total_length, piece_length=media.piece_length,
+                piece_hashes=media.piece_hashes,
+                neighbours=[(payload / path, start, size)
+                            for path, start, size in media.files if path != media.relative],
+                # An Event only: this runs under the reader's lock. Cancel, revoke and close set it.
+                cancelled=job.cancel.is_set)
+        except ValueError:
+            return  # no early reads for this geometry; the download itself carries on
+        with self._lock:
+            self._arriving[job.id] = reader
+
+    def _end_arrival(self, job):
+        with self._lock:
+            reader = self._arriving.pop(job.id, None)
+        if reader is not None:
+            reader.close()
+
     def _frontier(self, job, playable, tail_ready):
+        reader = self.arriving(job.id)
+        if reader is not None:
+            reader.refresh()  # hashes outside the job lock
         if type(playable) is not int or not 0 <= playable <= MAX_BYTES or type(tail_ready) is not bool:
             return
         with self._lock:
@@ -2578,6 +2614,8 @@ class LinkJobs:
             def stage(value, job=job):
                 if cancelled():
                     raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
+                if value != "downloading":
+                    self._end_arrival(job)  # before the file is checked, delivered or removed
                 self._change(job, stage=value, received=None, total=None, rate=None, measured_at=0.0)
 
             try:
@@ -2599,6 +2637,8 @@ class LinkJobs:
                         extra["byte_cap"] = job.byte_cap
                     if getattr(self.provider, "supports_early_metadata", False) is True:
                         extra["metadata"] = lambda seconds, job=job: self._early_duration(job, seconds)
+                    if getattr(self.provider, "supports_arrival", False) is True:
+                        extra["arrival"] = lambda payload, media, job=job: self._arrive(job, payload, media)
                     path = self.provider.acquire(job.source, directory, stage,
                                                  lambda n, total, job=job: self._progress(job, n, total), cancelled, **extra)
                     path = _safe_media(directory, Path(path))
@@ -2646,6 +2686,7 @@ class LinkJobs:
                                error="Queue delivery not confirmed; check Up Next." if delivered else
                                "Acquisition could not finish on this host.", rate=None)
             finally:
+                self._end_arrival(job)
                 if not delivered and reused is None and not job.home:
                     shutil.rmtree(directory, ignore_errors=True)
                 # Publish a terminal failure only once staging is gone and the

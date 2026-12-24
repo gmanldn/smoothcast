@@ -231,9 +231,9 @@ class VerifiedSparse:
                 if data is not None:
                     return data
                 left = deadline - time.monotonic()
-                if left <= 0:
-                    raise Stalled("verified torrent range not yet available")
-                if requested:
+                if requested:  # demand first: a late reader must still register the range
+                    if left <= 0:
+                        raise Stalled("verified torrent range not yet available")
                     self._changed.wait(min(left, 0.1))
                     continue
             self._demand(pos, n)
