@@ -160,14 +160,14 @@ _UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
 
 
 def body_throttle(handler: str, body: dict) -> str:
-    """``read`` only for a listed read-only operation; everything else is a ``mutation``."""
+    """``view`` only for a listed read-only operation; everything else is a ``mutation``."""
     action, op = body.get("action"), body.get("op")
     if handler == "mix_projects":
         read = op in ("list", "get")
     else:
         read = ((isinstance(action, str) and action in _UPDATE_READS)
                 or (action in ("playback", "folders") and op == "state"))
-    return "read" if read else "mutation"
+    return "view" if read else "mutation"
 
 
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:
