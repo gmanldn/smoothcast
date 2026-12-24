@@ -117,6 +117,11 @@ def prepared_key(tip, baseline):
         return tip, object()
 
 
+def log_hold_expired() -> bool:
+    """An open page no longer holds the restart; say so, so the restart is explained."""
+    return _write_diagnostic("Update bounce no longer deferred: reason=page_open_limit")
+
+
 def log_failure(key: str, exc: BaseException) -> bool:
     """Report whether the throttled diagnostic call returned, not durable log storage."""
     try:

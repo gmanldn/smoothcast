@@ -41,7 +41,8 @@ def is_portable_root(root: Path, env) -> bool:
 
 
 def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
-                 quit_app: Callable[[], None], idle_only: bool = False):
+                 quit_app: Callable[[], None], idle_only: bool = False,
+                 page_open: Callable[[], bool] | None = None):
     """Pick the frozen, installed or checkout updater for *root*."""
     channel = settings.UpdateSettings.from_config(cfg).channel
     import os
@@ -121,7 +122,8 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
                     baseline=lambda: auto_update.selected_revision(install_root),
                     settle=lambda tip: auto_update.settle_generation(
                         install_root, stage_root / tip[:12], tip, service_owner=True),
-                    busy=busy, quit_app=quit_app, restart_required=restart_required)
+                    busy=busy, quit_app=quit_app, restart_required=restart_required,
+                    page_open=page_open)
             return runner
         except Exception as exc:  # noqa: BLE001 - never fall back to checkout mutation
             import error_log
@@ -133,7 +135,7 @@ def build_runner(cfg: dict, *, root: Path, busy: Callable[[], bool],
             error_log.log_throttled("installed_update_init", f"Installed updater initialization failed ({reason})",
                                     code="app.update_init_failed")
             return RetryableInitRunner(channel, reason, lambda: build_runner(
-                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only),
+                cfg, root=root, busy=busy, quit_app=quit_app, idle_only=idle_only, page_open=page_open),
                 service_owned=idle_only and os.environ.get("SMOOTHCAST_PNODE_STAGE_OWNER") == "1")
     repo, bounce = root, None
 
@@ -171,6 +173,17 @@ def room_viewers_active(server) -> bool:
             return True
         return media_activity.shared.busy() is not False
     except Exception:  # noqa: BLE001 - unknown activity must not permit a restart
+        return True
+
+
+def room_page_open(server) -> bool:
+    """A joined web page or a room screen is connected, even an idle one (#9009).
+
+    Kept apart from ``room_transfers_active``: that fence has no time limit, this one does."""
+    try:
+        screens = getattr(server, "screens", None)
+        return (screens is not None and bool(screens.snapshot())) or server.page_open() is not False
+    except Exception:  # noqa: BLE001 - an unreadable room counts as open, up to the limit
         return True
 
 
@@ -226,5 +239,6 @@ def attach_daemon(hosted, owner, stop, env, *, root=None, build=None):
             stop.set()
 
         runner = IdleDaemonRunner((build or build_runner)(
-            cfg, root=root, busy=busy, quit_app=quit_when_idle, idle_only=True))
+            cfg, root=root, busy=busy, quit_app=quit_when_idle, idle_only=True,
+            page_open=lambda: room_page_open(hosted.server)))
     hosted.server.update_runner = runner
