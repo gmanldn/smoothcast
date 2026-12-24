@@ -341,12 +341,19 @@ class CompositeProvider:
             return self.local.search_youtube(value, cancelled)
         return self.remote.search_youtube(value, cancelled)
 
-    def acquire(self, source, directory, stage, progress, cancelled, frontier=None, metadata=None):
+    def acquire(self, source, directory, stage, progress, cancelled, frontier=None, metadata=None,
+                byte_cap=None, arrival=None):
         if self.local is not None and self.local.capabilities().get(source.kind):
             extra = {"frontier": frontier} if frontier is not None and getattr(self.local, "supports_frontier", False) is True else {}
             if metadata is not None and getattr(self.local, "supports_early_metadata", False) is True:
                 extra["metadata"] = metadata
+            if byte_cap is not None:
+                extra["byte_cap"] = byte_cap
+            if arrival is not None and getattr(self.local, "supports_arrival", False) is True:
+                extra["arrival"] = arrival
             return self.local.acquire(source, directory, stage, progress, cancelled, **extra)
+        if byte_cap is not None:  # a mesh worker cannot honour a transfer ceiling: do not start
+            raise links.LinkError(503, guest_messages.LINK_DOWNLOADS_UNAVAILABLE)
         return self.remote.acquire(source, directory, stage, progress, cancelled)
 
 

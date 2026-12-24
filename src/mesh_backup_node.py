@@ -62,7 +62,7 @@ class BackupNode:
                 try:
                     self.tick()
                 except Exception:  # noqa: BLE001 - a failed tick must not end the loop
-                    error_log.log_throttled("mesh.backup", "A mesh backup pass failed",
+                    error_log.log_throttled("mesh.backup", error_log.site_tag("mesh_backup") + "A mesh backup pass failed",
                                             code="runtime.background_job_failed")
         runtime.spawn_daemon("mesh-backup", self._scope, run)
 
