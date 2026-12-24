@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
@@ -188,6 +189,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                      "genres": _genres(row.get("genres") or row.get("primaryGenreName"))}
             if distinct:
                 entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
+            if released[:10] > time.strftime("%Y-%m-%d", time.gmtime()):
+                entry["unreleased"] = True
             entry["artwork"] = (row.get("artworkUrl600") or row.get("artworkUrl512")
                                 or row.get("artworkUrl100"))
             if not isinstance(entry["artwork"], str):

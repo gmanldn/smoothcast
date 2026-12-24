@@ -121,6 +121,8 @@ def test_a_picked_suggestion_shows_the_film_with_poster_and_synopsis(browser, ro
     page.wait_for_function("() => [...document.querySelectorAll('.find-work-details img')]"
                            ".some(i => i.complete && i.naturalWidth > 0 && !i.hidden)")
     assert poster.get_attribute("src").startswith("/api/external/artwork?token=")
+    box = poster.bounding_box()
+    assert (box["width"], box["height"]) == (46, 69)
     work.locator("summary").click()
     work.get_by_text("The crew of a freighter wakes early.").wait_for()
     assert page.get_by_text("not endorsed or certified by TMDB").is_visible()
@@ -141,6 +143,8 @@ def test_with_title_lookup_off_the_film_has_no_poster_and_no_poster_is_asked(bro
     work = _pick_alien(guest)
     guest.page.locator("#magnetSearchStatus").filter(has_text="No matches").wait_for()
     assert work.locator("img").count() == 0
+    tile = work.locator(".find-work-noposter").bounding_box()
+    assert (tile["width"], tile["height"]) == (46, 69)  # #9016: same row height as a poster
     # "Where to watch" is documented as outside the switch; the poster search (by year) is not.
     assert not [url for url in room.tmdb.urls if "primary_release_year" in url]
     assert room.wikidata == [] and room.posters == []

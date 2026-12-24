@@ -7,6 +7,9 @@ short terms stay exact and unrelated words do not match.
 from __future__ import annotations
 
 import re
+import time
+
+from catalogue_fields import _normal
 
 MIN_FUZZY_LEN = 5
 _OPERATORS = {"and", "or", "not", "to"}
@@ -75,3 +78,27 @@ def title_identity_rank(query: object, title: object) -> int:
         if term_matches(a, {b}):
             return 1
     return 0
+
+
+def release_mark(row, year, this_year=None):
+    """``{"unreleased": True}`` for a later year or a store date still to come."""
+    later = (year or 0) > (this_year or time.gmtime().tm_year)
+    return {"unreleased": True} if later or row.get("unreleased") is True else {}
+
+
+def work_order(rows):
+    """Sort key for recognised works (#9016): unreleased last, then title match,
+    then the better-known film (Wikidata sitelinks, where the reply carried them)."""
+    known = {}
+    for row in rows:
+        if isinstance(row, dict) and type(row.get("sitelinks")) is int and isinstance(row.get("title"), str):
+            edition = (_normal(row["title"]), row.get("year"))
+            known[edition] = max(row["sitelinks"], known.get(edition, 0))
+
+    def key(work):
+        title = _normal(work["title"])
+        links = known.get((title, work.get("year")), 0) if work["kind"] == "film" else 0
+        return (work.get("unreleased", False), -work["match_rank"], -links, -work.get("year", 0),
+                title, _normal(work.get("artist") or work.get("author")), work.get("identity_id", ""))
+
+    return key
