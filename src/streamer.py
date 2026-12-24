@@ -237,6 +237,19 @@ def _multiband(bands) -> str:
     return "mcompand='" + " | ".join(parts) + "'"
 
 
+def _rate_safe(filters: list[str], sample_rate: int) -> list[str]:
+    """Resample ahead of ``mcompand``, which needs every crossover below half the rate (#8898).
+
+    A track already fast enough, or of unreported rate (0), keeps its chain.
+    """
+    for index, item in enumerate(filters):
+        if item.startswith("mcompand="):
+            top = max(int(band.split()[-1]) for band in item.split("'")[1].split(" | "))
+            if 0 < sample_rate <= 2 * top:
+                return filters[:index] + ["aresample=48000"] + filters[index:]
+    return filters
+
+
 # Lookahead limiter with auto-release: a slow, programme-dependent release avoids the
 # audible gain "pump" a fixed short release causes after a transient.
 _LIMITER = "alimiter=limit=0.95:attack=5:release=200:asc=1"
@@ -749,6 +762,7 @@ class AudioTrack:
     layout: str = ""
     default: bool = False
     profile: str = ""
+    sample_rate: int = 0  # Hz; 0 when the probe did not report it
 
     @property
     def label(self) -> str:
@@ -1598,6 +1612,7 @@ def _read_probe(media: MediaInfo, data: dict) -> None:
                 layout=str(stream.get("channel_layout") or ""),
                 default=bool(disposition.get("default")),
                 profile=str(stream.get("profile") or ""),
+                sample_rate=int(stream.get("sample_rate") or 0),
             ))
             media.audio_tracks += 1
             if not media.acodec:
@@ -2906,6 +2921,8 @@ class Session:
         # Lip-sync delay last, after atempo, so it is measured in output time (#113).
         filters = filters + audio_delay.filters(audio_delay_ms)
         if filters:
+            if audio_track is not None:
+                filters = _rate_safe(filters, audio_track.sample_rate)
             args += ["-af", ",".join(filters)]
         if not audio_only and not copy_video and media.fps > 30.01:
             args += ["-r", "30"]
