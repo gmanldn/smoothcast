@@ -47,6 +47,17 @@ data loss, security, a crash or hang of core casting, or a broken release/update
 **P1** user-visible bug or core gap; **P2** improvement; **P3** cleanup. Never
 duplicate a closed fix.
 
+**P0 definition (owner reset, 24 Dec 2026, #9200; this list wins over the rubric
+wording above and below).** P0 is only: (a) playback fails or stops for a
+supported file and receiver; (b) user data or queue state is lost; (c) a
+security or privacy promise in [PRODUCT.md](PRODUCT.md) is broken; (d) install
+or update leaves the app unusable; (e) a `CI_BLOCKED` or `release-blocker` item.
+Features and hardening are P1 at most. `now` is reserved for `CI_BLOCKED` items,
+roadmap tickets marked `now` and P0 items already in flight. Every new issue
+takes one of the ten [roadmap milestones](https://github.com/gmanldn/smoothcast/milestones).
+Check with `python3 scripts/priority_triage.py` (read-only; `--apply
+approved.csv` changes labels from an owner-approved file).
+
 ### Query budget
 
 - Never request `body` (or comment bodies) for a list. Use the digest, then one
