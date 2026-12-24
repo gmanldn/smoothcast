@@ -1035,3 +1035,8 @@ def test_artisan_controls_sit_behind_one_advanced_disclosure_and_nothing_is_lost
         assert f'id="audioSetting-{key}"' in advanced and f'id="audioSetting-{key}"' not in visible
     assert 'class="audio-help"' not in PANEL and "Not in the browser yet" in advanced
     assert 'get("audioShapingAdvanced")' in audio.SCRIPT
+
+
+def test_style_comments_name_issues_without_a_hash():
+    # "#9073" in a comment reads as a hex colour to the token check above (issue 9163).
+    assert not re.findall(r"/\*(?:(?!\*/).)*?#\d{4,6}", audio.STYLE, re.S)

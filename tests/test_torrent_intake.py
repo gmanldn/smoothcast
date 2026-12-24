@@ -110,6 +110,7 @@ const elements={linkInput:{value:"",dispatchEvent(){},scrollIntoView(){}},linkSu
 const $=id=>elements[id];
 let csrf="s",stalePage=false;const on={};
 const showError=()=>{},openLinkAcquisition=()=>{};
+const location={hash:"#linkAcquisition"},addEventListener=()=>{};
 const post=()=>assert.fail("no torrent file here"),fileUnits=()=>"",endQuickCastFlow=()=>{};
 const document={addEventListener:(n,f)=>{on[n]=f}},window={addEventListener:(n,f)=>{on[n]=f}};
 """
@@ -149,6 +150,7 @@ const $=id=>elements[id];
 let csrf="s",quickCastIntent=true,ended=0;const posts=[],shown={};
 const endQuickCastFlow=()=>{ended++};
 const showError=(id,text)=>{shown[id]=text},openLinkAcquisition=()=>{},fileUnits=n=>n+" B";
+const location={hash:"#linkAcquisition"},addEventListener=()=>{};
 const post=async(path,body)=>{posts.push([path,body]);return {url:"magnet:?xt=urn:btih:"+"a".repeat(40),name:"film.mkv",size:8}};
 globalThis.DataTransfer=class{constructor(){this.files=[];this.items={add:f=>this.files.push(f)}}};
 """
@@ -168,6 +170,27 @@ setTimeout(()=>{
   assert(shown.uploadStatus.includes("film.mkv"));
   picker.files=[file("b.torrent")];assert.equal(takeTorrentFiles(),true);assert.equal(picker.value,"");
 },20);
+"""
+    result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_an_inspect_timeout_does_not_claim_a_download_may_have_started():
+    html = portal._HTML
+    script = html[html.index("async function post(path,body){"):html.index("async function postWhenAllowed(")]
+    harness = """
+const assert=require("node:assert/strict");
+const stalePage=false,csrf="s",clientHeaders={};
+const retryAfterSeconds=()=>1,waitCopy=()=>"",showUpdateNotice=()=>{},refresh=()=>{};
+globalThis.setTimeout=fire=>{queueMicrotask(fire);return 1};globalThis.clearTimeout=()=>{};
+globalThis.fetch=(path,options)=>new Promise((_,reject)=>options.signal.addEventListener("abort",()=>reject(Error("aborted"))));
+"""
+    checks = """
+(async()=>{
+  await assert.rejects(post("/api/link-jobs/inspect",{}),/torrent file timed out[.] Nothing was added/);
+  await assert.rejects(post("/api/link-jobs",{}),/may have succeeded/);
+})().catch(error=>{console.error(error);process.exit(1)});
 """
     result = subprocess.run(["node", "-e", harness + script + checks], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
