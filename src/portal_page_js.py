@@ -2582,7 +2582,7 @@ function renderRoomIdentity(room){
   if(!canRename&&hostControls)hostControls.hidden=true;
   if(canRename)void loadHostSettings();
   const magnetSettings=$("magnetSettingsPanel");
-  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false}}
+  if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;void window.scLoadSharedFind?.()}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
   if(renameLink)renameLink.hidden=!canRename;
   if(renameForm)renameForm.hidden=!canRename;
@@ -4240,6 +4240,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
+    if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks(q);
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}

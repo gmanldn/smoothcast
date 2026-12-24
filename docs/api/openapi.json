@@ -365,6 +365,35 @@
             "minimum": 1,
             "type": "integer"
           },
+          "search_links": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "guests": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                "on": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "maxLength": 512,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "url",
+                "on"
+              ],
+              "type": "object"
+            },
+            "maxItems": 24,
+            "type": "array"
+          },
           "tracker_lists": {
             "additionalProperties": {
               "type": "boolean"
@@ -1445,6 +1474,37 @@
         "summary": "Search film and TV catalogues for a typed title of the unrecognised stream now playing",
         "tags": [
           "room"
+        ]
+      }
+    },
+    "/api/find/links": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "The ticked torrent search links the host shows to guests",
+        "tags": [
+          "search"
         ]
       }
     },
