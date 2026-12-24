@@ -186,6 +186,7 @@ FAMILY_REASONS = {
     "src/art_source.py": "artwork: derives local image sources only; it never opens a URL or socket (audited #2890)",
     "src/update_release_notes.py": "release notes: parses the local CHANGELOG.md, never the network (audited #2890)",
     "src/mesh_file_wire.py": "only imports http.client.HTTPResponse for parsing a peer reply; the connection is opened by egress-gated mesh_files/mesh_library (audited #2890)",
+    "src/playlist_formats.py": "playlist parsing: imports only url2pathname to read file:// entries; it never opens a URL or socket (audited Refs #9139)",
     "src/find_extras.py": "daily source check: fixed public URLs fetched by an injected fetch() through the qualified link egress launcher; no user-supplied URL",
     "src/tracker_book.py": "tracker lists are fetched by an injected fetch() through the qualified link egress launcher (link_egress public-only proxy, hops re-checked per connection)",
     "src/link_egress.py": "link acquisition: public-only CONNECT proxy resolves the name itself, requires every answer public, connects to the checked IP and re-checks each new connection including redirect hops; egress.py reuses its is_public_address",
