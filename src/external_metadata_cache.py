@@ -61,7 +61,7 @@ def _text(value, maximum):
 def clean_record(value):
     """Keep bounded display facts backed by one stable, high-confidence identity."""
     kind = value.get("kind") if isinstance(value, dict) else None
-    if not isinstance(value, dict) or kind not in {"film", "series", "episode", "music"}:
+    if not isinstance(kind, str) or kind not in {"film", "series", "episode", "music"}:
         return None
     title = _text(value.get("title"), 160)
     if title is None or any(ch in "/\\@" for ch in title):
@@ -70,8 +70,7 @@ def clean_record(value):
     if type(year) is not int or not 1920 <= year <= 2049:
         year = None
     runtime = value.get("runtime")
-    if (type(runtime) not in (int, float) or not math.isfinite(runtime)
-            or not 0 < runtime <= 7 * 86400):
+    if type(runtime) not in (int, float) or not 0 < runtime <= 7 * 86400:
         runtime = None
     description = _text(value.get("description"), 500)
     if description is not None:
@@ -108,8 +107,7 @@ def clean_record(value):
             or type(episode) is not int or not 1 <= episode <= 999):
         season = episode = None
     confidence = value.get("confidence")
-    if (type(confidence) not in (int, float) or not math.isfinite(confidence)
-            or not MIN_IDENTITY_CONFIDENCE <= confidence <= 1.0):
+    if type(confidence) not in (int, float) or not MIN_IDENTITY_CONFIDENCE <= confidence <= 1.0:
         return None
     match_basis = value.get("match_basis")
     if not isinstance(match_basis, str) or match_basis not in _MATCH_BASES:
