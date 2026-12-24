@@ -410,7 +410,7 @@ def test_magnet_is_listed_from_the_journal_without_secrets_or_actions(tmp_path):
         links.close()
         release.set()
         deadline = time.monotonic() + 5
-        while links.snapshot()[0]["stage"] in ("pending", "resolving") and time.monotonic() < deadline:
+        while links._journal is not None and time.monotonic() < deadline:  # the old worker holds the lock
             time.sleep(0.02)
 
         rig.server.link_jobs = links = jobs()
