@@ -4080,10 +4080,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null;
+  let workBox=null,worksHeld=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4272,6 +4272,38 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
   }
+  // The recognised film the person typed goes above the video results. It moves
+  // once per query, never from under the pointer and never past video rows in use.
+  function placeWorks(records){
+    const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
+    if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
+      ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
+    worksHeld=panel.matches(":hover")
+      ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
+    if(!worksHeld)videoPanel.before(workBox);
+  }
+  // An exact title, or one a typing slip away. A cast-member match is not a title.
+  function filmTitleHit(work,query){
+    if(!work||work.kind!=="film"||work.matched_person||typeof work.title!=="string")return false;
+    const plain=text=>text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/^the /,"");
+    const title=plain(work.title),typed=plain(query);
+    return work.match_rank===2||title===typed||(work.match_rank===0&&typingSlip(title,typed));
+  }
+  // Edit distance with swapped neighbours as one slip: at most one per five letters.
+  function typingSlip(a,b){
+    const limit=Math.max(1,Math.floor(a.length/5));
+    if(a.length<4||Math.abs(a.length-b.length)>limit)return false;
+    let before=[],above=Array.from({length:b.length+1},(_,j)=>j);
+    for(let i=1;i<=a.length;i++){
+      const line=[i];
+      for(let j=1;j<=b.length;j++){
+        line[j]=Math.min(above[j]+1,line[j-1]+1,above[j-1]+(a[i-1]===b[j-1]?0:1));
+        if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])line[j]=Math.min(line[j],before[j-2]+1);
+      }
+      before=above;above=line;
+    }
+    return above[b.length]<=limit;
+  }
   // Metadata works are independent of acquisition rows. A work has no
   // queue action until an authorised variant has been bound to its identity.
   function showWorks(works,coverage=null){
@@ -4296,7 +4328,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const prior=previous.get(kind);
       group.className="find-work-group";group.dataset.kind=kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length);
+      // Long Music and Books lists start closed; the count stays on the summary.
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
       const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
@@ -4527,7 +4560,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
-        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);return}
+        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         if(!progressBox){
           progressBox=document.createElement("ul");
@@ -4573,6 +4606,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
+      placeWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
