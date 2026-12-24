@@ -172,7 +172,7 @@ def live() -> int:
     for example in EXAMPLES:
         refused = []
 
-        def fetch(url):
+        def fetch(url, refused=refused):
             try:
                 reply = catalogue_https.shared_json(url, lambda: False, time.monotonic() + 8)
             except (OSError, ValueError) as exc:

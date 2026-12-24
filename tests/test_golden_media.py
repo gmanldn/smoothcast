@@ -15,11 +15,11 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import golden_media as golden  # noqa: E402
-import portal_external_identify  # noqa: E402
-import portal_uploads  # noqa: E402
-from test_find_regress_tmdb import Magnets  # noqa: E402
-from test_portal import PIN, PortalRig  # noqa: E402
+import golden_media as golden
+import portal_external_identify
+import portal_uploads
+from test_find_regress_tmdb import Magnets
+from test_portal import PIN, PortalRig
 
 
 class Provider(Magnets):
