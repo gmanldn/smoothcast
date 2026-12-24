@@ -537,6 +537,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_listing(args, scanned, matched, shown, *, counts=False):
+    payload = {"repository": args.repo, "state": args.state,
+               "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "scanned": len(scanned), "matched": len(matched)}
+    if counts:
+        payload["counts"] = priority_counts(matched)
+    payload["issues"] = shown
+    print(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -605,16 +615,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 candidates = eligible
             ordered = sort_for_next(candidates)
             landed = recently_landed()
-            fresh = [i for i in ordered if i["number"] not in landed]
-            if len(fresh) != len(ordered):
-                print(f"{len(ordered) - len(fresh)} ticket(s) already referenced by merged develop "
+            already_landed = sum(i["number"] in landed for i in ordered)
+            if already_landed:
+                print(f"{already_landed} ticket(s) already referenced by merged develop "
                       "work were ranked last; verify before coding.", file=sys.stderr)
             selected = deprioritise_landed(ordered, landed)[:1]
             if args.json:
-                now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                print(json.dumps({"repository": args.repo, "state": args.state, "generated_at": now,
-                                  "scanned": len(scanned), "matched": len(matched),
-                                  "issues": selected}, ensure_ascii=False, separators=(",", ":")))
+                _print_listing(args, scanned, matched, selected)
             elif selected:
                 print(format_issue(selected[0]))
                 print(f"Read it with: python3 scripts/ticket_digest.py --show {selected[0]['number']}")
@@ -624,11 +631,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         shown = sort_for_listing(matched)[: clamp_limit(args.limit)]
         if args.json:
-            now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            print(json.dumps({"repository": args.repo, "state": args.state, "generated_at": now,
-                              "scanned": len(scanned), "matched": len(matched),
-                              "counts": priority_counts(matched), "issues": shown},
-                             ensure_ascii=False, separators=(",", ":")))
+            _print_listing(args, scanned, matched, shown, counts=True)
             return 0
 
         print(summary_line(args.repo, args.state, len(scanned), len(matched), matched))
