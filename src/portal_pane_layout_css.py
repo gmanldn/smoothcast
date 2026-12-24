@@ -47,7 +47,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar .brand{min-width:min-content}
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
  #appBar #barNow{flex:1 1 0;min-width:48px}
- /* A wide font or enlarged text must not push the page sideways: Update ellipsizes first (#9073). */
+ /* A wide font or enlarged text must not push the page sideways: Update ellipsizes first (issue 9073). */
  #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
  #appBar .brand,#appBar #projectHeaderControl,#appBar #receiverChip{flex-shrink:999}
 }
@@ -89,7 +89,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 #appBar .site-tagline::before{content:"-";flex:none}
 #appBar .brand .site-mark{width:75px;height:75px}
 #appBar .brand .site-mark svg{width:51px;height:51px}
-/* #9017 (owner, 24 Dec): desktop keeps the tall 92px masthead and the 75px mark. Do not slim it. */
+/* Issue 9017 (owner, 24 Dec): desktop keeps the tall 92px masthead and the 75px mark. Do not slim it. */
 @media(max-width:560px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 /* Narrow phones (#8122): the logo steps down so the tagline clears the wordmark. */
 @media(max-width:379px){#appBar .brand{--masthead-brand-gap:4px}#appBar .brand h1{font-size:1.15rem}}
