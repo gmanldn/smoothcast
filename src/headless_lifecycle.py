@@ -26,6 +26,13 @@ def _log(message: str) -> None:
     print(f"smoothcast: {message}", file=sys.stderr)
 
 
+def _log_step(message: str) -> None:
+    """A slow or failed exit step: say so, and record it under the code telemetry counts."""
+    _log(message)
+    import error_log
+    error_log.log(message, code="runtime.shutdown_slow")
+
+
 def _save_or_say(save_state) -> None:
     """Run the exit save; a False durability result must not pass as a saved queue."""
     if save_state() is False:
@@ -72,7 +79,7 @@ class ShutdownHost:
         self.complete = False
         self._save_state = save_state
         self._stop_core = stop_core
-        self._plan = shutdown_plan.ShutdownPlan(log=_log)
+        self._plan = shutdown_plan.ShutdownPlan(log=_log_step)
         # portal_host_core.finish_shutdown reads the plan from this slot: the clean-exit
         # record must report the steps this exit actually ran.
         self._shutdown_plan_obj = self._plan
@@ -127,7 +134,8 @@ def shutdown(owner, *, save_state, stop_core, reason: str = "signal",
     if host._shutdown_refused or not host._closing:
         return host
     if session is not None and host.session is None:
-        if not session.stopped.wait(STOP_WAIT):
+        if not host._plan.measure("receiver_stop", lambda: session.stopped.wait(STOP_WAIT),
+                                  deadline=STOP_WAIT):
             _log("Receiver stop at exit did not finish in time")
             return host
         if not session.accepted:
