@@ -103,6 +103,20 @@ def _close(word: str, other: str) -> bool:
         None, word, other).ratio() >= 0.75)
 
 
+def _names_film(named: set, title: str, description: str, same) -> bool:
+    """The title carries the search, or the whole title plus words that describe it."""
+    heading = _words(title)
+    found = {word for word in named if any(same(word, other) for other in heading)}
+    if len(found) >= min(2, len(named)):
+        return True
+    # #dogma: "dogma kevin smith" is a one-word title and its director.
+    title_words = set(heading) - _FILLER
+    described = set(_words(description))
+    return bool(found and title_words
+                and all(any(same(word, other) for word in found) for other in title_words)
+                and all(word in described for word in named - found))
+
+
 def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
     ranked, named = [], set(wanted) - _FILLER or set(wanted)
     for page in pages.values():
@@ -115,10 +129,8 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
             continue
         year = _DESCRIBED.match(description)
         title = " ".join(title.split())[:160]
-        # The title itself must carry the search; other words may name people.
         if (not year or not title or not title.isprintable() or _ADULT.search(description)
-                or sum(any(same(word, other) for other in _words(title))
-                       for word in named) < min(2, len(named))):
+                or not _names_film(named, title, description, same)):
             continue
         index = page.get("index")
         ranked.append((index if type(index) is int else len(pages), {
