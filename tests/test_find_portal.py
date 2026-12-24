@@ -379,9 +379,12 @@ def test_magnets_are_copyable_without_acquisition_worker():
     html = page()
     assert 'copy.textContent="Copy magnet"' in html
     assert 'link.value="magnet:?xt=urn:btih:"+result.id' in html
-    assert 'navigator.clipboard.writeText(link.value)' in html
+    # #8950: copying goes through the shared helper, which also works over plain http.
+    assert 'await copyField(link)' in html
+    assert 'navigator.clipboard.writeText(field.value)' in html
+    assert 'document.execCommand("copy")' in html
     assert "no qualified download worker available" in html
-    assert 'link.select()' in html
+    assert 'field.hidden=false;field.focus();field.select()' in html
 
 
 FIND_HARNESS = r"""

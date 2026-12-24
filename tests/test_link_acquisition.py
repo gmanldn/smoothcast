@@ -829,7 +829,7 @@ def test_youtube_find_browser_selects_and_retries_same_queue_request():
     harness = r"""
 const assert=require("node:assert/strict");
 class Element{
-  constructor(){this.children=[];this.events={};this.checked=false;this.hidden=true;this.value="";}
+  constructor(){this.children=[];this.events={};this.dataset={};this.checked=false;this.hidden=true;this.value="";}
   addEventListener(name,cb){this.events[name]=cb}
   setAttribute(){}
   append(...items){this.children.push(...items)}
