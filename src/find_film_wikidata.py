@@ -61,16 +61,40 @@ def _both(first, second) -> tuple:
     return one, done[0] if done else None
 
 
+def _term(terms, field):
+    values = terms.get(field) if isinstance(terms, dict) else None
+    first = values[0] if isinstance(values, list) and values else None
+    return first if isinstance(first, str) and first.strip() else None
+
+
+def _merge_pages(primary: dict, shared: dict) -> dict:
+    """Union independent language observations without mutating provider data."""
+    pages = {}
+    for key in dict.fromkeys((*primary, *shared)):
+        first, second = primary.get(key), shared.get(key)
+        first = first if isinstance(first, dict) else {}
+        second = second if isinstance(second, dict) else {}
+        if not first and not second:
+            continue
+        # Never borrow terms across conflicting entity identities.
+        if first.get("title") and second.get("title") and first["title"] != second["title"]:
+            second = {}
+        page = dict(first or second)
+        terms = {}
+        for field in ("label", "description"):
+            value = _term(first.get("entityterms"), field) or _term(second.get("entityterms"), field)
+            if value is not None:
+                terms[field] = [value]
+        page["entityterms"] = terms
+        pages[key] = page
+    return pages
+
+
 def _search(text: str, fetch) -> dict:
     """English titles, plus those Wikidata stores only as "all languages"."""
     pages, shared = map(_pages, _both(lambda: fetch(url(text)),
                                       lambda: fetch(url(text, "mul"))))
-    for key, page in pages.items():
-        if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label"):
-            label = ((shared.get(key) or {}).get("entityterms") or {}).get("label")
-            if label:
-                page.setdefault("entityterms", {})["label"] = label
-    return pages
+    return _merge_pages(pages, shared)
 
 
 def _close(word: str, other: str) -> bool:
@@ -85,8 +109,8 @@ def _rows(pages: dict, wanted: list[str], same=str.__eq__) -> list[dict]:
         terms = page.get("entityterms") if isinstance(page, dict) else None
         if not isinstance(terms, dict):
             continue
-        title = next(iter(terms.get("label") or []), None)
-        description = next(iter(terms.get("description") or []), None)
+        title = _term(terms, "label")
+        description = _term(terms, "description")
         if not isinstance(title, str) or not isinstance(description, str):
             continue
         year = _DESCRIBED.match(description)
@@ -148,12 +172,7 @@ def _cast_films(wanted: list[str], fetch, cancelled) -> list[dict]:
                                       lambda: fetch(_query_url(search, "mul"))))
     if cancelled():
         return []
-    for key, page in pages.items():
-        if isinstance(page, dict) and not (page.get("entityterms") or {}).get("label"):
-            fallback = ((shared.get(key) or {}).get("entityterms") or {}).get("label")
-            if fallback:
-                page.setdefault("entityterms", {})["label"] = fallback
-    rows = _rows(pages, [])
+    rows = _rows(_merge_pages(pages, shared), [])
     for row in rows:
         row["matched_person"] = label
     return rows[:20]
