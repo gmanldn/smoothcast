@@ -37,6 +37,8 @@ class _Transaction:
         self._owner_thread = current_thread()
         self._replace_attempted = False
         self._restore_attempted = False
+        self._replace_completed = False
+        self._restore_completed = False
 
     def _check(self, *, pending=False):
         if not self.active:
@@ -56,6 +58,12 @@ class _Transaction:
 
     def record(self, phase):
         self._check()
+        # A terminal receipt must not erase unresolved intent after an
+        # ambiguous manager effect or before the required effect occurred.
+        if ((phase == "cancelled" and self._replace_attempted)
+                or (phase == "committed" and (not self._replace_completed or self._restore_attempted))
+                or (phase == "rolled_back" and not self._restore_completed)):
+            return False
         return self.journal.record(self.intent, phase)
 
     def replace(self):
@@ -66,6 +74,7 @@ class _Transaction:
         # follow a successful effect, so retrying is not safe.
         self._replace_attempted = True
         self.lifecycle.replace(self.request)
+        self._replace_completed = True
 
     def restore(self):
         self._check(pending=True)
@@ -73,6 +82,7 @@ class _Transaction:
             raise RuntimeError("service restoration out of sequence or already attempted")
         self._restore_attempted = True
         self.lifecycle.restore(self.request)
+        self._restore_completed = True
 
 
 class NativeLifecycleOwner:
