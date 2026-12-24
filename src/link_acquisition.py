@@ -1897,10 +1897,10 @@ class CommandProvider:
             stage("resolving")
             self._run(tool, [*common, "--bt-metadata-only=true", "--bt-save-metadata=true",
                              "--", source.url], directory, cancelled, progress, deadline)
-            metadata = directory / (source.identity + ".torrent")
-            if not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_size > 2 * 1024**2:
+            torrent_file = directory / (source.identity + ".torrent")
+            if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
-            selected = inspect_torrent(metadata.read_bytes(), source.identity)
+            selected = inspect_torrent(torrent_file.read_bytes(), source.identity)
             if selected.size > limit:
                 raise LinkError(413, "The download is larger than its allowance.")
             clean = directory / "verified-source.torrent"
