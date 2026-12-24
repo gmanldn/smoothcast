@@ -553,6 +553,8 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
     room = Room([])
     # A synthetic provider: the real Magnet button, no catalogue or peer contacted.
     room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
     try:
         with chromium() as browser:
             host = _settled_host(browser, room, (width, 900))
