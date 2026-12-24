@@ -362,6 +362,7 @@ py-modules = [
     "magnet_cache",
     "magnet_catalogue",
     "magnet_index_migration",
+    "magnet_provider_defs",
     "magnet_settings_view",
     "magnet_sources",
     "managed_bytecode",
