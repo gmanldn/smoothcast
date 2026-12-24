@@ -798,6 +798,18 @@
         ],
         "type": "object"
       },
+      "TorrentFile": {
+        "properties": {
+          "torrent": {
+            "contentEncoding": "base64",
+            "type": "string"
+          }
+        },
+        "required": [
+          "torrent"
+        ],
+        "type": "object"
+      },
       "UploadAnnounce": {
         "properties": {
           "files": {
@@ -1821,6 +1833,50 @@
           }
         ],
         "summary": "Cancel your pending or downloading acquisition",
+        "tags": [
+          "acquisition"
+        ]
+      }
+    },
+    "/api/link-jobs/inspect": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TorrentFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Recognise a .torrent file as its magnet link; creates no job",
         "tags": [
           "acquisition"
         ]

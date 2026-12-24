@@ -771,6 +771,7 @@ py-modules = [
     "torrent_deadlines",
     "torrent_engine_qualification",
     "torrent_frontier",
+    "torrent_intake",
     "torrent_metadata_cache",
     "torrent_requests",
     "torrent_swarm_sim",
