@@ -471,7 +471,9 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
             assert all(e == "POST /api/login -> 401" for e in guest.http_errors), guest.http_errors
-            assert shared == [], "the room's own computer must not use the guest read across a re-login"
+            # Open house signs the owner in at once, so no guest read may straddle that. A PIN room
+            # renders this computer as a guest until the PIN is typed, and a guest may read the links.
+            assert pin_required or shared == [], "the room's own computer must not use the guest read"
             guest.context.close()
     finally:
         room.close()
