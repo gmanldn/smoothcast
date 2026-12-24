@@ -158,7 +158,7 @@ def test_web_change_detector_observes_only_declared_fields():
     web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year", "muted"}
     # The daemon additionally publishes provisional runtime and startup state.
     # Verify the actual producer, rather than treating new SSE fields as unchecked exceptions.
-    headless_only = {"duration_provisional", "starting"}
+    headless_only = {"duration_provisional", "starting", "cast_takeover"}
     status = source_scan.function("status", owner="HeadlessPortalHost").node
     produced = {key.value for node in ast.walk(status) if isinstance(node, ast.Dict)
                 for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)}

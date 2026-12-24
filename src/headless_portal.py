@@ -83,6 +83,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         self._save = save
         self._room_service = owner.room
         self._closing = False
+        self._casting = threading.local()  # the caster of the portal operation on this thread
         self._portal: object | None = None
         self._preview_scope = None
         self._youtube_metadata = youtube_queue_metadata.QueueYouTubeMetadata(
@@ -219,6 +220,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if native_youtube.video_id(path) and not getattr(port, "NATIVE_YOUTUBE", False):
             return "This video needs a compatible Cast TV. Choose one or open it in YouTube."
         kwargs = {"expected_port": expected_port} if expected_port is not None else {}
+        caster = getattr(self._casting, "caster", None)
+        if caster is not None:  # who asked: a different person may wait as next up (#8818)
+            kwargs["caster"] = caster
         reply = self.owner.handle("play", {"media": str(path), "start": start}, **kwargs)
         self._publish_portal_status()
         if reply.get("accepted"):
@@ -294,6 +298,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 **self.owner.receiver_audio(),
                 "busy": False, "last_error": self.owner.last_error,
                 "cast_recovery": self.owner.recovery_offer(closing=self._closing),
+                "cast_takeover": self.owner.takeover_view(),
                 "position": position, "rate": rate, "duration": duration, "can_seek": confirmed > 0,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
