@@ -16,6 +16,7 @@ import socket
 import stat
 import signal
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -1209,6 +1210,20 @@ class PidHandle:
         return 0
 
 
+def _kill_windows_tree(pid: int) -> bool:
+    """End *pid* and its children; a launcher such as Chocolatey's ffmpeg shim leaves them running."""
+    taskkill = pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+    try:
+        return subprocess.run(
+            [str(taskkill), "/PID", str(pid), "/T", "/F"], timeout=4, check=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError) as exc:
+        _ATTEMPT_LOG.debug("taskkill failed (%s); signalling the leader", exc)
+        return False
+
+
 def _signal_group_or_proc(proc, sig: int) -> None:
     """Signal the whole process group of a child we started in its own session."""
     pid = getattr(proc, "pid", 0)
@@ -1221,6 +1236,9 @@ def _signal_group_or_proc(proc, sig: int) -> None:
             return
         except OSError as exc:  # not a group leader / already gone: signal the leader itself
             _ATTEMPT_LOG.debug("process-group signal failed (%s); signalling the leader", exc)
+    elif sys.platform == "win32" and type(pid) is int and pid > 1 and isinstance(proc, subprocess.Popen):
+        if _kill_windows_tree(pid):
+            return
     if sig == getattr(signal, "SIGKILL", None) or not hasattr(proc, "terminate"):
         proc.kill()
     else:
