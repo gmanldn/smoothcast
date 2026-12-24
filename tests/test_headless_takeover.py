@@ -411,3 +411,27 @@ def test_try_again_works_through_the_pages_own_recover_operation():
     assert host._portal_handle("recover", {"token": pressed})
     rig.run()
     assert rig.item() == "bob.mp4"
+
+
+def test_a_return_that_also_fails_leaves_the_failed_caster_their_try_again():
+    rig = stuck_then_jumped_unsent()
+    rig.tv.fail.update({"ann.mp4", "bob.mp4"})  # a dead TV refuses the return too (#9160)
+    rig.run()
+    assert rig.card() == {"waiting": "", "failed": FAILURE, "remembered": None}
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    assert rig.owner.recover(offer(rig)["token"]) is None
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4", "bob.mp4"] and rig.item() == "bob.mp4"
+
+
+def test_a_refused_seek_of_the_returned_cast_is_recovered_as_its_own():
+    rig = bob_fails()
+    rig.tv.fail.add("ann.mp4")
+    assert rig.owner.handle("play", {"media": "ann.mp4"})["accepted"]  # reloaded, then refused
+    rig.run()
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    assert rig.owner.recover(offer(rig)["token"]) is None
+    rig.run()
+    assert rig.item() == "ann.mp4"

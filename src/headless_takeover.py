@@ -89,6 +89,7 @@ class TakeoverMixin:
         self._cancel_tick: Callable[[], None] | None = None
         self._retry: _Retry | None = None
         self._notice = ""  # the failure shown on the card while it is still ``last_error``
+        self._returning = False  # the current LOAD is the automatic return, the failure kept
 
     def _cast_locked(self, port, media: str, start: float, caster: Caster) -> dict:
         state = self.room.snapshot()["playback"]
@@ -137,6 +138,7 @@ class TakeoverMixin:
     def _track_locked(self, media: str, cast: Cast | None) -> None:
         """Every LOAD passes here. One the policy did not start replaces what it tracks,
         unless it reloads the same media (seek, lighter picture)."""
+        self._returning = False
         if cast is None:
             tracked = self._tracked
             request = self._requests.get(tracked.intent.command_id) if tracked else None
@@ -169,6 +171,7 @@ class TakeoverMixin:
             return False
         returned = self._tracked
         if request is not None and failure and returned is not None and returned.intent == primed:
+            self._returning = True
             self._notice = self.last_error = f"{request.caster.name}: {failure}"
             if retry:
                 self._retry = _Retry(request.media, request.start if position is None else position,
@@ -183,6 +186,10 @@ class TakeoverMixin:
     def _retry_blocked(self) -> bool:
         return (self.room.snapshot()["playback"]["owner"] not in (None, _CORE)
                 or self.external.active())
+
+    def takeover_returned(self) -> bool:
+        """The remembered cast was returned after a failure and that failure is still kept."""
+        return self._retry is not None
 
     def takeover_retry_offer(self, *, closing: bool = False) -> dict | None:
         """The displaced caster's Try again, shaped like ``status.cast_recovery``."""

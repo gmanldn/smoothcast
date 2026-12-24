@@ -8,6 +8,7 @@ import threading
 
 import pytest
 
+import cast_takeover
 import headless_owner
 import headless_portal as hp
 import portal_cast_upload
@@ -197,3 +198,105 @@ def test_a_late_refusal_is_not_recast_to_a_receiver_the_guest_did_not_confirm(re
 def test_upload_target_is_unchanged_for_the_room(served):
     assert served.server.dispatch("upload_target", {})["active"] is True
     assert threading.current_thread() is threading.main_thread()
+
+
+@pytest.fixture
+def two_guests(request, tmp_path, monkeypatch):
+    """Ann is casting, then Bob's early upload cast waits and takes the TV; its LOAD is not run yet."""
+    roots, original, pending, ticks, now = [], portal_uploads.UploadManager, [], [], [1000.0]
+
+    def manager(*, active_playback_path):
+        made = original(tmp_path, disk_usage=lambda p: None, active_playback_path=active_playback_path)
+        roots.append(made.root)
+        return made
+
+    class Picky(Port):
+        GROWING_INPUTS = True
+
+        def __init__(self):
+            super().__init__()
+            self.refused = set()
+
+        def load(self, media):
+            self.loaded.append(media)
+            return media not in self.refused
+
+    def schedule(delay, work):
+        entry = (now[0] + delay, work)
+        ticks.append(entry)
+        return lambda: ticks.remove(entry) if entry in ticks else None
+
+    def wait(seconds):
+        now[0] += seconds
+        for entry in list(ticks):
+            if entry[0] <= now[0] and entry in ticks:
+                ticks.remove(entry)
+                entry[1]()
+
+    def run():
+        while pending:
+            pending.pop(0)()
+
+    monkeypatch.setattr(hp.portal_uploads, "UploadManager", manager)
+    port = Picky()
+    owner = headless_owner.HeadlessOwner(port=port, spawn=lambda work: pending.append(work) or True,
+                                         clock=lambda: now[0], schedule=schedule)
+    room = hp.HostedPortal(hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None),
+                           ("127.0.0.1", 0), "246810")
+    room.port_fake, room.upload_root, room.wait, room.run = port, roots[0], wait, run
+    room.server.session_key_active = lambda key: True
+    room.server.session_display_name = lambda key: key.title()
+    room.ann, first = upload(room, name="ann.wav", _portal_auth_key="ann",
+                             early=getattr(request, "param", False))
+    room.server.dispatch("cast_upload", first)
+    room.bob, room.payload = upload(room, name="bob.wav", early=True, _portal_auth_key="bob")
+    room.server.dispatch("cast_upload", room.payload)
+    wait(cast_takeover.STUCK_AFTER)  # Ann's LOAD never confirmed: Bob takes the TV
+    yield room
+    room.close()
+
+
+def settle(room):
+    room.wait(max(cast_takeover.COOLDOWN, cast_takeover.STUCK_AFTER))
+    room.run()
+
+
+def assert_ann_keeps_the_tv(room):
+    assert room.port_fake.loaded == [room.bob, room.ann] and room.host.now_playing == room.ann
+    card = room.host.owner.takeover_view()
+    assert card["waiting"] == "" and card["failed"].startswith("Bob: ")
+    assert room.host.owner.recovery_offer()["label"] == "Try again"
+
+
+def test_a_refused_guest_whose_upload_finished_does_not_retake_the_tv(two_guests):
+    room = two_guests
+    room.port_fake.refused.add(room.bob)
+    room.payload["early"] = False
+    assert room.server.dispatch("cast_upload", room.payload) == portal_cast_upload.DUPLICATE_MESSAGE
+    room.server.uploads.recovery_target = lambda upload_id, media: room.payload["cast_target"]
+    room.run()
+    assert_ann_keeps_the_tv(room)
+    settle(room)
+    assert_ann_keeps_the_tv(room)
+
+
+def test_a_refused_guest_whose_upload_finishes_later_does_not_retake_the_tv(two_guests):
+    room = two_guests
+    room.port_fake.refused.add(room.bob)
+    room.run()  # refused while the bytes are still arriving
+    assert_ann_keeps_the_tv(room)
+    room.payload["early"] = False
+    assert room.server.dispatch("cast_upload", room.payload) == portal_cast_upload.DUPLICATE_MESSAGE
+    settle(room)
+    assert_ann_keeps_the_tv(room)
+
+
+@pytest.mark.parametrize("two_guests", [False, True], indirect=True, ids=["ann-finished", "ann-early"])
+def test_a_dead_tv_does_not_recast_the_returned_guest_over_the_others_try_again(two_guests):
+    room = two_guests
+    room.port_fake.refused.update({room.ann, room.bob})
+    room.server.uploads.recovery_target = lambda upload_id, media: room.payload["cast_target"]
+    room.run()
+    assert room.port_fake.loaded == [room.bob, room.ann] and room.host.now_playing is None
+    assert room.host.owner.takeover_view()["failed"].startswith("Bob: ")
+    assert room.host.owner.recovery_offer()["label"] == "Try again"
