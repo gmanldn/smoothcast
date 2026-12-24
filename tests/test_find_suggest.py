@@ -270,3 +270,28 @@ def test_typed_operators_never_reach_the_film_only_search():
                      ("alie%2A", "Alie%2A"), ("alie%2A", "-alie%2A"), ("alie%2A", "a%7Cb%2A")):
         with pytest.raises(ValueError):
             catalogue_https.endpoint(base.replace(old, new))
+
+
+def test_the_film_fill_leaves_the_main_search_its_budget_while_someone_types():
+    """#9297: two film reads a keystroke emptied the bucket, so the finished title got nothing."""
+    now = [0.0]
+    lookups = find_suggest.Lookups(clock=lambda: now[0])
+    main, films = [], []
+
+    def fetch(url):
+        if "gsrsort=" in url:
+            films.append(url)
+            return {"query": {"pages": {}}}
+        main.append(url)
+        return {"search": WIKIDATA["search"][:1]}
+
+    typed = ["godfather"[:n] for n in range(3, 10)]
+    for text in typed:  # a steady typist: each pause is just long enough for the page to ask
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+        now[0] += 0.33
+    assert main == [find_suggest.wikidata_url(text) for text in typed]
+    assert films, "the film-only fill-in still runs"
+    for number in range(20):  # and it stays bounded
+        text = f"other {number}"
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+    assert len(films) <= 12
