@@ -131,6 +131,10 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
     def fetch(url):
         host, _ = catalogue_https.endpoint(url)
         params = parse_qs(urlsplit(url).query)
+        if host == "www.wikidata.org":
+            assert params["action"] == ["wbsearchentities"]
+            calls.append("exact-film")
+            return {"search": []}
         media = params.get("media", ["tv"])[0]
         calls.append(media)
         barrier.wait(timeout=5)
@@ -155,7 +159,7 @@ def test_live_catalogue_search_fans_out_all_four_media_kinds(monkeypatch):
 
     try:
         rows = find_lookup.live_candidates("Example", fetch, lambda: False, time.monotonic() + 6)
-        assert set(calls) == {"movie", "tv", "music", "ebook"} and len(calls) == 4
+        assert set(calls) == {"movie", "tv", "music", "ebook", "exact-film"} and len(calls) == 5
         assert [row["kind"] for row in rows] == ["film", "series", "music", "music", "book", "book"]
         from find_classify import matching_works
         works = matching_works("Example", rows)
@@ -364,3 +368,96 @@ def test_find_harvest_is_bounded_and_cancellable(tmp_path):
     assert not path.exists()
     lookup.harvest("Example", rows, lambda: False)
     assert len(MetadataCache(path).search("Example")) == 8
+
+
+def test_blades_of_glory_exact_identity_survives_stalled_primary(monkeypatch):
+    import threading
+    import time
+    from urllib.parse import parse_qs, urlsplit
+
+    import catalogue_https
+    import find_lookup
+    import task_runtime
+    from find_classify import matching_works
+
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    release, started = threading.Event(), threading.Event()
+    calls = []
+    title = "Blades of Glory"
+
+    def claim(value):
+        return {"rank": "normal", "mainsnak": {
+            "snaktype": "value", "datavalue": {"value": value}}}
+
+    def fetch(url):
+        host, _ = catalogue_https.endpoint(url)
+        params = parse_qs(urlsplit(url).query)
+        if host == "www.wikidata.org":
+            if params["action"] == ["query"]:
+                # The independent actor/title search may also be running.
+                return {"batchcomplete": ""}
+            calls.append(params["action"][0])
+            if params["action"] == ["wbsearchentities"]:
+                return {"search": [{"id": "Q1212139", "label": title}]}
+            return {"entities": {"Q1212139": {
+                "labels": {"en": {"value": title}}, "claims": {
+                    "P31": [claim({"id": "Q11424"})],
+                    "P577": [claim({"time": "+2007-03-30T00:00:00Z", "precision": 11})]}}}}
+        if params.get("media") == ["movie"]:
+            started.set()
+            assert release.wait(5)
+        return [] if host == "api.tvmaze.com" else {"results": []}
+
+    def wait_with_primary_stalled(futures, timeout):
+        ordered = list(futures)
+        assert len(ordered) == 5 and started.wait(5)
+        for future in ordered[1:]:
+            future.result(timeout=5)
+        return set(ordered[1:]), {ordered[0]}
+
+    monkeypatch.setattr(find_lookup, "wait", wait_with_primary_stalled)
+    try:
+        rows = find_lookup.live_candidates(title, fetch, lambda: False, time.monotonic() + 6)
+        works = matching_works(title, rows)
+        assert [(row["title"], row["year"]) for row in works] == [(title, 2007)]
+        assert rows.coverage["film"] == "partial"
+        assert calls == ["wbsearchentities", "wbgetentities"]
+        assert "identity_id" not in works[0] and "magnet" not in works[0]
+    finally:
+        release.set()
+        runtime.shutdown(budget=5)
+
+
+def test_exact_film_observations_keep_primary_identity_and_partial_coverage():
+    from find_lookup import _merge_film_observations
+
+    apple = {"kind": "film", "title": "Blades of Glory", "year": 2007,
+             "provider": "Apple", "provider_id": 271407294}
+    wiki = {"kind": "film", "title": "blades of glory", "year": 2007,
+            "provider": "Wikidata"}
+    assert _merge_film_observations(([apple], "searched"), ([wiki], "searched")) == (
+        [apple], "searched")
+    assert _merge_film_observations(([], "unavailable"), ([wiki], "searched")) == (
+        [wiki], "partial")
+    assert _merge_film_observations(([], "searched"), ([], "unavailable")) == (
+        [], "partial")
+    assert _merge_film_observations(([], "unavailable"), ([], "unavailable")) == (
+        [], "unavailable")
+
+
+def test_malformed_wikidata_reply_is_not_successful_empty_search():
+    from external_identify import valid_catalogue
+    from find_film_wikidata import url
+
+    for bad in ({}, [], {"query": {}}, {"query": {"pages": []}},
+                {"batchcomplete": "", "error": {}}, {"batchcomplete": "", "continue": {}}):
+        assert not valid_catalogue(url("Blades of Glory"), bad)
+    for good in ({"batchcomplete": ""}, {"query": {"pages": {}}}):
+        assert valid_catalogue(url("Blades of Glory"), good)
+    search = "https://www.wikidata.org/w/api.php?action=wbsearchentities"
+    entities = "https://www.wikidata.org/w/api.php?action=wbgetentities"
+    assert valid_catalogue(search, {"search": []})
+    assert valid_catalogue(entities, {"entities": {}})
+    assert not valid_catalogue(search, {"results": []})
+    assert not valid_catalogue(entities, {"entities": []})

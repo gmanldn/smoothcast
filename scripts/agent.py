@@ -30,6 +30,7 @@ import time
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_adopt
 import agent_dispatch
 import agent_repair
 import agent_leases
@@ -2603,6 +2604,41 @@ def mypy_owed_note(cmd: list[str]) -> str:
     return f"mypy (UNVERIFIED; owed to batch certification: {', '.join(files) or 'whole gated scope'})"
 
 
+RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the base
+
+
+def debt_ratchets(base: str) -> tuple[str, set[str], str]:
+    """The hosted "Debt ratchets" job, run before queueing (#8387): same list, same base-red rule.
+
+    Returns ("ok" | "baseline" | "red" | "unverified" | "absent", files proven here, report).
+    """
+    listing = ROOT / "tests" / "static_ratchets.txt"
+    if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
+        return "absent", set(), ""
+    said, proven = [], True
+    head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
+    for script, extra in (("pr_ratchets.py", []), ("weak_test_delta.py", ["--head", head])):
+        res, unavailable = run_headless_check(
+            [sys.executable, f"scripts/ci/{script}", "--base", base, *extra], RATCHET_SECONDS)
+        if res is None:
+            return "unverified", set(), unavailable
+        if script == "pr_ratchets.py":
+            # Only a named new hit is red: a killed run or failed base checkout proves nothing.
+            if res.returncode and "NEW ratchet hit" not in res.stdout:
+                return "unverified", set(), res.stdout.strip()[-240:]
+            proven = "already red on develop" not in res.stdout
+        elif res.returncode not in (0, 1):
+            return "unverified", set(), res.stdout.strip()[-240:]
+        if res.returncode:
+            said.append(res.stdout)
+    if said:
+        return "red", set(), "".join(said)
+    if not proven:
+        return "baseline", set(), ""
+    lines = listing.read_text(encoding="utf-8").splitlines()
+    return "ok", {s for line in lines if (s := line.strip()) and not s.startswith("#")}, ""
+
+
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
                 skip: list[str] = ()) -> list[tuple[str, list[str]]]:
     """Checks for *changed*; *skip* drops test files already proven unchanged (ship reuse)."""
@@ -3399,6 +3435,39 @@ def published_patch_commit(sha: str, remote_tip: str) -> bool:
         and git("diff", "--name-only", sha + "^", sha, check=False).split() == ["src/version.py"])
 
 
+def generated_patch_commit(sha: str) -> bool:
+    """An exact coordinator PATCH allocation, wherever it now sits (e.g. a superseded candidate).
+
+    The content must be what ``ship_patch`` derives from the commit's own parent; a hand edit,
+    even under the marker subject, is not.
+    """
+    parents = git("show", "-s", "--format=%P", sha, check=False).split()
+    if (len(parents) != 1
+            or not git("show", "-s", "--format=%s", sha, check=False).strip().endswith(ship_patch.MARKER)
+            or git("diff", "--name-only", parents[0], sha, check=False).split() != ["src/version.py"]):
+        return False
+    before = git("show", f"{parents[0]}:src/version.py", check=False)
+    after = git("show", f"{sha}:src/version.py", check=False).strip()
+    try:
+        floor = ship_patch.parsed(after)[2] - 1  # the coordinator may skip published numbers
+        current = ship_patch.parsed(before)[2]
+        return after == ship_patch.shipment_source(
+            before, parents[0], patch_floor=floor if floor > current else None).strip()
+    except ship_patch.PatchAllocationError:
+        return False
+
+
+def release_metadata_edit(base: str, head: str, remote_tip: str) -> str:
+    """The first of src/version.py or CHANGELOG.md that *base*..*head* edits by hand, or ""."""
+    for path in ("src/version.py", "CHANGELOG.md"):
+        edits = git("log", "--full-history", "--no-merges", "--format=%H",
+                    f"{base}..{head}", "--", path).split()
+        if any(not (published_patch_commit(sha, remote_tip) or generated_patch_commit(sha))
+               for sha in edits):
+            return path
+    return ""
+
+
 def queued_followup(task: dict) -> str | None:
     """The open PR's head when this worktree only fast-forwards it with its owner's new work (#8842).
 
@@ -3832,6 +3901,10 @@ def cmd_recover(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_adopt(a: argparse.Namespace) -> int:
+    return agent_adopt.run(sys.modules[__name__], a)
+
+
 def own_stash_entries(branch: str | None) -> list[str]:
     """Shared-stash entries this worktree's branch created (#3562).
 
@@ -3987,12 +4060,9 @@ def _cmd_ship(a: argparse.Namespace) -> int:
         if not re.fullmatch(r"[0-9a-f]{40}", guard_base):
             print("cannot establish source ancestry; preserving worktree")
             return 6
-        for path in ("src/version.py", "CHANGELOG.md"):
-            edits = git("log", "--full-history", "--no-merges", "--format=%H",
-                        f"{remote_before}..{before}", "--", path).split()
-            if any(not published_patch_commit(sha, remote_branch_sha) for sha in edits):
-                print(f"RELEASE METADATA REFUSED: source history edits {path}")
-                return 6
+        if path := release_metadata_edit(remote_before, before, remote_branch_sha):
+            print(f"RELEASE METADATA REFUSED: source history edits {path}")
+            return 6
         if guard_base != remote_before:
             print("  source-only submission: coordinator will merge current develop")
         changed = [f for f in git("diff", "--name-only", "origin/develop...HEAD").split() if f]
@@ -4091,7 +4161,22 @@ def _cmd_ship(a: argparse.Namespace) -> int:
             if proven and not to_run:
                 print(f"  pytest (0 files): {len(proven)} proven unchanged test file(s) reused")
             ship_telemetry.mark("check_results")
-            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central]):
+            debt, ratcheted, report = debt_ratchets(guard_base)
+            if debt == "red":
+                print(summarize_output(report, "", 1, label="debt ratchets",
+                                       log_path=private_log_path("debt-ratchets", report)))
+                print("DEBT RATCHETS RED (new at this head; the hosted job would hold the PR); refusing shipment")
+                return abandon_generated(remote_before, 1)
+            if debt == "unverified":
+                unverified_checks.append("debt ratchets")
+                print(f"  debt ratchets: UNVERIFIED ({report}); the hosted job still enforces them")
+            elif debt == "ok":
+                checks_run.append("debt ratchets")
+                print("  debt ratchets: ok")
+            elif debt == "baseline":
+                unverified_checks.append("debt ratchets (red: baseline only)")
+                print("  debt ratchets: no new hit; some are already red on develop")
+            for label, cmd in plan_checks(changed, tests, near, skip=[*proven, *central, *(ratcheted - set(own))]):
                 started = time.time()
                 res, unavailable = run_headless_check(cmd, _MYPY_SECONDS if label == "mypy" else 0)
                 if res is None and label == "mypy":
@@ -5473,6 +5558,10 @@ def build_parser() -> argparse.ArgumentParser:
     rec = sub.add_parser("recover", help="non-force recovery: merge the pushed remote ticket branch into this worktree")
     rec.add_argument("number", type=int)
     rec.set_defaults(fn=cmd_recover)
+    adopt = sub.add_parser("adopt", help="take over an idle open ticket PR this host has no worktree for")
+    adopt.add_argument("number", type=int, help="issue number")
+    adopt.add_argument("--why", required=True, help="recorded on the PR")
+    adopt.set_defaults(fn=cmd_adopt)
     d = sub.add_parser("done")
     d.add_argument("number", type=int)
     d.add_argument("--why", required=True)

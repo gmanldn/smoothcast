@@ -67,7 +67,6 @@ LIVE_CSS += r"""
   border-color:color-mix(in srgb,var(--accent) 23%,var(--line));
 }
 #dashboard #homePanel #quickCastCard .primary-action{box-shadow:0 6px 15px color-mix(in srgb,var(--accent) 23%,transparent)}
-#appBar #updateBtn[data-update-ready="queued"]:disabled{opacity:1;color:var(--warn);border-color:color-mix(in srgb,var(--warn) 52%,var(--line))}
 #playback .np-overview:has(#livePoster[data-external="true"]:not([hidden]),#nowArt:not([hidden])){
   grid-template-columns:minmax(0,1fr) minmax(0,clamp(120px,24%,184px));
   gap:clamp(var(--sc-space-sm),1.2vw,var(--sc-space-lg));
@@ -124,18 +123,12 @@ LIVE_CSS += r"""
 #playback .np-timeline{padding:6px 9px;margin:var(--sc-space-sm) 0}
 #playback .np-audio{margin-top:6px;padding-top:6px}
 #playback .np-fine{margin-top:6px}
-#appBar #updateBtn{border-radius:var(--sc-radius-pill);min-height:44px;max-width:13rem;line-height:1.16}
-#appBar #updateBtn:not([hidden]){display:inline-block}
-#appBar #updateBtn[data-status-detail]:not([data-status-detail=""])::after{content:attr(data-status-detail);display:block;font-size:.67rem;font-weight:500;opacity:.85;margin-top:2px}
-#appBar #updateBtn[data-status-tone="warn"]{border-color:var(--warn);color:var(--warn)}
-#appBar #updateBtn[data-status-tone="ok"]{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));color:var(--text)}
-@media(max-width:560px){#appBar #updateBtn{max-width:34%}#appBar #updateBtn::after{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 """
 
 
 LIVE_CSS += r"""
 /* Restrained cinematic refinement (issue 4305): geometry and light, not another theme. */
-#appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm)}
+#appBar .home-btn,#appBar #barTransfers{border-radius:var(--sc-radius-sm)}
 #dashboard nav{border-radius:var(--sc-radius-sm);gap:3px;padding:3px;background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
 #dashboard nav a{border-radius:var(--sc-radius-sm);border:1px solid transparent}
 #dashboard nav a[aria-current="page"]{background:color-mix(in srgb,var(--accent) 13%,var(--card));color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
@@ -171,10 +164,8 @@ LIVE_CSS += r"""
 #scBoot .recovery-strip p,#scBoot .recovery-strip summary{color:var(--scene-panel-text)}
 #scBoot .recovery-strip button,#scBoot .recovery-strip a{color:var(--scene-link)}
 @media(prefers-reduced-motion:reduce){#scBoot .sc-boot-track i{animation:none;transform:translateX(82%)}}
-#appBar #updateBtn[data-update-ready]:not(:disabled){border-color:var(--warn);color:var(--warn)}
-#appBar #updateBtn[data-status-tone="ok"]{border-color:var(--line)}
 @media(prefers-contrast:more){
-  #dashboard nav a[aria-current="page"],#appBar #updateBtn[data-update-ready]:not(:disabled){border-width:2px;color:var(--text)}
+  #dashboard nav a[aria-current="page"]{border-width:2px;color:var(--text)}
 }
 """
 

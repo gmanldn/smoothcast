@@ -142,11 +142,14 @@ class TakeoverPolicy:
         return self._event(intent.room_id, intent.target_id, apply, create=True)
 
     def release(self, room_id: str, target_id: str) -> tuple[Effect, ...]:
-        """Something outside the policy took the TV: forget current and waiting only."""
+        """Something outside the policy took the TV: forget current and waiting; the
+        primed cast is from then on only offered."""
         def apply(tv: _Tv, now: float, out: list[Effect]) -> None:
             _drop(tv.current, out)
             _drop(tv.waiting, out)
             tv.current = tv.waiting = None
+            if tv.primed is not None:  # no later cast's failure brings it back
+                tv.primed.fallback = False
 
         return self._event(room_id, target_id, apply)
 

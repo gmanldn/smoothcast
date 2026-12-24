@@ -341,3 +341,12 @@ def test_discarding_the_primed_cast_leaves_the_others(policy, clock):
     _a, b = jumped(policy, clock)
     assert kinds(policy.discard_primed("room", "tv")) == [DISCARD]
     assert view(policy).primed is None and view(policy).current == b
+
+
+def test_after_release_a_later_failure_only_offers_the_primed_cast(policy, clock):
+    a, _ = jumped(policy, clock)
+    policy.release("room", "tv")
+    clock.now += ct.COOLDOWN
+    later = start(policy.admit(cast(3))).cast
+    policy.failed(later)
+    assert view(policy).current is None and view(policy).primed == a.intent

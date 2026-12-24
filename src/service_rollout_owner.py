@@ -8,8 +8,10 @@ bridge does not confer isolation on in-process services or grant media authority
 from __future__ import annotations
 
 from contextlib import contextmanager
+from threading import current_thread
 from typing import ContextManager, Protocol
 
+import service_lifecycle_fence
 import service_rollout as rollout
 from service_rollout_journal import Intent, Journal, Receipt, RecoveryProof
 
@@ -32,12 +34,15 @@ class _Transaction:
     def __init__(self, journal: Journal, lifecycle: Lifecycle, request: rollout.Request, intent: Intent):
         self.journal, self.lifecycle, self.request, self.intent = journal, lifecycle, request, intent
         self.active = True
+        self._owner_thread = current_thread()
         self._replace_attempted = False
         self._restore_attempted = False
 
     def _check(self, *, pending=False):
         if not self.active:
             raise RuntimeError("service lifecycle fence released")
+        if current_thread() is not self._owner_thread:
+            raise RuntimeError("service transaction belongs to the reserving thread")
         if pending and self.journal.read() != Receipt(self.intent.serial, "intent", self.intent):
             raise RuntimeError("service mutation has no exact durable intent")
 
@@ -70,7 +75,24 @@ class _Transaction:
         self.lifecycle.restore(self.request)
 
 
+class NativeLifecycleOwner:
+    """Concrete OS-backed fence; the supplied lifecycle factory owns manager I/O."""
+
+    def __init__(self, journal: Journal, factory):
+        self.journal, self.factory = journal, factory
+
+    @contextmanager
+    def fence(self):
+        with service_lifecycle_fence.reserve(self.journal.path.parent, self.journal.service) as owned:
+            yield self.factory() if owned else None
+
+
 class JournalledOwner:
+    @classmethod
+    def native(cls, journal: Journal, factory):
+        """Bind the exact same durable journal and native fence to the executor."""
+        return cls(journal, NativeLifecycleOwner(journal, factory))
+
     def __init__(self, journal: Journal, owner: LifecycleOwner):
         self.journal, self.owner = journal, owner
 

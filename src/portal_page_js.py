@@ -107,16 +107,23 @@ let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingU
 
 const roomInviteLink=location.origin+"/";
 $("roomLinkText").value=roomInviteLink;
-$("roomLinkCopy").addEventListener("click",async()=>{
-  try{
-    if(!navigator.clipboard?.writeText)throw Error("Clipboard unavailable");
-    await navigator.clipboard.writeText($("roomLinkText").value);
-    $("roomLinkStatus").textContent="Room link copied. Share it with someone on the same Wi-Fi.";
-  }catch(_){
-    $("roomLinkText").focus();
-    $("roomLinkText").select();
-    $("roomLinkStatus").textContent="Link selected. Copy it manually and share it on the same Wi-Fi.";
+// #8950: plain-http LAN pages have no navigator.clipboard, so fall back to copying the selected field.
+async function copyField(field){
+  try{await navigator.clipboard.writeText(field.value);return true}catch(_){}
+  field.hidden=false;field.focus();field.select();
+  try{return document.execCommand("copy")===true}catch(_){return false}
+}
+// #8950: the queue may have changed while Find was away, so a finished add is offered again.
+addEventListener("hashchange",()=>{
+  if(location.hash!=="#findPanel")return;
+  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
+    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
   }
+});
+$("roomLinkCopy").addEventListener("click",async()=>{
+  $("roomLinkStatus").textContent=await copyField($("roomLinkText"))
+    ?"Room link copied. Share it with someone on the same Wi-Fi."
+    :"Link selected. Copy it manually and share it on the same Wi-Fi.";
 });
 
 async function post(path,body){
@@ -135,6 +142,13 @@ async function post(path,body){
     if(updating&&(updateSession!==csrf||stalePage))throw Error("Update response belongs to an earlier room session. Check current update status.");
     if(d.code==="client_reload_required"){showUpdateNotice();throw Error(d.error||STALE_PAGE_COPY)}
     if(r.status===429){const retryAfter=retryAfterSeconds(r);rateDelayUntil=Date.now()+retryAfter*1000;throw Object.assign(Error((path==="/api/action"?"Too many controls at once. ":"Too many requests at once. ")+waitCopy(retryAfter)),{status:429,retryAfter})}
+    // Never replay an action here: recover the room and let the person decide to repeat it.
+    // A dead session refuses a change with 403 (and some routes with 401).
+    const ended=r.status===401?d.error==="Session expired":r.status===403&&/^Your session has ended/.test(d.error);
+    if(ended&&!joining){
+      if(typeof refresh==="function")setTimeout(refresh,0);
+      throw Object.assign(Error("Reconnecting to the room. Try that again in a moment."),{status:r.status});
+    }
     if(!r.ok)throw Object.assign(Error(d.error||(path==="/api/update"&&typeof d.message==="string"&&d.message)||FAILED_REQUEST_COPY),{status:r.status});
     return d;
   }catch(error){
@@ -385,7 +399,7 @@ async function rejoinAfterRestart(saved){
   try{
     const {response:probe,data:info}=await fetchSession();
     if(reloadForChangedBuild(info))return true;
-    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);return true}
+    if(probe.ok&&info?.ok&&info.csrf&&info.participant){enterRoom(info);if(info.csrf!==held)window.dispatchEvent?.(new Event("sc-rejoined"));return true}
     if(probe.status!==401||typeof info?.stream_epoch!=="string"||!info.stream_epoch){csrf=held;return null}
     // A valid cookie can survive a control-plane transition even in a PIN room.
     // A new login, however, is only allowed by the existing open-room rule.
@@ -395,9 +409,15 @@ async function rejoinAfterRestart(saved){
     const d=await post("/api/login",{pin:"",name:saved});
     if(!matchingBuild(d))return true;
     enterRoom(d);
+    statusFailures=0; // the room is back: no leftover 30 s backoff
+    window.dispatchEvent?.(new Event("sc-rejoined"));
     return true;
   }catch(_){csrf=held;return null}
-  finally{rejoining=false}
+  finally{
+    rejoining=false;
+    // A poll or event retry that fired while the token was blank dropped itself: re-arm (#8948).
+    if(csrf&&typeof scheduleRefresh==="function")scheduleRefresh();
+  }
 }
 // #8802: an update restart drops the session mid-search. True once rejoined.
 async function rejoinForSearch(session){
@@ -1013,12 +1033,16 @@ function renderQueue(items,revision=queueRevision){
   }
   announceQueueMove();
 }
-let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0;
+let statusRequest=null,statusTimer=null,statusFailures=0,lastRoomStatusAt=0,statusDue=0;
 function scheduleRefresh(){
   clearTimeout(statusTimer);
   if(!csrf||stalePage||document.hidden||roomEvents.healthy())return;
   const delay=statusFailures?Math.min(30000,2000*2**statusFailures+Math.random()*500):2000;
-  statusTimer=setTimeout(refresh,Math.max(delay,rateDelayUntil-Date.now()));
+  // Never postpone a pending poll (#8948): event-stream retries every 15 s would starve the
+  // 30 s backoff, and then nothing ever notices a restart and rejoins.
+  const now=Date.now();
+  statusDue=statusDue>now?Math.min(statusDue,now+delay):now+delay;
+  statusTimer=setTimeout(refresh,Math.max(statusDue,rateDelayUntil)-now);
 }
 function makeRoomEvents(env){
   let source=null,retry=null,watch=null,failures=0,last=0,healthy=false,retryEpoch=0;
@@ -2078,7 +2102,7 @@ function updateRolloverExpected(){
   return !!snap&&Date.now()-snap.at<240000&&updateRolloverState(snap.d);
 }
 // One compact line on every pane while the room is unreachable; detail and the direct address sit in a disclosure.
-function renderRecoveryStrip(live,why){
+function renderRecoveryStrip(live,why,message=""){
   const strip=$("recoveryStrip");if(!strip)return;
   if(live){cancelRecoveryNotice();if(!strip.hidden)strip.hidden=true;return}
   if(updateRolloverExpected()){if(!strip.hidden)strip.hidden=true;return}
@@ -2091,11 +2115,11 @@ function renderRecoveryStrip(live,why){
       dashboard.parentNode.insertBefore(strip,dashboard);
   }else if(boot&&strip.parentNode!==boot)boot.appendChild(strip);
   const updating=scRecovery.update==="restarting",target=scRecovery.target_version;
-  const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Can't reach SmoothCast";
-  setText($("recoveryLine"),head+(lastRoomStatusAt?" · last update "+downFor(Date.now()-lastRoomStatusAt)+" ago":"")+". Showing the room as it was.");
+  const head=why==="busy"?"Updates are busy":updating?"Restarting for an update"+(target?" to "+target:""):"Reconnecting to SmoothCast";
+  setText($("recoveryLine"),head+(lastRoomStatusAt?" · Last seen "+downFor(Date.now()-lastRoomStatusAt)+" ago":""));
   setText($("recoveryDetail"),updating?"The SmoothCast computer is installing an update and will be back shortly; this page reconnects by itself.":
     why==="busy"?"The SmoothCast computer is busy; this page retries by itself.":
-    "Check this device is on the same Wi-Fi as the SmoothCast computer and that the computer is awake. This page keeps retrying."+(scRecovery.version?" Last seen running "+scRecovery.version+".":""));
+    "Check the SmoothCast computer is awake and connected to the same network. Showing the room as it was; reconnecting automatically."+(scRecovery.version?" Last seen running "+scRecovery.version+".":"")+(message&&message!==OFFLINE_COPY?" "+message:""));
   const link=$("recoveryDirect"),direct=scRecovery.direct_url,show=!!direct&&direct!==location.origin+"/";
   if(link){link.hidden=!show;if(show&&link.getAttribute("href")!==direct)link.setAttribute("href",direct)}
   strip.hidden=false;
@@ -2112,9 +2136,9 @@ function reportRoomInterruption(why,message){
   const strip=$("recoveryStrip"),dashboard=$("dashboard");
   const joined=!!lastRoomStatusAt&&dashboard&&!dashboard.hidden&&!window.scBootPending?.();
   const publish=()=>{
-    renderRecoveryStrip(false,recoveryNoticeReason);
-    // An expected update restart is explained by the header; never alarm over it.
-    showError("errorDash",updateRolloverExpected()?"":recoveryNoticeError);
+    renderRecoveryStrip(false,recoveryNoticeReason,recoveryNoticeError);
+    // The recovery strip is the sole connection notice; action errors remain independent.
+    if(!strip&&!updateRolloverExpected())showError("errorDash",recoveryNoticeError);
   };
   if(!joined||!strip||!strip.hidden){cancelRecoveryNotice();recoveryNoticeReason=why;recoveryNoticeError=message;publish();return}
   if(recoveryNoticeTimer!==null)return;
@@ -2128,7 +2152,7 @@ function reportRoomInterruption(why,message){
 }
 $("recoveryRetry")?.addEventListener("click",()=>{void refresh()});
 async function refresh(){
-  clearTimeout(statusTimer);
+  clearTimeout(statusTimer);statusDue=0;
   if(!csrf||stalePage||document.hidden||statusRequest)return;
   const controller=new AbortController();
   statusRequest=controller;
@@ -3780,7 +3804,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         // A remote copy may still be transferring. Acknowledgement is not queue confirmation.
         feedback.textContent=d.message||"Request accepted; check Up Next for confirmation.";
         if(d.duplicate){add.textContent="Add to Up Next";add.disabled=false;offerDuplicate(d.duplicate);void refresh();return}
-        add.textContent=d.message==="Added to the queue."?"Added":"Requested";
+        add.textContent=d.message==="Added to the queue."?"Added":"Requested";add.dataset.added="Add to Up Next";
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
@@ -3964,6 +3988,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     finally{if(generation===libraryGeneration)libraryBusy=false}
   }
   if(libRefresh)libRefresh.addEventListener("click",showAll);
+  window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
   input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
 })();
@@ -4011,16 +4036,19 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const actions=document.createElement("div");actions.className="queue-actions";
         const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
         add.setAttribute("aria-label","Add "+title.textContent+" to Up Next");
-        const request_id="yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        const freshId=()=>"yt-"+Date.now()+"-"+Math.random().toString(36).slice(2);
+        let request_id=freshId();
         add.addEventListener("click",async()=>{
           if(add.disabled||current!==generation||csrf!==session)return;
           // Cached readiness is advisory; the authenticated server admits or rejects the request.
           add.disabled=true;add.textContent="Submitting…";
+          // A deliberate second add needs a new id; a retry after failure keeps the first one.
+          if(add.dataset.again){delete add.dataset.again;request_id=freshId()}
           try{
             const native=typeof linkCapabilities!=="undefined"&&linkCapabilities.youtube_playback===true;
             const receipt=await post(native?"/api/link-jobs/playback":"/api/link-jobs",{url:"https://www.youtube.com/watch?v="+result.id,request_id,
               ...(native?{title:title.textContent.slice(0,120)}:{})});
-            add.textContent=native?"Queued":"Download requested";
+            add.textContent=native?"Queued":"Download requested";add.dataset.added="Add to queue";
             if(current===generation&&csrf===session)status.textContent=receipt.message||"Download accepted; follow its progress in Queue.";
             void refresh();
           }catch(err){
@@ -4052,10 +4080,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null;
+  let workBox=null,worksHeld=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();if(workBox){workBox.replaceChildren();workBox.hidden=true}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4206,8 +4234,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
     copy.addEventListener("click",async()=>{
       if(!alive())return;
-      try{if(!navigator.clipboard)throw Error("Clipboard unavailable");await navigator.clipboard.writeText(link.value);if(alive())status.textContent="Magnet copied."}
-      catch(_){if(alive()){link.hidden=false;link.focus();link.select();status.textContent="Select and copy the magnet link."}}
+      const copied=await copyField(link);
+      if(!alive())return;
+      if(copied){copy.textContent="Copied";status.textContent="Magnet copied.";setTimeout(()=>{copy.textContent="Copy magnet"},2000)}
+      else status.textContent="Select and copy the magnet link."
     });
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
@@ -4242,6 +4272,38 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
   }
+  // The recognised film the person typed goes above the video results. It moves
+  // once per query, never from under the pointer and never past video rows in use.
+  function placeWorks(records){
+    const videoPanel=$("youtubeResultsPanel"),videos=$("youtubeResults"),query=input.value.trim();
+    if(!videoPanel||!videos||!workBox||worksHeld||workBox.nextSibling===videoPanel
+      ||!Array.isArray(records)||!records.some(work=>filmTitleHit(work,query)))return;
+    worksHeld=panel.matches(":hover")
+      ||Boolean(videos.children.length&&(videoPanel.matches(":hover")||videos.contains(document.activeElement)));
+    if(!worksHeld)videoPanel.before(workBox);
+  }
+  // An exact title, or one a typing slip away. A cast-member match is not a title.
+  function filmTitleHit(work,query){
+    if(!work||work.kind!=="film"||work.matched_person||typeof work.title!=="string")return false;
+    const plain=text=>text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim().replace(/^the /,"");
+    const title=plain(work.title),typed=plain(query);
+    return work.match_rank===2||title===typed||(work.match_rank===0&&typingSlip(title,typed));
+  }
+  // Edit distance with swapped neighbours as one slip: at most one per five letters.
+  function typingSlip(a,b){
+    const limit=Math.max(1,Math.floor(a.length/5));
+    if(a.length<4||Math.abs(a.length-b.length)>limit)return false;
+    let before=[],above=Array.from({length:b.length+1},(_,j)=>j);
+    for(let i=1;i<=a.length;i++){
+      const line=[i];
+      for(let j=1;j<=b.length;j++){
+        line[j]=Math.min(above[j]+1,line[j-1]+1,above[j-1]+(a[i-1]===b[j-1]?0:1));
+        if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])line[j]=Math.min(line[j],before[j-2]+1);
+      }
+      before=above;above=line;
+    }
+    return above[b.length]<=limit;
+  }
   // Metadata works are independent of acquisition rows. A work has no
   // queue action until an authorised variant has been bound to its identity.
   function showWorks(works,coverage=null){
@@ -4266,7 +4328,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       const prior=previous.get(kind);
       group.className="find-work-group";group.dataset.kind=kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
-      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length);
+      // Long Music and Books lists start closed; the count stays on the summary.
+      group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
       const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
@@ -4497,7 +4560,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
-        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);return}
+        if(Array.isArray(payload.works)){panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         if(!progressBox){
           progressBox=document.createElement("ul");
@@ -4543,6 +4606,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
+      placeWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){

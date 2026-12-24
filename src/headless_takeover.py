@@ -4,8 +4,10 @@
 its caster; the same caster recasting, or a cast nobody is named for, loads at once
 as before. A different caster waits as next up until the current cast is stuck or
 confirmed (and the TV's cooldown is over). A stuck cast is *remembered*, not kept
-preparing: it is prepared again from scratch, and only when someone presses Play now.
-It never returns by itself, so the failed caster's "Try again" offer stays theirs.
+preparing: it is prepared again from scratch, on Play now or by itself when the cast
+that took the TV fails or is stopped at the TV; never after Stop. The failed caster's
+message and "Try again" offer stay up beside the returned cast, and Try again is that
+person's own new cast, under the same wait and cooldown rules.
 
 The owner's load generation is the receiver fence: only outcomes of the current
 generation reach the policy, and one worker sends LOADs serially, so RECONCILE
@@ -20,12 +22,13 @@ from itertools import count
 from typing import TYPE_CHECKING, Any
 
 from cast_intent import CAST_NOW, Intent
-from cast_takeover import DISCARD, START, Cast, TakeoverPolicy
+from cast_takeover import DISCARD, PRIMED_TTL, START, Cast, TakeoverPolicy
 
 _ROOM = "room"
 _CORE = "core"
 # Play now travels as a "recover" action: its tokens start above any recovery counter.
 PLAY_NOW = 2**30
+RETRY = 3 * 2**29  # the failed caster's Try again; recover tokens stay below 2**31
 GONE = "That cast is no longer waiting."
 BUSY = "Something else is using the TV or speaker now."
 
@@ -43,6 +46,15 @@ class _Request:
     media: str
     start: float
     caster: Caster
+
+
+@dataclass(frozen=True)
+class _Retry:
+    media: str
+    start: float
+    caster: Caster
+    number: int
+    until: float
 
 
 def timer(delay: float, work: Callable[[], object]) -> Callable[[], None]:
@@ -63,6 +75,8 @@ class TakeoverMixin:
         room: Any
         on_change: Callable[[], object] | None
         _play: Callable[..., dict]
+        external: Any
+        last_error: str
 
     def _init_takeover(self, clock: Callable[[], float], schedule) -> None:
         self._clock = clock
@@ -73,6 +87,8 @@ class TakeoverMixin:
         self._tv = ""
         self._numbers = count(1)
         self._cancel_tick: Callable[[], None] | None = None
+        self._retry: _Retry | None = None
+        self._notice = ""  # the failure shown on the card while it is still ``last_error``
 
     def _cast_locked(self, port, media: str, start: float, caster: Caster) -> dict:
         state = self.room.snapshot()["playback"]
@@ -83,6 +99,8 @@ class TakeoverMixin:
             self._clear_takeover_locked()
             self._tv = target
         self._run_locked(port, self._takeover.tick(_ROOM, target))
+        if self._retry is not None and self._retry.caster.key == caster.key:
+            self._forget_failure_locked()  # they are casting again
         if state["owner"] != _CORE or state["status"] == "idle":
             self._run_locked(port, self._takeover.release(_ROOM, target))
             self._tracked = None
@@ -123,27 +141,77 @@ class TakeoverMixin:
             tracked = self._tracked
             request = self._requests.get(tracked.intent.command_id) if tracked else None
             if request is not None and request.media == media:
+                self.last_error = self._notice  # a seek or lighter picture keeps the failure up
                 return
             for effect in self._takeover.release(_ROOM, self._tv):
                 if effect.kind == DISCARD and effect.cast is not None:
                     self._requests.pop(effect.cast.intent.command_id, None)
+        self._forget_failure_locked()  # a different LOAD supersedes the failed one
         self._tracked = cast
 
     def _confirmed_locked(self, port) -> None:
         if self._tracked is not None:
             self._run_locked(port, self._takeover.confirmed(self._tracked))
 
-    def _outcome_locked(self, port) -> bool:
-        """The current cast failed, finished or was lost. True when a waiting cast took
-        the TV; a remembered one is only ever offered (``ended``, never ``failed``)."""
+    def _outcome_locked(self, port, how: str = "ended", failure: str = "",
+                        position: float | None = None, retry: bool = False) -> bool:
+        """The current cast is over. ``how`` is the policy event: ``failed``, ``stopped``
+        (at the TV) or ``ended`` (finished or lost: a remembered cast is only offered).
+        True when another cast took the TV; if that is the remembered one, ``failure``
+        and, with ``retry``, Try again at ``position`` are kept for the displaced caster."""
         tracked, self._tracked = self._tracked, None
-        return tracked is not None and self._run_locked(port, self._takeover.ended(tracked)) is not None
+        if tracked is None:
+            return False
+        request = self._requests.get(tracked.intent.command_id)
+        primed = self._takeover.view(_ROOM, self._tv).primed
+        reply = self._run_locked(port, getattr(self._takeover, how)(tracked))
+        if reply is None or not reply["accepted"]:
+            return False
+        returned = self._tracked
+        if request is not None and failure and returned is not None and returned.intent == primed:
+            self._notice = self.last_error = f"{request.caster.name}: {failure}"
+            if retry:
+                self._retry = _Retry(request.media, request.start if position is None else position,
+                                     request.caster, next(self._numbers), self._clock() + PRIMED_TTL)
+        return True
+
+    def _forget_failure_locked(self) -> None:
+        if self.last_error == self._notice:
+            self.last_error = ""
+        self._retry, self._notice = None, ""
+
+    def _retry_blocked(self) -> bool:
+        return (self.room.snapshot()["playback"]["owner"] not in (None, _CORE)
+                or self.external.active())
+
+    def takeover_retry_offer(self, *, closing: bool = False) -> dict | None:
+        """The displaced caster's Try again, shaped like ``status.cast_recovery``."""
+        retry, port = self._retry, self._port
+        if (retry is None or port is None or closing or self._closing
+                or self._clock() >= retry.until or self._retry_blocked()):
+            return None
+        return {"token": RETRY + retry.number, "kind": "retry", "label": "Try again",
+                "reason": "", "device": getattr(port, "name", "")}
+
+    def takeover_retry(self, number: int) -> str | None:
+        """Cast the failed media again as its caster; a refusal message, or None."""
+        with self._lock:
+            retry = self._retry
+            if (retry is None or retry.number != number or self._closing or self._port is None
+                    or self._clock() >= retry.until):
+                return GONE
+            if self._retry_blocked():
+                return BUSY
+            self._forget_failure_locked()
+            reply = self._cast_locked(self._port, retry.media, retry.start, retry.caster)
+        return None if reply["accepted"] else "The receiver did not accept this media. Check the TV and try again."
 
     def _clear_takeover_locked(self) -> None:
-        """Stop, detach, shutdown: nothing waits or is remembered afterwards."""
+        """Stop, detach, shutdown: nothing waits, is remembered or offered afterwards."""
         self._takeover.stop(_ROOM, self._tv)
         self._requests.clear()
         self._tracked = None
+        self._forget_failure_locked()
         self._arm_tick_locked()
 
     def _arm_tick_locked(self) -> None:
@@ -180,8 +248,9 @@ class TakeoverMixin:
         waiting = self._requests.get(view.waiting.command_id) if view.waiting else None
         primed = self._requests.get(view.primed.command_id) if view.primed else None
         token = PLAY_NOW + view.primed.sequence if view.primed else 0
-        if waiting is None and primed is None:
+        notice = self._notice if self.last_error == self._notice else ""
+        if waiting is None and primed is None and not notice:
             return None
-        return {"waiting": f"{waiting.caster.name}: waiting" if waiting else "",
+        return {"waiting": f"{waiting.caster.name}: waiting" if waiting else notice,
                 "remembered": {"label": f"{primed.caster.name}: waiting",
                                "token": token} if primed else None}
