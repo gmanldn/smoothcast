@@ -55,13 +55,23 @@ def _check_claims(agent, number: int, me: str) -> None:
     events = [e for e in agent.parse_events(comments) if e["issue"] == number and e["agent"] != me]
     if live := agent.active_claims(events, agent.utcnow()):
         raise Refused(f"live claim on #{number} by {live[0]['agent']}")
-    noise = set()
-    for c in comments:
-        body = c.get("body") or ""
-        if body.startswith("Released: ") and any(mark in body for mark in _BOOKKEEPING):
-            noise |= {e["agent"] for e in events if e["id"] == c.get("id")}
+    # A bookkeeping release exempts only its own claim/release pair, never
+    # the same identity's other work. IDs preserve publication order even
+    # when a heartbeat updates an older claim's lease timestamp.
+    bookkeeping = {c.get("id") for c in comments
+                   if (c.get("body") or "").startswith("Released: ")
+                   and any(mark in c["body"] for mark in _BOOKKEEPING)}
+    noise, previous = set(), {}
     for event in events:
-        if event["agent"] not in noise and agent.utcnow() - event["at"] < IDLE:
+        who = event["agent"]
+        prior = previous.get(who)
+        if (event["kind"] == "release" and event["id"] in bookkeeping
+                and prior is not None and prior["kind"] == "claim"
+                and prior["id"] != event["id"]):
+            noise.update((prior["id"], event["id"]))
+        previous[who] = event
+    for event in events:
+        if event["id"] not in noise and agent.utcnow() - event["at"] < IDLE:
             raise Refused(f"claim activity by {event['agent']} in the last 30 minutes")
     for c in comments:
         if (c.get("body") or "").startswith("Progress:") and _recent(agent, c.get("created_at")):
