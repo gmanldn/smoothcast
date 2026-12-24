@@ -14,6 +14,7 @@ import random
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -1066,11 +1067,29 @@ def test_subscription_ack_and_backlog_leave_owner_free_and_preserve_live_boundar
     assert not rig.agent.subscribers
 
 
+def _signal_again_at_every_line(handler) -> bool:
+    """Run *handler* as a signal would, delivering it again before every line; False if stuck."""
+    def again(frame, event, arg):
+        if event == "line":
+            handler()  # CPython does not trace calls made by a trace function
+        return again
+
+    def first() -> None:
+        sys.settrace(again)
+        try:
+            handler()
+        finally:
+            sys.settrace(None)
+
+    thread = threading.Thread(target=first, daemon=True)  # a deadlock must not hang the run
+    thread.start()
+    thread.join(5)
+    return not thread.is_alive()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Unix socket, as test_cast_agent.py")
 def test_a_stop_signal_arriving_inside_the_agent_stop_handler_cannot_deadlock(monkeypatch):
     """A second signal during the first handler used to block the main thread for good (#9148)."""
-    from test_sc_core_daemon import _signal_again_at_every_line
-
     handlers, results = [], []
     monkeypatch.setenv(cast_agent.FLAG_ENV, "1")
     monkeypatch.setattr(cast_agent.signal, "signal", lambda n, h: handlers.append(h))
