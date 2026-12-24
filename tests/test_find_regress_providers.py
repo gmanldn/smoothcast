@@ -47,6 +47,8 @@ def test_a_provider_fault_keeps_local_rows_and_is_not_cached(rig, fault):
     replies = [fault, FILM_REPLY]
 
     def fetch(url):
+        if "gsrsort=" in url:  # one film in the mixed reply also asks the film-only search (#8927)
+            return {"batchcomplete": ""}
         reply = replies.pop(0)
         if isinstance(reply, BaseException):
             raise reply
