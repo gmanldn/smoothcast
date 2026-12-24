@@ -2331,7 +2331,25 @@ class Session:
         font_attachments.cleanup_fonts(self._fonts_dir)
         self._fonts_dir = None
 
-    def stop(self, device: str, *, send_stop: bool = True,
+    def retain_direct_after_failed_load(self, device: str) -> bool:
+        """Restore the saved session only if the receiver still owns this LOAD."""
+        state = self.state
+        if state is None or state.mode != "direct" or state.device != device:
+            return False
+        try:
+            observed = castctl.info(device, timeout=2)
+        except (OSError, ValueError, TypeError, TimeoutError):
+            return False
+        if not playback_state.direct_owned_matches(observed, state.title, state.direct_content_id):
+            return False
+        # The failed candidate's local cleanup may have removed the resume file.
+        try:
+            _save_session(state)
+        except OSError:
+            pass
+        return True
+
+    def stop(self, device: str, *, send_stop: bool = True, replaced: bool = False,
              preserve_uploaded_subtitle: pathlib.Path | None = None) -> bool:
         if preserve_uploaded_subtitle is not None and not self.uploaded_sidecars.owns(preserve_uploaded_subtitle):
             raise StreamError("Uploaded subtitle selection is no longer owned")
@@ -2379,7 +2397,9 @@ class Session:
                     _terminate_pid(pid, role, created)
         # Process termination may have taken seconds. Re-read ownership rather
         # than reuse the earlier server verdict for shared filesystem cleanup.
-        self._cleanup_stopped_hls(match)
+        # A confirmed replacement already published its own session and subtitles.
+        if not replaced:
+            self._cleanup_stopped_hls(match)
         self.uploaded_sidecars.retain(preserve_uploaded_subtitle)
         self.state = None
         self.ffmpeg = None
