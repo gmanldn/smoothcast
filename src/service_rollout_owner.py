@@ -1,0 +1,103 @@
+"""Bind the rollout executor to its durable journal and owner lifecycle fence.
+
+An independently supervised service implements LifecycleOwner. Its fence must
+exclude every competing manager operation, including crash recovery, and its
+adapter must positively verify actual process ownership and loaded code. This
+bridge does not confer isolation on in-process services or grant media authority.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from typing import ContextManager, Protocol
+
+import service_rollout as rollout
+from service_rollout_journal import Intent, Journal, Receipt, RecoveryProof
+
+
+class Lifecycle(Protocol):
+    def observe(self) -> rollout.Observation: ...
+    def evidence(self, request: rollout.Request): ...
+    def replace(self, request: rollout.Request) -> None: ...
+    def restore(self, request: rollout.Request) -> None: ...
+    def recovery_proof(self, intent: Intent) -> RecoveryProof: ...
+
+
+class LifecycleOwner(Protocol):
+    def fence(self) -> ContextManager[Lifecycle | None]:
+        """Nonblocking exclusive service-manager authority; None means busy."""
+        ...
+
+
+class _Transaction:
+    def __init__(self, journal: Journal, lifecycle: Lifecycle, request: rollout.Request, intent: Intent):
+        self.journal, self.lifecycle, self.request, self.intent = journal, lifecycle, request, intent
+        self.active = True
+
+    def _check(self, *, pending=False):
+        if not self.active:
+            raise RuntimeError("service lifecycle fence released")
+        if pending and self.journal.read() != Receipt(self.intent.serial, "intent", self.intent):
+            raise RuntimeError("service mutation has no exact durable intent")
+
+    def observe(self):
+        self._check()
+        return self.lifecycle.observe()
+
+    def evidence(self):
+        self._check()
+        return self.lifecycle.evidence(self.request)
+
+    def record(self, phase):
+        self._check()
+        return self.journal.record(self.intent, phase)
+
+    def replace(self):
+        self._check(pending=True)
+        self.lifecycle.replace(self.request)
+
+    def restore(self):
+        self._check(pending=True)
+        self.lifecycle.restore(self.request)
+
+
+class JournalledOwner:
+    def __init__(self, journal: Journal, owner: LifecycleOwner):
+        self.journal, self.owner = journal, owner
+
+    @contextmanager
+    def reserve(self, request: rollout.Request):
+        with self.owner.fence() as lifecycle:
+            if lifecycle is None or request.previous.service != self.journal.service:
+                yield None
+                return
+            current = self.journal.read()
+            serial = current.serial + 1
+            if current.phase == "intent" or request.operation != str(serial):
+                yield None
+                return
+            intent = Intent(self.journal.service, serial, request.previous.sha,
+                            request.previous.instance, request.candidate)
+            tx = _Transaction(self.journal, lifecycle, request, intent)
+            try:
+                yield tx
+            finally:
+                tx.active = False
+
+    def recover(self) -> rollout.Outcome:
+        """Observe an unresolved intent under the same fence; never guess a process to stop."""
+        try:
+            with self.owner.fence() as lifecycle:
+                if lifecycle is None:
+                    return rollout.Outcome("deferred", "reservation_refused")
+                current = self.journal.read()
+                if current.phase != "intent":
+                    return rollout.Outcome("deferred", "no_pending_intent")
+                proof = lifecycle.recovery_proof(current.intent)
+                if not self.journal.reconcile(current.intent, proof):
+                    return rollout.Outcome("recovery", "recovery_proof_unconfirmed")
+                settled = self.journal.read()
+                if settled.intent != current.intent or settled.phase not in ("committed", "rolled_back"):
+                    return rollout.Outcome("recovery", "recovery_journal_unconfirmed")
+                return rollout.Outcome(settled.phase, "verified_recovery")
+        except Exception:  # noqa: BLE001 - uncertainty must retain the recovery obligation
+            return rollout.Outcome("recovery", "owner_state_unconfirmed")
