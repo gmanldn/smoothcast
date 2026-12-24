@@ -216,7 +216,7 @@ STYLE = r"""<style>
 #audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;gap:var(--sc-space-sm);margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-card{margin:0}
 #audioPanel .audio-advanced .audio-later{margin:0;padding:var(--sc-space-sm) 0 var(--sc-space-sm)}
-/* #compact: dials sit side by side; the drag hint stays for screen readers; mouse layouts use smaller controls. */
+/* #compact: dials sit side by side; the drag hint stays for screen readers; controls keep touch size (#9073). */
 #audioPanel .audio-eq-gesture-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #audioPanel #audioEqPlot{height:clamp(6rem,10vw,8rem)}
 #audioPanel .audio-dynamics{padding:var(--sc-space-xs)}
@@ -225,7 +225,6 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
 #audioPanel .audio-knob{width:2.4rem;height:2.4rem}
 #audioPanel .audio-status:empty{display:none}
-@media(pointer:fine) and (min-width:761px){#audioPanel .audio-volume input[type=range],#audioPanel .audio-volume button,#audioPanel #audioEqFit,#audioPanel .audio-fader input[type=range],#audioPanel .audio-row select,#audioPanel .audio-row input[type=number],#audioPanel .audio-check,#audioPanel .audio-buttons button,#audioPanel .audio-eq-view-controls button,#audioPanel .audio-eq-view-controls select,#audioPanel .audio-preset-nav button,#audioPanel .audio-power,#audioPanel .audio-custom-compressor summary,#audioPanel .audio-advanced>summary{min-height:32px}}
 </style>"""
 
 # Cards, in reading order: (heading id, heading, one-line purpose, keys). A key the
