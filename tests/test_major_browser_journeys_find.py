@@ -508,14 +508,14 @@ class YouTubeFixtureProvider(FixtureProvider):
 
 
 @contextmanager
-def _host_lists(tmp_path, monkeypatch, releases=()):
-    """A host at 320 px with the Find list tools open and a native YouTube TV."""
+def _host_lists(tmp_path, monkeypatch, releases=(), *, host_client=True):
+    """A host, or a guest, at 320 px with the Find list tools open and a native YouTube TV."""
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
     if releases:
         Store(tmp_path / "find-daily.json").write({"releases": list(releases)})
     room, provider = Room([]), YouTubeFixtureProvider()
     room.server.link_readiness_provider = provider
-    room.server.is_host_client = lambda client: True
+    room.server.is_host_client = lambda client: host_client
     room.server.youtube_queue_enabled = lambda: True
     added: list[tuple[str, str]] = []
     dispatch = room.server.dispatch
@@ -544,8 +544,9 @@ def _list_done(page, text: str) -> None:
                            arg=text, timeout=20000)
 
 
-def test_season_search_asks_for_each_episode_in_turn(tmp_path, monkeypatch):
-    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_season_search_asks_for_each_episode_in_turn(host_client, tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
         page = host.page
         page.locator("#findSeasonShow").fill("Sherlock")
         page.locator("#findSeasonNumber").fill("2")
@@ -557,9 +558,10 @@ def test_season_search_asks_for_each_episode_in_turn(tmp_path, monkeypatch):
         assert added == []
 
 
-def test_new_releases_from_the_daily_check_are_searched(tmp_path, monkeypatch):
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_new_releases_from_the_daily_check_are_searched(host_client, tmp_path, monkeypatch):
     rows = [{"title": "Fixture Release", "date": "2026-12-01"}]
-    with _host_lists(tmp_path, monkeypatch, rows) as (host, provider, added):
+    with _host_lists(tmp_path, monkeypatch, rows, host_client=host_client) as (host, provider, added):
         page = host.page
         page.locator("#findReleasesSearch").click()
         _list_done(page, "1 of 1 titles searched.")
@@ -567,8 +569,9 @@ def test_new_releases_from_the_daily_check_are_searched(tmp_path, monkeypatch):
         assert added == []
 
 
-def test_song_list_adds_the_top_youtube_result_of_each_song(tmp_path, monkeypatch):
-    with _host_lists(tmp_path, monkeypatch) as (host, provider, added):
+@pytest.mark.parametrize("host_client", [True, False], ids=["host", "guest"])
+def test_song_list_adds_the_top_youtube_result_of_each_song(host_client, tmp_path, monkeypatch):
+    with _host_lists(tmp_path, monkeypatch, host_client=host_client) as (host, provider, added):
         page = host.page
         page.locator("#findListText").fill("#EXTM3U\n#EXTINF:1,First Song\na.mp3\n#EXTINF:2,Second Song\nb.mp3")
         page.locator("#findListSongs").click()

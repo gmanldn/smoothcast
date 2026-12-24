@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import find_extras
 import paths
 from store import Store
 
@@ -82,6 +83,11 @@ class SearchLinks:
 
 
 def shared_snapshot() -> dict:
-    """What anyone who may search sees: ticked links the host shows to guests. Editing stays with the host."""
+    """What anyone who may search sees: ticked links shown to guests, list switches and release titles.
+
+    Editing, source health and the upstream notice stay with the host, and reading starts no check.
+    """
     return {"search_links": [{key: link[key] for key in ("name", "url", "on")}
-                             for link in SearchLinks().read() if link["on"] and link["guests"]]}
+                             for link in SearchLinks().read() if link["on"] and link["guests"]],
+            "find_features": {name: on for name, on in find_extras.Features().read().items() if name != "health"},
+            "find_daily": {"releases": find_extras.snapshot()["releases"]}}

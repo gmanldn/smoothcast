@@ -80,6 +80,7 @@ async function loadSharedFind(){
     const data=response.ok?await response.json():{};
     if(session!==csrf||lastRoom?.can_rename===true)return;
     magnetSavedLinks=data.search_links||[];paintMagnetSearchLinks(findShownQuery);
+    if(data.find_features)paintFindExtras(data);else $("findLists").hidden=true;
   }catch(_){findSharedAfter=Date.now()+10000}
 }
 window.scLoadSharedFind=loadSharedFind;

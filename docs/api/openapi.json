@@ -1509,7 +1509,7 @@
             "session": []
           }
         ],
-        "summary": "The ticked torrent search links the host shows to guests",
+        "summary": "Ticked search links the host shows to guests, list switches and new releases",
         "tags": [
           "search"
         ]

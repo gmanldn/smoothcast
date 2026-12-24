@@ -1,5 +1,6 @@
 """Markup and script for list searches in Find and their Settings rows (#9139).
 
+Guests and the host use the Find tools; only the host has the Settings rows.
 Lists are read and split in the browser; each line then goes through the same
 search and queue routes a person uses, one at a time.
 """
@@ -89,9 +90,8 @@ function paintFindExtras(data){
   $("findListImport").hidden=!(on("film_lists")||on("song_lists"));
   $("findListSearch").hidden=!on("film_lists");$("findListSongs").hidden=!on("song_lists");
   $("findSeason").hidden=!on("seasons");$("findReleases").hidden=!on("new_releases");
-  $("findLists").hidden=lastRoom?.can_rename!==true||!["film_lists","song_lists","seasons","new_releases"].some(on);
+  $("findLists").hidden=!["film_lists","song_lists","seasons","new_releases"].some(on);
 }
-function hideFindExtras(){findListRun++;$("findLists").hidden=true}
 const findPause=ms=>new Promise(done=>setTimeout(done,ms));
 // A 429 waits as long as the host asks, once; the list never bursts.
 async function findPost(path,body){
