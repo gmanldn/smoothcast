@@ -100,7 +100,8 @@ class DaemonLinks:
             self._catalogue_scope = scope
             thread = runtime.spawn_daemon(
                 "room-catalogue-maintenance", scope,
-                lambda worker_scope: catalogue_maintenance.run(worker_scope, self._current_catalogue_provider))
+                lambda worker_scope: catalogue_maintenance.run(
+                    worker_scope, self._current_catalogue_provider, self._report))
             if thread is None:
                 scope.cancel()
                 self._catalogue_scope = None
