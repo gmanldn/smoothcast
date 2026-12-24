@@ -50,6 +50,10 @@ def test_daily_pass_records_status_releases_and_new_commit_and_keeps_last_good(t
             raise OSError("down")
         return b"{}"
 
+    # An owner search link may carry a passkey: the check asks only its fixed hosts, never that one.
+    magnet_sources.SearchLinks().save([{"name": "Mine", "url": "https://private.example/s?q={query}", "on": True}])
+    assert magnet_sources.SearchLinks().read()[0]["url"].startswith("https://private.example/")
+
     find_extras.run(fetch, path=path, clock=lambda: 1_798_000_000)
     seen = find_extras.snapshot(path)
     assert seen["releases"] == [{"title": "A Film", "date": "2026-11-04"}]
