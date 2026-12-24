@@ -23,3 +23,4 @@ tests/test_agent_context.py
 tests/test_weak_test_delta.py
 tests/test_no_silent_swallow.py
 tests/test_broad_except_ratchet.py
+tests/test_manual_edition_gate.py
