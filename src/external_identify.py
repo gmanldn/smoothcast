@@ -17,6 +17,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
+import find_query
 
 from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
 from external_identity import _EPISODE_MARKER
@@ -521,6 +522,9 @@ def _find_store_titles(name, kind, fetch, cancelled):
         entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
+        about = row.get("description")
+        if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
+            entry["query_match"] = True  # named by title plus creator or subject words
         out.append(entry)
     return out
 
@@ -542,8 +546,12 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     if cancelled():
         return []
     wanted = _normal(title)
-    matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
-    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+    def phrase(row):
+        return f" {wanted} " in f" {_normal(row.get('title'))} "
+
+    matches = [row for row in rows if wanted and (phrase(row) or row.get("query_match"))]
+    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, not phrase(row),
+                                  -(row.get("year") or 0)))
     return matches[:20]
 
 

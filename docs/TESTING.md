@@ -180,6 +180,15 @@ paths, and preserve existing data if write/fsync/replace fails.
 `tests/test_cache_privacy.py` uses temporary directories and simulated failures
 only; the symlink and foreign-user guards never touch real user files.
 
+**Golden media examples (#9006):** permanent real titles that must always give a
+properly formed result: Dogma (film), *The Running Grave* (book), B.I.G.
+*Hypnotize* (music) and the UK Union Jack (picture). Reuse `tests/golden_media.py`
+(examples, assertions, generated picture, recorded replies) instead of inventing
+titles; `tests/test_golden_media.py` drives them offline. Fix the product when one
+fails; never weaken an assertion. Live check, owner opt-in:
+`SMOOTHCAST_GOLDEN_LIVE=1 python3 tests/golden_media.py` (a script: test processes
+have no network).
+
 ## Ship slots (#3271)
 
 `agent.py ship` takes one of `SMOOTHCAST_SHIP_SLOTS` (default 3) host-wide slots, FIFO; `--urgent` or `SMOOTHCAST_SHIP_URGENT=1` goes next. It prints `ship queued: position N of M` every 15 s and exits 4 `ship queue timeout: UNVERIFIED` after `SMOOTHCAST_SHIP_WAIT` (default 1200 s); `--dry-run` takes none.

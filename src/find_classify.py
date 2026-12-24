@@ -192,13 +192,24 @@ def matching_works(name, candidates):
     for signature, work in anonymous.items():
         if signature not in identified_signatures:
             unique[signature] = work
-    output = []
+    output, shown = [], set()
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
                          key=lambda work: (-work["match_rank"], -work.get("year", 0),
                                            external_identify._normal(work["title"]),
                                            external_identify._normal(work.get("artist") or work.get("author")),
                                            work.get("identity_id", "")))
+        if kind in ("music", "book"):
+            # A store lists one song or book under several catalogue IDs; rows that
+            # read the same are one entry. Films and shows stay distinct by ID.
+            once = []
+            for work in ordered:
+                key = (kind, work["title"].casefold(), work.get("year"),
+                       external_identify._normal(work.get("artist") or work.get("author")))
+                if key not in shown:
+                    shown.add(key)
+                    once.append(work)
+            ordered = once
         output.extend(ordered[:MAX_WORKS_PER_KIND])
     return output
 

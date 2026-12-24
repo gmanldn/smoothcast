@@ -1,0 +1,3121 @@
+{
+"https://api.tvmaze.com/search/shows?q=b.i.g+hypnotise": [],
+"https://api.tvmaze.com/search/shows?q=big+hypnotise": [],
+"https://api.tvmaze.com/search/shows?q=dogma": [
+{
+"score": 0.6532427,
+"show": {
+"id": 49226,
+"name": "Dragon's Dogma",
+"premiered": "2020-09-17",
+"url": "https://www.tvmaze.com/shows/49226/dragons-dogma"
+}
+},
+{
+"score": 0.24983767,
+"show": {
+"id": 7680,
+"name": "Nar Doma",
+"premiered": "2015-05-16",
+"url": "https://www.tvmaze.com/shows/7680/nar-doma"
+}
+},
+{
+"score": 0.15130675,
+"show": {
+"id": 84011,
+"name": "Všade dobre, doma naj",
+"premiered": "2023-09-04",
+"url": "https://www.tvmaze.com/shows/84011/vsade-dobre-doma-naj"
+}
+}
+],
+"https://api.tvmaze.com/search/shows?q=dogma+kevin+smith": [],
+"https://api.tvmaze.com/search/shows?q=notorious+big+hypnotize": [],
+"https://api.tvmaze.com/search/shows?q=strike+running+grave": [],
+"https://api.tvmaze.com/search/shows?q=the+running+grave": [],
+"https://api.tvmaze.com/search/shows?q=uk+union+jack": [],
+"https://itunes.apple.com/search?term=b.i.g+hypnotise&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 1,
+"results": [
+{
+"artistName": "Gilles Spencer Roserens",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication116/v4/a1/90/24/a1902402-bcbc-5ab2-7afc-fa5e9141ac92/9782384545018.jpg/100x100bb.jpg",
+"description": "Gilles Spencer Roserens l’a compris dès son plus jeune âge : il est voué à un destin hors du commun. En proie à de rudes",
+"kind": "ebook",
+"releaseDate": "2023-02-02T08:00:00Z",
+"trackId": 6445595404,
+"trackName": "SWISS G.I.",
+"trackViewUrl": "https://books.apple.com/gb/book/swiss-g-i/id6445595404?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=b.i.g+hypnotise&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=b.i.g+hypnotise&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=b.i.g+hypnotise&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 13,
+"results": [
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/93/94/ee/9394eefa-0449-b19f-1d9e-b4d0e9c67910/603497899364.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1995-06-06T07:00:00Z",
+"trackId": 898124994,
+"trackName": "One More Chance / Stay With Me (Radio Edit)",
+"trackTimeMillis": 255627,
+"trackViewUrl": "https://music.apple.com/gb/album/one-more-chance-stay-with-me-radio-edit/898124988?i=898124994&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/f8/6a/3d/f86a3db0-d518-cd49-c0c9-25e767ae0a6d/075679456861.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1994-09-13T07:00:00Z",
+"trackId": 204669732,
+"trackName": "Big Poppa",
+"trackTimeMillis": 252507,
+"trackViewUrl": "https://music.apple.com/gb/album/big-poppa/204669415?i=204669732&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/f8/6a/3d/f86a3db0-d518-cd49-c0c9-25e767ae0a6d/075679456861.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1994-08-09T07:00:00Z",
+"trackId": 204669680,
+"trackName": "Juicy",
+"trackTimeMillis": 286000,
+"trackViewUrl": "https://music.apple.com/gb/album/juicy/204669415?i=204669680&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282155,
+"trackName": "Hypnotize (Radio Mix)",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix/901282154?i=901282155&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155415,
+"trackName": "Hypnotize (Radio Mix) [2014 Remaster]",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix-2014-remaster/1627155341?i=1627155415&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282157,
+"trackName": "Hypnotize (Club Mix)",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix/901282154?i=901282157&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/d0/9d/c8/d09dc822-43c6-b392-7980-ab492aa9a257/dj.bywycbiu.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 906586716,
+"trackName": "Hypnotize [Amended]",
+"trackTimeMillis": 237493,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-amended/906586710?i=906586716&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282156,
+"trackName": "Hypnotize (Instrumental)",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental/901282154?i=901282156&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155418,
+"trackName": "Hypnotize (Club Mix) [2014 Remaster]",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix-2014-remaster/1627155341?i=1627155418&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ad/d5/73/add573ca-8c81-e1b1-879d-6b92cd3ef0df/603497871957.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1145520601,
+"trackName": "Hypnotize (feat. Pam Long) [2016 Remaster]",
+"trackTimeMillis": 229896,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-feat-pam-long-2016-remaster/1145519016?i=1145520601&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155416,
+"trackName": "Hypnotize (Instrumental) [2014 Remaster]",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental-2014-remaster/1627155341?i=1627155416&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Anyma, Ellie Goulding & John Summit",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/fb/5b/59/fb5b597c-0699-9be4-5fd1-de430142048f/25UMGIM11542.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2025-02-28T12:00:00Z",
+"trackId": 1797414068,
+"trackName": "Hypnotized (John Summit Remix)",
+"trackTimeMillis": 170625,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotized-john-summit-remix/1797414067?i=1797414068&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "N G OFFICIAL",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/db/1c/c1/db1cc114-41b6-872a-6fe5-45b6aa020d13/artwork.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2022-10-22T12:00:00Z",
+"trackId": 1646710186,
+"trackName": "HYPNOTISE (feat. PARIS COOK)",
+"trackTimeMillis": 164258,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotise-feat-paris-cook/1646710030?i=1646710186&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=big+hypnotise&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 4,
+"results": [
+{
+"artistName": "Dav Pilkey",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication113/v4/60/52/33/6052332e-3bdd-08d0-578b-c34335a8c7b0/9781338615142.jpg/100x100bb.jpg",
+"description": "Bionic boogers return in the seventh book in this #1 <i>New York Times</i> bestselling series by Dav Pilkey, the author ",
+"kind": "ebook",
+"releaseDate": "2020-07-07T07:00:00Z",
+"trackId": 1475713058,
+"trackName": "Captain Underpants and the Big, Bad Battle of the Bionic Booger Boy, Part 2: The Revenge of the Ridiculous Robo-Boogers: Color Edition (Captain Underpants #7): From the Creator of Dog Man",
+"trackViewUrl": "https://books.apple.com/gb/book/captain-underpants-and-the-big-bad-battle-of/id1475713058?uo=4"
+},
+{
+"artistName": "Dav Pilkey",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication123/v4/f6/08/73/f6087306-8003-5847-144c-5bb45f3bd102/9781338615159.jpg/100x100bb.jpg",
+"description": "George and Harold's nemesis Melvin Sneedly goes from snooty to snotty in the sixth book in this #1 <i>New York Times</i>",
+"kind": "ebook",
+"releaseDate": "2020-07-07T07:00:00Z",
+"trackId": 1475712850,
+"trackName": "Captain Underpants and the Big, Bad Battle of the Bionic Booger Boy, Part 1: The Night of the Nasty Nostril Nuggets: Color Edition (Captain Underpants #6): From the Creator of Dog Man",
+"trackViewUrl": "https://books.apple.com/gb/book/captain-underpants-and-the-big-bad-battle-of/id1475712850?uo=4"
+},
+{
+"artistName": "Lincoln Peirce",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication122/v4/a4/db/11/a4db1150-79b3-1cd2-298b-67d4653c5766/9782075077484.jpg/100x100bb.jpg",
+"description": "Dans mon méga-chantier, je suis très organisé. Sauf que là, catastrophe, j'ai perdu l'appareil photo de l'école que mon ",
+"kind": "ebook",
+"releaseDate": "2017-02-09T08:00:00Z",
+"trackId": 1204186922,
+"trackName": "Big Nate (Tome 5) - Big Nate est tombé sur la tête",
+"trackViewUrl": "https://books.apple.com/gb/book/big-nate-tome-5-big-nate-est-tomb%C3%A9-sur-la-t%C3%AAte/id1204186922?uo=4"
+},
+{
+"artistName": "Nicholas Mag",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication118/v4/0a/2a/38/0a2a38fa-a36d-12db-4a31-bec7aef777a5/9780463391730.jpg/100x100bb.jpg",
+"description": "Do you need a Miracle? Yes, this is possible! This book is specially configured (order of words) for you to Hypnotize Yourself with Your Eyes Open. Quick effects. Some people reported beneficial effects from the very next day. However, beneficial effects occur between 3 days and 3 months, only in very rare cases it takes a longer time (6 months - 1 year). BUT I strongly recommend you to keep reading 3 mins (at least) a day, minimum 3 months because in this way the effects are very stable. You don't need a big chunk of your time or expensive programs. In this detailed and simple book, you find all the information you need. It gives you in detail a practical, very simple, effective and successful method.<br /><br />Benefits of the method for you:<br />- this method has for you quick, profound and long-term results, most of the time for life<br />- it can be used by anyone - including you :)<br />- you can use it anytime<br />- you can use it almost anywhere, thus benefiting from the \"idle times\" of everyday life: tram, bus, train, subway, waiting somewhere, waiting for someone etc.<br />- it is the easiest possible way for you to acquire and maintain an exceptional life<br /><br />This book is a practical book that has over 350 pages. This book describes in detail a practical, very simple, effective and quick-action method called Solaria Mind 1001 (NEW), that helps you to Hypnotize Yourself with Your Eyes Open.<br /><br />In short, the Solaria Mind 1001 method consists of using",
+"kind": "ebook",
+"releaseDate": "2018-11-20T08:00:00Z",
+"trackId": 1444662122,
+"trackName": "1171 Mental Triggers to Hypnotize Yourself with Your Eyes Open",
+"trackViewUrl": "https://books.apple.com/gb/book/1171-mental-triggers-to-hypnotize-yourself-with-your/id1444662122?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=big+hypnotise&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=big+hypnotise&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=big+hypnotise&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 17,
+"results": [
+{
+"artistName": "System Of A Down",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/79/03/76/79037637-7c7e-ded5-879e-230c6aa3fe65/827969387122.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2005-10-11T07:00:00Z",
+"trackId": 159457273,
+"trackName": "Hypnotize",
+"trackTimeMillis": 189440,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/159457194?i=159457273&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "System Of A Down",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/79/03/76/79037637-7c7e-ded5-879e-230c6aa3fe65/827969387122.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2005-11-22T08:00:00Z",
+"trackId": 159457722,
+"trackName": "Lonely Day",
+"trackTimeMillis": 167907,
+"trackViewUrl": "https://music.apple.com/gb/album/lonely-day/159457194?i=159457722&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "XG",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/d2/40/bc/d240bc00-1056-57c1-3ec8-cd57f957bcaf/4571694810689.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2026-01-23T12:00:00Z",
+"trackId": 1861009528,
+"trackName": "HYPNOTIZE",
+"trackTimeMillis": 170625,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/1861009513?i=1861009528&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The White Stripes",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/07/25/09/0725098a-09f4-f240-e551-94384a590371/886448799009.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2003-04-01T12:00:00Z",
+"trackId": 1533513758,
+"trackName": "Hypnotize",
+"trackTimeMillis": 108400,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/1533513536?i=1533513758&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282155,
+"trackName": "Hypnotize (Radio Mix)",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix/901282154?i=901282155&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282156,
+"trackName": "Hypnotize (Instrumental)",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental/901282154?i=901282156&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ad/d5/73/add573ca-8c81-e1b1-879d-6b92cd3ef0df/603497871957.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1145520601,
+"trackName": "Hypnotize (feat. Pam Long) [2016 Remaster]",
+"trackTimeMillis": 229896,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-feat-pam-long-2016-remaster/1145519016?i=1145520601&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282157,
+"trackName": "Hypnotize (Club Mix)",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix/901282154?i=901282157&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155418,
+"trackName": "Hypnotize (Club Mix) [2014 Remaster]",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix-2014-remaster/1627155341?i=1627155418&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155415,
+"trackName": "Hypnotize (Radio Mix) [2014 Remaster]",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix-2014-remaster/1627155341?i=1627155415&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/d0/9d/c8/d09dc822-43c6-b392-7980-ab492aa9a257/dj.bywycbiu.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 906586716,
+"trackName": "Hypnotize [Amended]",
+"trackTimeMillis": 237493,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-amended/906586710?i=906586716&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Fleetwood Mac",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/d2/48/f4/d248f4ae-a7e4-a48e-1588-6617de3e8d76/mzi.izeorbmm.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-04-14T07:00:00Z",
+"trackId": 202272247,
+"trackName": "Everywhere",
+"trackTimeMillis": 222733,
+"trackViewUrl": "https://music.apple.com/gb/album/everywhere/202271826?i=202272247&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Fleetwood Mac",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/d2/48/f4/d248f4ae-a7e4-a48e-1588-6617de3e8d76/mzi.izeorbmm.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1977-02-04T08:00:00Z",
+"trackId": 202271971,
+"trackName": "Go Your Own Way",
+"trackTimeMillis": 218400,
+"trackViewUrl": "https://music.apple.com/gb/album/go-your-own-way/202271826?i=202271971&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155416,
+"trackName": "Hypnotize (Instrumental) [2014 Remaster]",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental-2014-remaster/1627155341?i=1627155416&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "N.E.R.D",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/3b/4b/ae/3b4baeee-8c20-962b-9d6a-257a4b351009/00602527557731.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2010-01-01T12:00:00Z",
+"trackId": 1443231171,
+"trackName": "Hypnotize U",
+"trackTimeMillis": 256987,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-u/1443231164?i=1443231171&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Purple Disco Machine & Sophie and the Giants",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/63/71/4f/63714f15-3882-9004-5bc1-bce533538414/20UMGIM18927.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2021-08-27T12:00:00Z",
+"trackId": 1504484138,
+"trackName": "Hypnotized",
+"trackTimeMillis": 195704,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotized/1504484137?i=1504484138&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Alesso",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/30/60/a6/3060a6f7-d643-2d53-32ad-4ecd494f8be3/24UMGIM30605.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2024-05-10T12:00:00Z",
+"trackId": 1744030898,
+"trackName": "Hypnotize",
+"trackTimeMillis": 153387,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/1744030890?i=1744030898&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=dogma&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 9,
+"results": [
+{
+"artistName": "Adolph Harnack",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication7/v4/e1/ba/b6/e1bab642-5b65-a287-76e7-a074291358d1/coverArt.deab65.jpg/100x100bb.jpg",
+"description": "The History of Dogma is a discipline of general Church History, which has for its object the dogmas of the Church. These",
+"kind": "ebook",
+"releaseDate": "1930-01-01T08:00:00Z",
+"trackId": 511078075,
+"trackName": "History of Dogma, Volume 1 (of 7)",
+"trackViewUrl": "https://books.apple.com/gb/book/history-of-dogma-volume-1-of-7/id511078075?uo=4"
+},
+{
+"artistName": "Albert Pike",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication7/v4/d7/ab/43/d7ab432c-4809-3b63-8c60-82de8b54e967/coverArt.338414.jpg/100x100bb.jpg",
+"description": "The teachings of these Readings are not sacramental, so far as they go beyond the realm of Morality into those of other ",
+"kind": "ebook",
+"releaseDate": "1891-01-01T07:00:00Z",
+"trackId": 511046422,
+"trackName": "Morals and Dogma of the Ancient and Accepted Scottish Rite of Freemasonry",
+"trackViewUrl": "https://books.apple.com/gb/book/morals-and-dogma-of-the-ancient-and/id511046422?uo=4"
+},
+{
+"artistName": "Isbelle Razors",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication128/v4/f1/fa/a7/f1faa7ba-089e-e9df-4835-4f0dc2181b65/9781389318498.jpg/100x100bb.jpg",
+"description": "REFLECTIVE DOGMA is a collection of poetry &amp; prose that tells a story. The spiral story of the Universe. The univers",
+"kind": "ebook",
+"releaseDate": "2017-11-22T08:00:00Z",
+"trackId": 1316685758,
+"trackName": "Reflective Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/reflective-dogma/id1316685758?uo=4"
+},
+{
+"artistName": "Kim Levin",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/25/17/67/2517677b-ef42-6d2f-54a7-3ce0241c582a/9780740786730.jpg/100x100bb.jpg",
+"description": "<i>Dogma</i>&#xa0;pairs Kim Levin's stunning black-and-white photography with Erica Salmon's poignant aphorisms to capture the nature and nuances of the way dogs live.<i>dogma</i>--(n.) <b>1a:</b> something held as an established opinion; especially: a definite authoritative tenet <b>b:</b> a code of such tenets pedagogical dogma <b>c:</b> a point of view or tenet put forth as authoritative without adequate grounds.&#xa0;<br /><br /><i>Dogma,</i> a book wherein dogs get to hold the definite authoritative tenet, provides a distinct point of view. And it's one that readers will find both amusing and insightful.<br /><br />In her previous books, photographer Kim Levin touchingly chronicled our affection for dogs in evocative images and words. Now she's applied her creative energy to <i>Dogma,</i> an attractive volume that details a dog's life. More important, <i>Dogma,</i> is a code of living for dogs by dogs. But humans just might want to pay attention, too--<i>Dogma,</i> presents seemingly innocent lessons that would be valuable for everyone to learn.<br /><br />Throughout <i>Dogma,</i>, canines of all varieties demonstrate the good life in entertaining photos by Levin and carefree maxims written by Erica Salmon:<br /><br />* Befriend all sorts of creatures.<br /><br />* Explore your own backyard.<br /><br />* Smile even if your teeth aren't perfect.<br /><br />* Sniff out a situation before running into it.<br /><br />* Let loved ones call you silly names like \"Stinky\" and \"S",
+"kind": "ebook",
+"releaseDate": "2002-09-02T07:00:00Z",
+"trackId": 581535340,
+"trackName": "Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id581535340?uo=4"
+},
+{
+"artistName": "I.L.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication71/v4/e0/8c/c2/e08cc224-0e67-2fe5-078f-cb3172fa8419/1016391623.jpg/100x100bb.jpg",
+"description": "Are there some practical Christian standards that leave you perplexed? Habits ostensibly endorsed by scripture but remain inexplicable? Staunchly maintained as being right and yet no one can properly explain why they are right. Justified because previous generations did this and therefore must be right? This book examines; woman wearing hats to church, woman wearing men&#39;s clothes, baptism adults and children, professional associations and living by faith.",
+"kind": "ebook",
+"releaseDate": "2015-11-30T08:00:00Z",
+"trackId": 1160961679,
+"trackName": "Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id1160961679?uo=4"
+},
+{
+"artistName": "John V. Patrick",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication118/v4/91/77/af/9177af58-f99b-002b-180e-e258b8c8afc7/9781483659190.jpg/100x100bb.jpg",
+"description": "Dogma is based on beliefs that have established the state of mental evolution of man and is based on his history of mental consciousness.  It establishes factors which influenced our present psyche and its progression leading to our present dismal state of affairs.  It outlines, projects and recommends future changes in attitudes and conditions which may have profound influences of the future of our planet.  More specifically, it recommends changes dictated by a more diverse America, with equally diverse attitudes towards each other, coupled with needed changes in competitive relationships and Christian attitudes of how we relate to each other.\n  \nDogma explores the most reflective changes in the path to our future quality of life, liberty and happiness which are reflected by our education system where the whys, whose and whats of how we educate our people, must be in prime focus to augment realistic progress towards our desired goals.  Because of complexities dictated by the psychological research involving diverse people, Dogma recommends that our educational system be changed to a more technically based system capable of better analytical analysis involving multiple and more complicated interactions characteristic of problems of the mind. \n\nThe contentions of Dogma lay heavily with unexplained life observations and studies coupled with diligent applications of scientific methods to answer the complex questions posed future trends.  For example, Why do poorer nations displa",
+"kind": "ebook",
+"releaseDate": "2013-08-05T07:00:00Z",
+"trackId": 1344410406,
+"trackName": "Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id1344410406?uo=4"
+},
+{
+"artistName": "Jesse Mundy",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication122/v4/44/9d/ce/449dce72-71cb-c78d-51be-16cf8c1bcfe3/2ec2d5ff-00f4-4145-9d95-3568e6d75cac_cover_image.jpg/100x100bb.jpg",
+"description": "DOGMA is an epic cautionary tale of madness, adventure, daring, narcolepsy, enchantment, swashbuckling, sarcasm … did I mention madness? All Mr. Adams wanted was a different apartment, an alternate career path, a redefined relationship status, you know: a new life. However, like a John on a slight sexual solicitation budget, he contracted more than he bargained for in this twisted tale of: Elder Millennial vs. Elder God.",
+"kind": "ebook",
+"releaseDate": "2022-06-25T07:00:00Z",
+"trackId": 6445045863,
+"trackName": "DOGMA",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id6445045863?uo=4"
+},
+{
+"artistName": "Don Peter",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/d4/7e/ba/d47eba94-515e-b40f-a293-787c0af06c8e/0004092867.jpg/100x100bb.jpg",
+"description": "Two men crossed the boundaries of time to prove whose faith reigned supreme. They never expected history to strike back.&#xa0;<br />&#xa0;<br /><br />Determined to prove each other wrong, Dr. Malik and Dr. Carter embark on an unprecedented journey. But their quest for empirical truth quickly spirals into a dark labyrinth of ancient dogma.<br />As Dr. Malik is confronted by the bloody legacy of his father and Dr. Carter faces the wrath of his own faith, both men turn to their mentor, Professor Nasution, for answers.<br />What begins as an intellectual clash of giant egos becomes a devastating reckoning—and the truth they unearth threatens to shatter everything they know.<br />&#xa0;<br /><br /><i>A gripping blend of relentless speculative thriller and deep historical inquiry—perfect for fans of Michael Crichton and Dan Brown.</i>",
+"kind": "ebook",
+"releaseDate": "2026-04-03T07:00:00Z",
+"trackId": 6758304198,
+"trackName": "Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id6758304198?uo=4"
+},
+{
+"artistName": "Jukka Niskanen",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/3c/9d/8f/3c9d8f78-ca02-59be-b071-5e25e29d6ca9/1052230438.jpg/100x100bb.jpg",
+"description": "Huumeliigan kynsistä vapauteen – keinolla millä hyvänsä<br /><br />Hiljainen maaseutualue Itä-Suomessa tarjoaa pahamaineiselle huumeliigalle täydellisen piilopaikan rikoksiin. Paikallinen Jere Roine joutuu huumeliigan kynsiin, kun hänet laitetaan maksamaan edesmenneen veljensä velkoja. Mies ei aio kuitenkaan suostua rikollisten vaatimuksiin ehdoitta, vaan ryhtyy vaaralliseen peliin poliisin ilmiantajana.<br /><br />Pian tullin läpi kulkeutuu valtava huumelasti, jota havittelevat huumeliiga, poliisit, yksityiset alamaailman yrittäjät – ja Jere. Mies aikoo hyödyntää tietojaan lain molemmilta puolilta varmistaakseen kaikista suurimman palkinnon: vapauden veloistaan. Jere ajautuu syvälle alamaailmaan, jossa pieninkin virhe voi olla kohtalokas.",
+"kind": "ebook",
+"releaseDate": "2025-02-25T08:00:00Z",
+"trackId": 6741853878,
+"trackName": "Dogma",
+"trackViewUrl": "https://books.apple.com/gb/book/dogma/id6741853878?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=dogma&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=dogma&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=dogma&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 17,
+"results": [
+{
+"artistName": "KMFDM",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/ab/8e/57/ab8e5731-2d3f-186c-eb90-f9a9b8e27db7/782388047661_Cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1996-06-25T12:00:00Z",
+"trackId": 413169605,
+"trackName": "Dogma",
+"trackTimeMillis": 246053,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/413169590?i=413169605&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "wotaku",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/81/de/99/81de9947-2d7b-0f96-56e6-2fd3e9b2d8ef/4511820-95100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2020-08-27T12:00:00Z",
+"trackId": 1527507488,
+"trackName": "DOGMA (feat. Hatsune Miku)",
+"trackTimeMillis": 191555,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma-feat-hatsune-miku/1527507487?i=1527507488&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "the GazettE",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/3b/ce/3c/3bce3c32-306e-886f-a186-c2ef1c278f0a/859715430981.png/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2015-08-26T12:00:00Z",
+"trackId": 1270211548,
+"trackName": "DOGMA",
+"trackTimeMillis": 267960,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1270211545?i=1270211548&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Crown The Empire",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music123/v4/e2/d2/20/e2d22079-eb1f-5370-3f4a-be071ad7c13b/4050538897623.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2023-02-23T08:00:00Z",
+"trackId": 1667041360,
+"trackName": "DOGMA",
+"trackTimeMillis": 166892,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1667041358?i=1667041360&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Circuit des Yeux",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/66/f3/b3/66f3b3a5-241b-ab20-ab91-2fcc44c2ebbe/191401178877.png/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2021-08-17T12:00:00Z",
+"trackId": 1636342283,
+"trackName": "Dogma",
+"trackTimeMillis": 204493,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1636342032?i=1636342283&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Calum Soto",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/8b/e5/2e/8be52ece-3526-b9f2-6230-a7cb438eb3fd/2821.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2021-07-13T12:00:00Z",
+"trackId": 1735084152,
+"trackName": "Dogma",
+"trackTimeMillis": 155323,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1735084146?i=1735084152&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "All Cane",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/3f/d5/ae/3fd5aea0-f08e-2a1a-ad1e-cd5b3bfa4485/752470735202_cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2022-01-21T12:00:00Z",
+"trackId": 1604193192,
+"trackName": "Dogma",
+"trackTimeMillis": 240040,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1604193191?i=1604193192&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "In Hearts Wake",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/74/3f/33/743f3321-c359-c054-1f40-4e8d195a4b04/196292933673.png/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2021-12-08T12:00:00Z",
+"trackId": 1762695397,
+"trackName": "Dogma (feat. Alpha Wolf)",
+"trackTimeMillis": 191000,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma-feat-alpha-wolf/1762695396?i=1762695397&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Red Moon",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/b1/4d/ce/b14dce4f-86f3-4612-0874-22f49065954c/19UM1IM08159.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2020-02-07T12:00:00Z",
+"trackId": 1496276732,
+"trackName": "Dogma",
+"trackTimeMillis": 255760,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1496276716?i=1496276732&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Objekt",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/2b/ad/0a/2bad0aac-307d-e6e4-57f6-7155853487d7/cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2014-10-24T12:00:00Z",
+"trackId": 1501444806,
+"trackName": "Dogma",
+"trackTimeMillis": 275768,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1501443891?i=1501444806&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Villager",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/5b/cd/17/5bcd175d-7f53-0f68-2676-b6706cdb4b61/3244.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2025-01-24T12:00:00Z",
+"trackId": 1790955999,
+"trackName": "Dogma",
+"trackTimeMillis": 276618,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1790955993?i=1790955999&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "T-78 & Dino Maggiorana",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/13/df/b4/13dfb4fd-e536-8241-80e8-32f3a67c8f3c/cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2019-12-13T12:00:00Z",
+"trackId": 1490008265,
+"trackName": "Dogma",
+"trackTimeMillis": 413538,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1490008262?i=1490008265&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "In Hearts Wake",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/20/c7/51/20c751c0-ba98-bd49-361f-033af3fe9f89/196626115997.png/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2021-12-08T12:00:00Z",
+"trackId": 1761887457,
+"trackName": "Dogma (feat. Lochie Keogh)",
+"trackTimeMillis": 191000,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma-feat-lochie-keogh/1761887456?i=1761887457&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Jvcki Wai",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/48/45/a0/4845a0ee-01c0-8fde-b1ed-b23ce828f0a5/cover-Jvcki_Wai.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2018-07-06T12:00:00Z",
+"trackId": 1408569656,
+"trackName": "Dogma",
+"trackTimeMillis": 161712,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1408569383?i=1408569656&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Septicflesh",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music113/v4/b7/02/24/b7022420-b45c-cf3c-d9b3-423d74c97cb0/822603132526.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2014-06-16T12:00:00Z",
+"trackId": 1458923797,
+"trackName": "Dogma",
+"trackTimeMillis": 244760,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1458923572?i=1458923797&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "London Philharmonic Orchestra",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/y2005/m08/d30/h00/mzi.glfsxqri.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1999-11-02T08:00:00Z",
+"trackId": 79575713,
+"trackName": "Dogma",
+"trackTimeMillis": 105493,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/79575737?i=79575713&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Placid",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/1d/8e/26/1d8e268a-db77-6b54-606d-9b137687e89c/cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2012-12-03T12:00:00Z",
+"trackId": 1259149132,
+"trackName": "Dogma",
+"trackTimeMillis": 216000,
+"trackViewUrl": "https://music.apple.com/gb/album/dogma/1259148507?i=1259149132&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=dogma+kevin+smith&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 3,
+"results": [
+{
+"artistName": "Kevin Smith, Phil Hester & Ande Parks",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication30/v4/b4/45/3f/b4453fce-c4e9-b860-7869-1913c91e1e8e/cover.jpg/100x100bb.jpg",
+"description": "Writer/director Kevin Smith (CLERKS, CHASING AMY, DOGMA) delivers the awe-inspiring tale that resurrected Oliver Queen, ",
+"kind": "ebook",
+"releaseDate": "2016-07-26T07:00:00Z",
+"trackId": 1130519024,
+"trackName": "Green Arrow by Kevin Smith",
+"trackViewUrl": "https://books.apple.com/gb/book/green-arrow-by-kevin-smith/id1130519024?uo=4"
+},
+{
+"artistName": "Kevin Smith, Phil Hester & Ande Parks",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication6/v4/fc/b4/84/fcb484c7-521a-502d-6a77-cf443b0a954a/COVER.jpg/100x100bb.jpg",
+"description": "The original Green Arrow, Oliver Queen, reemerges after years of being assumed dead. But many people, including Black Ca",
+"kind": "ebook",
+"releaseDate": "2003-04-22T07:00:00Z",
+"trackId": 722480991,
+"trackName": "Green Arrow: Quiver",
+"trackViewUrl": "https://books.apple.com/gb/book/green-arrow-quiver/id722480991?uo=4"
+},
+{
+"artistName": "Kevin Smith, Phil Hester, Ande Parks & Matt Wagner",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication/v4/9e/39/a7/9e39a708-a6bb-f098-a096-85a6536cc2f4/COVER.jpg/100x100bb.jpg",
+"description": "In his first story arc on the new GREEN ARROW series (collected in GREEN ARROW: QUIVER), fan-favorite writer/director Ke",
+"kind": "ebook",
+"releaseDate": "2004-02-17T08:00:00Z",
+"trackId": 724036538,
+"trackName": "Green Arrow: Sounds of Violence",
+"trackViewUrl": "https://books.apple.com/gb/book/green-arrow-sounds-of-violence/id724036538?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=dogma+kevin+smith&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=dogma+kevin+smith&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=dogma+kevin+smith&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=notorious+big+hypnotize&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 3,
+"results": [
+{
+"artistName": "Jerome Charyn",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication126/v4/ea/f2/0d/eaf20da4-2071-b3dd-9c84-61dfa67c8827/1040060848.jpg/100x100bb.jpg",
+"description": "<b>Narrated by a starry-eyed reporter, Big Red reimagines the tragic career of Rita Hayworth and her indomitable husband",
+"kind": "ebook",
+"releaseDate": "2022-09-05T07:00:00Z",
+"trackId": 6449915268,
+"trackName": "Big Red",
+"trackViewUrl": "https://books.apple.com/gb/book/big-red/id6449915268?uo=4"
+},
+{
+"artistName": "Jerome Charyn",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication122/v4/d4/3d/9b/d43d9bde-69a0-c242-0e7d-3918ccb116d7/9781324091349.jpg/100x100bb.jpg",
+"description": "Apple Books • Best Books of the Month<br />\nA Publishers Weekly Summer Reads Selection<br /><br />\nNarrated by a starry-",
+"kind": "ebook",
+"releaseDate": "2022-08-23T07:00:00Z",
+"trackId": 1592558873,
+"trackName": "Big Red",
+"trackViewUrl": "https://books.apple.com/gb/book/big-red/id1592558873?uo=4"
+},
+{
+"artistName": "Jeff Weiss & Evan McGarvey",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication211/v4/9f/99/e8/9f99e874-4b07-2cae-5632-ca22b14162b6/1058755834.jpg/100x100bb.jpg",
+"description": "Hip hop icons and rap innovators, the Notorious B.I.G. and Tupac Shakur continue to influence, define, and change the ge",
+"kind": "ebook",
+"releaseDate": "2013-05-15T07:00:00Z",
+"trackId": 6462491534,
+"trackName": "2Pac vs Biggie",
+"trackViewUrl": "https://books.apple.com/gb/book/2pac-vs-biggie/id6462491534?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=notorious+big+hypnotize&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=notorious+big+hypnotize&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=notorious+big+hypnotize&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 17,
+"results": [
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282155,
+"trackName": "Hypnotize (Radio Mix)",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix/901282154?i=901282155&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155415,
+"trackName": "Hypnotize (Radio Mix) [2014 Remaster]",
+"trackTimeMillis": 246583,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-radio-mix-2014-remaster/1627155341?i=1627155415&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282157,
+"trackName": "Hypnotize (Club Mix)",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix/901282154?i=901282157&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music3/v4/37/71/76/37717609-909d-5ff5-282c-b3851e577005/603497899531.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 901282156,
+"trackName": "Hypnotize (Instrumental)",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental/901282154?i=901282156&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/d0/9d/c8/d09dc822-43c6-b392-7980-ab492aa9a257/dj.bywycbiu.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T08:00:00Z",
+"trackId": 906586716,
+"trackName": "Hypnotize [Amended]",
+"trackTimeMillis": 237493,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-amended/906586710?i=906586716&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155418,
+"trackName": "Hypnotize (Club Mix) [2014 Remaster]",
+"trackTimeMillis": 243369,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-club-mix-2014-remaster/1627155341?i=1627155418&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ad/d5/73/add573ca-8c81-e1b1-879d-6b92cd3ef0df/603497871957.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1145520601,
+"trackName": "Hypnotize (feat. Pam Long) [2016 Remaster]",
+"trackTimeMillis": 229896,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-feat-pam-long-2016-remaster/1145519016?i=1145520601&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/ba/69/31/ba69312d-506b-0e92-58a5-42f02b607a1f/603497839100.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1627155416,
+"trackName": "Hypnotize (Instrumental) [2014 Remaster]",
+"trackTimeMillis": 239337,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-instrumental-2014-remaster/1627155341?i=1627155416&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/ff/51/36/ff513610-0591-9c5c-8534-1e8bedeac1ff/190295922269.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1135939544,
+"trackName": "Hypnotize",
+"trackTimeMillis": 237867,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/1135939436?i=1135939544&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/83/03/25/8303252a-ee97-b8ac-ab21-2961af18e162/190295912048.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1997-03-01T12:00:00Z",
+"trackId": 1159316130,
+"trackName": "Hypnotize",
+"trackTimeMillis": 230013,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/1159316039?i=1159316130&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "The Notorious B.I.G.",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/93/94/ee/9394eefa-0449-b19f-1d9e-b4d0e9c67910/603497899364.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1995-06-06T07:00:00Z",
+"trackId": 898124994,
+"trackName": "One More Chance / Stay With Me (Radio Edit)",
+"trackTimeMillis": 255627,
+"trackViewUrl": "https://music.apple.com/gb/album/one-more-chance-stay-with-me-radio-edit/898124988?i=898124994&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "112",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/db/2c/2d/db2c2dc7-18cd-f64e-3580-52eae12bccc0/dj.izjbcsws.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1996-06-27T07:00:00Z",
+"trackId": 80969394,
+"trackName": "Only You (feat. The Notorious B.I.G., Ma$e) [Bad Boy Remix]",
+"trackTimeMillis": 285453,
+"trackViewUrl": "https://music.apple.com/gb/album/only-you-feat-the-notorious-b-i-g-ma%24e-bad-boy-remix/80969514?i=80969394&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Loverboy",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/2d/b7/87/mzi.mjduhwxz.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-09-01T12:00:00Z",
+"trackId": 298150840,
+"trackName": "Notorious",
+"trackTimeMillis": 279200,
+"trackViewUrl": "https://music.apple.com/gb/album/notorious/298150748?i=298150840&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Notorious B.I.G. Tribute",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/fa/48/e0/mzi.kxfkyxer.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2005-10-27T12:00:00Z",
+"trackId": 214695619,
+"trackName": "Hypnotize",
+"trackTimeMillis": 262253,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/214694085?i=214695619&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Vitamin Dub",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/b8/94/27/mzi.woojbgcn.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2006-05-16T12:00:00Z",
+"trackId": 264157677,
+"trackName": "Hypnotize",
+"trackTimeMillis": 278547,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize/264156953?i=264157677&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Stingray Music",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/a8/52/e0/mzi.cejgmomx.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2013-03-07T12:00:00Z",
+"trackId": 272327857,
+"trackName": "Hypnotize (Karaoke Version)",
+"trackTimeMillis": 252400,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-karaoke-version/272327856?i=272327857&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Stingray Music",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/a8/52/e0/mzi.cejgmomx.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2008-01-15T12:00:00Z",
+"trackId": 272327859,
+"trackName": "Hypnotize (Demonstration Version - Includes Lead Singer)",
+"trackTimeMillis": 249947,
+"trackViewUrl": "https://music.apple.com/gb/album/hypnotize-demonstration-version-includes-lead-singer/272327856?i=272327859&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=strike+running+grave&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 4,
+"results": [
+{
+"artistName": "Robert Galbraith",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/ae/65/be/ae65be99-a365-5784-bfe6-f544a95eb8cc/9781408730966.jpg/100x100bb.jpg",
+"description": "'The work of a <b>master storyteller</b>'<br /><i>Daily Telegraph</i><br /><br />'One of crime's <b>most engaging</b> duos'<br /><i>Guardian</i><br /><br /><b>THE <i>SUNDAY TIMES </i>CRIME NOVEL OF THE YEAR 2023</b><br /><b>________</b><br /><br />Private Detective Cormoran Strike is contacted by a worried father whose son, Will, has gone to join a religious cult in the depths of the Norfolk countryside.<br /><br />The Universal Humanitarian Church is, on the surface, a peaceable organisation that campaigns for a better world. Yet Strike discovers that beneath the surface there are deeply sinister undertones, and unexplained deaths.<br /><br />In order to try to rescue Will, Strike's business partner Robin Ellacott decides to infiltrate the cult and she travels to Norfolk to live incognito amongst them. But in doing so, she is unprepared for the dangers that await her there or for the toll it will take on her . . .<br /><br /><b>Utterly page-turning, </b><i><b>The Running Grave</b></i><b> moves Strike and Robin's story forward in the epic, unforgettable seventh instalment of the series.</b><br /><b>________</b><br /><br />PRAISE FOR THE <i>STRIKE</i> NOVELS<br /><br /> 'A <b>blistering</b> piece of crime writing'<br /><i>Sunday Times</i><br /><br /> '<b>Unputdownable</b>'<br /><i>Daily Express</i><br /><br />'A page-turner that will <b>keep you up all night</b>'<br /><i>Observer</i><br /><br /> 'Superb . . . an<b> ingenious </b>whodunnit'<br /><i>Sunday Mirror</i><br /><br />",
+"kind": "ebook",
+"releaseDate": "2023-09-26T07:00:00Z",
+"trackId": 6448333508,
+"trackName": "The Running Grave",
+"trackViewUrl": "https://books.apple.com/gb/book/the-running-grave/id6448333508?uo=4"
+},
+{
+"artistName": "Lori Drake",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication116/v4/05/0c/f1/050cf1f1-f7a7-edd7-b70f-11b07dc4190e/0001082787.jpg/100x100bb.jpg",
+"description": "<b>A paranormal killer. A pack running scared. Can she survive the next strike?</b><br /><br />Joey doesn't need her wer",
+"kind": "ebook",
+"releaseDate": "2017-09-27T07:00:00Z",
+"trackId": 6449604118,
+"trackName": "Early Grave",
+"trackViewUrl": "https://books.apple.com/gb/book/early-grave/id6449604118?uo=4"
+},
+{
+"artistName": "Kate Rhodes",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication123/v4/d1/64/77/d164773c-26a9-fc95-60e8-e33cc5d5c1f5/9781471165412.jpg/100x100bb.jpg",
+"description": "<b>THE ISLES OF SCILLY MYSTERIES</b><b>&#xa0;# 1</b><br /><br /> ‘<b>Gripping, clever and impossible to put down' ERIN K",
+"kind": "ebook",
+"releaseDate": "2018-01-25T08:00:00Z",
+"trackId": 1231959986,
+"trackName": "Hell Bay",
+"trackViewUrl": "https://books.apple.com/gb/book/hell-bay/id1231959986?uo=4"
+},
+{
+"artistName": "Robert Galbraith",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication126/v4/73/36/f3/7336f392-8e60-cc0c-4c40-cca085e0608e/9780751579963.jpg/100x100bb.jpg",
+"description": "<b>***The 7th novel in the Strike series, THE RUNNING GRAVE, is coming in September 2023. Pre-order now and be the first",
+"kind": "ebook",
+"releaseDate": "2020-09-15T07:00:00Z",
+"trackId": 1499329414,
+"trackName": "Troubled Blood",
+"trackViewUrl": "https://books.apple.com/gb/book/troubled-blood/id1499329414?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=strike+running+grave&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=strike+running+grave&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=strike+running+grave&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 3,
+"results": [
+{
+"artistName": "Liam Payne",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/a6/c6/e5/a6c6e579-2103-bdfe-b59c-6b4838c000cb/17UMGIM89908.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2017-05-19T12:00:00Z",
+"trackId": 1445039161,
+"trackName": "Strip That Down (feat. Quavo)",
+"trackTimeMillis": 204502,
+"trackViewUrl": "https://music.apple.com/gb/album/strip-that-down-feat-quavo/1445039156?i=1445039161&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Nothing But Thieves",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/73/92/05/73920581-0801-84b2-bd1c-7f802696dcde/886448371342.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2020-10-23T12:00:00Z",
+"trackId": 1519413842,
+"trackName": "Moral Panic",
+"trackTimeMillis": 220469,
+"trackViewUrl": "https://music.apple.com/gb/album/moral-panic/1519413837?i=1519413842&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Elle King",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/8f/dd/bf/8fddbf91-e443-5f22-995b-ff18d6ef6792/886444692205.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2015-02-17T12:00:00Z",
+"trackId": 941366739,
+"trackName": "Last Damn Night",
+"trackTimeMillis": 242337,
+"trackViewUrl": "https://music.apple.com/gb/album/last-damn-night/941366731?i=941366739&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=the+running+grave&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 5,
+"results": [
+{
+"artistName": "Robert Galbraith",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/ae/65/be/ae65be99-a365-5784-bfe6-f544a95eb8cc/9781408730966.jpg/100x100bb.jpg",
+"description": "'The work of a <b>master storyteller</b>'<br /><i>Daily Telegraph</i><br /><br />'One of crime's <b>most engaging</b> duos'<br /><i>Guardian</i><br /><br /><b>THE <i>SUNDAY TIMES </i>CRIME NOVEL OF THE YEAR 2023</b><br /><b>________</b><br /><br />Private Detective Cormoran Strike is contacted by a worried father whose son, Will, has gone to join a religious cult in the depths of the Norfolk countryside.<br /><br />The Universal Humanitarian Church is, on the surface, a peaceable organisation that campaigns for a better world. Yet Strike discovers that beneath the surface there are deeply sinister undertones, and unexplained deaths.<br /><br />In order to try to rescue Will, Strike's business partner Robin Ellacott decides to infiltrate the cult and she travels to Norfolk to live incognito amongst them. But in doing so, she is unprepared for the dangers that await her there or for the toll it will take on her . . .<br /><br /><b>Utterly page-turning, </b><i><b>The Running Grave</b></i><b> moves Strike and Robin's story forward in the epic, unforgettable seventh instalment of the series.</b><br /><b>________</b><br /><br />PRAISE FOR THE <i>STRIKE</i> NOVELS<br /><br /> 'A <b>blistering</b> piece of crime writing'<br /><i>Sunday Times</i><br /><br /> '<b>Unputdownable</b>'<br /><i>Daily Express</i><br /><br />'A page-turner that will <b>keep you up all night</b>'<br /><i>Observer</i><br /><br /> 'Superb . . . an<b> ingenious </b>whodunnit'<br /><i>Sunday Mirror</i><br /><br />",
+"kind": "ebook",
+"releaseDate": "2023-09-26T07:00:00Z",
+"trackId": 6448333508,
+"trackName": "The Running Grave",
+"trackViewUrl": "https://books.apple.com/gb/book/the-running-grave/id6448333508?uo=4"
+},
+{
+"artistName": "Robert Galbraith",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/d5/76/d4/d576d4f7-3cbb-a053-fdd9-682222372bd4/9781408704042.jpg/100x100bb.jpg",
+"description": "<b>***The 7th novel in the Strike series, THE RUNNING GRAVE, is coming in September 2023. Pre-order now and be the first",
+"kind": "ebook",
+"releaseDate": "2013-04-18T07:00:00Z",
+"trackId": 555658220,
+"trackName": "The Cuckoo's Calling",
+"trackViewUrl": "https://books.apple.com/gb/book/the-cuckoos-calling/id555658220?uo=4"
+},
+{
+"artistName": "Richard Denham",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication116/v4/91/78/89/917889c5-49c0-1eb1-a5c6-cf489dd936bd/0001054353.jpg/100x100bb.jpg",
+"description": "Jack Jones, National Treasure and the backbone of radio schedules and British resolve, has disappeared. Needless to say the powers that be are in something of a tizz, fearful of the disquiet this seems to be causing across the country. Although everyone is trying to keep calm and carry on, he really must be found.<br /><br />But it is more difficult than it would at first appear. To start with, it seems that he has no fixed abode. And no one is sure quite what he looks like. To find him, the top brass in the police send a rookie and a sergeant nearing retirement.<br /><br />The chase leads the policemen to the strangest corners, and oddest people, of Britain. Why has Jack Jones disappeared? Is he still alive and if so, is finding him really the best outcome for both the man and the policemen that pursue him?",
+"kind": "ebook",
+"releaseDate": "2023-04-16T07:00:00Z",
+"trackId": 6447879295,
+"trackName": "Running Grave",
+"trackViewUrl": "https://books.apple.com/gb/book/running-grave/id6447879295?uo=4"
+},
+{
+"artistName": "Val McDermid",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication122/v4/57/bf/dd/57bfdd65-1004-856d-94a2-ded1aa29f4c0/9780751581782.jpg/100x100bb.jpg",
+"description": "'<b>No one can plot or tell a story like she can</b>' <i><b>Daily Express</b></i><br /><br /><b>A collection of atmosphe",
+"kind": "ebook",
+"releaseDate": "2020-11-05T08:00:00Z",
+"trackId": 1531824468,
+"trackName": "Christmas is Murder",
+"trackViewUrl": "https://books.apple.com/gb/book/christmas-is-murder/id1531824468?uo=4"
+},
+{
+"artistName": "Robert Galbraith",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication211/v4/d3/5c/7f/d35c7f9f-ff22-bca2-d38b-b5c9928746b1/9781405514972.jpg/100x100bb.jpg",
+"description": "<b>***The 7th novel in the Strike series, THE RUNNING GRAVE, is coming in September 2023. Pre-order now and be the first",
+"kind": "ebook",
+"releaseDate": "2014-06-19T07:00:00Z",
+"trackId": 823586891,
+"trackName": "The Silkworm",
+"trackViewUrl": "https://books.apple.com/gb/book/the-silkworm/id823586891?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=the+running+grave&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=the+running+grave&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=the+running+grave&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 3,
+"results": [
+{
+"artistName": "Coheed and Cambria",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/db/65/46/mzi.tchugrzi.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2007-01-01T12:00:00Z",
+"trackId": 266323995,
+"trackName": "The Running Free",
+"trackTimeMillis": 252889,
+"trackViewUrl": "https://music.apple.com/gb/album/the-running-free/266323838?i=266323995&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Tracy Chapman",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/b8/c4/31/b8c431e9-a67d-3917-72e5-be9f5a1ebc46/075596077460.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1988-04-05T07:00:00Z",
+"trackId": 79565507,
+"trackName": "Fast Car",
+"trackTimeMillis": 296800,
+"trackViewUrl": "https://music.apple.com/gb/album/fast-car/79565550?i=79565507&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Dave & Tems",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/99/49/24/9949241c-e52c-3018-eae8-c686013a7474/25UM1IM68216.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2025-10-24T12:00:00Z",
+"trackId": 1847992612,
+"trackName": "Raindance",
+"trackTimeMillis": 219744,
+"trackViewUrl": "https://music.apple.com/gb/album/raindance/1847992481?i=1847992612&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://itunes.apple.com/search?term=uk+union+jack&media=ebook&entity=ebook&limit=50&country=GB": {
+"resultCount": 5,
+"results": [
+{
+"artistName": "Val McDermid",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication221/v4/db/d5/34/dbd53418-dc17-c11c-3805-66a7faf4268c/9780007301812.jpg/100x100bb.jpg",
+"description": "From the no.1 bestseller Val McDermid: When union leader Tom Jack falls to his death after a spectacularly public row with Lindsay, the only way to prove her innocence is to find the real culprit.<br /><br />When lecturer Lindsay Gordon returns to the UK for a trade union conference in Sheffield, she finds herself in the company of old friends and enemies, including corrupt union leader Tom Jack.<br /><br />When Tom is found dead, falling from Lindsay’s tenth-floor hotel room, she is instantly pegged as the top suspect.<br /><br />Desperate to clear her name, Lindsay searches for the real killer among the hundreds of union delegates at the conference, uncovering a seething cauldron of blackmail and corruption.<br /><br />Praise for Val McDermid<br /><br />‘McDermid remains unrivalled … Brilliant’ Observer <br /><br />‘Val McDermid is a born storyteller… absorbing reading’ Sunday Telegraph <br /><br />‘A classic … McDermid pulls out all the stops. Impeccable’ Guardian<br /><br />Reviews<br /><br />‘Neatly constructed and splendidly sarcastic about the circus of union politics.' Daily Telegraph<br /><br />'Tough, exciting, moody and unpredictable.' The Times<br /><br />‘Full of bitchery and backbiting, excellently done.’ Literary Review<br /><br />About the author<br /><br />Val McDermid grew up in a Scottish mining community and then read English at Oxford. She was a journalist for sixteen years, spending the last three as Northern Bureau Chief of a national Sunday tabloid. Sh",
+"kind": "ebook",
+"releaseDate": "2008-12-13T08:00:00Z",
+"trackId": 380683601,
+"trackName": "Union Jack",
+"trackViewUrl": "https://books.apple.com/gb/book/union-jack/id380683601?uo=4"
+},
+{
+"artistName": "Jack Goldstein",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication6/v4/73/30/92/733092e9-370a-17f3-d548-1896a5dc47ff/9781783331918iBookstoreCoverV1.jpg/100x100bb.jpg",
+"description": "Are you the world's biggest JCat? Or do you want to know everything there is to know about George, Josh, JJ and Jaymi? I",
+"kind": "ebook",
+"releaseDate": "2013-08-07T07:00:00Z",
+"trackId": 688795432,
+"trackName": "101 Amazing Union J Facts",
+"trackViewUrl": "https://books.apple.com/gb/book/101-amazing-union-j-facts/id688795432?uo=4"
+},
+{
+"artistName": "Jack Goldstein",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication/v4/b9/ac/66/b9ac6694-87a2-6856-b2e1-fe5ce2f40f87/9781783333158iBookstoreCoverV1.jpg/100x100bb.jpg",
+"description": "Are you the world's biggest Jcat? Can you prove it? This excellent quiz book has 100 questions about the world's greates",
+"kind": "ebook",
+"releaseDate": "2013-10-14T07:00:00Z",
+"trackId": 726945045,
+"trackName": "Union J - The Ultimate Quiz Book",
+"trackViewUrl": "https://books.apple.com/gb/book/union-j-the-ultimate-quiz-book/id726945045?uo=4"
+},
+{
+"artistName": "Gerry Hassan & Eric Shaw",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication116/v4/cf/ac/fc/cfacfc0b-e0ce-5c9c-814b-273cec5d781a/1039686330.jpg/100x100bb.jpg",
+"description": "The British Labour Party has at times been a force for radical change in the UK, but one critical aspect of its makeup has been consistently misunderstood and underplayed: its Britishness. Throughout the party's history, its Britishness has been an integral part of how it has done politics, acted in government and opposition, and understood the UK and its nations and regions.<br /><br /><i>The People's Flag and the Union Jack</i> is the first comprehensive account of how Labour has tried to understand Britain and Britishness and to compete in a political landscape defined by conservative notions of nation, patriotism and tradition.<br /><br />At a time when many of the party faithful regard national identity as a toxic subject, academics Gerry Hassan and Eric Shaw argue that Labour's Britishness and its ambiguous relationship with issues of nationalism matter more today than ever before, and will continue to matter for the foreseeable future, when the UK is in fundamental crisis.<br /><br />As debate rages about Brexit, and the prospect of Scottish independence remains live, this timely intervention, featuring contributions from a wealth of pioneering thinkers, offers an illuminating and perceptive insight into Labour's past, present and future.",
+"kind": "ebook",
+"releaseDate": "2019-05-07T07:00:00Z",
+"trackId": 6449876666,
+"trackName": "The People's Flag and the Union Jack",
+"trackViewUrl": "https://books.apple.com/gb/book/the-peoples-flag-and-the-union-jack/id6449876666?uo=4"
+},
+{
+"artistName": "Mark Elliott, Jack Williams & Alison L Young",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Publication113/v4/a3/57/33/a3573353-6d30-8389-e7bd-84c96a7f9f5c/1030136434.jpg/100x100bb.jpg",
+"description": "The judgment of the UK Supreme Court in R (Miller) v Secretary of State for Exiting the European Union is of fundamental",
+"kind": "ebook",
+"releaseDate": "2018-07-26T07:00:00Z",
+"trackId": 1487441318,
+"trackName": "The UK Constitution after Miller",
+"trackViewUrl": "https://books.apple.com/gb/book/the-uk-constitution-after-miller/id1487441318?uo=4"
+}
+]
+},
+"https://itunes.apple.com/search?term=uk+union+jack&media=movie&entity=movie&limit=50": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=uk+union+jack&media=movie&entity=movie&limit=50&country=GB": {
+"resultCount": 0,
+"results": []
+},
+"https://itunes.apple.com/search?term=uk+union+jack&media=music&entity=song&limit=50&country=GB": {
+"resultCount": 13,
+"results": [
+{
+"artistName": "Billy Bragg",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/0d/96/f3/0d96f342-e2dd-7045-e14b-ee5be5345757/118893.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-01-01T12:00:00Z",
+"trackId": 1852658569,
+"trackName": "Take Down the Union Jack (Band Version)",
+"trackTimeMillis": 202320,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack-band-version/1852657572?i=1852658569&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Mark Morrison",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/29/6a/cd/296acd3a-9410-6fb9-7dc2-725dbc20f5a6/mzi.fhhlolpu.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1996-03-18T08:00:00Z",
+"trackId": 81902612,
+"trackName": "Return of the Mack",
+"trackTimeMillis": 213093,
+"trackViewUrl": "https://music.apple.com/gb/album/return-of-the-mack/81902658?i=81902612&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg & The Blokes",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/33/5f/b2/335fb201-faf0-6a32-07d2-605d4d453e35/118960.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2002-01-01T12:00:00Z",
+"trackId": 1852671443,
+"trackName": "Take Down the Union Jack",
+"trackTimeMillis": 199627,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack/1852671375?i=1852671443&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/33/5f/b2/335fb201-faf0-6a32-07d2-605d4d453e35/118960.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-01-01T12:00:00Z",
+"trackId": 1852671869,
+"trackName": "Take Down the Union Jack (Band Version)",
+"trackTimeMillis": 202320,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack-band-version/1852671375?i=1852671869&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/19/92/51/199251bd-ccec-75f4-b50c-102a891ed610/119951.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-01-01T12:00:00Z",
+"trackId": 1853152858,
+"trackName": "Take Down the Union Jack (Band Version)",
+"trackTimeMillis": 201000,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack-band-version/1853152458?i=1853152858&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Beyoncé, Donald Glover, Billy Eichner & Seth Rogen",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/82/f4/f2/82f4f221-8d4e-1243-8612-6fc4eff9e5c5/19UMGIM61863.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2019-07-11T07:00:00Z",
+"trackId": 1472083529,
+"trackName": "Can You Feel the Love Tonight",
+"trackTimeMillis": 182613,
+"trackViewUrl": "https://music.apple.com/gb/album/can-you-feel-the-love-tonight/1472083270?i=1472083529&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Montell Jordan",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/e7/94/47/e7944769-34bb-1ee3-e1d9-b819e3497caa/06UMGIM03760.rgb.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1995-02-06T08:00:00Z",
+"trackId": 1442959466,
+"trackName": "This Is How We Do It",
+"trackTimeMillis": 277293,
+"trackViewUrl": "https://music.apple.com/gb/album/this-is-how-we-do-it/1442959457?i=1442959466&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg & The Blokes",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/c0/8f/83/c08f83f9-fa94-e7a2-3a94-6e8c1e47605f/118882.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2002-01-01T12:00:00Z",
+"trackId": 1852653242,
+"trackName": "Take Down the Union Jack",
+"trackTimeMillis": 199627,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack/1852653241?i=1852653242&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/cb/34/5e/cb345ee2-19ea-df74-5d86-251ad6b4e1af/118956.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "1987-01-01T12:00:00Z",
+"trackId": 1852678496,
+"trackName": "Take Down the Union Jack (Band Version)",
+"trackTimeMillis": 202320,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack-band-version/1852676272?i=1852678496&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Billy Bragg & The Blokes",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/cb/34/5e/cb345ee2-19ea-df74-5d86-251ad6b4e1af/118956.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2002-01-01T12:00:00Z",
+"trackId": 1852678326,
+"trackName": "Take Down the Union Jack",
+"trackTimeMillis": 199627,
+"trackViewUrl": "https://music.apple.com/gb/album/take-down-the-union-jack/1852676272?i=1852678326&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Bob Craig & The Boys from Sandy Row",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music111/v4/1a/e2/51/1ae25135-10eb-074f-8534-308b8817246f/191515138750_Cover.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2017-01-01T12:00:00Z",
+"trackId": 1200700105,
+"trackName": "Our Flag the Union Jack",
+"trackTimeMillis": 120213,
+"trackViewUrl": "https://music.apple.com/gb/album/our-flag-the-union-jack/1200699749?i=1200700105&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "HistoryMusicNerd",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/f1/8c/62/f18c6262-e454-46c8-9ac6-04ca6efd063f/artwork.jpg/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2025-09-19T12:00:00Z",
+"trackId": 1839834051,
+"trackName": "Our Flag the Union Jack",
+"trackTimeMillis": 356227,
+"trackViewUrl": "https://music.apple.com/gb/album/our-flag-the-union-jack/1839834050?i=1839834051&uo=4",
+"wrapperType": "track"
+},
+{
+"artistName": "Ladcrisis",
+"artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/67/86/eb/6786eb29-0fb3-fe88-fbc0-f1dd0b476b72/885000189111.png/100x100bb.jpg",
+"kind": "song",
+"releaseDate": "2026-08-21T12:00:00Z",
+"trackId": 6805223862,
+"trackName": "Union Jack Malfunction (Love Our Flag Mix)",
+"trackTimeMillis": 148160,
+"trackViewUrl": "https://music.apple.com/gb/album/union-jack-malfunction-love-our-flag-mix/6805223846?i=6805223862&uo=4",
+"wrapperType": "track"
+}
+]
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"108150066": {
+"entityterms": {
+"description": [
+"2022 film by Jan Bušta"
+],
+"label": [
+"a-B-C-D-e-F-G-H-i-JONESTOWN"
+]
+},
+"index": 5,
+"title": "Q113362710"
+},
+"123650947": {
+"entityterms": {
+"description": [
+"2007 documentary"
+],
+"label": [
+"Notorious B.I.G. Bigger Than Life"
+]
+},
+"index": 4,
+"title": "Q129681477"
+},
+"1741133": {
+"entityterms": {
+"description": [
+"2009 film directed by George Tillman, Jr."
+],
+"label": [
+"Notorious"
+]
+},
+"index": 1,
+"title": "Q1809958"
+},
+"29664666": {
+"entityterms": {
+"description": [
+"1923 film by G. B. Samuelson"
+],
+"label": [
+"I Pagliacci"
+]
+},
+"index": 3,
+"title": "Q27959181"
+},
+"566197": {
+"entityterms": {
+"description": [
+"1960 film by Norman Taurog, Hal B. Wallis"
+],
+"label": [
+"G.I. Blues"
+]
+},
+"index": 2,
+"title": "Q601537"
+},
+"7404684": {
+"entityterms": {
+"description": [
+"1925 film by G. B. Samuelson, Leander de Cordova"
+],
+"label": [
+"She"
+]
+},
+"index": 6,
+"title": "Q7491916"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"108150066": {
+"index": 5,
+"title": "Q113362710"
+},
+"123650947": {
+"index": 4,
+"title": "Q129681477"
+},
+"1741133": {
+"index": 1,
+"title": "Q1809958"
+},
+"29664666": {
+"index": 3,
+"title": "Q27959181"
+},
+"566197": {
+"entityterms": {
+"label": [
+"G.I. Blues"
+]
+},
+"index": 2,
+"title": "Q601537"
+},
+"7404684": {
+"index": 6,
+"title": "Q7491916"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=b+i+g+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big+hypnotise~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=big~+hypnotise~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1186965": {
+"entityterms": {
+"description": [
+"1999 film by Søren Kragh-Jacobsen"
+],
+"label": [
+"Mifune's Last Song"
+]
+},
+"index": 2,
+"title": "Q1245864"
+},
+"14255774": {
+"entityterms": {
+"description": [
+"1984 film by Nazim Rzayev"
+]
+},
+"index": 6,
+"title": "Q12838678"
+},
+"14255775": {
+"entityterms": {
+"description": [
+"1960 film by Mukhtar Dadashev"
+]
+},
+"index": 5,
+"title": "Q12838679"
+},
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"title": "Q40187"
+},
+"616943": {
+"entityterms": {
+"description": [
+"1999 film by Jean-Marc Barr"
+],
+"label": [
+"Lovers"
+]
+},
+"index": 4,
+"title": "Q655478"
+},
+"729049": {
+"entityterms": {
+"description": [
+"1997 film directed by Peter Cattaneo"
+],
+"label": [
+"The Full Monty"
+]
+},
+"index": 3,
+"title": "Q775970"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1186965": {
+"index": 2,
+"title": "Q1245864"
+},
+"14255774": {
+"index": 6,
+"title": "Q12838678"
+},
+"14255775": {
+"index": 5,
+"title": "Q12838679"
+},
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"title": "Q40187"
+},
+"616943": {
+"index": 4,
+"title": "Q655478"
+},
+"729049": {
+"index": 3,
+"title": "Q775970"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+smith+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"description": [
+"1999 film by Kevin Smith"
+],
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma+kevin+smith+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"42545": {
+"entityterms": {
+"label": [
+"Dogma"
+]
+},
+"index": 1,
+"title": "Q40187"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=dogma~+kevin~+smith~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"123650947": {
+"entityterms": {
+"description": [
+"2007 documentary"
+],
+"label": [
+"Notorious B.I.G. Bigger Than Life"
+]
+},
+"index": 1,
+"title": "Q129681477"
+},
+"1741133": {
+"entityterms": {
+"description": [
+"2009 film directed by George Tillman, Jr."
+],
+"label": [
+"Notorious"
+]
+},
+"index": 2,
+"title": "Q1809958"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"123650947": {
+"index": 1,
+"title": "Q129681477"
+},
+"1741133": {
+"index": 2,
+"title": "Q1809958"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious+big+hypnotize+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big+hypnotize~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=notorious~+big~+hypnotize~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=strike~+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+grave+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1007319": {
+"entityterms": {
+"description": [
+"1987 film directed by Paul Michael Glaser"
+],
+"label": [
+"The Running Man"
+]
+},
+"index": 1,
+"title": "Q1058512"
+},
+"119574764": {
+"entityterms": {
+"description": [
+"2025 film directed by Edgar Wright"
+],
+"label": [
+"The Running Man"
+]
+},
+"index": 2,
+"title": "Q125449414"
+},
+"359689": {
+"entityterms": {
+"description": [
+"1958 film by Vincente Minnelli"
+],
+"label": [
+"Some Came Running"
+]
+},
+"index": 4,
+"title": "Q377923"
+},
+"586478": {
+"entityterms": {
+"description": [
+"2006 film by Wayne Kramer"
+],
+"label": [
+"Running Scared"
+]
+},
+"index": 6,
+"title": "Q623518"
+},
+"724238": {
+"entityterms": {
+"description": [
+"1972 film directed by Douglas Trumbull"
+],
+"label": [
+"Silent Running"
+]
+},
+"index": 3,
+"title": "Q770904"
+},
+"7691232": {
+"entityterms": {
+"description": [
+"1915 film by James Durkin"
+],
+"label": [
+"The Running Fight"
+]
+},
+"index": 5,
+"title": "Q7761863"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1007319": {
+"entityterms": {
+"label": [
+"The Running Man"
+]
+},
+"index": 1,
+"title": "Q1058512"
+},
+"119574764": {
+"entityterms": {
+"label": [
+"The Running Man"
+]
+},
+"index": 2,
+"title": "Q125449414"
+},
+"3076224": {
+"index": 6,
+"title": "Q3222253"
+},
+"359689": {
+"index": 4,
+"title": "Q377923"
+},
+"724238": {
+"entityterms": {
+"label": [
+"Silent Running"
+]
+},
+"index": 3,
+"title": "Q770904"
+},
+"7691232": {
+"index": 5,
+"title": "Q7761863"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1820673": {
+"entityterms": {
+"description": [
+"1972 film by Peter Medak"
+],
+"label": [
+"The Ruling Class"
+]
+},
+"index": 2,
+"title": "Q1890531"
+},
+"55668996": {
+"entityterms": {
+"description": [
+"2018 Family Movie directed by David L. Cunningham"
+],
+"label": [
+"Running for Grace"
+]
+},
+"index": 1,
+"title": "Q55687283"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"1820673": {
+"index": 2,
+"title": "Q1890531"
+},
+"55668996": {
+"index": 1,
+"title": "Q55687283"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=the+running~+grave~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+jack+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union+jack+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"entityterms": {
+"description": [
+"2011 film"
+],
+"label": [
+"Jack Falls"
+]
+},
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ11424&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=mul": {
+"batchcomplete": "",
+"query": {
+"pages": {
+"5904056": {
+"index": 1,
+"title": "Q6112415"
+}
+}
+}
+},
+"https://www.wikidata.org/w/api.php?action=query&format=json&generator=search&gsrsearch=uk+union~+jack~+haswbstatement%3AP31%3DQ5&gsrlimit=20&prop=entityterms&wbetterms=label%7Cdescription&wbetlanguage=en": {
+"batchcomplete": ""
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=b.i.g+hypnotise&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=big+hypnotise&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=dogma&language=en&type=item&limit=20": {
+"search": [
+{
+"description": "1999 film by Kevin Smith",
+"id": "Q40187",
+"label": "Dogma"
+},
+{
+"description": "teaching, principle, position, or belief established within a belief system, school of thought, or academic discipline",
+"id": "Q117850",
+"label": "doctrine"
+},
+{
+"description": "article in Otto's encyclopedia",
+"id": "Q23857365",
+"label": "Dogma"
+},
+{
+"description": "principle laid down as inconvertibly true in an ideology or belief system",
+"id": "Q620749",
+"label": "dogma"
+},
+{
+"description": "Japanese adult video company",
+"id": "Q1085796",
+"label": "Dogma"
+},
+{
+"description": "2017 video game",
+"id": "Q124064972",
+"label": "Dogma"
+},
+{
+"description": "song by Marilyn Manson",
+"id": "Q141776080",
+"label": "Dogma"
+},
+{
+"description": "track by Marilyn Manson",
+"id": "Q141776093",
+"label": "Dogma"
+},
+{
+"description": "researcher",
+"id": "Q51706291",
+"label": "Martin Schädler"
+},
+{
+"description": "2015 studio album by the Gazette",
+"id": "Q20899430",
+"label": "Dogma"
+},
+{
+"description": "EP by Tall Dwarfs",
+"id": "Q5288388",
+"label": "Dogma"
+},
+{
+"description": "part of theology dealing with the theoretical truths of faith concerning God and God’s works, especially the official theology recognized by an organized Church body",
+"id": "Q938714",
+"label": "dogmatic theology"
+},
+{
+"id": "Q10267849",
+"label": "Dogma"
+},
+{
+"description": "band from Chile",
+"id": "Q5812356",
+"label": "Dogma"
+},
+{
+"description": "botanist",
+"id": "Q36582386",
+"label": "Irineo J. Dogma"
+},
+{
+"description": "Mexican TV series",
+"id": "Q29750891",
+"label": "Dogma"
+},
+{
+"description": "research project",
+"id": "Q5205860",
+"label": "DOGMA"
+},
+{
+"description": "decree issued by the Roman Catholic Pope",
+"id": "Q620035",
+"label": "apostolic constitution"
+},
+{
+"description": "Armenian musical group; heavy metal band",
+"id": "Q4037489",
+"label": "Dogma"
+},
+{
+"description": "encyclopedic article in Paulys Realencyclopädie der classischen Altertumswissenschaft (RE)",
+"id": "Q95645459",
+"label": "Dogmatische Ärzte (Pauly-Wissowa)"
+}
+]
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=dogma+kevin+smith&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=notorious+big+hypnotize&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=strike+running+grave&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=the+running+grave&language=en&type=item&limit=20": {
+"search": [
+{
+"description": "2023 novel by J. K. Rowling as Robert Galbraith",
+"id": "Q117884162",
+"label": "The Running Grave"
+},
+{
+"description": "2023 hardback edition (en)",
+"id": "Q130301003",
+"label": "The Running Grave"
+}
+]
+},
+"https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&search=uk+union+jack&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbgetentities&ids=Q117884162%7CQ130301003&props=claims%7Clabels%7Caliases&languages=en%7Cmul": {
+"entities": {
+"Q117884162": {
+"aliases": {},
+"claims": {
+"P1085": [
+{
+"id": "Q117884162$7C2E3872-FD9A-4FD9-B98F-B99D799994C8",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "30184106"
+},
+"hash": "8ea3200b9997ab0e530803449677865654d0d2d0",
+"property": "P1085",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P123": [
+{
+"id": "Q117884162$2ceb0be4-4321-91af-6313-366ee41c90bd",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q7576675",
+"numeric-id": 7576675
+}
+},
+"hash": "ffae538201f2374fc089f4db518d0be0c6322c03",
+"property": "P123",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P136": [
+{
+"id": "Q117884162$2e15c189-4e40-a725-312a-9c4ee6cbf77b",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q186424",
+"numeric-id": 186424
+}
+},
+"hash": "3c52f73c3f84ca94aec87d4df4eaea0a00530352",
+"property": "P136",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P1476": [
+{
+"id": "Q117884162$0073c474-494b-c1af-9418-80f59932a4ed",
+"mainsnak": {
+"datatype": "monolingualtext",
+"datavalue": {
+"type": "monolingualtext",
+"value": {
+"language": "en",
+"text": "The Running Grave"
+}
+},
+"hash": "cb8bba442357f18661a72990591750f8634ae665",
+"property": "P1476",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P155": [
+{
+"id": "Q117884162$8f68da54-45f3-9890-5fb8-2ddb9cd55d69",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q113742900",
+"numeric-id": 113742900
+}
+},
+"hash": "913a0b04f2f11a329b70c818a4e9f10a3e7d6bcc",
+"property": "P155",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P156": [
+{
+"id": "Q117884162$49ba0b3c-4b6f-d323-e0b3-894ee4d42334",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q136089113",
+"numeric-id": 136089113
+}
+},
+"hash": "fdb8f7d428ba28d643c6f4e903facf217d3e82fc",
+"property": "P156",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P179": [
+{
+"id": "Q117884162$6CDF2486-612F-4FA6-B33D-190EC74B00C2",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q18417290",
+"numeric-id": 18417290
+}
+},
+"hash": "90986d2b53af2001e68d335a3db4ca6106506e6a",
+"property": "P179",
+"snaktype": "value"
+},
+"qualifiers": {
+"P1545": [
+{
+"datatype": "string",
+"datavalue": {
+"type": "string",
+"value": "7"
+},
+"hash": "9a4403310d2d27312d0a93830981a1e51b735843",
+"property": "P1545",
+"snaktype": "value"
+}
+],
+"P155": [
+{
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q113742900",
+"numeric-id": 113742900
+}
+},
+"hash": "913a0b04f2f11a329b70c818a4e9f10a3e7d6bcc",
+"property": "P155",
+"snaktype": "value"
+}
+],
+"P156": [
+{
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q136089113",
+"numeric-id": 136089113
+}
+},
+"hash": "fdb8f7d428ba28d643c6f4e903facf217d3e82fc",
+"property": "P156",
+"snaktype": "value"
+}
+]
+},
+"qualifiers-order": [
+"P1545",
+"P155",
+"P156"
+],
+"rank": "normal",
+"type": "statement"
+}
+],
+"P31": [
+{
+"id": "Q117884162$D510BD04-8E7D-493E-9ACE-34C6A2C67A72",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q7725634",
+"numeric-id": 7725634
+}
+},
+"hash": "5963e3cad5eee4ae1cffbefbac15327800b9a7e6",
+"property": "P31",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P407": [
+{
+"id": "Q117884162$C168B810-E864-4D69-9CB3-32F16DE54C0A",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q1860",
+"numeric-id": 1860
+}
+},
+"hash": "daf1c4fcb58181b02dff9cc89deb084004ddae4b",
+"property": "P407",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P495": [
+{
+"id": "Q117884162$5F2FE191-F04C-47E2-BF1F-EF3F7F930A01",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q145",
+"numeric-id": 145
+}
+},
+"hash": "7fff5adac725cc34fb5c6dcfe502e2a7bbd045b2",
+"property": "P495",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P50": [
+{
+"id": "Q117884162$3ad209aa-4070-345c-ea97-b6d4811002ba",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q34660",
+"numeric-id": 34660
+}
+},
+"hash": "9830500dbeedbe8731f13540ce1e0ba53a1bb14e",
+"property": "P50",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P577": [
+{
+"id": "Q117884162$72a5bfae-430b-49af-161a-ab03a140b5c2",
+"mainsnak": {
+"datatype": "time",
+"datavalue": {
+"type": "time",
+"value": {
+"after": 0,
+"before": 0,
+"calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+"precision": 11,
+"time": "+2023-09-26T00:00:00Z",
+"timezone": 0
+}
+},
+"hash": "3100b5bcd71bc30dd2608a6ce3be38f3101645ca",
+"property": "P577",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P648": [
+{
+"id": "Q117884162$88DF2822-66BC-489B-A8DB-66C2751EA69F",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "OL35721367W"
+},
+"hash": "277d98c88398647b2cae84d92c39dd43f153c7cf",
+"property": "P648",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P7439": [
+{
+"id": "Q117884162$334d5ef9-4207-1394-bffd-afaf0e813e08",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "1767343"
+},
+"hash": "9e2b3d04d6e3b0db22b88a6d219fabf08ee36ed1",
+"property": "P7439",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P747": [
+{
+"id": "Q117884162$48993467-57E1-4B0C-9984-2183F89D5F99",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q130301003",
+"numeric-id": 130301003
+}
+},
+"hash": "55a3a1907e68fb6ed9ae980d5de84f1125dfcc80",
+"property": "P747",
+"snaktype": "value"
+},
+"qualifiers": {
+"P407": [
+{
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q1860",
+"numeric-id": 1860
+}
+},
+"hash": "daf1c4fcb58181b02dff9cc89deb084004ddae4b",
+"property": "P407",
+"snaktype": "value"
+}
+]
+},
+"qualifiers-order": [
+"P407"
+],
+"rank": "normal",
+"type": "statement"
+}
+],
+"P8383": [
+{
+"id": "Q117884162$1c7d880c-45a8-e1a1-ee8e-e7e82ec8741a",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "115965274"
+},
+"hash": "29a41db7084498165c9a12a20b0ad4de63584db1",
+"property": "P8383",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P856": [
+{
+"id": "Q117884162$937a20b6-48c8-c0c3-7bc0-b41a6c6a03e6",
+"mainsnak": {
+"datatype": "url",
+"datavalue": {
+"type": "string",
+"value": "https://robert-galbraith.com/stories/the-running-grave/"
+},
+"hash": "4c081587afa3b52edb800ea080f0b790cbc89f45",
+"property": "P856",
+"snaktype": "value"
+},
+"qualifiers": {
+"P407": [
+{
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q1860",
+"numeric-id": 1860
+}
+},
+"hash": "daf1c4fcb58181b02dff9cc89deb084004ddae4b",
+"property": "P407",
+"snaktype": "value"
+}
+]
+},
+"qualifiers-order": [
+"P407"
+],
+"rank": "normal",
+"type": "statement"
+}
+]
+},
+"id": "Q117884162",
+"labels": {
+"en": {
+"language": "en",
+"value": "The Running Grave"
+}
+},
+"type": "item"
+},
+"Q130301003": {
+"aliases": {},
+"claims": {
+"P1104": [
+{
+"id": "Q130301003$4E28F1DE-1CEF-40B4-80D5-4B32D7117865",
+"mainsnak": {
+"datatype": "quantity",
+"datavalue": {
+"type": "quantity",
+"value": {
+"amount": "+960",
+"unit": "1"
+}
+},
+"hash": "f5ec6ba3df90717edb182c3d5d552e42b36c7e71",
+"property": "P1104",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P123": [
+{
+"id": "Q130301003$9905D17F-DA72-42CB-90D8-1A24A4085F01",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q28154190",
+"numeric-id": 28154190
+}
+},
+"hash": "97b47b095098a544b9d076d8280b9e9a6ff11324",
+"property": "P123",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P1476": [
+{
+"id": "Q130301003$38ED7406-537F-4E74-98DE-47005BA81CC8",
+"mainsnak": {
+"datatype": "monolingualtext",
+"datavalue": {
+"type": "monolingualtext",
+"value": {
+"language": "en",
+"text": "The Running Grave"
+}
+},
+"hash": "cb8bba442357f18661a72990591750f8634ae665",
+"property": "P1476",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P212": [
+{
+"id": "Q130301003$DDAD349C-D266-4FBA-BD24-817F48D2CD54",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "978-0-316-57210-1"
+},
+"hash": "33fc7402b3e86bba953a7b97f67bc19e2be82568",
+"property": "P212",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P2969": [
+{
+"id": "Q130301003$886644CD-C345-4A97-9BBC-BA2910771983",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "139399948"
+},
+"hash": "b8b3b299ecb71eeff48f7e20aec9a9e33ebd2e26",
+"property": "P2969",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P31": [
+{
+"id": "Q130301003$60146ED5-822B-4EAE-A58E-C30FB25A2AA5",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q3331189",
+"numeric-id": 3331189
+}
+},
+"hash": "7d261aaf92dd9be13f2bd79d7024b98d449f1f89",
+"property": "P31",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P407": [
+{
+"id": "Q130301003$E4DAAEF9-F4A1-4D5B-86B5-D622452DA8D1",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q1860",
+"numeric-id": 1860
+}
+},
+"hash": "daf1c4fcb58181b02dff9cc89deb084004ddae4b",
+"property": "P407",
+"snaktype": "value"
+},
+"rank": "normal",
+"references": [
+{
+"hash": "ee8f3134e62b8487ed063b0f4fe957dc833f6465",
+"snaks": {
+"P248": [
+{
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q1201876",
+"numeric-id": 1201876
+}
+},
+"hash": "3b8ad30045b4d7d93be11d9baa00d5e6f49d11d0",
+"property": "P248",
+"snaktype": "value"
+}
+],
+"P648": [
+{
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "OL48233480M"
+},
+"hash": "12244bc12f650350166617c1a6009c465e00a0bd",
+"property": "P648",
+"snaktype": "value"
+}
+],
+"P813": [
+{
+"datatype": "time",
+"datavalue": {
+"type": "time",
+"value": {
+"after": 0,
+"before": 0,
+"calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+"precision": 11,
+"time": "+2025-02-28T00:00:00Z",
+"timezone": 0
+}
+},
+"hash": "9b1d914ca8e41501573eeb4cb4f5e180feb8eee2",
+"property": "P813",
+"snaktype": "value"
+}
+]
+},
+"snaks-order": [
+"P248",
+"P648",
+"P813"
+]
+}
+],
+"type": "statement"
+}
+],
+"P437": [
+{
+"id": "Q130301003$CD1D8F5B-9D31-43F7-823F-8D604B9B6F50",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q193955",
+"numeric-id": 193955
+}
+},
+"hash": "eb73f22cda56fbbf865734ef0b8374fbaa075ca7",
+"property": "P437",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P50": [
+{
+"id": "Q130301003$40C12210-A45C-454C-A018-D64DB844915E",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q34660",
+"numeric-id": 34660
+}
+},
+"hash": "9830500dbeedbe8731f13540ce1e0ba53a1bb14e",
+"property": "P50",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P5749": [
+{
+"id": "Q130301003$3BACD323-B075-4328-93B3-0F027F49C7EB",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "0316572101"
+},
+"hash": "53e4a5ab45a3cb787a9f2241741e77e8254e3bb6",
+"property": "P5749",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P629": [
+{
+"id": "Q130301003$E0CBD626-6FD1-4013-92C3-92919509D1EF",
+"mainsnak": {
+"datatype": "wikibase-item",
+"datavalue": {
+"type": "wikibase-entityid",
+"value": {
+"entity-type": "item",
+"id": "Q117884162",
+"numeric-id": 117884162
+}
+},
+"hash": "2134fd925b8d95fe0b71605e76d8d7ce463730b4",
+"property": "P629",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P648": [
+{
+"id": "Q130301003$557D5250-BAA2-42A1-ADBA-51E06104E441",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "OL48233480M"
+},
+"hash": "12244bc12f650350166617c1a6009c465e00a0bd",
+"property": "P648",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+],
+"P957": [
+{
+"id": "Q130301003$3548BCCD-0D36-437B-9878-7E380C0879B2",
+"mainsnak": {
+"datatype": "external-id",
+"datavalue": {
+"type": "string",
+"value": "0-316-57210-1"
+},
+"hash": "4a90a89cacbe1f646b29e3ce435b30a90d96b2c9",
+"property": "P957",
+"snaktype": "value"
+},
+"rank": "normal",
+"type": "statement"
+}
+]
+},
+"id": "Q130301003",
+"labels": {
+"en": {
+"language": "en",
+"value": "The Running Grave"
+}
+},
+"type": "item"
+}
+},
+"success": 1
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=b.i.g+hypnotise&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=big+hypnotise&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=dogma&language=en&type=item&limit=20": {
+"search": [
+{
+"description": "1999 film by Kevin Smith",
+"id": "Q40187",
+"label": "Dogma"
+},
+{
+"description": "teaching, principle, position, or belief established within a belief system, school of thought, or academic discipline",
+"id": "Q117850",
+"label": "doctrine"
+},
+{
+"description": "article in Otto's encyclopedia",
+"id": "Q23857365",
+"label": "Dogma"
+},
+{
+"description": "principle laid down as inconvertibly true in an ideology or belief system",
+"id": "Q620749",
+"label": "dogma"
+},
+{
+"description": "Japanese adult video company",
+"id": "Q1085796",
+"label": "Dogma"
+},
+{
+"description": "2017 video game",
+"id": "Q124064972",
+"label": "Dogma"
+},
+{
+"description": "song by Marilyn Manson",
+"id": "Q141776080",
+"label": "Dogma"
+},
+{
+"description": "track by Marilyn Manson",
+"id": "Q141776093",
+"label": "Dogma"
+},
+{
+"description": "researcher",
+"id": "Q51706291",
+"label": "Martin Schädler"
+},
+{
+"description": "2015 studio album by the Gazette",
+"id": "Q20899430",
+"label": "Dogma"
+},
+{
+"description": "EP by Tall Dwarfs",
+"id": "Q5288388",
+"label": "Dogma"
+},
+{
+"description": "part of theology dealing with the theoretical truths of faith concerning God and God’s works, especially the official theology recognized by an organized Church body",
+"id": "Q938714",
+"label": "dogmatic theology"
+},
+{
+"id": "Q10267849",
+"label": "Dogma"
+},
+{
+"description": "band from Chile",
+"id": "Q5812356",
+"label": "Dogma"
+},
+{
+"description": "botanist",
+"id": "Q36582386",
+"label": "Irineo J. Dogma"
+},
+{
+"description": "Mexican TV series",
+"id": "Q29750891",
+"label": "Dogma"
+},
+{
+"description": "research project",
+"id": "Q5205860",
+"label": "DOGMA"
+},
+{
+"description": "decree issued by the Roman Catholic Pope",
+"id": "Q620035",
+"label": "apostolic constitution"
+},
+{
+"description": "Armenian musical group; heavy metal band",
+"id": "Q4037489",
+"label": "Dogma"
+},
+{
+"description": "encyclopedic article in Paulys Realencyclopädie der classischen Altertumswissenschaft (RE)",
+"id": "Q95645459",
+"label": "Dogmatische Ärzte (Pauly-Wissowa)"
+}
+]
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=dogma+kevin+smith&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=notorious+big+hypnotize&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=strike+running+grave&language=en&type=item&limit=20": {
+"search": []
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=the+running+grave&language=en&type=item&limit=20": {
+"search": [
+{
+"description": "2023 novel by J. K. Rowling as Robert Galbraith",
+"id": "Q117884162",
+"label": "The Running Grave"
+},
+{
+"description": "2023 hardback edition (en)",
+"id": "Q130301003",
+"label": "The Running Grave"
+}
+]
+},
+"https://www.wikidata.org/w/api.php?format=json&action=wbsearchentities&search=uk+union+jack&language=en&type=item&limit=20": {
+"search": []
+}
+}

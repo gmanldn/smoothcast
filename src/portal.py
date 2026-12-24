@@ -2279,7 +2279,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "upload_lane_busy" if created.get("queue_reason") == "cast_lane_busy"
                         else "upload_queue_requested" if created.get("queue_only")
                         else "upload_cast_lane")
-                portal_pool.note_started(self.server, created.get("id"), token)
+                portal_pool.note_started(self.server, created.get("id"), token, storage_only=storage_only)
                 # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
                 cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
