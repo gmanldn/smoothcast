@@ -21,7 +21,7 @@ class PersistentStageRunner:
     MIN_UPTIME_S = 120.0
     # Owner ruling 2026-12-24 (#9009): an open page holds the restart, but not for ever.
     # Live playback and transfers are a separate fence and are never overridden.
-    PAGE_HOLD_LIMIT_S = 6 * 3600.0
+    PAGE_HOLD_LIMIT_S = 3600.0
 
     def __init__(self, runner, enabled, *, bounce=None, busy=None, quit_app=None,
                  clock=time.monotonic, min_uptime=MIN_UPTIME_S, prepare=None, settle=None, baseline=None,
