@@ -984,7 +984,7 @@ def decide_flip(*, installed: bool, enabled: bool, running_commit: str | None, s
         return "none", "No newer build is staged."
     if staged_commit == running_commit:
         return "none", "Already running the staged build."
-    if not qualified:
+    if qualified is not True:
         return "wait", "Update staged; exact-SHA regression verdict is not green yet."
     if transfers is not False:
         return "wait", "Update staged; waiting for uploads or mesh transfers to finish."
@@ -1072,6 +1072,9 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
     if (Path(installed) / ".git").exists():
         log("SmoothCast update: this is a source checkout, not an installed node; skipped.")
         return "none"
+    if type(require_ci) is not bool:
+        log("SmoothCast update: qualification policy is unknown; current build kept.")
+        return "wait"
     if refresh_units is not None:
         refresh_units()               # idempotent: rewrite timer units only if the text changed
     if not enabled:
@@ -1124,7 +1127,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
         qualified = True
     else:
         try:
-            healthy = bool(probe_fn(stage))
+            healthy = probe_fn(stage) is True
         except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
             healthy = False
         if not healthy:
@@ -1132,7 +1135,7 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             return "wait"
         if require_ci:
             try:
-                qualified = bool(verdict_fn(tip)) if verdict_fn is not None else False
+                qualified = verdict_fn(tip) is True if verdict_fn is not None else False
             except Exception:  # noqa: BLE001 - an unavailable verdict must defer activation
                 qualified = False
         else:
@@ -1142,7 +1145,11 @@ def run_once(installed: Path, *, stage_root: Path, facts, flip, apply, enabled: 
             log("SmoothCast update: following official develop; local integrity and health checks remain required.")
         record_verdict(Path(stage_root), tip, qualified)
         if qualified and validate_fn is not None:
-            if not validate_fn(stage, tip):
+            try:
+                valid = validate_fn(stage, tip) is True
+            except Exception:  # noqa: BLE001 - an unverifiable stage must not be activated
+                valid = False
+            if not valid:
                 log("SmoothCast update: staged revision or forward ancestry could not be verified; current build kept.")
                 return "wait"
             if not require_ci:
