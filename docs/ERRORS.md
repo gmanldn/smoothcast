@@ -783,6 +783,15 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
 - Try:
   1. Choose a Google Cast target.
 
+<a id="errors-cast-load-unreachable"></a>
+## `cast.load_unreachable`
+
+- Severity: error; retryable: yes
+- Message: SmoothCast could not reach the TV to start playback. The TV did not reject the media.
+- Try:
+  1. Check that the receiver is switched on and on the same network.
+  2. Try again.
+
 <a id="errors-cast-command-failed"></a>
 ## `cast.command_failed`
 

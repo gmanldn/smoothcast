@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import castctl
+from cast_connect_retry import CONNECT_FAILED_MARK
 from cast_receiver_audio import CastReceiverAudioMixin
 from cast_receiver_external import CastReceiverExternalMixin
 from cast_receiver_youtube import CastReceiverYouTubeMixin
@@ -65,6 +66,19 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
         return oldest <= stream <= encoded
     low = oldest + SEEK_WINDOW_MARGIN if oldest > 0 else 0.0
     return low <= stream <= encoded - SEEK_WINDOW_MARGIN
+
+
+def _log_load_unreachable() -> None:
+    """A LOAD that failed for want of a connection, not because the receiver rejected it."""
+    error_log.log("Headless receiver unreachable during load", exc_info=True,
+                  code="cast.load_unreachable")
+
+
+def _is_connection_failure(exc: BaseException) -> bool:
+    """No status at all, or the helper never connected. A refusal is neither."""
+    code = getattr(exc, "code", None)
+    return code == "cast.receiver_offline" or (
+        code == "cast.command_failed" and CONNECT_FAILED_MARK in str(exc))
 
 
 class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverYouTubeMixin):
@@ -351,11 +365,18 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 info, mesh_source = self._probe_mesh_or_cache(mesh_source, media, cancel, cancel_kw)
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
+        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            return False
+        try:
             device = self._connect()
             if cancel is not None and cancel.is_set():
                 return False
-        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+        except PermissionError:  # the reservation or target identity, not the network
             error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            return False
+        except Exception:  # noqa: BLE001 - never a daemon crash
+            _log_load_unreachable()
             return False
         # Retire the previous stream *before* starting the next, as cast_session does:
         # Session.stop clears shared HLS state (server, segments, playlist, session
@@ -395,8 +416,12 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
-        except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
-            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+        except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
+            if _is_connection_failure(exc):
+                _log_load_unreachable()
+            else:
+                error_log.log("Headless receiver load failed", exc_info=True,
+                              code="cast.backend_failure")
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
