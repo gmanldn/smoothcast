@@ -194,6 +194,23 @@ class NextIssueTests(unittest.TestCase):
         self.assertEqual([row["number"] for row in json.loads(stdout)["issues"]], [3])
         self.assertIn("Skipped 1", stderr)
 
+    def test_json_listing_and_next_share_envelope_without_changing_counts(self):
+        rows = [issue(1, "[P0] First"), issue(2, "[P1] Second")]
+        listing, _ = self.run_digest(rows, "--json", "--limit", "1")
+        next_issue, _ = self.run_digest(rows, "--json", "--next")
+        listing, next_issue = json.loads(listing), json.loads(next_issue)
+        self.assertEqual(set(listing) - {"counts"}, set(next_issue))
+        for key in ("repository", "state", "scanned", "matched", "issues"):
+            self.assertEqual(listing[key], next_issue[key])
+        self.assertEqual(listing["scanned"], 2)
+        self.assertEqual(listing["matched"], 2)
+        self.assertEqual(len(listing["issues"]), 1)
+        self.assertEqual(listing["issues"][0]["number"], 1)
+        self.assertEqual(listing["counts"], {"P0": 1, "P1": 1, "P2": 0, "P3": 0})
+        self.assertNotIn("counts", next_issue)
+        for payload in (listing, next_issue):
+            self.assertRegex(payload["generated_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
     def test_listing_includes_excluded_labels_and_next_can_run_out(self):
         rows = [issue(1, "[P0] Hardware check", labels=("needs-human",))]
         stdout, stderr = self.run_digest(rows)
