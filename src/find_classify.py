@@ -13,6 +13,7 @@ import re
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
 import find_seasons
+from find_query import title_relevance_rank
 
 _BOOK = re.compile(r"(?<![a-z0-9])(epub|mobi|azw3?|pdf|ebook|audiobook|paperback|novel)(?![a-z0-9])", re.I)
 _MUSIC = re.compile(r"(?<![a-z0-9])(album|discography|flac|mp3|ost|soundtrack|lossless|ep|single)(?![a-z0-9])", re.I)
@@ -149,9 +150,11 @@ def matching_works(name, candidates):
         if kind not in MEDIA_KINDS or title is None:
             continue
         actual = external_identify._normal(title)
+        relevance = (title_relevance_rank(name, title) if kind in ("film", "show")
+                     else 0)
         if wanted == actual:
             rank = 2
-        elif f" {wanted} " in f" {actual} ":
+        elif f" {wanted} " in f" {actual} " or relevance:
             rank = 1
         elif row.get("query_match") is True:  # #8802: the catalogue matched on more than the title
             rank = 0

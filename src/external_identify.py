@@ -17,6 +17,7 @@ import re
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 import find_film_wikidata
+from find_query import title_relevance_rank
 
 from catalogue_fields import _display, _genres, _imdb, _normal, _summary, canonical_identity
 from external_identity import _EPISODE_MARKER
@@ -169,6 +170,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                     or not re.fullmatch(_YEAR, released[:4])):
                 continue
             made, score = int(released[:4]), _score(wanted, _normal(title))
+            if distinct and title_relevance_rank(name, title):
+                score = max(score, 0.8)  # Find relevance, not playback identity
             if not score:
                 continue
             if year is not None:
@@ -216,6 +219,8 @@ def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -
         title = _display(show.get("name")) if isinstance(show, dict) else None
         ident = show.get("id") if title else None
         score = _score(wanted, _normal(title)) if title else 0.0
+        if find_links and title_relevance_rank(name, title):
+            score = max(score, 0.8)
         if not score or type(ident) is not int or not 0 < ident <= 999999999:
             continue
         premiered = show.get("premiered")
@@ -541,10 +546,18 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return []
     if cancelled():
         return []
+    if kind == "show":
+        return _rank_find_titles(title, rows)[:20]
     wanted = _normal(title)
     matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
     matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
     return matches[:20]
+
+
+def _rank_find_titles(title, rows):
+    ranked = [(title_relevance_rank(title, row.get("title")), row) for row in rows]
+    return [row for rank, row in sorted(ranked, key=lambda pair: (
+        -pair[0], -(pair[1].get("year") or 0))) if rank]
 
 
 def _find_films(title, year, fetch, cancelled):
@@ -558,9 +571,7 @@ def _find_films(title, year, fetch, cancelled):
                                             cast_ready=cast.ready)]
         if cancelled():
             return []
-        wanted = _normal(title)
-        matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
-        matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+        matches = _rank_find_titles(title, rows)
         if not matches:
             matches = find_film_wikidata.find_films(title, safe_fetch, cancelled, cast_lookup=cast)
         return matches[:20]

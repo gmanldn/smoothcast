@@ -75,3 +75,49 @@ def title_identity_rank(query: object, title: object) -> int:
         if term_matches(a, {b}):
             return 1
     return 0
+
+
+def _phrase(needle: list[str], haystack: list[str]) -> bool:
+    return bool(needle) and any(haystack[i:i + len(needle)] == needle
+                                for i in range(len(haystack) - len(needle) + 1))
+
+
+def _joined_once(words: list[str]):
+    for i, (left, right) in enumerate(zip(words, words[1:])):
+        if (left.isalpha() and right.isalpha() and min(len(left), len(right)) >= 2
+                and len(left) + len(right) >= 6):
+            yield words[:i] + [left + right] + words[i + 2:]
+
+
+def title_relevance_rank(query: object, title: object) -> int:
+    """Find-only relevance: exact (2), ordered phrase or spelling variant (1).
+
+    Allow one adjacent alphabetic join/split and internal apostrophe changes.
+    This is never work identity or evidence of downloadable media availability.
+    """
+    if (not isinstance(query, str) or not isinstance(title, str)
+            or not 0 < len(query) <= 200 or not 0 < len(title) <= 200):
+        return 0
+    wanted = re.findall(r"[^\W_]+", query.casefold())
+    actual = re.findall(r"[^\W_]+", title.casefold())
+    if not wanted or not actual:
+        return 0
+    if wanted == actual:
+        return 2
+    if _phrase(wanted, actual):
+        return 1
+
+    def words(value):
+        return re.findall(r"[^\W_]+", re.sub(r"(?<=\w)['’](?=\w)", "", value.casefold()))
+
+    wanted, actual = words(query), words(title)
+    # Ignore a leading definite article only for a nontrivial title.
+    if wanted[:1] == ["the"] and len("".join(wanted[1:])) >= 6:
+        wanted = wanted[1:]
+    if _phrase(wanted, actual):
+        return 1
+    if any(_phrase(variant, actual) for variant in _joined_once(wanted)):
+        return 1
+    if any(_phrase(wanted, variant) for variant in _joined_once(actual)):
+        return 1
+    return 0
