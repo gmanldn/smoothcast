@@ -44,6 +44,24 @@ def test_a_later_year_comes_after_released_works_however_well_known():
     rows = [_film("Dune", 2027, 90), _film("Dune", 1984, 3)]
     works = find_classify.matching_works("dune", rows, this_year=2026)
     assert [w["year"] for w in works] == [1984, 2027]
+    assert [w.get("unreleased", False) for w in works] == [False, True]
+
+
+def test_unreleased_goes_after_even_a_weaker_match():
+    rows = [_film("Dune", 2027, 90), _film("Dune: Part Two", 2024)]
+    works = find_classify.matching_works("dune", rows, this_year=2026)
+    assert [w["year"] for w in works] == [2024, 2027]
+
+
+def test_a_store_release_date_still_to_come_marks_the_film_unreleased():
+    def fetch(url):
+        return {"results": [
+            {"kind": "feature-movie", "trackName": "Dune", "trackId": number, "releaseDate": date}
+            for number, date in ((1, "2049-01-01T08:00:00Z"), (2, "1984-12-14T08:00:00Z"))]}
+
+    works = find_classify.matching_works(
+        "dune", external_identify.find_title_candidates("dune", "film", fetch), this_year=2049)
+    assert [(w["year"], w.get("unreleased", False)) for w in works] == [(1984, False), (2049, True)]
 
 
 def test_rows_without_a_count_keep_the_newest_first_order():

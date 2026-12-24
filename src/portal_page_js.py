@@ -4365,15 +4365,18 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
+        if(work.unreleased===true)title.textContent+=" · not released yet";
         // #8908: TMDB poster (same-origin receipt only) and synopsis.
+        // #9016: film rows without a poster keep the same height behind a blank tile.
+        const tile=()=>{const blank=document.createElement("span");blank.className="find-work-noposter";blank.setAttribute("aria-hidden","true");return blank};
         if(typeof work.poster==="string"&&work.poster.startsWith("/api/external/artwork?token=")){
           let poster=posters.get(work.poster);
           if(!poster){
             poster=document.createElement("img");poster.alt="";poster.width=46;poster.height=69;poster.loading="lazy";
-            poster.addEventListener("error",()=>{poster.hidden=true});poster.src=work.poster;
+            poster.addEventListener("error",()=>{poster.hidden=true;poster.after(tile())});poster.src=work.poster;
           }
-          summary.append(poster," ");
-        }
+          summary.append(poster.hidden?tile():poster," ");
+        }else if(kind==="film")summary.append(tile()," ");
         summary.append(title);details.append(summary,meta);
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);

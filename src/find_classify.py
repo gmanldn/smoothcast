@@ -9,8 +9,8 @@ beats everything, and anything unclear stays ``unknown``.
 from __future__ import annotations
 
 import re
-import time
 
+from find_query import release_mark, work_order
 from find_schema import MEDIA_KINDS, UNKNOWN_KIND, normalise_kind
 import external_identify
 import find_seasons
@@ -135,9 +135,6 @@ def matching_works(name, candidates, *, this_year=None):
     franchise membership. Distinct editions and musical artists stay distinct.
     Only typed catalogue records enter this projection; never infer a work
     identity from an acquisition filename or seed count.
-
-    Within one match rank, works from a later year come last and better-known
-    works (Wikidata sitelinks, where the reply carried them) come first (#9016).
     """
     wanted = external_identify._normal(name)
     if not wanted or not isinstance(candidates, list):
@@ -145,9 +142,6 @@ def matching_works(name, candidates, *, this_year=None):
     unique = {}
     identified_signatures = set()
     anonymous = {}
-    notable = {}  # unique key -> signature
-    known = {}  # signature -> sitelinks; a sort key only, never published
-    this_year = this_year or time.gmtime().tm_year
     for row in candidates[:MAX_WORK_CANDIDATES]:
         if not isinstance(row, dict) or not isinstance(row.get("kind"), str):
             continue
@@ -169,12 +163,10 @@ def matching_works(name, candidates, *, this_year=None):
         artist = _work_text(row.get("artist")) if kind == "music" else None
         author = _work_text(row.get("author")) if kind == "book" else None
         signature = (kind, row["kind"], actual, year, external_identify._normal(artist or author))
-        links = row.get("sitelinks")
-        if type(links) is int:
-            known[signature] = max(links, known.get(signature, 0))
         work = {"kind": kind, "title": title, "match_rank": rank}
         if year is not None:
             work["year"] = year
+        work.update(release_mark(row, year, this_year))
         if artist:
             work["artist"] = artist
         if author:
@@ -195,7 +187,6 @@ def matching_works(name, candidates, *, this_year=None):
             if page and "catalogue_url" not in previous:
                 previous["catalogue_url"] = page
             identified_signatures.add(signature)
-            notable[identity] = signature
         else:
             anonymous.setdefault(signature, work)
     # An anonymous observation may repeat a known work's display facts.
@@ -203,16 +194,10 @@ def matching_works(name, candidates, *, this_year=None):
     for signature, work in anonymous.items():
         if signature not in identified_signatures:
             unique[signature] = work
-            notable[signature] = signature
-    links_of = {id(work): known.get(notable.get(key), 0) for key, work in unique.items()}
     output = []
     for kind in ("film", "show", "music", "book"):
         ordered = sorted((work for work in unique.values() if work["kind"] == kind),
-                         key=lambda work: (-work["match_rank"], work.get("year", 0) > this_year,
-                                           -links_of[id(work)], -work.get("year", 0),
-                                           external_identify._normal(work["title"]),
-                                           external_identify._normal(work.get("artist") or work.get("author")),
-                                           work.get("identity_id", "")))
+                         key=work_order(candidates[:MAX_WORK_CANDIDATES]))
         output.extend(ordered[:MAX_WORKS_PER_KIND])
     return output
 
