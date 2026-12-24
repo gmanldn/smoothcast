@@ -134,7 +134,7 @@ def _get(fetch, url):
         return None
 
 
-def _films(name, year, fetch, cancelled, *, distinct=False) -> list[tuple[float, dict]]:
+def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: False) -> list[tuple[float, dict]]:
     wanted, found = _normal(name), {}
     params = {"term": name, "media": "movie", "entity": "movie", "limit": 50}
     # A bare title can also be absent from the default storefront. Try the
@@ -187,6 +187,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False) -> list[tuple[float,
                and (year is None or entry["year"] == year)
                for _, entry in found.values()):
             break  # an exact requested edition needs no second storefront
+        if cast_ready():
+            break  # verified person results; do not spend the budget on another storefront
     return list(found.values())
 
 
@@ -514,7 +516,7 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return []
     title, year, season, episode = parsed
     if kind == "film":
-        rows = [entry for _, entry in _films(title, year, fetch, cancelled, distinct=True)]
+        return _find_films(title, year, fetch, cancelled)
     elif kind == "show":
         rows = [entry for _, entry in _shows(title, year, season, episode, fetch, cancelled, find_links=True)]
     elif kind in ("music", "book"):
@@ -526,6 +528,25 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
     wanted = _normal(title)
     matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
     matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
-    if kind == "film" and not matches and not cancelled():
-        matches = find_film_wikidata.find_films(title, lambda url: _get(fetch, url), cancelled)
     return matches[:20]
+
+
+def _find_films(title, year, fetch, cancelled):
+    """Start person resolution during the Apple phase, not after its deadline."""
+    def safe_fetch(url):
+        return _get(fetch, url)
+
+    cast = find_film_wikidata.CastLookup(title, safe_fetch, cancelled)
+    try:
+        rows = [entry for _, entry in _films(title, year, fetch, cancelled, distinct=True,
+                                            cast_ready=cast.ready)]
+        if cancelled():
+            return []
+        wanted = _normal(title)
+        matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
+        matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+        if not matches:
+            matches = find_film_wikidata.find_films(title, safe_fetch, cancelled, cast_lookup=cast)
+        return matches[:20]
+    finally:
+        cast.close()
