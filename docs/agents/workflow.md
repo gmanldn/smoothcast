@@ -2,7 +2,7 @@
 
 **Authority:** [GitHub Issues](../ISSUES.md). Work only in a private
 `sc/issue-N-*` worktree, PR to `develop`; never check out, commit or push
-directly to it. `develop` is the only active development branch; `main` is owner-controlled release-only.
+directly to it. `develop` is the only active development branch.
 
 ## Granite 1 — mandatory for every change
 
@@ -55,8 +55,9 @@ Only the coordinator integrates; exact-SHA qualification governs acceptance.
    receipts after winning the claim; `finish` reconciles queued receipts.
    Legacy unmerged receipts require coordinator handoff. Never use `--fresh`
    to escape conflict. Open same-repo `sc/issue-N-*` develop PRs exclude automatic
-   coding (even `--include-skipped`); recover on the original host with `start N`
-   or via serial integration. Recheck PRs under the lease; stop on ambiguity.
+   coding (even `--include-skipped`); recover on the original host with `start N`,
+   else `agent.py adopt N --why ..` (idle 30 min) or integrate serially.
+   Recheck PRs under the lease; stop on ambiguity.
 5. Once the PR is merged, record the handover with `agent.py finish`. Close an
    issue only with demonstrated acceptance evidence; a merged PR alone is not
    acceptance. Keep real-device checks in #208.
@@ -84,7 +85,7 @@ Never hold leases to poll CI. Hosted sweeps reconcile named tests (#3766); not C
 
 Fixed by an unnamed commit: add `--satisfied-by SHA`.
 
-Review once per cycle, not per job:
+Review once per cycle:
 
 ```sh
 # Close eligible --defer-close receipts with passing required tests.

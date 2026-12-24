@@ -47,7 +47,6 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar .brand{min-width:min-content}
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
  #appBar #barNow{flex:1 1 0;min-width:48px}
- #appBar #updateBtn{flex-shrink:0}
 }
 /* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
    row (#7621): move the status controls to a second row, as phones do, until 960 px. */
@@ -79,7 +78,6 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(max-width:560px){
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) :is(#updateBtn,.receiver-chip){flex:1 1 0;min-width:64px}
  #appBar #updateBtn::before{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- #appBar #updateBtn{padding-inline:4px}
  #appBar:has(#updateBtn:not([hidden])) #updateBtn{min-width:88px}
 }
 /* Masthead: 50% larger logo, then "SmoothCast - Media Engineered" in the rail's green glow. */
@@ -103,8 +101,6 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
 @media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
-/* Version and build name ride inside the update button, above its status. */
-#appBar #updateBtn[data-build]:not([data-build=""])::before{content:attr(data-build);display:block;font-size:.7rem;font-weight:500;opacity:.85;margin-bottom:2px}
 """
 
 import portal_receiver_chip

@@ -52,7 +52,7 @@ header.app-bar::after{display:none}
 #appBar>.sc-cityscape{position:absolute;inset:0 0 0 auto;width:46%;height:100%;pointer-events:none;z-index:-1;opacity:.34;mask-image:linear-gradient(90deg,transparent,black 34%,black 84%,transparent)}
 #appBar .brand .site-mark{background:var(--media-surface);box-shadow:none}
 #appBar .brand h1{font-weight:800;letter-spacing:-.035em}
-#appBar #updateBtn,#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
+#appBar #barTransfers{border-radius:var(--sc-radius-sm);background:var(--card);box-shadow:none}
 #appBar .home-btn{border-radius:var(--sc-radius-button);border:1px solid var(--entry-outline);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);box-shadow:none;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease}
 #appBar .home-btn:hover{border-color:var(--entry-outline);filter:brightness(1.07);box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
 #appBar .home-btn:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
@@ -344,7 +344,6 @@ CSS += r"""
  #appBar .brand .sc-version{font-size:.72rem}
  #appBar .home-btn{min-height:44px;width:44px;padding:0;justify-content:center}
  #appBar .home-btn span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
- #appBar #updateBtn{max-width:calc(50% - 4px)}
  #appBar #barTransfers{max-width:calc(50% - 4px);min-width:0}
  /* A second row only while status controls need space; sticky navigation
     uses the same --bar-h and therefore never overlaps the taller header. */
@@ -352,7 +351,7 @@ CSS += r"""
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex:1 1 calc(100% - 56px);margin-right:0}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .bar-now{display:none}
  #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #barTransfers{order:4}
- #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5;flex:1 1 auto;max-width:calc(50% - 4px)}
+ #appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) #updateBtn{order:5}
 }
 @media(max-width:360px){
  #appBar .brand{--masthead-brand-gap:6px}
@@ -482,7 +481,7 @@ CSS += r"""
  #appBar{box-sizing:border-box;padding-block:0;border-bottom-width:1px}
  #appBar .brand h1{font-size:clamp(1.55rem,2.8vw,2.35rem)}
  #appBar .brand .sc-version{font-size:.72rem}
- #appBar .home-btn,#appBar #updateBtn,#appBar #barTransfers{min-height:40px}
+ #appBar .home-btn,#appBar #barTransfers{min-height:40px}
 }
 """
 
@@ -657,6 +656,39 @@ CSS += r"""
 #dashboard #playback #subtitlesOpen{margin-inline-start:auto;flex:0 0 auto;min-height:44px;max-width:100%;white-space:normal;font-size:.8rem}
 #dashboard #playback #subtitlesOpen[hidden]{display:none}
 #dashboard #playback .np-transport [data-entry-action],#dashboard #playback .np-secondary [data-entry-action]{min-width:0;overflow-wrap:anywhere}
+"""
+
+# One owner of update-control geometry and connection notice presentation (#8870).
+# Status attributes affect text, never the size, radius, border or base fill.
+CSS += r"""
+#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px;margin:0;padding:3px 8px;box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+#appBar #updateBtn:not([hidden]){display:block}
+#appBar #updateBtn[hidden]{display:none}
+#appBar #updateBtn::before,#appBar #updateBtn::after{display:block;height:11px;line-height:11px;font-size:.67rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#appBar #updateBtn::before{content:attr(data-build)}
+#appBar #updateBtn::after{content:attr(data-status-detail)}
+#appBar #updateBtn:disabled{opacity:.74;cursor:default}
+#appBar #updateBtn[data-status-tone="warn"]::after,#appBar #updateBtn[data-update-ready]::after{color:var(--warn)}
+#appBar #updateBtn:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
+@media(max-width:760px){#appBar #updateBtn{width:min(11.25rem,calc(50% - 4px));padding-inline:5px;font-size:.72rem}}
+@media(prefers-contrast:more),(forced-colors:active),(prefers-reduced-transparency:reduce){
+ #appBar #updateBtn{background:var(--button-glass-from);box-shadow:none}
+ #appBar #updateBtn:disabled{opacity:1}
+}
+.recovery-strip{width:100%;max-width:100%;margin:0 0 var(--sc-space-sm);padding:0 var(--sc-space-sm);border:1px solid var(--line);border-inline-start:3px solid var(--warn);border-radius:var(--sc-radius-button);background:var(--card);color:var(--text);text-align:left;box-sizing:border-box}
+.recovery-strip[hidden]{display:none}
+.recovery-strip .recovery-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs) var(--sc-space-sm)}
+.recovery-strip #recoveryLine{flex:1 1 12rem;min-width:0;margin:0;font-size:.84rem;font-weight:650;color:inherit;overflow-wrap:anywhere}
+.recovery-strip button,.recovery-strip a,.recovery-strip summary{min-height:44px;min-width:44px;align-items:center}
+.recovery-strip button,.recovery-strip a{display:inline-flex}
+.recovery-strip details{margin:0;flex:0 0 auto}
+.recovery-strip details[open]{flex:1 1 100%}
+.recovery-strip summary{cursor:pointer;display:flex;font-size:.8rem;font-weight:650}
+.recovery-strip summary::before{content:"›";margin-inline-end:6px}
+.recovery-strip details[open] summary::before{content:"⌄"}
+.recovery-strip .help-body{padding:0 0 var(--sc-space-sm)}
+.recovery-strip #recoveryDetail{overflow-wrap:anywhere}
+#scBoot .recovery-strip{margin:var(--sc-space-md) auto 0;width:min(88vw,26rem)}
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.
