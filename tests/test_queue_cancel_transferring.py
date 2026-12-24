@@ -33,6 +33,7 @@ class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
     this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value=0}
   get firstChild(){return this.children[0]||null}
+  get parentNode(){return lenient(this.parent||(this.host??=new El("div")))}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}
   hasAttribute(name){return name==="value"?this.value!==undefined:name in this.attributes}
@@ -282,6 +283,7 @@ class El{
   constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.attributes={};this.listeners={};this.parent=null;
     this.className="";this.textContent="";this.hidden=false;this.disabled=false;this.max=0;this.value="";this.options=[]}
   get firstChild(){return this.children[0]||null}
+  get parentNode(){return lenient(this.parent||(this.host??=new El("div")))}
   append(...n){for(const c of n){c.parent=this;this.children.push(c)}}
   replaceChildren(...n){this.children=[];this.append(...n)}
   addEventListener(k,f){this.listeners[k]=f}

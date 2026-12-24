@@ -459,6 +459,13 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
                 assert catalogue.locator(f"details[data-kind={kind}]").evaluate("el => el.open") is False
             row = catalogue.locator("details[data-kind=film] li.queue-item").first.bounding_box()
             assert row["height"] <= 52
+            # #8990: the generic result-title rule (1rem/1.35) must not win here; with
+            # it a title that wraps on a phone no longer fits the compact row.
+            title = catalogue.locator("details[data-kind=film] summary strong").first
+            assert title.evaluate("el => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]") \
+                == ["14.4px", "18px"]
+            title.evaluate("el => el.innerHTML = 'Example film<br>(1999)'")  # any font: two lines
+            assert catalogue.locator("details[data-kind=film] li.queue-item").first.bounding_box()["height"] <= 52
             assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
             ann.assert_clean()
     finally:

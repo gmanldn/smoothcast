@@ -251,3 +251,48 @@ def test_save_choices_reconciles_a_successful_write_when_its_reply_is_lost(tmp_p
             browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("refused", ["list", "get", "switch"])
+def test_a_rate_limited_project_open_waits_and_succeeds(tmp_path, monkeypatch, refused):
+    """#8990: a quick host can empty the mutation bucket; one 429 must not lose the choice."""
+    from playwright.sync_api import sync_playwright
+
+    monkeypatch.setattr(portal_mix_projects, "store_path", lambda: tmp_path / "mix-projects.json")
+    portal_mix_projects._STORE.clear()
+    store = portal_mix_projects.shared_store()
+    first = store.create("Night Mix", media=[])
+    store.switch(first["project"]["id"], base_revision=first["project"]["revision"])
+    rig = PortalRig()
+    rig.server.pin_required = False
+    rig.server.is_host_client = lambda _address: True
+    rig.server.status_snapshot = lambda: {"queue": [], "queue_revision": 1}
+    origin = f"http://{rig.host}"
+    refusals = []
+
+    def limit_once(route):
+        if not refusals and route.request.post_data_json.get("op") == refused:
+            refusals.append(refused)
+            route.fulfill(status=429, headers={"Retry-After": "1"},
+                          json={"ok": False, "error": "Too many room requests.", "code": "room.rate_limited"})
+        else:
+            route.continue_()
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+            try:
+                page = browser.new_context(service_workers="block").new_page()
+                page.route("**/api/mix-projects", limit_once)
+                page.goto(origin + "/", wait_until="domcontentloaded")
+                page.locator("#name").fill("Host")
+                page.locator("#loginForm button").click()
+                page.locator("#dashboard").wait_for(state="visible")
+                page.locator('nav a[href="#projectsPanel"]').click()
+                page.locator("#projectStatus").get_by_text("Opened “Night Mix”", exact=False).wait_for()
+                assert refusals == [refused]
+            finally:
+                browser.close()
+    finally:
+        rig.close()
