@@ -184,7 +184,7 @@ def test_youtube_result_actions_respect_storage_and_request_lifecycle():
     render = page[start:page.index("// #591:", start)]
     harness = r"""
 class Node {
-  constructor(){this.children=[];this.listeners={};this.value="";this.checked=false;this.disabled=false;this.hidden=true;this.textContent=""}
+  constructor(){this.children=[];this.listeners={};this.dataset={};this.value="";this.checked=false;this.disabled=false;this.hidden=true;this.textContent=""}
   addEventListener(name,fn){this.listeners[name]=fn}
   append(...nodes){this.children.push(...nodes)}
   replaceChildren(){this.children=[]}

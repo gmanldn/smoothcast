@@ -89,7 +89,9 @@ def test_rollover_snapshot_survives_failed_poll_and_window_is_long():
     assert "function updateRolloverState(" in SCRIPT
     assert "<240000" in SCRIPT
     assert "else if(!updateRolloverState(window.scUpdateSnapshot?.d))window.scUpdateSnapshot=null" in SCRIPT
-    assert 'showError("errorDash",updateRolloverExpected()?"":recoveryNoticeError)' in SCRIPT
+    # #8870: failures publish through the recovery strip; both routes stay quiet in a rollover.
+    assert 'if(!strip&&!updateRolloverExpected())showError("errorDash",recoveryNoticeError)' in SCRIPT
+    assert "if(updateRolloverExpected()){if(!strip.hidden)strip.hidden=true;return}" in SCRIPT
 
 
 NODE = shutil.which("node")
