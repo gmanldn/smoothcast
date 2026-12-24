@@ -681,3 +681,40 @@ def test_runtime_error_journal_does_not_change_direct_error_delivery():
         assert not rt.errors
     finally:
         rt.shutdown()
+
+
+def test_managed_daemon_can_initiate_shutdown_without_joining_itself(monkeypatch):
+    import error_log
+
+    rt = tr.Runtime(limits={"cpu": 1})
+    reports, logged = [], []
+    monkeypatch.setattr(error_log, "log", lambda message, **kwargs: logged.append(kwargs["code"]))
+    entered, released = threading.Event(), threading.Event()
+
+    def cooperative(scope):
+        entered.set()
+        scope.wait(5)
+        released.set()
+
+    def close(_scope):
+        reports.append(rt.shutdown(budget=2))
+
+    try:
+        future = rt.submit("cpu", rt.scope(), cooperative)
+        assert future is not None and entered.wait(2)
+        daemon = rt.spawn_daemon("self-close", rt.scope(), close)
+        assert daemon is not None
+        daemon.join(5)
+        assert not daemon.is_alive()
+        assert reports == [False] and not rt.errors
+        assert released.is_set() and future.done()
+        assert rt.last_shutdown_overdue == ("thread:sc-daemon-self-close",)
+        assert logged == ["runtime.shutdown_budget_missed"]
+        # The first shutdown must also close the executor, not just refuse
+        # submissions through the wrapper's closed flag.
+        with pytest.raises(RuntimeError, match="shutdown"):
+            rt._pools["cpu"].submit(lambda: None)
+        assert rt.shutdown(budget=1)
+        assert rt.last_shutdown_overdue == ()
+    finally:
+        rt.shutdown(budget=1)
