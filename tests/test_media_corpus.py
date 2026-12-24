@@ -9,7 +9,8 @@ import media_corpus as corpus
 
 corpus_maker, media_corpus = corpus.corpus_maker, corpus.media_corpus  # the fixture
 
-pytestmark = pytest.mark.integration
+# The first test pays for the whole session-wide corpus build (minutes on a loaded host).
+pytestmark = [pytest.mark.integration, pytest.mark.timeout(600)]
 
 # name: (video codec, width, height, audio codec, channels, subtitle codecs)
 EXPECTED = {
