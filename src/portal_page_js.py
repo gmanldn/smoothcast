@@ -144,6 +144,16 @@ async function post(path,body){
     throw error;
   }finally{if(deadline!==null)clearTimeout(deadline)}
 }
+// #8990: a 429 is refused before the request is read, so one retry is safe for writes too.
+async function postWhenAllowed(path,body,stillWanted){
+  try{return await post(path,body)}
+  catch(error){
+    if(error.status!==429)throw error;
+    await new Promise(resolve=>setTimeout(resolve,(error.retryAfter||1)*1000));
+    if(!stillWanted())throw error;
+    return post(path,body);
+  }
+}
 async function postMagnetStream(body,signal,onSource){
   if(stalePage)throw Error(STALE_PAGE_COPY);
   const response=await fetch("/api/search/magnets/stream",{

@@ -80,19 +80,7 @@ JS = r'''(()=>{
   const status=$("projectStatus"),details=$("projectDetails"),contents=$("projectContents"),missing=$("projectMissing"),mediaList=$("projectMediaList"),retry=$("projectRetryButton");
   if(!list||!status||!open||!name||!save||!saveChoices||!saveMedia||!applyChoices||!mediaList)return;
   let session="",generation=0,current=null,currentAvailability=null,savedName="",loading=false;
-  const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g;
-  // A 429 is refused before the server reads the request, so one retry after
-  // Retry-After is safe for writes too. Never resend into a later session.
-  async function projectPost(body){
-    const s=csrf,g=generation;
-    try{return await post("/api/mix-projects",body)}
-    catch(error){
-      if(error.status!==429)throw error;
-      await new Promise(resolve=>setTimeout(resolve,(error.retryAfter||1)*1000));
-      if(!alive(s,g))throw error;
-      return post("/api/mix-projects",body);
-    }
-  }
+  const alive=(s,g)=>!!s&&csrf===s&&!stalePage&&generation===g,projectPost=(body,s=csrf,g=generation)=>postWhenAllowed("/api/mix-projects",body,()=>alive(s,g));
   function dirty(){save.disabled=!current||name.value.trim()===savedName;saveChoices.disabled=!current||!HOST_CLIENT;saveMedia.disabled=!current||!HOST_CLIENT;}
   function clear(message=""){
     generation++;session="";current=null;currentAvailability=null;savedName="";loading=false;
@@ -152,8 +140,7 @@ JS = r'''(()=>{
     finally{if(alive(s,g))loading=false}
   }
   async function openProject(id,s=session,g,ask=true){
-    if(!id||!s||csrf!==s||stalePage||loading)return;
-    g??=++generation;
+    if(!id||!s||csrf!==s||stalePage||loading)return;g??=++generation;
     if(ask&&current&&name.value.trim()!==savedName&&!confirm("Discard the unsaved project name before switching?")){list.value=current.id;if(headerList)headerList.value=current.id;return}
     loading=true;open.disabled=true;list.disabled=true;if(headerList)headerList.disabled=true;status.textContent="Opening project…";
     try{
