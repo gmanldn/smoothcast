@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 import random
+import shutil
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -238,6 +240,67 @@ class StagingAndPreviewTests(unittest.TestCase):
             utf16.write_bytes(ass.read_bytes().decode("cp1253").encode("utf-16"))
             self.assertEqual(subtitle_cues.cue_at(subtitle_cues.load_timed_cues(utf16), 2.0),
                              "Καλημέρα, τι κάνεις;")
+
+    def test_styled_and_webvtt_captions_are_staged_as_utf8_for_burn_in(self):
+        ass = ("[Script Info]\nTitle: Фильм\n\n[Events]\nFormat: Layer, Start, End, Style, Name, "
+               "MarginL, MarginR, MarginV, Effect, Text\n"
+               "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Привет, как дела?\n"
+               "Dialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,Я не знаю, что тебе сказать.\n")
+        vtt = "WEBVTT\n\n00:01.000 --> 00:03.000\n你好，你怎么样？我们必须马上离开这里。\n"
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, text, codec in (("film.ass", ass, "cp1251"), ("film.ssa", ass, "utf-16"),
+                                      ("film.vtt", vtt, "gbk"), ("film.ass", ass, "koi8_r")):
+                with self.subTest(name=name, codec=codec):
+                    source = root / name
+                    source.write_bytes(text.encode(codec))
+                    staged = subtitle_encoding.stage_raw(source, root / "private" / f"burned{source.suffix}")
+                    self.assertEqual(staged.read_bytes().decode("utf-8").lstrip("\ufeff"), text)
+                    self.assertEqual(source.read_bytes(), text.encode(codec))  # never rewritten
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is not installed")
+    def test_ffmpeg_reads_the_staged_copy_of_a_cyrillic_ass_file(self):
+        ass = ("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+               "Style: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, "
+               "MarginR, MarginV, Effect, Text\n"
+               "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Привет, как дела?\n")
+
+        def to_srt(path: Path) -> subprocess.CompletedProcess:
+            return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path), "-f", "srt", "-"],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "film.ass"
+            source.write_bytes(ass.encode("cp1251"))
+            self.assertNotIn("Привет", to_srt(source).stdout.decode("utf-8", "replace"))  # the defect
+            staged = subtitle_encoding.stage_raw(source, Path(folder) / "private" / "burned.ass")
+            result = to_srt(staged)
+            self.assertEqual(result.returncode, 0, result.stderr[-300:])
+            self.assertIn("Привет, как дела?", result.stdout.decode("utf-8"))
+
+    def test_windows_1252_styled_captions_become_utf8_with_line_endings_kept(self):
+        # Was staged as the raw byte 0x80, which FFmpeg cannot read as UTF-8.
+        with TemporaryDirectory() as folder:
+            source = Path(folder) / "film.ass"
+            source.write_bytes(b"caption\x80\r\n")
+            staged = subtitle_encoding.stage_raw(source, Path(folder) / "private" / "burned.ass")
+            self.assertEqual(staged.read_bytes(), "caption\u20ac\r\n".encode("utf-8"))
+
+    def test_staging_leaves_utf8_binary_and_other_formats_byte_identical(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            cases = (("a.ass", "\ufeff[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,D,,0,0,0,,Café\n".encode("utf-8")),
+                     ("b.vtt", b"WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\nplain\r\n"),
+                     ("e.ttml", b"caption\x80\r\n"),
+                     ("c.ass", b"[Events]\x00\x01\xff\xfe binary \x81"),
+                     ("f.ass", b"[Events]\x01\x02 caf\xe9 d\xe9j\xe0"),  # decodable, but not text
+                     ("d.ttml", "<tt><body><p>Привет</p></body></tt>".encode("cp1251")))
+            for name, raw in cases:
+                with self.subTest(name=name):
+                    source = root / name
+                    source.write_bytes(raw)
+                    staged = subtitle_encoding.stage_raw(source, root / "private" / name)
+                    self.assertEqual(staged.read_bytes(), raw)
 
     def test_long_multibyte_preview_is_not_cut_mid_character(self):
         with TemporaryDirectory() as folder:
