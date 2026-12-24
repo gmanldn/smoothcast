@@ -1,16 +1,14 @@
 #!/usr/bin/env python3
 """Bounded, read-only GitHub Issue digest for SmoothCast agents.
 
-GitHub Issues are the sole backlog authority; this prints compact metadata
-only, with no committed cache or mutations.
+GitHub Issues are the backlog; this prints compact metadata only.
 
     python3 scripts/ticket_digest.py --next
     python3 scripts/ticket_digest.py --priority P0 --limit 20
     python3 scripts/ticket_digest.py --show 23 --history 6
     python3 scripts/ticket_digest.py --show 23 [--comments]  # diagnostic, unbounded
 
-`--history KEEP` is the bounded cold-start read (newest durable records,
-byte-capped, explicit omitted counts); prefer it to `--comments`.
+`--history KEEP` is the bounded cold-start read; prefer it to `--comments`.
 `--next` skips live claims and open ticket PRs (#2433). Sizes are characters.
 """
 from __future__ import annotations
