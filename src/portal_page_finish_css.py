@@ -658,9 +658,6 @@ CSS += r"""
 #dashboard #playback .np-transport [data-entry-action],#dashboard #playback .np-secondary [data-entry-action]{min-width:0;overflow-wrap:anywhere}
 """
 
-# The queue fragment stays last: tests pin that the finish CSS ends with it.
-CSS += QUEUE_FINISH_CSS
-
 # One owner of update-control geometry and connection notice presentation (#8870).
 # Status attributes affect text, never the size, radius, border or base fill.
 CSS += r"""
@@ -693,3 +690,6 @@ CSS += r"""
 .recovery-strip #recoveryDetail{overflow-wrap:anywhere}
 #scBoot .recovery-strip{margin:var(--sc-space-md) auto 0;width:min(88vw,26rem)}
 """
+
+# The queue fragment stays last: tests pin that the finish CSS ends with it.
+CSS += QUEUE_FINISH_CSS
