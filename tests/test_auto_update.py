@@ -2941,6 +2941,8 @@ def test_installer_text_matches_update_interval():
     (True, False, 1, "settle"), (False, False, 1, "wait"),
     (True, True, 1, "wait"), (True, None, 1, "wait"),
     (True, False, 2, "wait"),
+    # Equal to 1, but not an exact integer count (#8916).
+    (True, False, True, "wait"), (True, False, 1.0, "wait"),
 ])
 def test_run_once_dispatches_only_qualified_non_disruptive_candidate(
         tmp_path, monkeypatch, qualified, transfers, primaries, expected):
