@@ -1,6 +1,7 @@
 """A new ratchet hit holds a PR; red that develop already has does not (#2108)."""
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 import subprocess
 import sys
@@ -8,7 +9,7 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+sys.path[:0] = [str(ROOT / "scripts" / "ci"), str(ROOT / "scripts")]
 import pr_ratchets
 
 RATCHET = '''from pathlib import Path
@@ -84,3 +85,37 @@ def test_the_job_is_wired_into_the_workflow_the_coordinator_reads():
     workflow = yaml.safe_load((ROOT / ".github/workflows/pr-identity.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["ratchets"]["steps"]
     assert any("scripts/ci/pr_ratchets.py" in step.get("run", "") for step in steps)
+
+
+@pytest.mark.parametrize("codes, verdict", [
+    ((0, 0), "ok"), ((1, 0), "red"), ((0, 1), "red"), ((None, 0), "unverified"), ((0, 2), "unverified")])
+def test_ship_runs_the_hosted_ratchets_before_queueing(monkeypatch, codes, verdict):
+    agent = importlib.import_module("agent")
+    left, ran = list(codes), []
+
+    def check(cmd, timeout):
+        ran.append(cmd[1:])
+        code = left.pop(0)
+        if code is None:
+            return None, "no permit"
+        return subprocess.CompletedProcess(cmd, code, stdout="NEW ratchet hit" if code else "", stderr=""), ""
+
+    monkeypatch.setattr(agent, "run_headless_check", check)
+    status, proven, _report = agent.debt_ratchets("b" * 40)
+    assert status == verdict
+    assert bool(proven) == (verdict == "ok")
+    assert ran[0] == ["scripts/ci/pr_ratchets.py", "--base", "b" * 40]
+    if len(ran) > 1:
+        assert len(ran[1][-1]) == 40  # weak_test_delta refuses "HEAD"
+
+
+@pytest.mark.parametrize("code, out, verdict", [
+    (1, "ratchet run exit 9 named no failing test; holding", "unverified"),
+    (0, "already red on develop, not holding: tests/test_a.py::test_a", "baseline")])
+def test_ship_does_not_call_an_unproven_or_baseline_run_red_or_clean(monkeypatch, code, out, verdict):
+    agent = importlib.import_module("agent")
+    codes = [subprocess.CompletedProcess([], code, stdout=out, stderr=""),
+             subprocess.CompletedProcess([], 0, stdout="", stderr="")]
+    monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout: (codes.pop(0), ""))
+    status, proven, _report = agent.debt_ratchets("b" * 40)
+    assert (status, proven) == (verdict, set())

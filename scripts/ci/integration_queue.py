@@ -658,6 +658,7 @@ def required_check_failures(number, candidate):
 
 
 _heads = {}  # PR number -> head last inspected this process, so a refusal can be filed under it
+_branches = {}  # PR number -> its ticket branch, for the recovery commands
 
 
 def _holds_path():
@@ -665,14 +666,15 @@ def _holds_path():
     return state.with_name(hold_ledger.HOLDS_NAME) if state else None
 
 
-def note_hold(number, reason):
+def note_hold(number, reason, *, head=None, hosted=None):
     """File an author-only refusal (#8387); tell the PR owner once it keeps repeating."""
-    head, path = _heads.get(number), _holds_path()
-    entry = hold_ledger.record(path, number, head, reason, time.time()) if head else None
+    head, path = head or _heads.get(number), _holds_path()
+    entry = (hold_ledger.record(path, number, head, reason, time.time(), hosted=hosted)
+             if head else None)
     if not hold_ledger.needs_owner(entry):
         return
     try:
-        gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry))
+        gh("pr", "comment", str(number), "--body", hold_ledger.owner_comment(number, entry, _branches.get(number, "")))
         hold_ledger.mark_notified(path, number, head)
     except (Refused, OSError, subprocess.SubprocessError) as exc:
         print(f"PR #{number}: owner notice not posted ({exc})", flush=True)
@@ -844,9 +846,10 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
         # later publication/readback retains its existing handling.
         raise HandoffRefused(str(exc)) from exc
     branch, head = row["headRefName"], row["headRefOid"]
-    _heads[number] = head
+    _heads[number], _branches[number] = head, branch
     held = hold_ledger.suppressed(_holds_path(), number, head, time.time())
-    if held:
+    # A hosted hold lifts at once when someone reruns the red check.
+    if held and not ("hosted" in held and hosted_identity_state(head) != "fail"):
         raise Unchanged(f"refused {held['count']} times at this head ({held['reason'][:120]}); backing off")
     if remembered_conflict(number, head):
         review_handoff.report_test_impact(number, head, row.get("body"))
@@ -904,6 +907,7 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
                 "origin", f"{candidate}:refs/heads/{branch}")
         except (Refused, OSError, subprocess.SubprocessError) as exc:
             raise MutationUncertain("candidate publication not confirmed; reobserve next sweep") from exc
+        hold_ledger.carry(_holds_path(), number, head, candidate)
     visible_head = inspect(number)["headRefOid"]
     settle = PUBLISH_SETTLE_TRIES if wait > 0 and candidate != head else 0
     while visible_head == head and settle > 0:
@@ -966,7 +970,12 @@ def integrate(number, apply, holder=None, *, wait=0.0, while_waiting=None):
     if remote_base() != base:
         raise StaleBase("develop advanced during hosted identity verification")
     if verdict == "fail":
-        raise Refused("terminal hosted identity check failed; repair or rerun")
+        detail = ""
+        if _holds_path():  # without coordinator state there is nowhere to remember the hold
+            why = hold_ledger.hosted_failure(lambda *args: run("gh", *args), REPO, candidate)
+            note_hold(number, why["reason"], head=candidate, hosted=why)
+            detail = f" ({why['reason'][:300]})"
+        raise Refused("terminal hosted identity check failed; repair or rerun" + detail)
     if verdict != "pass":
         print(f"PR #{number}: waiting for exact-head hosted identity; retained {candidate[:12]}", flush=True)
         return False
@@ -1657,7 +1666,8 @@ def watch_stuck(holder, *, clock=time.monotonic):
         seen = stuck_prs.check(
             gh=lambda *args: run("gh", *args), repo=REPO, label=LABEL,
             conflicts=conflicts_load(), seen=conflicts_load(memo_path), now=time.time(),
-            approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")))
+            approvals=conflicts_load(state.with_name("sc-integration-visual-approval-notices.json")),
+            holds=hold_ledger.load(_holds_path()))
         conflicts_store(seen, memo_path)
     except (Refused, ValueError, KeyError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"stuck PR check deferred: {exc}", flush=True)
