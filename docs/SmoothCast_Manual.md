@@ -772,6 +772,8 @@ Providers are off until the owner enables them (`portal_link_youtube`, `portal_l
 
 Cross-node acquisition telemetry (`mesh.acquisition.telemetry.v1`) is read-only and carries no titles, URLs or infohashes. Assignment (`mesh.acquisition.assign.v1`) is opt-in on both sides (`mesh_remote_acquisition`, `mesh_accept_acquisition`, both off by default): jobs are generation-fenced, an expired lease marks a job ambiguous rather than reassigning it, and the host collects a finished file through a 15-minute single-file ticket, publishing it only when byte count and SHA-256 match.
 
+Backing up to another computer (`mesh_backups`, off by default, Settings > Shared room) copies files you upload or torrent from the host computer's own browser to one other computer in the mesh, checked by full SHA-256. Guests' uploads are never copied. Any non-revoked mesh computer running the room may hold copies, even with its own switch off, in a separate `mesh-backups` data folder of at most 20 GB, and it keeps 2 GiB of disk free. Removing a room upload also removes its backup. Torrent downloads have no room removal yet, so their backups stay until deleted by hand. There is no automatic restore or playback failover yet.
+
 > **Qualification.** Real YouTube downloads were not run for the reference launcher, and live provider qualification on native installs is open (#588). A host with no local worker cannot yet submit jobs remotely (#589).
 
 Sources: docs/LINK_SANDBOX.md; docs/LAN_PORTAL.md; docs/MESH_PROTOCOL.md; docs/MAGNET_DISCOVERY.md; src/link_acquisition.py; src/magnet_sources.py; src/portal.py
