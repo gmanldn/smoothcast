@@ -1126,7 +1126,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
         results = {}
-        for provider, budget in magnet_provider_defs.search_plan(policy, SEARCH_SECONDS):
+        plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
+        for provider, budget in plan:
             search = adapters[provider]
             if provider == "webtorrent":
                 terms = set(re.findall(r"[^\W_]+", text.casefold()))
@@ -1205,7 +1206,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
-        for provider in futures:
+        for provider, _ in plan:
             if provider in results:
                 partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
