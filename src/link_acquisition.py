@@ -2059,6 +2059,9 @@ class _JobJournal:
 
         self.path = root / "acquisition-journal.json"
         self.fd = None
+        # Finished magnets whose receipt was evicted: still listed, like uploads (#9122).
+        # One per job directory, so MAX_CACHE_DIRECTORIES bounds it. No names or paths.
+        self.history: list[dict] = []
         cache_privacy.ensure_private_directory(root)
         lock = root / ".acquisition.lock"
         if lock.is_symlink():
@@ -2160,7 +2163,22 @@ class _JobJournal:
                     and (home is None or (isinstance(home, str) and JOB_ID.fullmatch(home)))):
                 job.size, job.digest, job.home = size, digest, home or ""
             jobs.append(job)
+        self.history = self._history_entries(data.get("history"))
         return jobs
+
+    @staticmethod
+    def _history_entries(raw) -> list[dict]:
+        """Optional listing data: a bad entry is dropped and never disables downloads."""
+        entries = []
+        for row in raw[-MAX_CACHE_DIRECTORIES:] if isinstance(raw, list) else []:
+            if not isinstance(row, dict):
+                continue
+            ident, identity, size, home = (row.get(k) for k in ("id", "identity", "size", "home"))
+            if (all(isinstance(v, str) and JOB_ID.fullmatch(v) for v in (ident, home))
+                    and isinstance(identity, str) and re.fullmatch(r"[0-9a-f]{40}", identity)
+                    and type(size) is int and 0 < size <= MAX_BYTES):
+                entries.append({"id": ident, "identity": identity, "size": size, "home": home})
+        return entries
 
     def save(self, jobs):
         import cache_privacy
@@ -2177,6 +2195,7 @@ class _JobJournal:
                       **({"size": job.size, "sha256": job.digest,
                           **({"home": job.home} if job.home else {})}
                          if job.digest else {})} for job in jobs],
+            **({"history": self.history} if self.history else {}),
         })
 
 
@@ -2439,6 +2458,8 @@ class LinkJobs:
             raise LinkError(429, "The download queue is full. Try again when one of the current downloads finishes.")
         previous_jobs = self._jobs.copy()
         previous_requests = self._requests.copy()
+        history = self._journal.history if self._journal is not None else []
+        previous_history = list(history)
         while len(self._jobs) >= MAX_RECORDS:
             # Never forget an ambiguous dispatch merely to free a slot.
             expired = next((j for j in self._jobs.values()
@@ -2446,6 +2467,12 @@ class LinkJobs:
             if expired is None:
                 raise LinkError(429, "The download queue is full.")
             self._jobs.pop(expired.id)
+            if (expired.source.kind == "magnet" and expired.stage == "ready"
+                    and expired.size and not expired.speculative):
+                home = expired.home or expired.id
+                history[:] = [row for row in history if row["home"] != home][1 - MAX_CACHE_DIRECTORIES:]
+                history.append({"id": expired.id, "identity": expired.source.identity,
+                                "size": expired.size, "home": home})
             for key, value in tuple(self._requests.items()):
                 if value == expired.id:
                     self._requests.pop(key)
@@ -2472,6 +2499,7 @@ class LinkJobs:
         self._remember_request(owner, request, job.id)
         if not self._save():
             self._jobs, self._requests = previous_jobs, previous_requests
+            history[:] = previous_history
             raise LinkError(503, "The download could not be recorded, so nothing was downloaded. Try again shortly.")
         self._revision += 1
         if self._worker is None:
@@ -2742,11 +2770,13 @@ class LinkJobs:
         """Finished magnets still on this computer: id -> (file name, size). Stat only.
 
         Read from disk so the journal stays free of names. A ``ready`` job that is
-        absent here has lost its file.
+        absent here has lost its file. Oldest first, evicted receipts included.
         """
         with self._lock:
-            done = [(j.id, j.home or j.id, j.size, j.source) for j in self._jobs.values()
-                    if j.source.kind == "magnet" and j.stage in {"ready", "delivery_uncertain"}]
+            done = [(row["id"], row["home"], row["size"], Source("magnet", row["identity"]))
+                    for row in (self._journal.history if self._journal is not None else [])]
+            done += [(j.id, j.home or j.id, j.size, j.source) for j in self._jobs.values()
+                     if j.source.kind == "magnet" and j.stage in {"ready", "delivery_uncertain"}]
         found = {}
         for ident, home, size, source in done:
             try:
