@@ -164,8 +164,8 @@ class Lookups:
     session's older one.
     """
 
-    def __init__(self, clock=time.monotonic):
-        self._clock = clock
+    def __init__(self, clock=time.monotonic, sleep=time.sleep):
+        self._clock, self._sleep = clock, sleep
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
         self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={
@@ -229,11 +229,11 @@ class Lookups:
             hit = self._cache.get(key)
             if hit and self._clock() < hit[0]:
                 return list(hit[1])
+        self._rate.wait("room", budget, cost, cancelled, self._sleep)  # outside the slot
         if not self._slots.acquire(timeout=0.5):  # a superseded read frees its slot quickly
             return None
         try:
-            if cancelled() or any(self._rate.retry_after("room", budget) > 0
-                                  for _ in range(cost)):
+            if cancelled() or self._rate.retry_after("room", budget, cost) > 0:
                 return None
             rows = read(fetch_for(cancelled))
         except (OSError, ValueError, RecursionError):  # includes timeouts and LinkError

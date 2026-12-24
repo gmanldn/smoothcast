@@ -337,24 +337,34 @@ class ParticipantRateLimiter:
         self._lock = threading.Lock()
         self._buckets: OrderedDict[tuple[str, str], tuple[float, float]] = OrderedDict()
 
-    def retry_after(self, participant_id: str, route_class: str) -> float:
-        """Consume one token, or return required delay in seconds (0 = allowed)."""
+    def retry_after(self, participant_id: str, route_class: str, cost: int = 1,
+                    *, spend: bool = True) -> float:
+        """Consume ``cost`` tokens or none; return required delay in seconds (0 = allowed)."""
         capacity, rate = self._limits[route_class]
         now = self._clock()
         key = (participant_id, route_class)
         with self._lock:
             tokens, last = self._buckets.get(key, (capacity, now))
             tokens = min(capacity, tokens + max(0.0, now - last) * rate)
-            if tokens >= 1:
-                tokens -= 1
-                retry = 0.0
-            else:
-                retry = (1 - tokens) / rate
+            retry = 0.0 if tokens >= cost else (cost - tokens) / rate
+            if spend and not retry:
+                tokens -= cost
             self._buckets[key] = (tokens, now)
             self._buckets.move_to_end(key)
             while len(self._buckets) > self._max_buckets:
                 self._buckets.popitem(last=False)
             return retry
+
+    def wait(self, participant_id: str, route_class: str, cost: int, cancelled, sleep) -> None:
+        """Sleep, about 2 s at most, until ``cost`` tokens are there; spends nothing.
+
+        A newer request cancels the wait, so the one nobody superseded (the
+        finished word of a type-ahead) is the one still answered (#9297).
+        """
+        for _ in range(20):
+            if cancelled() or not self.retry_after(participant_id, route_class, cost, spend=False):
+                return
+            sleep(0.1)
 
 
 class CommandDispatcher:
