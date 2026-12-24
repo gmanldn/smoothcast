@@ -465,6 +465,8 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             rows = catalogue.locator("details[data-kind=film] li.queue-item")
             assert rows.count() == 2 and rows.locator("img").count() == 1
             page.wait_for_function("() => [...document.querySelectorAll('.find-work-details img')].every(i => i.complete)")
+            assert rows.locator("img").evaluate("i => !i.hidden && i.naturalWidth > 0")
+            assert rows.locator(".find-work-noposter").count() == 1
             # #9016 (owner): a film row is one 46x69 poster tall (plus 4px padding and a 1px
             # border), with a real poster or the blank tile, so the lane stays even.
             heights = [row.bounding_box()["height"] for row in rows.all()]
