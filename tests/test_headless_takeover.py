@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import threading
 
+import pytest
+
 import cast_takeover as ct
 import headless_owner as ho
 import headless_takeover as ht
+import receiver_watch as rw
 
 ANN, BOB, CAT = (ht.Caster(name.lower(), name) for name in ("Ann", "Bob", "Cat"))
 
@@ -158,19 +161,136 @@ def test_a_confirmed_cast_hands_over_and_later_takeovers_wait_out_the_cooldown()
     assert rig.item() == "cat.mp4"
 
 
-def test_the_failed_caster_keeps_try_again_and_nothing_returns_by_itself():
-    rig = Rig()
+def bob_fails():
+    """Ann is remembered, then Bob's own LOAD is refused."""
+    rig = stuck_then_jumped_unsent()
     rig.tv.fail.add("bob.mp4")
+    rig.run()
+    return rig
+
+
+def stuck_then_jumped_unsent():
+    rig = Rig()
     rig.cast(ANN, "ann.mp4")
     rig.cast(BOB, "bob.mp4")
     rig.wait(ct.STUCK_AFTER)
+    return rig
+
+
+def offer(rig):
+    return rig.owner.recovery_offer()
+
+
+FAILURE = "Bob: The receiver did not accept the media."
+
+
+def test_a_refused_load_brings_the_remembered_cast_back_and_keeps_try_again():
+    rig = bob_fails()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4"] and rig.item() == "ann.mp4"
+    assert offer(rig)["label"] == "Try again"
+    assert rig.card() == {"waiting": FAILURE, "remembered": None}
+    assert rig.owner.snapshot()["last_error"] == FAILURE
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    pressed = offer(rig)["token"]
+    assert rig.owner.recover(pressed) is None
     rig.run()
-    assert rig.tv.loads() == ["bob.mp4"] and rig.item() is None
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4", "bob.mp4"] and rig.item() == "bob.mp4"
+    assert offer(rig) is None and rig.card() is None and rig.owner.snapshot()["last_error"] == ""
+    assert rig.owner.recover(pressed) == ht.GONE
+
+
+def test_try_again_during_the_cooldown_waits_as_that_person():
+    rig = bob_fails()  # the takeover's cooldown is still running
+    rig.cast(CAT, "cat.mp4")  # waits too
+    assert rig.owner.recover(offer(rig)["token"]) is None
+    assert rig.item() == "ann.mp4" and rig.card()["waiting"] == "Bob: waiting"
+    rig.wait(ct.COOLDOWN)
+    assert rig.item() == "bob.mp4"
+
+
+def test_a_return_that_also_fails_does_not_ping_pong():
+    rig = stuck_then_jumped_unsent()
+    rig.tv.fail.update({"ann.mp4", "bob.mp4"})
+    rig.run()
+    rig.wait(ct.PRIMED_TTL)
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4"] and rig.item() is None
+
+
+def playing(rig, event_kind, **details):
+    rig.owner._apply_status(rw.WatchEvent(event_kind, "bob.mp4", "Gone.", **details),
+                            rig.owner._load_generation)
+    rig.run()
+
+
+@pytest.mark.parametrize("kind,details", [(rw.FAILED, {}),
+                                          (rw.LOST, {"allow_recovery": False, "stopped_at_receiver": True})])
+def test_a_failure_or_a_stop_at_the_tv_returns_the_remembered_cast(kind, details):
+    rig = stuck_then_jumped()
+    playing(rig, kind, **details)
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4"] and rig.item() == "ann.mp4"
+    assert rig.card() == {"waiting": "Bob: Gone.", "remembered": None}
+    assert (offer(rig) is not None) == details.get("allow_recovery", True)
+
+
+@pytest.mark.parametrize("kind,details", [(rw.FINISHED, {}), (rw.LOST, {"allow_recovery": False}), (rw.LOST, {})])
+def test_finishing_or_losing_the_tv_only_offers_the_remembered_cast(kind, details):
+    rig = stuck_then_jumped()
+    playing(rig, kind, **details)
+    assert rig.tv.loads() == ["bob.mp4"] and rig.card()["remembered"]["label"] == "Ann: waiting"
+
+
+@pytest.mark.parametrize("reason,extra,stopped", [
+    ("CANCELLED", {}, True), ("INTERRUPTED", {}, False),
+    ("CANCELLED", {"is_stand_by": True}, False), ("CANCELLED", {"is_active_input": False}, False)])
+def test_only_a_cancel_on_a_live_tv_counts_as_stopped_there(reason, extra, stopped):
+    watch = rw.ReceiverWatch(lambda event: None)
+    watch.arm("a.mp4")
+    watch.feed({"player_state": "PLAYING", "content_id": "x"})
+    event = watch.feed({"player_state": "IDLE", "content_id": "x", "idle_reason": reason, **extra})
+    assert event.stopped_at_receiver is stopped
+
+
+@pytest.mark.parametrize("acknowledged", [True, False])
+def test_nothing_returns_after_stop_even_an_unacknowledged_one(acknowledged):
+    rig = stuck_then_jumped()
+    rig.tv.stop = lambda: acknowledged
+    rig.owner.handle("stop", {})
+    playing(rig, rw.LOST, allow_recovery=False, stopped_at_receiver=True)
+    assert rig.tv.loads() == ["bob.mp4"] and rig.card() is None
+
+
+def test_stop_clears_the_kept_try_again():
+    rig = bob_fails()
+    pressed = offer(rig)["token"]
+    assert rig.owner.handle("stop", {})["accepted"]
+    assert offer(rig) is None and rig.card() is None and rig.owner.recover(pressed) == ht.GONE
+
+
+def test_a_person_already_waiting_wins_over_the_remembered_cast():
+    rig = stuck_then_jumped_unsent()
+    rig.tv.fail.add("bob.mp4")
+    rig.cast(CAT, "cat.mp4")
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "cat.mp4"] and rig.item() == "cat.mp4"
+    assert rig.card()["remembered"]["label"] == "Ann: waiting"
+
+
+def test_the_failed_caster_keeps_try_again_and_nothing_returns_by_itself():
+    """Once a cast from outside took the TV, a later failure brings nothing back."""
+    rig = stuck_then_jumped()
+    assert rig.owner.handle("play", {"media": "host.mp4"})["accepted"]
+    rig.run()
+    rig.tv.fail.add("cat.mp4")
+    rig.cast(CAT, "cat.mp4")
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "host.mp4", "cat.mp4"] and rig.item() is None
     assert rig.owner.recovery_offer()["label"] == "Try again"
     assert rig.card()["remembered"]["label"] == "Ann: waiting"
     rig.wait(60)
     rig.run()
-    assert rig.tv.loads() == ["bob.mp4"]
+    assert rig.tv.loads() == ["bob.mp4", "host.mp4", "cat.mp4"]
 
 
 def test_a_failed_load_gives_the_tv_to_the_person_already_waiting():
@@ -245,3 +365,34 @@ def test_the_portal_names_its_caster_and_publishes_the_card(monkeypatch):
     assert host._cast_path("/m/local.wav", 0.0) is None  # outside a request: nobody to name
     assert rig.item() == "/m/local.wav"
     assert host.status()["cast_takeover"]["remembered"]["label"] == "Bob: waiting"  # still offered
+
+
+def test_an_expired_remembered_cast_does_not_return():
+    rig = stuck_then_jumped()
+    rig.now += ct.PRIMED_TTL  # no tick has run yet
+    playing(rig, rw.FAILED)
+    assert rig.tv.loads() == ["bob.mp4"] and rig.item() is None and rig.card() is None
+
+
+def test_the_kept_failure_follows_the_returned_cast_and_no_other_load():
+    rig = bob_fails()
+    assert rig.owner.handle("play", {"media": "ann.mp4"})["accepted"]  # a reload of the same media
+    assert offer(rig) is not None and rig.card()["waiting"] == FAILURE
+    assert rig.owner.handle("play", {"media": "host.mp4"})["accepted"]
+    assert offer(rig) is None and rig.card() is None and rig.owner.snapshot()["last_error"] == ""
+
+
+def test_try_again_works_through_the_pages_own_recover_operation():
+    import headless_portal as hp
+    import portal_commands
+
+    rig = bob_fails()
+    host = hp.HeadlessPortalHost(rig.owner, cfg={}, save=lambda cfg: None)
+    rig.owner.on_change = None
+    pressed = host.status()["cast_recovery"]["token"]
+    assert portal_commands._payload("recover", {"token": pressed}) == {"token": pressed}  # not too large
+    rig.wait(ct.COOLDOWN)
+    rig.tv.fail.clear()
+    assert host._portal_handle("recover", {"token": pressed})
+    rig.run()
+    assert rig.item() == "bob.mp4"
