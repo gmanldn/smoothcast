@@ -10,7 +10,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 
-def read_text(path: Path) -> str:
+def decode_playlist(path: Path) -> str:
     """Playlist text in whatever encoding it was saved; never replaces characters.
 
     ``.m3u8`` is UTF-8 by definition, but ``.m3u``/``.pls`` from Windows players

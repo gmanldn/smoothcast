@@ -33,7 +33,7 @@ def load_playlist(path: Path) -> tuple[list[str], int]:
     try:
         if path.stat().st_size > 4 * 1024 * 1024:
             raise PlaylistError("Playlist is too large (maximum 4 MiB)")
-        entries = playlist_formats.entries(playlist_formats.read_text(path), path.suffix.lower())
+        entries = playlist_formats.entries(playlist_formats.decode_playlist(path), path.suffix.lower())
     except PlaylistError:
         raise
     except (OSError, UnicodeError) as exc:
