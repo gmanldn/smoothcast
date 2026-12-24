@@ -243,3 +243,23 @@ def test_unrecorded_adoption_is_undone(world, capsys):
 def test_blank_reason_is_rejected(world):
     assert agent.main(["adopt", "7", "--why", "  "]) == 2
     assert agent_adopt.IDLE == timedelta(minutes=30)
+
+
+@pytest.mark.parametrize("history", ["bookkeeping_then_work", "work_then_bookkeeping", "orphan"])
+def test_bookkeeping_release_does_not_hide_other_claim_activity(world, capsys, history):
+    who = "reused-agent"
+    reason = agent.pending_pr_reason([(11, BRANCH)])
+
+    def released(cid, note, minutes):
+        return comment(cid, f"Released: {who}. {note}\n<!-- sc-release v1 agent={who} -->", minutes)
+
+    if history == "bookkeeping_then_work":
+        world.comments = [claim(1, who, 120), released(2, reason, 119),
+                          claim(3, who, 10), released(4, "finished work", 5)]
+    elif history == "work_then_bookkeeping":
+        world.comments = [claim(1, who, 12), released(2, "finished work", 11),
+                          claim(3, who, 5), released(4, reason, 4)]
+    else:
+        world.comments = [released(1, reason, 5)]
+    assert_refused(world, capsys, "claim activity")
+    assert not world.claimed
