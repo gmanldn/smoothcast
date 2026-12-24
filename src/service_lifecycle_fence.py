@@ -36,24 +36,34 @@ def reserve(directory: Path, service: str):
     parent = directory.lstat()
     if directory.resolve() != directory or not _private(parent, directory=True):
         raise PermissionError("service lifecycle directory must be canonical and private")
-    path = directory / ("." + service + ".rollout.lock")
-    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-    fd = os.open(path, flags, 0o600)
+    # Anchor lock creation to the verified directory, not a pathname that
+    # could have been replaced between validation and open.
+    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        info = os.fstat(fd)
-        if not _private(info):
-            raise PermissionError("unsafe service lifecycle lock")
+        opened_parent = os.fstat(directory_fd)
+        if not _private(opened_parent, directory=True) or not os.path.samestat(parent, opened_parent):
+            raise OSError("service lifecycle directory identity changed")
+        name = "." + service + ".rollout.lock"
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(name, flags, 0o600, dir_fd=directory_fd)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        # Reject an inode or parent replaced during acquisition. The trusted
-        # owner must never unlink lock paths or replace their directory.
-        current, current_parent = path.lstat(), directory.lstat()
-        if (not _private(current) or not _private(current_parent, directory=True)
-                or not os.path.samestat(info, current) or not os.path.samestat(parent, current_parent)):
-            raise OSError("service lifecycle lock identity changed")
-        yield True
+            info = os.fstat(fd)
+            if not _private(info):
+                raise PermissionError("unsafe service lifecycle lock")
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+            # The owner must never unlink lock paths or replace their directory.
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            current_parent = directory.lstat()
+            if (not _private(current) or not _private(current_parent, directory=True)
+                    or not os.path.samestat(info, current) or not os.path.samestat(parent, current_parent)
+                    or directory.resolve() != directory):
+                raise OSError("service lifecycle lock identity changed")
+            yield True
+        finally:
+            os.close(fd)
     finally:
-        os.close(fd)
+        os.close(directory_fd)
