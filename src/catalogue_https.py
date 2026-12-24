@@ -188,6 +188,36 @@ def fetch_json(url, cancelled, deadline):
         connection.close()
 
 
+def _shareable_response(url, result):
+    """Only cache complete-looking envelopes, not provider errors or identities.
+
+    The consumer still validates the individual records and their relevance.
+    """
+    if isinstance(result, dict) and ("error" in result or "errors" in result
+                                     or "errorMessage" in result):
+        return False
+    parts = urlsplit(url)
+    if parts.hostname == "itunes.apple.com" and parts.path == "/search":
+        return isinstance(result, dict) and isinstance(result.get("results"), list)
+    if parts.hostname == "api.tvmaze.com":
+        if parts.path == "/search/shows":
+            return isinstance(result, list)
+        return (isinstance(result, dict) and type(result.get("id")) is int
+                and result["id"] > 0)
+    if parts.hostname in ("www.wikidata.org", "commons.wikimedia.org") and isinstance(result, dict):
+        action = parse_qs(parts.query).get("action", [None])[0]
+        if action == "wbsearchentities":
+            return isinstance(result.get("search"), list)
+        if action == "wbgetentities":
+            return isinstance(result.get("entities"), dict)
+        if action == "query":
+            if "query" in result:
+                query = result["query"]
+                return isinstance(query, dict) and isinstance(query.get("pages"), dict)
+            return "batchcomplete" in result and "continue" not in result
+    return False
+
+
 class _SharedCatalogue:
     """Small process-local cache of responses, not of accepted media identities."""
 
@@ -223,8 +253,12 @@ class _SharedCatalogue:
         try:
             result = fetch(url, cancelled, deadline)
             _remaining(deadline, cancelled)
-            if isinstance(result, (dict, list)):
-                raw = json.dumps(result, separators=(",", ":")).encode("utf-8")
+            if _shareable_response(url, result):
+                try:
+                    raw = json.dumps(result, separators=(",", ":")).encode("utf-8")
+                except (ValueError, TypeError, RecursionError):
+                    # Optional sharing must not destroy the original result.
+                    return result
                 if len(raw) <= MAX_BYTES:
                     with self._condition:
                         self._cache[key] = (time.monotonic() + 15.0, raw)
