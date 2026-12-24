@@ -140,7 +140,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel .find-work-group>.find-list{display:grid;grid-template-columns:minmax(0,1fr);list-style:none;gap:0;margin:0;padding:0}
 #findPanel .find-work-group .queue-item{display:block;min-width:0;border:0;border-top:1px solid var(--line);border-radius:0;padding:0 var(--sc-space-sm)}
 #findPanel .find-work-details>summary{min-height:30px;cursor:pointer;align-items:center;box-sizing:border-box;padding:var(--sc-space-xs) 0}
-#findPanel .find-work-details>summary img,#findPanel .find-work-noposter{flex:0 0 46px;width:46px;height:69px;vertical-align:middle}
+#findPanel .find-work-details>summary img,#findPanel .find-work-noposter{flex:0 0 46px;width:46px;height:69px;object-fit:contain;vertical-align:middle}
 #findPanel .find-work-noposter{display:inline-block;background:var(--line);border-radius:var(--sc-radius-sm)}
 #findPanel .find-work-details>summary img[hidden]{display:none}
 #findPanel .find-list .find-work-details strong{font-size:.9rem;line-height:1.25;min-width:0;flex:1}
@@ -490,6 +490,10 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #progress{margin:var(--sc-space-md) 0 6px;height:6px;display:block}
 #playback #progress[hidden],#playback #seek[hidden],#playback #seekHelp[hidden],#playback #sourceTabHint[hidden]{display:none}
 #playback #seek{display:block;margin:2px 0 0;min-height:44px}
+#playback #timelineTrack{position:relative;display:flow-root}
+#playback #timelineResumeMarker{position:absolute;top:50%;width:2px;height:12px;background:var(--text);box-shadow:0 0 0 1px var(--card);transform:translate(-50%,-50%);pointer-events:none}
+#playback #progress:not([hidden])~#timelineResumeMarker{top:calc(var(--sc-space-md) + 3px)}
+#playback #timelineResumeMarker[hidden]{display:none}
 #playback #seekHelp,#playback #sourceTabHint{font-size:.78rem;margin:var(--sc-space-sm) 0 0}
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;white-space:normal}

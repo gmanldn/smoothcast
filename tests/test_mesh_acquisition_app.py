@@ -468,3 +468,16 @@ def test_composite_uses_local_qualified_search_without_download_worker():
     assert calls == ["fixture"]
     local.search_available = lambda: False
     assert not composite.search_available()
+
+
+def test_composite_keeps_the_byte_ceiling_and_drops_arrival_for_a_mesh_worker(tmp_path):
+    """A mesh worker takes no layout hook, and a capped transfer never goes to one."""
+    calls = []
+    local = NS(capabilities=lambda: {})
+    remote = NS(acquire=lambda *a: calls.append(a) or "done")
+    composite = app.CompositeProvider(local, remote)
+    source = links.Source("youtube", VIDEO)
+    assert composite.acquire(source, tmp_path, None, None, None, arrival=print) == "done"
+    with pytest.raises(links.LinkError):
+        composite.acquire(source, tmp_path, None, None, None, byte_cap=1)
+    assert len(calls) == 1
