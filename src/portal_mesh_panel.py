@@ -75,7 +75,6 @@ _PANEL = r"""
 <ul id="meshRemoteAcquisitionRows" aria-label="Reported acquisition activity on other SmoothCast hosts"></ul>
 <p class="field-hint">Peer reports are read-only. A stale report does not establish that a download is still running.</p>
 <ul id="meshStreamList" aria-label="Reported live receiver streams"></ul>
-<ul id="meshExternalRows" aria-label="Observed external devices, not SmoothCast nodes" hidden></ul>
 <div class="mesh-links"><a href="#playback">Playback controls</a><a href="#queuePanel">Up Next</a><a href="#linkAcquisition">Link acquisitions</a><a href="#uploadCard">Transfer files</a><a href="#networkActivity">Receiver activity</a></div>
 </div>
 <div><h3>Nodes · version and capability</h3><ul id="meshNodes" aria-label="Mesh nodes"></ul></div>
@@ -146,6 +145,23 @@ function meshExternalRow(state){
   const hover=media?"Reported by the receiver's own session"+(stale?"; observation out of date":""):"App presence only; playback not confirmed";
   return {label,app,status,title,pos,hover,sig:JSON.stringify(lines)+hover};
 }
+function meshDeviceRows(state){
+  const text=(value,limit)=>typeof value==="string"?value.trim().slice(0,limit):"";
+  const names={playing:"Playing",paused:"Paused",buffering:"Buffering",app_open:"App open"};
+  const lag=Number.isFinite(state?.snapshot_age_ms)&&state.snapshot_age_ms>=0?state.snapshot_age_ms:0;
+  const stale=lag>=15000;
+  return (Array.isArray(state?.external_devices)?state.external_devices:[]).slice(0,16)
+    .filter(d=>d&&Number.isSafeInteger(d.id)&&names[d.status]).map(d=>{
+      const open=d.status==="app_open";
+      const title=stale||open?"":text(d.title,256)||"Title not reported";
+      const read=Number.isFinite(d.observed_age_ms)&&d.observed_age_ms>=0&&d.observed_age_ms+lag>=15000;
+      const status=stale?"Out of date":read?"Last seen "+names[d.status].toLowerCase():names[d.status];
+      const detail=[text(d.app,80),status,title].filter(Boolean).join(" · ");
+      const age=Number.isFinite(d.observed_age_ms)&&d.observed_age_ms>=0?Math.round((d.observed_age_ms+lag)/1000):null;
+      const hover=(open?"App presence only; playback not confirmed":"Reported by the receiver's own session")+(age===null?"":" · seen "+age+" s ago");
+      return {key:String(d.id),label:text(d.receiver,120)||"External device",detail,hover};
+    });
+}
   window.scRenderMeshRoom=function(state){
     if(!state||typeof state!=="object")return;
     // The room snapshot carries a host-owned display label independently of the mesh.
@@ -156,21 +172,27 @@ function meshExternalRow(state){
     const [playbackTitle,playbackDetail]=meshRoomPlaybackSummary(state);
     put("meshRoomTitle",playbackTitle);
     put("meshRoomReceiver",playbackDetail);
-    const extList=$("meshExternalRows"),ext=meshExternalRow(state);
+    const extList=$("meshExternalRows");
     if(extList&&typeof extList.replaceChildren==="function"){
-      const sig=ext?ext.sig:"";
+      // The host gets one row per receiver; otherwise the one room-visible external status.
+      let rows=meshDeviceRows(state);
+      const ext=rows.length?null:meshExternalRow(state);
+      if(ext)rows=[{key:"room",label:ext.label,detail:[ext.app,ext.status,ext.title,ext.pos].filter(Boolean).join(" · "),hover:ext.hover}];
+      const box=$("meshExternalBox");if(box)box.hidden=!rows.length;
+      const have=new Map([...(extList.children||[])].map(li=>[li.dataset.key,li]));
+      const sig=JSON.stringify(rows.map(r=>[r.key,r.label,r.detail]));
       if(extList.dataset.sig!==sig){
-        extList.dataset.sig=sig;extList.hidden=!ext;
-        if(!ext)extList.replaceChildren();
-        else{
-          const row=document.createElement("li");row.className="mesh-stream";row.title=ext.hover;
-          const head=document.createElement("strong");head.textContent=ext.label;
-          const badge=document.createElement("span");badge.className="badge";badge.textContent="External · observed";
-          const detail=document.createElement("span");detail.className="muted";
-          detail.textContent=[ext.app,ext.status,ext.title,ext.pos].filter(Boolean).join(" · ");
-          row.append(head,badge,detail);extList.replaceChildren(row);
-        }
+        extList.dataset.sig=sig;
+        extList.replaceChildren(...rows.map(r=>{
+          const old=have.get(r.key);
+          if(old&&old.dataset.sig===r.label+"|"+r.detail)return old;
+          const row=el("li","mesh-stream");row.dataset.key=r.key;row.dataset.sig=r.label+"|"+r.detail;
+          const head=el("div");head.append(el("strong","",r.label),el("span","badge","External · observed"));
+          row.append(head,el("span","muted",r.detail));
+          return row;
+        }));
       }
+      [...(extList.children||[])].forEach((li,i)=>{if(rows[i])li.title=rows[i].hover});
     }
     const queued=Array.isArray(state.queue)?state.queue.length:null;
     put("meshRoomQueue",queued===null?"Queue status unavailable":plural(queued,"waiting item")+(state.busy?" · Playback command pending":""));
