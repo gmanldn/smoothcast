@@ -1,6 +1,5 @@
 """Integrated executor and durable journal under one owner fence."""
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 import sys
 
@@ -187,3 +186,33 @@ def test_ambiguous_restore_exception_consumes_attempt_without_clearing_intent(wo
         assert journal.read() == Receipt(1, "intent", FIRST)
         assert manager.events == ["replace", "restore"]
     assert owner.recover() == sr.Outcome("rolled_back", "verified_recovery")
+
+
+@pytest.mark.parametrize("method,phase", [
+    ("observe", None), ("evidence", None), ("record", "cancelled"),
+    ("replace", None), ("restore", None),
+])
+def test_foreign_thread_cannot_use_active_transaction(world, method, phase):
+    from concurrent.futures import ThreadPoolExecutor
+
+    journal, manager, owner = world
+    request = sr.Request(manager.current, NEW, "1")
+    with owner.reserve(request) as tx:
+        assert tx.record("intent")
+        # Restore would otherwise be a permitted effect after replacement.
+        if method == "restore":
+            tx.replace()
+        before = list(manager.events)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            args = (phase,) if phase is not None else ()
+            future = pool.submit(getattr(tx, method), *args)
+            with pytest.raises(RuntimeError, match="reserving thread"):
+                future.result(timeout=5)
+        assert manager.events == before
+        assert journal.read() == Receipt(1, "intent", FIRST)
+        if method != "restore":
+            tx.replace()
+        tx.restore()
+        assert tx.record("rolled_back")
+    assert journal.read() == Receipt(1, "rolled_back", FIRST)
+    assert manager.events == ["replace", "restore"]

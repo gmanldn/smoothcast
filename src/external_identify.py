@@ -124,6 +124,22 @@ def valid_catalogue(url, result) -> bool:
         return False
     if url.startswith("https://api.tvmaze.com/search/shows?"):
         return isinstance(result, list)
+    if url.startswith("https://www.wikidata.org/w/api.php?"):
+        if not isinstance(result, dict):
+            return False
+        action = parse_qs(urlsplit(url).query).get("action", [None])[0]
+        if action == "query":
+            if "query" not in result:
+                # MediaWiki returns a batchcomplete marker without pages
+                # for a genuine zero-result generator response.
+                return "batchcomplete" in result and "continue" not in result
+            query = result["query"]
+            return isinstance(query, dict) and isinstance(query.get("pages"), dict)
+        if action == "wbsearchentities":
+            return isinstance(result.get("search"), list)
+        if action == "wbgetentities":
+            return isinstance(result.get("entities"), dict)
+        return False
     return True
 
 
