@@ -66,9 +66,9 @@ import progress_model
 import settings
 import server as hls_server
 import audio_delay
+import sidecar_subtitles
 import subtitle_delay
 import subtitle_encoding
-import subtitle_search
 import subtitle_style
 import streamer_generation
 import generation_prune
@@ -1682,34 +1682,14 @@ def _direct_capable(media: MediaInfo) -> tuple[bool, str]:
 def find_subtitles(path: pathlib.Path, preferred: Iterable[str] = ()) -> pathlib.Path | None:
     """Find only this movie's sidecars, not similarly named films.
 
-    Accept Film.srt, Film.en.srt, Film.forced.srt, Film.en.ass, etc.
-    Reject Film2.srt for Film.mkv. Prefer SRT for receiver compatibility.
-    *preferred* is the user's ordered subtitle-language preference; a matching
-    sidecar wins over an untagged one and earlier preferences win over later
-    ones (#5133). With no preference the established file-name order is kept.
+    Accept Film.srt, Film.en.srt, Film.forced.srt, Film.en.ass, etc., beside
+    the film or in a Subs/Subtitles folder next to it. Reject Film2.srt for
+    Film.mkv. Prefer SRT for receiver compatibility, and full subtitles over a
+    forced-only track. *preferred* is the user's ordered subtitle-language
+    preference; a matching sidecar wins over an untagged one and earlier
+    preferences win over later ones (#5133).
     """
-    stem = path.stem.casefold()
-    wanted = subtitle_search.preferred_codes(preferred)
-    try:
-        candidates = [
-            entry for entry in path.parent.iterdir()
-            if entry.suffix.lower() in SUBTITLE_EXTS
-            and (entry.stem.casefold() == stem
-                 or entry.stem.casefold().startswith(stem + "."))
-            and entry.is_file()
-        ]
-    except OSError:
-        return None
-    if not candidates:
-        return None
-    candidates.sort(key=lambda entry: (
-        subtitle_search.language_rank(entry, stem, wanted),
-        entry.stem.casefold() != stem,
-        entry.suffix.lower() not in CAST_SUBTITLE_EXTS,
-        entry.suffix.lower() != ".srt",
-        entry.name.casefold(),
-    ))
-    return candidates[0].resolve()
+    return sidecar_subtitles.beside_media(path, preferred, VIDEO_EXTS)
 
 
 def valid_port(value: object) -> bool:

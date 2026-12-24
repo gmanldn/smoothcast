@@ -191,7 +191,9 @@ For SRT/VTT/TTML, SmoothCast can send a separate caption track to the Cast
 receiver; enable **Burn subtitles into video** when your TV does not display
 it reliably. ASS/SSA always use burn-in, because catt does not accept them
 as external receiver tracks. **Auto** chooses a same-name sidecar
-(`Film.srt` or `Film.en.srt`) first; otherwise it uses a compatible
+(`Film.srt` or `Film.en.srt`) first, beside the film or in a `Subs` or
+`Subtitles` folder next to it, and prefers full subtitles to a
+forced-only file; otherwise it uses a compatible
 embedded MKV text track. **Embedded (MKV track)** lets you choose a
 particular track and language; an embedded track is burned into the
 transcoded picture. PGS, VobSub and DVB bitmap tracks are decoded by FFmpeg
