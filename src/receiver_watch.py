@@ -86,6 +86,8 @@ class WatchEvent:
     allow_recovery: bool = True
     # Someone stopped our media at the TV itself (remote or another controller).
     stopped_at_receiver: bool = field(default=False, compare=False)
+    # The TV said it is on standby or another input: nothing may wake it by itself (#9160).
+    tv_away: bool = field(default=False, compare=False)
 
 
 def next_item(item: str, queue: Sequence[str], cfg: dict,
@@ -321,7 +323,8 @@ class ReceiverWatch:
         if reason == "ERROR":
             code = (info or {}).get("error_code")
             return WatchEvent(FAILED, item, "The receiver stopped the media"
-                              + (f" (error {code})." if code else "."))
+                              + (f" (error {code})." if code else "."),
+                              tv_away=self._standby is True or self._active_input is False)
         if reason in ("CANCELLED", "INTERRUPTED"):
             # INTERRUPTED is another LOAD taking over; standby or another input is not a Stop.
             return WatchEvent(LOST, item, "Playback was stopped on the receiver.", allow_recovery=False,
