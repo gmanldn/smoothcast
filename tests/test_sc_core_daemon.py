@@ -166,3 +166,50 @@ def test_process_harness_duplicate_launch_refused_then_crash_leaves_recoverable_
             proc.stdout.close()
             proc.stderr.close()
         shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+def _signal_again_at_every_line(handler):
+    """Run *handler* as a signal would, delivering it again before every line it executes."""
+    def again(frame, event, arg):
+        if event == "line":
+            handler()  # untraced: CPython does not trace calls made by a trace function
+        return again
+
+    def first() -> None:
+        sys.settrace(again)
+        try:
+            handler()
+        finally:
+            sys.settrace(None)
+
+    thread = threading.Thread(target=first, daemon=True)  # a deadlock must not hang the run
+    thread.start()
+    thread.join(5)
+    return not thread.is_alive()
+
+
+def test_a_stop_signal_arriving_inside_the_stop_handler_cannot_deadlock(monkeypatch):
+    """A second signal during ``stop.set()`` used to block the main thread for good (#9136)."""
+    handlers, seen = [], []
+    monkeypatch.setattr(daemon.signal, "signal", lambda n, h: handlers.append(h))
+    monkeypatch.setattr(daemon, "run", lambda stop=None: seen.append(stop) or 0)
+    assert daemon.main() == 0
+    assert _signal_again_at_every_line(lambda: handlers[0](2, None))
+    assert seen[0].is_set() and seen[0].wait(1.0)
+
+
+def test_a_stop_signal_arriving_inside_the_supervisor_handler_cannot_deadlock(tmp_path):
+    import daemon_service
+
+    callbacks = []
+
+    def install(callback):
+        callbacks.append(callback)
+        return lambda: None
+
+    def start(command, **_):
+        assert _signal_again_at_every_line(callbacks[0])
+        return 7
+
+    assert daemon_service.run_foreground(start, [], cwd=tmp_path, env={}, opener=None,
+                                         quiet=True, install=install) == 7
