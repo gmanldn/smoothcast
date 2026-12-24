@@ -31,6 +31,7 @@ import mesh_acquisition_rpc as wire
 import mesh_acquisition_store as store_mod
 import mesh_acquisition_transfer as transfer
 import mesh_membership as membership
+import mesh_upload_cache
 
 POLL_SECONDS = 0.5
 MAX_WAIT_SECONDS = links.MAX_SECONDS + 600
@@ -365,11 +366,6 @@ def ensure_jobs(portal, cfg: dict):
         if not kinds:
             return None
 
-        def deliver(owner, path, cast=None):
-            server.dispatch("queue_add", {"path": str(path), "name": Path(path).name,
-                                          "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                          "_portal_auth_key": owner})
-
         # Reuse the room-owned provider while its background qualification runs.
         # A second instance would never observe the launcher published on the first.
         provider = getattr(server, "link_readiness_provider", None)
@@ -379,7 +375,7 @@ def ensure_jobs(portal, cfg: dict):
             # Do not widen the room's captured owner permission during mesh startup.
             return None
         server.link_jobs = links.LinkJobs(Path(portal.uploads.root) / "link-acquisitions",
-                                          provider, deliver, server.session_key_active)
+                                          provider, mesh_upload_cache.link_delivery(server), server.session_key_active)
         return server.link_jobs
     except Exception:  # noqa: BLE001 - optional convenience, never affects the room
         return None

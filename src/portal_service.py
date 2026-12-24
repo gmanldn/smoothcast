@@ -112,6 +112,7 @@ class PortalService:
 
     def _publish_search(self, current, provider, scope) -> None:
         import link_acquisition
+        import mesh_upload_cache
 
         server = current.server
         # Serialize publication with service retirement. Disk/journal work
@@ -124,13 +125,8 @@ class PortalService:
                     or any(provider.capabilities().values())):
                 return
 
-            def deliver(owner, path, cast=None):
-                server.dispatch("queue_add", {"path": str(path), "name": path.name,
-                                             "_portal_source": "link", **({"_portal_link_cast": cast} if cast else {}),
-                                             "_portal_auth_key": owner})
-
             jobs = link_acquisition.LinkJobs(
-                server.uploads.root / "link-acquisitions", provider, deliver,
+                server.uploads.root / "link-acquisitions", provider, mesh_upload_cache.link_delivery(server),
                 server.session_key_active)
             if scope.cancelled or server.stopping.is_set():
                 jobs.close()
