@@ -250,19 +250,23 @@ def shutdown(owner, hosted, server, core, checkpoint) -> None:
     host = headless_lifecycle.shutdown(owner, save_state=checkpoint.save, stop_core=core.stop,
                                        defer_ledger=True)
     daemon_launch.clear_endpoint()
-    mpris_service.stop()
-    for portal_host in hosted:
-        portal_host.close()
+    # These stages run after the ordered plan but inside the same exit budget:
+    # time them under their own names so a slow exit says which one it was.
+    measure = host._plan.measure
+    measure("mpris", mpris_service.stop)
+    measure("portals", lambda: [portal_host.close() for portal_host in hosted], deadline=1.5)
     # Do not race a LOAD or an outstanding STOP; an incomplete exit remains
     # unclean instead of claiming teardown or issuing a second receiver STOP.
     if host.complete:
-        port = getattr(owner, "_port", None)
-        owner.detach()
-        if port is not None:
-            close_idle = getattr(port, "close_idle", None)
-            if close_idle is not None:
-                close_idle()
-    core.stop()
+        def detach() -> None:
+            port = getattr(owner, "_port", None)
+            owner.detach()
+            if port is not None:
+                close_idle = getattr(port, "close_idle", None)
+                if close_idle is not None:
+                    close_idle()
+        measure("receiver_detach", detach, deadline=0.5)
+    measure("core", core.stop, deadline=0.4)
     # Record the clean exit BEFORE releasing the per-user singleton: closing the server
     # frees the lock, and a successor (restart-for-update, service restart) that claims it
     # and calls begin() while this ledger still says 'running' would count this finished
