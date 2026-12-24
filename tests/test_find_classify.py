@@ -82,8 +82,9 @@ def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
         lookup=fake(("film", "Example Film trailer")))
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
-def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
@@ -95,17 +96,19 @@ def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
 
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
-def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
-    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    lookup = fake(("film", "Other Film")) if status in (429, 503) else fake(("film", "Example Film"))
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
     assert exc.value.status == status
 
 
-def test_revocation_during_metadata_lookup_prevents_partial_response():
+@pytest.mark.parametrize("status", [429, 503])
+def test_revocation_during_metadata_lookup_prevents_partial_response(status):
     revoked = False
 
     def lookup(name):
@@ -114,7 +117,7 @@ def test_revocation_during_metadata_lookup_prevents_partial_response():
         return [{"kind": "film", "title": name}]
 
     def search():
-        raise la.LinkError(503, "fixture failure")
+        raise la.LinkError(status, "fixture failure")
 
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
