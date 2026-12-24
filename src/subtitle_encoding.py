@@ -238,13 +238,39 @@ def shift_staged_srt(path: Path, offset: float, speed: float = 1.0) -> None:
         raise SubtitleEncodingError(f"Could not shift SRT captions: {exc}") from exc
 
 
+def _text_as_utf8(raw: bytes, source: Path) -> bytes:
+    """UTF-8 bytes for ASS/SSA/WebVTT text saved in UTF-16 or a legacy code page.
+
+    FFmpeg and receivers read these formats as UTF-8 only. Valid UTF-8 is
+    returned untouched; text that cannot be decoded is left as it was.
+    """
+    try:
+        raw.decode("utf-8")
+        return raw
+    except UnicodeDecodeError:
+        pass
+    try:
+        text, _codec = decode_text(raw, name_language(source))
+    except SubtitleEncodingError:
+        return raw
+    if any(ord(ch) < 32 and ch not in "\t\r\n" for ch in text):
+        return raw  # binary, not text in another encoding
+    return text.encode("utf-8")
+
+
 def stage_raw(source: Path, destination: Path) -> Path:
-    """Stage non-SRT captions unchanged, with bounded regular-file reads."""
+    """Stage non-SRT captions with bounded regular-file reads.
+
+    Bytes are kept as they are, except that ASS/SSA/WebVTT text in UTF-16 or
+    a legacy code page is staged as UTF-8 (see ``decode_text``).
+    """
     destination = Path(destination)
     try:
         raw = _read_regular(Path(source), MAX_SUBTITLE_BYTES + 1)
         if not raw or len(raw) > MAX_SUBTITLE_BYTES:
             raise SubtitleEncodingError("Subtitle file must be between 1 byte and 16 MiB")
+        if Path(source).suffix.lower() in {".ass", ".ssa", ".vtt"}:
+            raw = _text_as_utf8(raw, Path(source))
         _stage_bytes(destination, raw)
         return destination
     except OSError as exc:
