@@ -2615,24 +2615,30 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
     listing = ROOT / "tests" / "static_ratchets.txt"
     if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
         return "absent", set(), ""
-    said, proven = [], True
+    said, unproven, proven = [], [], True
     head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
-    for script, extra in (("pr_ratchets.py", []), ("weak_test_delta.py", ["--head", head])):
+    # The delta goes first and on its own: it is light, so a busy permit never hides a weak test.
+    for script, extra in (("weak_test_delta.py", ["--head", head]), ("pr_ratchets.py", [])):
         res, unavailable = run_headless_check(
             [sys.executable, f"scripts/ci/{script}", "--base", base, *extra], RATCHET_SECONDS)
         if res is None:
-            return "unverified", set(), unavailable
+            unproven.append(f"{script}: {unavailable}")
+            continue
         if script == "pr_ratchets.py":
             # Only a named new hit is red: a killed run or failed base checkout proves nothing.
             if res.returncode and "NEW ratchet hit" not in res.stdout:
-                return "unverified", set(), res.stdout.strip()[-240:]
+                unproven.append(res.stdout.strip()[-240:])
+                continue
             proven = "already red on develop" not in res.stdout
         elif res.returncode not in (0, 1):
-            return "unverified", set(), res.stdout.strip()[-240:]
+            unproven.append(res.stdout.strip()[-240:])
+            continue
         if res.returncode:
             said.append(res.stdout)
     if said:
         return "red", set(), "".join(said)
+    if unproven:
+        return "unverified", set(), "; ".join(unproven)
     if not proven:
         return "baseline", set(), ""
     lines = listing.read_text(encoding="utf-8").splitlines()

@@ -521,6 +521,8 @@ def test_without_proc_both_small_lanes_are_unavailable_and_runs_fall_back(monkey
     ([sys.executable, "-m", "pytest", "-q", "tests/test_a.py"], False),
     (["ruff", "format", "a.py"], False),
     ([sys.executable, "-c", "import compileall"], False),
+    ([sys.executable, "scripts/ci/weak_test_delta.py", "--base", "a"], True),
+    ([sys.executable, "scripts/ci/pr_ratchets.py", "--base", "a"], False),
 ])
 def test_tiny_eligibility_is_compile_and_ruff_only(cmd, eligible):
     assert pb.tiny_eligible(cmd) is eligible

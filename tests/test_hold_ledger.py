@@ -104,9 +104,10 @@ def test_a_hosted_hold_is_told_once_with_commands_and_backs_off_at_once(tmp_path
     entry = h.record(p, 7, HEAD, REASON, 100.0, hosted=hosted)
     assert h.needs_owner(entry) and h.suppressed(p, 7, HEAD, 101.0)
     body = h.owner_comment(7, entry, "sc/issue-12-abc")
-    for step in (REASON, "agent.py start 12", "git merge --ff-only origin/sc/issue-12-abc",
-                 "pytest -q tests/test_complexity_budget.py", "agent.py ship"):
+    for step in (REASON, "agent.py start 12", "git fetch origin develop",
+                 "pytest -q tests/test_complexity_budget.py", "agent.py recover 12", "agent.py ship"):
         assert step in body
+    assert "--ff-only" not in body
     h.mark_notified(p, 7, HEAD)
     h.carry(p, 7, HEAD, OTHER)  # the coordinator merged develop into the same author head
     again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
@@ -115,3 +116,12 @@ def test_a_hosted_hold_is_told_once_with_commands_and_backs_off_at_once(tmp_path
         again = h.record(p, 7, OTHER, "a different list", 500.0, hosted=hosted)
     assert h.delay(again) == h.HOSTED_CAP
     assert h.suppressed(p, 7, HEAD, 501.0) is None  # an author push is retried at once
+
+
+def test_weak_test_findings_are_all_listed_with_their_own_check():
+    log = "".join(f"Debt ratchets\tstep\t2026-12-24T01:00:48.46Z tests/test_a.py:{n}: [no-assertion] "
+                  f"test_{n} never asserts\n" for n in (3, 9))
+    why = h.hosted_failure(_gh(log), "o/r", HEAD)
+    assert "test_3 never" in why["reason"] and "test_9 never" in why["reason"]
+    body = h.owner_comment(7, {"head": HEAD, "reason": why["reason"], "hosted": why}, "sc/issue-12-a")
+    assert "weak_test_delta.py --base" in body and "<failing tests>" not in body
