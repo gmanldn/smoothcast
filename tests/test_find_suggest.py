@@ -35,6 +35,8 @@ class Catalogue:
     def __call__(self, url):
         catalogue_https.endpoint(url)
         self.urls.append(url)
+        if "gsrsort=" in url:  # the film-only search has its own envelope
+            return {"batchcomplete": ""}
         if isinstance(self.reply, Exception):
             raise self.reply
         return self.reply
@@ -206,3 +208,65 @@ def test_cached_uploads_of_one_film_do_not_crowd_out_the_real_one():
     online = [row("Robin Hood: Prince of Thieves", 1991, "wikidata")]
     assert [r["year"] for r in find_suggest.merge(local, online)] == [1991]
     assert [r["year"] for r in find_suggest.merge(local, [])] == [2012]
+
+
+def _page(index, label, description):
+    terms = {"description": [description]}
+    if label:
+        terms["label"] = [label]
+    return {"title": f"Q{index}", "index": index, "entityterms": terms}
+
+
+def test_a_fragment_the_mixed_search_misses_is_completed_by_the_film_only_search(rig):
+    """#8927: twenty mixed hits held no film, so "alie" never offered Alien."""
+    catalogue = _equip(rig.server)
+    rig.server.library_search = lambda query, limit, cursor: {}
+    rig.server.find_lookup = lambda query: []
+    english = {"query": {"pages": {
+        "2": _page(2, "", "1979 film by Ridley Scott"),
+        "1": _page(1, "Aliens", "1986 film by James Cameron"),
+        "3": _page(3, "Species", "1995 film with an alien")}}}
+    shared = {"query": {"pages": {"2": _page(2, "Alien", "1979 film by Ridley Scott")}}}
+
+    def fetch(url):
+        catalogue(url)
+        if "gsrsort=" not in url:
+            return {"search": WIKIDATA["search"][:1]}
+        return shared if "wbetlanguage=mul" in url else english
+
+    rig.server.find_suggest_fetch = fetch
+    status, data = _ask(rig, {"q": "Alie", "online": True})
+    assert status == 200
+    assert [(r["title"], r["year"]) for r in data["suggestions"]] == [("Aliens", 1986), ("Alien", 1979)]
+    sent = [parse_qs(urlsplit(url).query) for url in catalogue.urls[1:]]
+    assert {p["gsrsearch"][0] for p in sent} == {"alie* haswbstatement:P31=Q11424"}
+    assert sorted(p["wbetlanguage"][0] for p in sent) == ["en", "mul"]
+
+
+def test_the_film_only_search_is_skipped_when_films_are_plentiful_and_survives_failures(rig):
+    catalogue = _equip(rig.server)
+    catalogue.reply = {"search": [{"label": f"Alien {n}", "description": "1999 film"} for n in range(3)]}
+    assert _ask(rig, {"q": "alie", "online": True})[0] == 200
+    assert len(catalogue.urls) == 1
+
+    def fail(_url):
+        raise TimeoutError("slow")
+
+    url = find_suggest.wikidata_url("alie")
+
+    def films_down(film_url):
+        return fail(film_url) if "gsrsort=" in film_url else {"search": catalogue.reply["search"][:1]}
+
+    rows = find_suggest.Lookups().search("s", url, lambda _: films_down, "alie")
+    assert [row["title"] for row in rows] == ["Alien 0"]
+
+
+def test_typed_operators_never_reach_the_film_only_search():
+    url = find_suggest.film_prefix_urls('"Godf" OR -incategory~ *')[0]
+    assert parse_qs(urlsplit(url).query)["gsrsearch"] == [
+        "godf or incategory* haswbstatement:P31=Q11424"]
+    base = find_suggest.film_prefix_urls("alie")[0]
+    for old, new in (("incoming_links_desc", "random"), ("alie%2A", "alie"),
+                     ("alie%2A", "Alie%2A"), ("alie%2A", "-alie%2A"), ("alie%2A", "a%7Cb%2A")):
+        with pytest.raises(ValueError):
+            catalogue_https.endpoint(base.replace(old, new))
