@@ -34,6 +34,7 @@ from collections.abc import Callable
 import cast_first_paint
 import castctl
 import external_devices
+from external_devices import reported_app_presence
 import external_duration_observation as observation
 import media_knowledge
 import playback_state
@@ -229,23 +230,6 @@ def _continuous_metadata(previous, current):
             and (position is None or position <= prior_length)):
         result["duration"] = prior_length
     return result
-
-
-def reported_app_presence(info, label: str) -> dict | None:
-    """Recognised receiver app is open, not evidence of media playback."""
-    if not isinstance(info, dict) or castctl.player_state(info) not in {"IDLE", "UNKNOWN"}:
-        return None
-    if info.get("is_stand_by") is True or info.get("is_active_input") is False:
-        return None
-    app_id = info.get("app_id")
-    if not isinstance(app_id, str) or not 0 < len(app_id) <= 128 or not app_id.isprintable():
-        return None
-    from external_media_harvest import _reported_provider
-    if not _reported_provider(info):
-        return None
-    return {"app": info["display_name"].strip()[:80],
-            "receiver": label[:120], "provenance": "receiver_app",
-            "playback_confirmed": False}
 
 
 def _acquisition_identity(info):
