@@ -9,16 +9,26 @@ ended cleanly so the next start can count unclean exits. GTK-free, stdlib only.
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import threading
 import time
-from typing import Callable
+from typing import Callable, TypeVar
 
 import paths
 import task_runtime
 
+T = TypeVar("T")
 BUDGET = 1.0           # seconds for the whole shutdown
 STEP_DEADLINE = 0.25   # default per step
 MAX_STEPS = 64
+# Every step name an exit uses. Developer telemetry counts slow steps by these
+# names only, so a new step must be added here to be attributed.
+STEPS = frozenset({
+    "ui_timers", "metrics", "background_work", "join_slate", "sc_core", "portal",
+    "house_services", "supervisor", "receiver_watch", "media", "settings", "activity",
+    # the windowless daemon's teardown after the ordered plan
+    "receiver_stop", "mpris", "portals", "receiver_detach", "core",
+})
 
 
 class ShutdownPlan:
@@ -66,7 +76,30 @@ class ShutdownPlan:
                 fn()
             except Exception as exc:  # noqa: BLE001 - a failing step must never block the exit
                 error = type(exc).__name__
-        elapsed = self._clock() - begin
+        return self._record(name, self._clock() - begin, deadline, finished, error)
+
+    def measure(self, name: str, fn: Callable[[], T], *, deadline: float = STEP_DEADLINE) -> T:
+        """Time a teardown stage that keeps its own ordering and error handling.
+
+        Unlike ``run`` the stage runs inline, its result is returned and an
+        exception still propagates; the plan only records how long it took, so
+        a slow exit names the stage instead of reporting "slow steps: none".
+        """
+        with self._lock:
+            known = name in self._names or len(self._steps) >= MAX_STEPS
+            self._names.add(name)
+        if known:
+            return fn()
+        begin = self._clock()
+        try:
+            return fn()
+        finally:
+            failure = sys.exc_info()[1]  # still propagating: recorded by type, never handled here
+            self._record(name, self._clock() - begin, deadline, True,
+                         type(failure).__name__ if failure is not None else None)
+
+    def _record(self, name: str, elapsed: float, deadline: float, finished: bool,
+                error: str | None) -> bool:
         overran = elapsed > deadline or not finished
         record = {"name": name, "ms": round(min(elapsed, deadline * 4) * 1000, 1) if not finished
                   else round(elapsed * 1000, 1), "overran": overran, "abandoned": not finished,
@@ -91,6 +124,7 @@ class ShutdownPlan:
         return {"total_ms": round(total, 1), "budget_ms": self.budget * 1000,
                 "within_budget": total <= self.budget * 1000,
                 "overruns": [s["name"] for s in steps if s["overran"]],
+                "longest": max(steps, key=lambda s: s["ms"])["name"] if steps else "",
                 "steps": steps}
 
 

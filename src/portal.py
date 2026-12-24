@@ -1793,7 +1793,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._error(401, "Session expired", build=page_build(), client_schema=CLIENT_SCHEMA)
 
-    def _throttle(self, route_class: str) -> bool:
+    def _throttle(self, route_class: str, *, body_read: bool = False) -> bool:
         """Bound authenticated traffic; internal desktop callbacks bypass HTTP."""
         participant = self.server.session_participant(self._cookie_token())
         if participant is None:
@@ -1805,7 +1805,8 @@ class _Handler(BaseHTTPRequestHandler):
         # The rate gate precedes body parsing. A small unread POST body can
         # reset TCP on Windows and discard the 429, just as for denied 403s.
         # Reuse the bounded drain; large/chunked bodies are never consumed.
-        if self.command in {"POST", "PUT", "DELETE"}:
+        # BODY_THROTTLED routes parse first to pick the bucket (#9022).
+        if self.command in {"POST", "PUT", "DELETE"} and not body_read:
             self._discard_denied_body()
         self._send(
             429, {"ok": False, "error": "Too many room requests. Try again shortly.",
@@ -1932,7 +1933,15 @@ class _Handler(BaseHTTPRequestHandler):
     def _get_magnet_settings(self) -> None:
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
+        refresh = getattr(getattr(self.server, "link_readiness_provider", None), "refresh_daily", None)
+        if callable(refresh):
+            refresh()
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+
+    def _get_find_links(self) -> None:
+        if not self._authorized("/api/find/links", "GET") or self._throttle("read"):
+            return
+        return self._send(200, {"ok": True, **magnet_sources.shared_snapshot()})
 
     def _get_tmdb_settings(self) -> None:
         if not self._authorized("/api/settings/tmdb", "GET") or self._throttle("read"):
@@ -1987,6 +1996,7 @@ class _Handler(BaseHTTPRequestHandler):
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
+        "find_links": lambda self, path: self._get_find_links(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
         "network": lambda self, path: self._pool_read(path),
@@ -2196,7 +2206,7 @@ class _Handler(BaseHTTPRequestHandler):
         if route.auth and handler_name not in delegated_guards:
             if not self._authorized(path, "POST", csrf=route.csrf):
                 return
-        if route.throttle and self._throttle(route.throttle):
+        if route.throttle and handler_name not in portal_routing.BODY_THROTTLED and self._throttle(route.throttle):
             return
         if handler_name == "update_apply" and portal_update_http.route(self, "POST", path):
             return
@@ -2407,7 +2417,12 @@ class _Handler(BaseHTTPRequestHandler):
                                          torrent_intake.MAX_BODY
                                          if handler_name == "link_jobs_inspect" else None))
         except PortalRequestError as exc:
+            if handler_name == "mix_projects" and self._throttle("mutation"):
+                return
             return self._exception_error(exc)
+        if handler_name == "mix_projects" and self._throttle(
+                portal_routing.body_throttle(handler_name, body), body_read=True):
+            return
         if handler_name in portal_external_identify.HANDLERS:
             return portal_external_identify.post(self, handler_name, body)
         if handler_name == "pool_action":
@@ -2592,8 +2607,8 @@ class _Handler(BaseHTTPRequestHandler):
                     query, finish = body.get("q"), None
                     if progressive and isinstance(query, str) and 3 <= len(query.strip()) <= 200:
                         def classify(once, coverage):
-                            return find_classify.classify_with_works(
-                                query, once, body.get("kind"), coverage=coverage)[2]
+                            return portal_find_watch.catalogue_art(self.server, owner, find_classify.classify_with_works(
+                                query, once, body.get("kind"), coverage=coverage)[2])
                         lookup, finish = find_lookup.publish_early(
                             lookup, classify, lambda data: send_event("works", data),
                             partial(portal_find_watch.enrich_works, self.server, owner))
@@ -3408,8 +3423,8 @@ __SC_ROOM_GLANCE__
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
-<details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><div id="magnetSearchLinks" class="find-watch" aria-label="Search other sites"></div><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section>
+<!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
 <section id="peoplePanel" aria-labelledby="peopleHeading"><div class="room-heading"><h2 id="peopleHeading" class="pane-title" tabindex="-1">Room</h2><span id="roomLive" class="room-live muted" role="status" aria-live="polite"></span></div>
@@ -3468,6 +3483,7 @@ def _page_template() -> str:
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                                   + portal_room_access.panel_html() + portal_host_receivers.panel_html()
                                   + portal_find_watch.panel_html())
+                         .replace("<!--SC_FIND_LISTS-->", magnet_sources.find_lists_html())
                          .replace("__SC_MAGNET_SCRIPT__", magnet_sources.settings_script())
                          .replace("__SC_PEOPLE_ACCESS__", portal_room_access.people_html())
                          .replace("__SC_LIVE_POSTER__", portal_live_poster.panel_html() + portal_toasts.panel_html())

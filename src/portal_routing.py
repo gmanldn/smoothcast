@@ -83,6 +83,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/settings", "settings_update", throttle="mutation", body_schema="HostSetting"),
     _get("/api/settings/shared", "settings_shared", throttle="read"),
     _get("/api/settings/magnets", "magnet_settings", throttle="read"),
+    _get("/api/find/links", "find_links", throttle="read"),
     _post("/api/import", "state_import", throttle="mutation", body_schema="StateImport"),
     _post("/api/settings/magnets", "magnet_settings_update", throttle="mutation", body_schema="MagnetSettings"),
     _post("/api/action", "action", throttle="mutation", body_schema="Action"),
@@ -151,6 +152,22 @@ def match(method: str, path: str, routes: tuple[Route, ...] = ROUTES) -> Route |
         if r.prefix and prefix_hit is None and path.startswith(r.path):
             prefix_hit = r
     return prefix_hit
+
+
+# One path, read and change operations (#9022): the handler charges these after it parses the body.
+BODY_THROTTLED = frozenset({"update_apply", "mix_projects"})
+_UPDATE_READS = frozenset({"threads", "failures", "console", "store_notice"})
+
+
+def body_throttle(handler: str, body: dict) -> str:
+    """``view`` only for a listed read-only operation; everything else is a ``mutation``."""
+    action, op = body.get("action"), body.get("op")
+    if handler == "mix_projects":
+        read = op in ("list", "get")
+    else:
+        read = ((isinstance(action, str) and action in _UPDATE_READS)
+                or (action in ("playback", "folders") and op == "state"))
+    return "view" if read else "mutation"
 
 
 def public_paths(routes: tuple[Route, ...] = ROUTES) -> set[str]:

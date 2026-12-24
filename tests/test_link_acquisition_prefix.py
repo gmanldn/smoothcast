@@ -1,12 +1,19 @@
 """The acquisition worker reports the playable prefix while a torrent downloads (#2364)."""
 from __future__ import annotations
 
+import hashlib
+import os
 from pathlib import Path
 import struct
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import link_acquisition as la  # noqa: E402
+import magnet_sources
+import tracker_book
 import torrent_frontier as tf  # noqa: E402
 
 
@@ -39,7 +46,6 @@ def test_selected_file_offset_counts_the_files_before_it():
                 for name, n in files) + b"e4:name1:t12:piece lengthi16384e6:pieces%d:%se"
                 % (20 * -(-sum(n for _, n in files) // 16384),
                    b"x" * (20 * -(-sum(n for _, n in files) // 16384))))
-    import hashlib
     info = bencode_info([(b"a.txt", 100), (b"movie.mkv", 40000)])
     data = b"d4:info" + info + b"e"
     media = la.inspect_torrent(data, hashlib.sha1(info).hexdigest())
@@ -62,8 +68,6 @@ def test_frontier_is_clamped_and_published_in_the_job_snapshot(tmp_path):
 
 
 def test_verified_movie_duration_is_available_with_missing_media_pieces():
-    import hashlib
-
     def box(kind, payload):
         return struct.pack(">I4s", 8 + len(payload), kind) + payload
 
@@ -111,8 +115,6 @@ def test_duration_observation_is_fenced_to_current_downloading_job(tmp_path):
 
 
 def test_verified_matroska_duration_without_media_payload():
-    import hashlib
-
     def element(kind, payload):
         return bytes.fromhex(kind) + bytes([0x80 | len(payload)]) + payload
 
@@ -132,3 +134,62 @@ def test_verified_matroska_duration_without_media_payload():
     assert la.verified_container_duration(media, read) == 125
     assert reads == [(0, 512)]
     assert la.verified_container_duration(media, lambda p, n: b"\0" * n) is None
+
+
+def _script(path, body):
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o700)
+    return str(path)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="fake binaries are shebang scripts")
+def test_torrent_download_reports_container_duration_before_it_finishes(tmp_path, monkeypatch):
+    """Real acquire and worker loop; only the sandbox launcher, aria2c and ffprobe are fake."""
+    def box(kind, payload):
+        return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+    data = (box(b"mdat", b"x" * 4096)
+            + box(b"moov", box(b"mvhd", b"\0" * 12 + struct.pack(">II", 1000, 123456) + b"\0" * 80)))
+    info = (b"d6:lengthi%de4:name8:film.mp412:piece lengthi16384e6:pieces20:" % len(data)
+            + hashlib.sha1(data).digest() + b"e")
+    identity = hashlib.sha1(info).hexdigest()
+    (tmp_path / "source.torrent").write_bytes(b"d4:info" + info + b"e")
+    (tmp_path / "film.mp4").write_bytes(data)
+    reported = tmp_path / "reported"
+    aria2c = _script(tmp_path / "aria2c", f"""#!{sys.executable}
+import pathlib, shutil, sys, time
+out = pathlib.Path(next(a for a in sys.argv if a.startswith("--dir="))[6:])
+if "--bt-metadata-only=true" in sys.argv:
+    shutil.copy({str(tmp_path / "source.torrent")!r}, out / "{identity}.torrent")
+else:
+    shutil.copy({str(tmp_path / "film.mp4")!r}, out / "film.mp4")
+    # Keep "downloading" until the duration arrives; give up so a failure cannot hang.
+    end = time.monotonic() + 15
+    while not pathlib.Path({str(reported)!r}).exists() and time.monotonic() < end:
+        time.sleep(0.05)
+""")
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
+    book = tracker_book.Book(tmp_path / "trackers.json")
+    assert book.set_enabled(False)
+    monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
+    monkeypatch.setattr(tracker_book, "Book", lambda: book)
+    monkeypatch.setattr(la.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 * la.MAX_BYTES))
+    provider = la.CommandProvider(("magnet",))
+    provider.launcher = _script(tmp_path / "launcher", '#!/bin/sh\nexec "$@"\n')
+    provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho video\n")
+    provider.tools["magnet"] = aria2c
+    monkeypatch.setattr(provider, "_isolation_verified", lambda kind: True)
+    directory = tmp_path / "job"
+    directory.mkdir()
+    seconds = []
+
+    def metadata(value):
+        seconds.append(value)
+        reported.touch()
+
+    path = provider.acquire(la.Source("magnet", identity), directory, lambda stage: None,
+                            lambda received, total: None, lambda: False, metadata=metadata)
+
+    assert path.read_bytes() == data
+    assert seconds == [123.456]

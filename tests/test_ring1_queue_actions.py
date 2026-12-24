@@ -978,6 +978,20 @@ def test_windows_node_fixture_accepts_absolute_executable_and_preserves_utf8(exe
     assert not Path(calls[0][1]).exists()
 
 
+@pytest.mark.parametrize(("asked", "given"), [(30, 120), (600, 600), (None, None)])
+def test_windows_node_fixture_only_lengthens_a_hang_guard(asked, given):
+    from conftest import _run_node_from_file
+
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 0)
+
+    _run_node_from_file(run, ["node", "-e", "0"], timeout=asked)
+    assert seen == [given]
+
+
 def test_windows_node_fixture_does_not_rewrite_other_programs():
     from conftest import _run_node_from_file
 

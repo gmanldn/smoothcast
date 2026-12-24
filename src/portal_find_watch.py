@@ -15,6 +15,7 @@ import find_watch
 QUERY_MAX = 200
 ART_PATH = "/api/external/artwork?token="
 MAX_POSTERS = 32
+MAX_ART_PER_KIND = 6  # open groups load at once: stay inside the read throttle
 _POSTER_SLOTS = threading.BoundedSemaphore(2)  # leaves candidate_art capacity for identify
 _CREATE = threading.Lock()
 
@@ -34,6 +35,24 @@ def _title_lookup_allowed(server) -> bool:
     return callable(allowed) and allowed() is True
 
 
+def catalogue_art(server, owner: str, works: list) -> list:
+    """Swap catalogue art addresses for receipts; with title lookups off, drop them."""
+    from portal_catalogue_art import image_url  # the same gate send_art fetches through
+
+    allowed = _title_lookup_allowed(server)
+    out, issued = [], {}
+    for work in works:
+        if "art_url" in work:
+            url = image_url(work["art_url"])
+            work = {key: value for key, value in work.items() if key != "art_url"}
+            kind = work.get("kind")
+            if allowed and url and issued.get(kind, 0) < MAX_ART_PER_KIND:
+                issued[kind] = issued.get(kind, 0) + 1
+                work["poster"] = ART_PATH + _art_state(server)[0].issue(owner, url)
+        out.append(work)
+    return out
+
+
 def enrich_works(server, owner: str, works: list) -> list:
     """Film works with TMDB synopsis and an opaque poster address; never a remote URL."""
     if not available(server) or not _title_lookup_allowed(server):
@@ -51,8 +70,12 @@ def enrich_works(server, owner: str, works: list) -> list:
 
 
 def decorate(server, owner: str, handler_name: str, payload: dict) -> None:
-    """Add what the TMDB key provides to one finished Find reply."""
-    if handler_name not in {"search_magnets", "search_magnets_stream"} or not available(server):
+    """Add catalogue artwork and what the TMDB key provides to one finished Find reply."""
+    if handler_name not in {"search_magnets", "search_magnets_stream"}:
+        return
+    if payload.get("works"):
+        payload["works"] = catalogue_art(server, owner, payload["works"])
+    if not available(server):
         return
     payload["watch_available"] = True
     if payload.get("works"):
@@ -60,7 +83,7 @@ def decorate(server, owner: str, handler_name: str, payload: dict) -> None:
 
 
 def send_art(handler, owner: str, token: str):
-    """One TMDB poster for a receipt issued to this session."""
+    """One TMDB or catalogue picture for a receipt issued to this session."""
     server = handler.server
     receipts, held = _art_state(server)
     url = receipts.url_for(owner, token)
@@ -138,16 +161,20 @@ _PANEL = r"""
 <input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
 <button type="submit" id="tmdbSave">Save key</button>
 <button type="button" class="secondary" id="tmdbClear">Remove key</button></form>
-<p id="tmdbStatus" role="status" aria-live="polite">Configured: no</p>
+<p id="tmdbStatus" role="status" aria-live="polite">Checking the saved key…</p>
 <script type="text/javascript">
 (()=>{
 const box=document.getElementById("tmdbPanel"),form=document.getElementById("tmdbForm");
 const input=document.getElementById("tmdbKey"),status=document.getElementById("tmdbStatus");
 if(!box||!form||!input||!status)return;
-let loaded=false;
+let loaded=false,retryAt=0;
 const show=d=>{status.textContent="Configured: "+(d&&d.configured===true?"yes":"no")};
 async function load(){
-  try{show(await (await fetch("/api/settings/tmdb",{credentials:"same-origin"})).json());loaded=true}catch(e){status.textContent="Could not read the setting."}
+  try{
+    const response=await fetch("/api/settings/tmdb",{credentials:"same-origin"});
+    if(!response.ok)throw new Error("unavailable");
+    show(await response.json());
+  }catch(e){status.textContent="Could not read the setting. Retrying.";loaded=false;retryAt=Date.now()+15000}
 }
 async function save(key){
   try{show(await post("/api/settings/tmdb",{key}));input.value=""}catch(e){status.textContent=e.message||"Could not save the key."}
@@ -157,7 +184,7 @@ document.getElementById("tmdbClear").addEventListener("click",()=>{void save("")
 setInterval(()=>{
   const host=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true;
   if(box.hidden===host)box.hidden=!host;
-  if(host&&!loaded){loaded=true;void load()}
+  if(host&&!loaded&&Date.now()>=retryAt){loaded=true;void load()}
   if(!host)loaded=false;
 },1500);
 })();

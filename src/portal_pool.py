@@ -35,7 +35,7 @@ LINK_STATES = {
     "downloading": ("downloading", "Downloading to this computer"),
     "verifying": ("downloading", "Checking the download"),
     "queueing": ("downloading", "Adding to Up Next"),
-    # "ready" records delivery, not that the bytes are still cached.
+    # "ready" records delivery; _magnet_rows says "gone" when the bytes are no longer here.
     "ready": ("ready", "Downloaded and added to Up Next"),
     "failed": ("failed", "Download failed"),
     "cancelled": ("failed", "Interrupted by a room restart"),
@@ -166,15 +166,26 @@ def _magnet_rows(server) -> list[dict]:
     if jobs is None:
         return []
     rows: dict[object, dict] = {}
-    for job in jobs.snapshot():
+    held = jobs.retained()
+    listed = jobs.snapshot()
+    live = {job["id"] for job in listed}
+    # Finished magnets whose receipt was evicted: listed only while the file is here.
+    older = [{"id": ident, "kind": "magnet", "stage": "ready", "title": "", "total": None,
+              "catalogue_size": None, "speculative": False, "superseded": False,
+              "interrupted": False} for ident in held if ident not in live]
+    for job in older + listed:
         if (job["kind"] != "magnet" or job["speculative"] or job["superseded"]
                 or (job["stage"] == "cancelled" and not job["interrupted"])):
             continue
         state, note = LINK_STATES[job["stage"]]
         title, size = job["title"], job["total"] or job["catalogue_size"]
+        if job["id"] in held:
+            title, size = held[job["id"]]
+        elif job["stage"] == "ready":
+            state, note = "gone", "No longer stored on this computer"
         suffix = Path(title).suffix.casefold()
         # A re-added download is one entry; unnamed jobs cannot be told apart.
-        key = job["id"] if title == "BitTorrent media" else (title, size)
+        key = job["id"] if title == "BitTorrent media" or size is None else (title, size)
         rows.pop(key, None)
         rows[key] = {
             "id": "magnet-" + job["id"], "source": "magnet",

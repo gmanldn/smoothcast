@@ -247,6 +247,17 @@ def _agent_viewer_login_forgotten():
 
 
 @pytest.fixture(autouse=True)
+def _store_set_aside_notices_forgotten():
+    """``store`` remembers set-aside files for the whole run, so one test's corrupt or future file
+    would put the host banner above Live in a later test's portal (#9276)."""
+    yield
+    store = sys.modules.get("store")
+    if store is not None:
+        store.QUARANTINED.clear()
+        store.FUTURE_SET_ASIDE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _never_touch_real_runtime_dir():
     """Fail a test whose IPC endpoint or core lock resolved into the real runtime dir (#3593)."""
     _real_runtime_hits.clear()
@@ -645,6 +656,12 @@ def pytest_make_collect_report(collector):
         report.longrepr = (str(getattr(collector, "path", collector.name)), 0, f"Skipped: {_GTK_SKIP_REASON}")
 
 
+# Node starting on a loaded hosted Windows runner has passed 30 s for scripts that
+# finish in milliseconds. A caller's timeout there only guards against a hang, and
+# this stays inside pytest-timeout's 180 s.
+_WINDOWS_NODE_TIMEOUT_FLOOR = 120
+
+
 def _run_node_from_file(real_run, args, *a, **kw):
     """Windows Node stdin workaround; recognise bare and absolute executables."""
     import ntpath
@@ -666,6 +683,8 @@ def _run_node_from_file(real_run, args, *a, **kw):
         return real_run(args, *a, **kw)
     if isinstance(source, bytes):
         source = source.decode("utf-8")
+    if kw.get("timeout") is not None:
+        kw["timeout"] = max(kw["timeout"], _WINDOWS_NODE_TIMEOUT_FLOOR)
     with tempfile.TemporaryDirectory() as directory:
         script = os.path.join(directory, "script.js")
         with open(script, "w", encoding="utf-8", newline="\n") as handle:

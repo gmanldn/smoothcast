@@ -36,6 +36,7 @@ import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from typing import Callable
 import media_tools
+import find_extras
 import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
@@ -786,11 +787,12 @@ def _curl_reason(code: int) -> str:
 
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
-                   deadline: float, *, user_agent: str | None = None, etag: str | None = None) -> bytes:
+                   deadline: float, *, user_agent: str | None = None, etag: str | None = None,
+                   max_seconds: int = 6) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
-            seconds = max(1, min(6, int(deadline - time.monotonic())))
+            seconds = max(1, min(max_seconds, int(deadline - time.monotonic())))
             command = [launcher, curl, "--disable", "--silent", "--show-error",
                        "--fail", "--location", "--max-redirs", "2", "--proto", "=https",
                        "--proto-redir", "=https", "--max-time", str(seconds),
@@ -1126,7 +1128,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
         results = {}
-        for provider, budget in magnet_provider_defs.search_plan(policy, SEARCH_SECONDS):
+        plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
+        for provider, budget in plan:
             search = adapters[provider]
             if provider == "webtorrent":
                 terms = set(re.findall(r"[^\W_]+", text.casefold()))
@@ -1205,7 +1208,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
-        for provider, _, _ in providers:
+        for provider, _ in plan:
             if provider in results:
                 partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
@@ -1672,6 +1675,7 @@ class CommandProvider:
         """Room maintenance may refresh reviewed identities without a user query."""
         if active() and self.magnet_search_available():
             self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
+            self._refresh_trackers(active=active)
 
     def _warm_public_catalogue(self, policy, *, active=lambda: True):
         if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
@@ -1742,16 +1746,40 @@ class CommandProvider:
             scope.cancel()
         rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))
 
-    def _refresh_trackers(self) -> None:
-        """Lazily re-harvest the tracker book (at most daily) without delaying the search."""
-        if not tracker_book.Book().enabled():
+    def _refresh_trackers(self, *, active=lambda: True) -> None:
+        """Re-harvest reviewed feeds without delaying search or room maintenance."""
+        self.refresh_daily(active=active)
+        book = tracker_book.Book()
+        if not active() or not book.enabled():
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
-        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, lambda: False, time.monotonic() + 8, etag=etag)
+        def enabled():
+            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
+                    and book.enabled())
 
-        tracker_book.refresh_in_background(fetch, conditional=fetch)
+        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
+            if not enabled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(),
+                                  time.monotonic() + 8, etag=etag)
+
+        tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
+
+    def refresh_daily(self, *, active=lambda: True) -> None:
+        """Start the day's source check through the qualified curl, or not at all."""
+        if not active() or not self._read_only_verified("curl", self.archive_curl):
+            return
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def fetch(url: str, limit: int) -> bytes:
+            # GitHub and Wikimedia ask for a named agent; the SPARQL query takes about 8 s.
+            if not active():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not active(), time.monotonic() + 25,
+                                  user_agent="SmoothCast/2 (https://github.com/gmanldn/smoothcast)", max_seconds=20)
+
+        find_extras.refresh_in_background(fetch)
 
     def readiness_text(self, kind: str) -> str:
         row = self.readiness()[kind]
@@ -1897,10 +1925,10 @@ class CommandProvider:
             stage("resolving")
             self._run(tool, [*common, "--bt-metadata-only=true", "--bt-save-metadata=true",
                              "--", source.url], directory, cancelled, progress, deadline)
-            metadata = directory / (source.identity + ".torrent")
-            if not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_size > 2 * 1024**2:
+            torrent_file = directory / (source.identity + ".torrent")
+            if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
-            selected = inspect_torrent(metadata.read_bytes(), source.identity)
+            selected = inspect_torrent(torrent_file.read_bytes(), source.identity)
             if selected.size > limit:
                 raise LinkError(413, "The download is larger than its allowance.")
             clean = directory / "verified-source.torrent"
@@ -2029,6 +2057,10 @@ def _adoptable(job: _Job) -> bool:
     return not job.owner and job.interrupted and job.stage == "cancelled"
 
 
+def _display_title(value: str, source: Source) -> str:
+    return re.sub(re.escape(source.identity), "[source]", value, flags=re.I) or source.label
+
+
 def _sha256(path: Path, cancelled: Callable[[], bool]) -> str:
     import hashlib
 
@@ -2054,6 +2086,9 @@ class _JobJournal:
 
         self.path = root / "acquisition-journal.json"
         self.fd = None
+        # Finished magnets whose receipt was evicted: still listed, like uploads (#9122).
+        # One per job directory, so MAX_CACHE_DIRECTORIES bounds it. No names or paths.
+        self.history: list[dict] = []
         cache_privacy.ensure_private_directory(root)
         lock = root / ".acquisition.lock"
         if lock.is_symlink():
@@ -2147,13 +2182,30 @@ class _JobJournal:
                 error = "Previous acquisition failed. Any room participant can retry or remove it."
             job = _Job(ident, "", "", source, stage=stage, title=source.label, error=error,
                        interrupted=interrupted)
+            # Additive field: a restart must not turn a prefetch into a listed download.
+            job.speculative = record.get("speculative") is True
             size, digest, home = (record.get(k) for k in ("size", "sha256", "home"))
             if (stage == "ready" and type(size) is int and 0 < size <= MAX_BYTES
                     and isinstance(digest, str) and SHA256.fullmatch(digest)
                     and (home is None or (isinstance(home, str) and JOB_ID.fullmatch(home)))):
                 job.size, job.digest, job.home = size, digest, home or ""
             jobs.append(job)
+        self.history = self._history_entries(data.get("history"))
         return jobs
+
+    @staticmethod
+    def _history_entries(raw) -> list[dict]:
+        """Optional listing data: a bad entry is dropped and never disables downloads."""
+        entries = []
+        for row in raw[-MAX_CACHE_DIRECTORIES:] if isinstance(raw, list) else []:
+            if not isinstance(row, dict):
+                continue
+            ident, identity, size, home = (row.get(k) for k in ("id", "identity", "size", "home"))
+            if (all(isinstance(v, str) and JOB_ID.fullmatch(v) for v in (ident, home))
+                    and isinstance(identity, str) and re.fullmatch(r"[0-9a-f]{40}", identity)
+                    and type(size) is int and 0 < size <= MAX_BYTES):
+                entries.append({"id": ident, "identity": identity, "size": size, "home": home})
+        return entries
 
     def save(self, jobs):
         import cache_privacy
@@ -2165,10 +2217,12 @@ class _JobJournal:
             "jobs": [{"id": job.id, "kind": job.source.kind, "identity": job.source.identity,
                       "stage": job.stage,
                       **({"interrupted": True} if job.interrupted and job.stage == "cancelled" else {}),
+                      **({"speculative": True} if job.speculative else {}),
                       # Content identity only: no file name or path is persisted.
                       **({"size": job.size, "sha256": job.digest,
                           **({"home": job.home} if job.home else {})}
                          if job.digest else {})} for job in jobs],
+            **({"history": self.history} if self.history else {}),
         })
 
 
@@ -2431,6 +2485,8 @@ class LinkJobs:
             raise LinkError(429, "The download queue is full. Try again when one of the current downloads finishes.")
         previous_jobs = self._jobs.copy()
         previous_requests = self._requests.copy()
+        history = getattr(self._journal, "history", [])  # optional listing data
+        previous_history = list(history)
         while len(self._jobs) >= MAX_RECORDS:
             # Never forget an ambiguous dispatch merely to free a slot.
             expired = next((j for j in self._jobs.values()
@@ -2438,6 +2494,12 @@ class LinkJobs:
             if expired is None:
                 raise LinkError(429, "The download queue is full.")
             self._jobs.pop(expired.id)
+            if (expired.source.kind == "magnet" and expired.stage == "ready"
+                    and expired.size and not expired.speculative):
+                home = expired.home or expired.id
+                history[:] = [row for row in history if row["home"] != home][1 - MAX_CACHE_DIRECTORIES:]
+                history.append({"id": expired.id, "identity": expired.source.identity,
+                                "size": expired.size, "home": home})
             for key, value in tuple(self._requests.items()):
                 if value == expired.id:
                     self._requests.pop(key)
@@ -2448,9 +2510,7 @@ class LinkJobs:
             # file selection, progress denominators or playback eligibility.
             row = _MAGNET_CACHE.lookup(source.identity)
             if row:
-                title = _search_label(row.get("title"), 120)
-                title = re.sub(re.escape(source.identity), "[source]", title, flags=re.I)
-                job.title = title or source.label
+                job.title = _display_title(_search_label(row.get("title"), 120), source)
                 size = row.get("size")
                 if type(size) is int and 0 < size <= MAX_BYTES:
                     job.catalogue_size = size
@@ -2466,6 +2526,7 @@ class LinkJobs:
         self._remember_request(owner, request, job.id)
         if not self._save():
             self._jobs, self._requests = previous_jobs, previous_requests
+            history[:] = previous_history
             raise LinkError(503, "The download could not be recorded, so nothing was downloaded. Try again shortly.")
         self._revision += 1
         if self._worker is None:
@@ -2731,6 +2792,35 @@ class LinkJobs:
         except OSError:
             pass
         return None
+
+    def retained(self) -> dict[str, tuple[str, int]]:
+        """Finished magnets still on this computer: id -> (file name, size). Stat only.
+
+        Read from disk so the journal stays free of names. A ``ready`` job that is
+        absent here has lost its file. Oldest first, evicted receipts included.
+        """
+        with self._lock:
+            done = [(row["id"], row["home"], row["size"], Source("magnet", row["identity"]))
+                    for row in getattr(self._journal, "history", [])]
+            done += [(j.id, j.home or j.id, j.size, j.source) for j in self._jobs.values()
+                     if j.source.kind == "magnet" and j.stage in {"ready", "delivery_uncertain"}]
+        found = {}
+        for ident, home, size, source in done:
+            try:
+                for index, (folder, _dirs, names) in enumerate(os.walk(self.root / home)):
+                    if index > MAX_FILES or ident in found:
+                        break
+                    for name in sorted(names)[:MAX_FILES]:
+                        path = Path(folder) / name
+                        info = path.lstat()
+                        if (stat.S_ISREG(info.st_mode) and path.suffix.lower() in MEDIA_SUFFIXES
+                                and info.st_size > 0 and size in (0, info.st_size)):
+                            title = "".join(c for c in name if c.isprintable())[:120]
+                            found[ident] = (_display_title(title, source), info.st_size)
+                            break
+            except OSError:
+                pass  # unreadable counts as gone
+        return found
 
     def watch_url(self, owner: str, job_id: object) -> str:
         """Explicit official-player handoff; never reveal sources in room snapshots."""

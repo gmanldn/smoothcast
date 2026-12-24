@@ -679,13 +679,14 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
             message = _refused_message(media, port, guard)
+            back = self._returning  # a refused automatic return: the other caster keeps the card
             # Else a waiting or remembered cast has the TV now.
             if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
                 self._disarm()
                 self._pending_status = None
-                self.last_error = message
+                self.last_error = self._notice if back else message
                 self._send("release")
-                if guard is None:  # a failed guarded recovery is never re-offered (#8142)
+                if guard is None and not back:  # a failed guarded recovery is never re-offered (#8142)
                     self._offer_recovery(port, media, start)
         if self.on_load_failed is not None and not self._closing:
             try:

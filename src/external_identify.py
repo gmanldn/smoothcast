@@ -175,6 +175,8 @@ def _films(name, year, fetch, cancelled, *, distinct=False, cast_ready=lambda: F
                     or not re.fullmatch(_YEAR, released[:4])):
                 continue
             made, score = int(released[:4]), _score(wanted, _normal(title))
+            if distinct and find_query.title_relevance_rank(name, title):
+                score = max(score, 0.8)  # Find relevance, not playback identity
             if not score:
                 continue
             if year is not None:
@@ -224,6 +226,8 @@ def _shows(name, year, season, episode, fetch, cancelled, *, find_links=False) -
         title = _display(show.get("name")) if isinstance(show, dict) else None
         ident = show.get("id") if title else None
         score = _score(wanted, _normal(title)) if title else 0.0
+        if find_links and find_query.title_relevance_rank(name, title):
+            score = max(score, 0.8)
         if not score or type(ident) is not int or not 0 < ident <= 999999999:
             continue
         premiered = show.get("premiered")
@@ -529,6 +533,9 @@ def _find_store_titles(name, kind, fetch, cancelled):
         entry["catalogue_url"] = catalogue_page(canonical_identity(entry), row.get("trackViewUrl"))
         if kind == "music":
             entry["runtime"] = _seconds(row.get("trackTimeMillis"), 0.001)
+        art = row.get("artworkUrl100")
+        if isinstance(art, str):
+            entry["artwork"] = art
         about = row.get("description")
         if find_query.names_work(name, title, creator, about[:4000] if isinstance(about, str) else ""):
             entry["query_match"] = True  # named by title plus creator or subject words
@@ -552,14 +559,29 @@ def find_title_candidates(name, kind, fetch, cancelled=lambda: False):
         return []
     if cancelled():
         return []
+    if kind == "show":
+        return _rank_find_titles(title, rows)[:20]
     wanted = _normal(title)
     def phrase(row):
         return f" {wanted} " in f" {_normal(row.get('title'))} "
 
     matches = [row for row in rows if wanted and (phrase(row) or row.get("query_match"))]
-    matches.sort(key=lambda row: (_normal(row["title"]) != wanted, not phrase(row),
-                                  -(row.get("year") or 0)))
+    def order(row):
+        # #9188: the cut below must not drop an original in favour of later copies.
+        music = kind == "music"
+        copy = music and find_query.copy_of_another(title, row["title"], row.get("artist") or "")
+        year = row.get("year")
+        return (copy, _normal(row["title"]) != wanted, not phrase(row),
+                (year or 9999) if music else -(year or 0))
+
+    matches.sort(key=order)
     return matches[:20]
+
+
+def _rank_find_titles(title, rows):
+    ranked = [(find_query.title_relevance_rank(title, row.get("title")), row) for row in rows]
+    return [row for rank, row in sorted(ranked, key=lambda pair: (
+        -pair[0], -(pair[1].get("year") or 0))) if rank]
 
 
 def _find_films(title, year, fetch, cancelled):
@@ -573,9 +595,7 @@ def _find_films(title, year, fetch, cancelled):
                                             cast_ready=cast.ready)]
         if cancelled():
             return []
-        wanted = _normal(title)
-        matches = [row for row in rows if wanted and f" {wanted} " in f" {_normal(row.get('title'))} "]
-        matches.sort(key=lambda row: (_normal(row["title"]) != wanted, -(row.get("year") or 0)))
+        matches = _rank_find_titles(title, rows)
         if not matches:
             matches = find_film_wikidata.find_films(title, safe_fetch, cancelled, cast_lookup=cast)
         return matches[:20]

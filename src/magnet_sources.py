@@ -5,10 +5,15 @@ import math
 from pathlib import Path
 import time
 
+import find_extras
 import magnet_provider_defs
 import paths
 import tracker_book
 from store import Store
+from find_extras_view import find_html as find_lists_html  # noqa: F401 - the page imports it here
+from torrent_search_links import (  # noqa: F401 - the settings and page reach them here
+    DEFAULT_SEARCH_LINKS, MAX_LINK_NAME, MAX_LINK_URL, MAX_SEARCH_LINKS, SearchLinks, shared_snapshot,
+    validate_search_links)
 from magnet_settings_view import panel_html as panel_html, settings_script as settings_script
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
@@ -86,7 +91,7 @@ class Registry:
 # Owner configuration is distinct from advisory provider health. Only reviewed
 # catalogue IDs are enabled here; user tracker URLs never become search URLs.
 MAX_TRACKERS = 32
-SETTINGS_MAX_BODY = 12 * 1024  # 32 canonical ASCII URLs of at most 256 bytes, plus JSON
+SETTINGS_MAX_BODY = 32 * 1024  # 32 trackers of 256 bytes and 24 search links of 572, plus JSON
 MAX_RESULTS = 50
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
@@ -157,7 +162,15 @@ class Policy:
         return clean
 
 
-def save_settings(body: object, *, policy: Policy | None = None, book=None) -> dict:
+def tracker_catalogue(*groups) -> list[str]:
+    """Every tracker the host can tick: bundled observations, then the harvested book."""
+    found = (tracker_book.canonical(url) for group in
+             (*groups, RECOMMENDED_TRACKERS, tracker_book.BOOTSTRAP_TRACKERS) for url in group)
+    return list(dict.fromkeys(url for url in found if url))
+
+
+def save_settings(body: object, *, policy: Policy | None = None, book=None,
+                  links: SearchLinks | None = None, features: find_extras.Features | None = None) -> dict:
     """Validate host settings, then commit tracker preferences together (#2143).
 
     The two files are not one crash-atomic record. A refused book write or
@@ -170,6 +183,12 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
     if harvested is not None and type(harvested) is not bool:
         raise ValueError("Harvested trackers must be on or off.")
     lists = body.pop("tracker_lists", None)
+    search_links = body.pop("search_links", None)
+    if search_links is not None:
+        search_links = validate_search_links(search_links)
+    switches = body.pop("find_features", None)
+    if switches is not None:
+        switches = find_extras.validate_features(switches)
     clean = validate_policy(body)
     policy = policy if policy is not None else Policy()
     book = book if book is not None else tracker_book.Book()
@@ -191,6 +210,14 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None) -> d
         if not policy.store.write(previous):
             raise OSError("Could not save or restore magnet discovery settings.") from exc
         raise
+    if search_links is not None and not (links if links is not None else SearchLinks()).save(search_links):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save the torrent search links.")
+    if switches is not None and not (features or find_extras.Features()).save(switches):
+        if not policy.store.write(previous):
+            raise OSError("Could not save or restore magnet discovery settings.")
+        raise OSError("Could not save the list search settings.")
     return clean
 
 
@@ -219,6 +246,11 @@ def settings_snapshot() -> dict:
         health[provider] = {"origin": origin, "last_success": row["last_success"],
                             "last_failure": row["last_failure"], "failures": row["failures"],
                             "ready": registry.ready(provider)}
-    return {"policy": Policy().read(), "health": health,
+    policy, book = Policy().read(), tracker_book.Book().snapshot()
+    return {"policy": policy, "health": health,
+            "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
+            "search_links": SearchLinks().read(), "search_link_limit": MAX_SEARCH_LINKS,
+            "tracker_catalogue": tracker_catalogue(policy["trackers"],
+                                                   [row["url"] for row in book["entries"]]),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
-            "tracker_limit": MAX_TRACKERS, "tracker_book": tracker_book.Book().snapshot()}
+            "tracker_limit": MAX_TRACKERS, "tracker_book": book}

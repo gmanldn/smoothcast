@@ -137,6 +137,12 @@ def test_future_schema_is_set_aside_with_catalogue_code_never_crashes(tmp_path):
     assert (tmp_path / "f.json.future").exists()
 
 
+def test_set_aside_record_does_not_reach_the_next_test():
+    """Runs after the future-schema test above, which sets ``f.json`` aside (#9276)."""
+    import store
+    assert store.set_aside_notice() is None
+
+
 def test_set_aside_notice_names_future_and_corrupt_files(tmp_path, monkeypatch):
     import json
     import store
@@ -496,7 +502,7 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
         with monkeypatch.context() as mp:
             mp.setattr(tb, "_REFRESH_LOCK", guard)
             mp.setattr(task_runtime, "shared", lambda: SimpleNamespace(
-                scope=lambda **kw: object(), submit=submit))
+                scope=lambda **kw: task_runtime.Scope(**kw), submit=submit))
             mp.setattr(tb, "refresh", lambda fetch, book, refreshed=refreshed, **kwargs: refreshed.append(book))
             def fetch(*_):
                 return b""
@@ -520,7 +526,7 @@ def test_tracker_refresh_admission_survives_runtime_settlement(monkeypatch):
                 else:
                     if outcome == "opted_out":
                         enabled[0] = False
-                    future.set_result(jobs[0](object()))
+                    future.set_result(jobs[0](task_runtime.Scope()))
             assert not guard.locked(), outcome
             assert refreshed == ([book] if outcome == "completed" else [])
             if outcome == "disabled":
@@ -555,7 +561,7 @@ def test_tracker_feed_retry_is_independent_and_survives_restart(tmp_path, monkey
         return future
 
     monkeypatch.setattr(task_runtime, "shared", lambda: SimpleNamespace(
-        scope=lambda **kw: object(), submit=submit))
+        scope=lambda **kw: task_runtime.Scope(**kw), submit=submit))
 
     def book():
         return tb.Book(path, clock=lambda: now[0])

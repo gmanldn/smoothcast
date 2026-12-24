@@ -163,6 +163,7 @@ def test_rfc1918_predicate_is_strict_and_native_peer_uses_it():
 # Every user-directed fetcher in src/ and its egress status (#2890 acceptance). Keep in sync:
 # the test below fails if a new network-opening module appears without an entry here.
 UNMIGRATED_REASONS = {
+    "playlist_formats.py": "playlist parsing: imports only url2pathname to read file:// entries; it never opens a URL or socket (audited Refs #9139)",
     "house_cli.py": "operator-typed target of their own SmoothCast server (name or localhost); no remote content is fetched on a third party's behalf",
     "mesh_http.py": "peers are numeric LAN literals gated by mesh_model.is_lan_address (shared egress predicate); no names, no redirects followed",
     "mesh_acquisition_fetch.py": "worker endpoint is a numeric LAN literal gated by mesh_model.is_lan_address (shared predicate); no redirects followed",
@@ -186,6 +187,7 @@ FAMILY_REASONS = {
     "src/art_source.py": "artwork: derives local image sources only; it never opens a URL or socket (audited #2890)",
     "src/update_release_notes.py": "release notes: parses the local CHANGELOG.md, never the network (audited #2890)",
     "src/mesh_file_wire.py": "only imports http.client.HTTPResponse for parsing a peer reply; the connection is opened by egress-gated mesh_files/mesh_library (audited #2890)",
+    "src/find_extras.py": "daily source check: fixed public URLs fetched by an injected fetch() through the qualified link egress launcher; no user-supplied URL",
     "src/tracker_book.py": "tracker lists are fetched by an injected fetch() through the qualified link egress launcher (link_egress public-only proxy, hops re-checked per connection)",
     "src/link_egress.py": "link acquisition: public-only CONNECT proxy resolves the name itself, requires every answer public, connects to the checked IP and re-checks each new connection including redirect hops; egress.py reuses its is_public_address",
     "setup/managed_fetch.py": "updater: https and the two official GitHub hosts only (official_url), every redirect hop re-checked by _OfficialRedirects (#2890)",
