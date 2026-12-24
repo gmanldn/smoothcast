@@ -1,5 +1,6 @@
 """Integrated executor and durable journal under one owner fence."""
 from contextlib import contextmanager
+import os
 from pathlib import Path
 import sys
 
@@ -216,3 +217,37 @@ def test_foreign_thread_cannot_use_active_transaction(world, method, phase):
         assert tx.record("rolled_back")
     assert journal.read() == Receipt(1, "rolled_back", FIRST)
     assert manager.events == ["replace", "restore"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX lifecycle fence")
+def test_native_owner_excludes_competing_manager_and_recovers_durable_intent(world):
+    from service_lifecycle_fence import reserve
+
+    journal, manager, _ = world
+    created = []
+
+    def factory():
+        with reserve(journal.path.parent, journal.service) as available:
+            assert available is False
+        created.append(True)
+        # The existing synthetic lifecycle's assertions model its manager fence;
+        # this fixture now uses the actual OS fence rather than its own context.
+        manager.locked = True
+        return manager
+
+    owner = JournalledOwner.native(journal, factory)
+    request = sr.Request(manager.current, NEW, "1")
+    with reserve(journal.path.parent, journal.service) as held:
+        assert held is True
+        assert sr.execute(owner, request).state == "deferred"
+        assert owner.recover().state == "deferred"
+    assert not created
+    assert sr.execute(owner, request).state == "committed"
+    assert journal.read() == Receipt(1, "committed", FIRST)
+    second = Intent("mesh", 2, NEW, manager.current.instance, NEXT)
+    assert journal.record(second, "intent")
+    assert sr.execute(owner, sr.Request(manager.current, NEXT, "2")).state == "deferred"
+    assert owner.recover() == sr.Outcome("rolled_back", "verified_recovery")
+    assert journal.read() == Receipt(2, "rolled_back", second)
+    with reserve(journal.path.parent, journal.service) as available:
+        assert available is True
