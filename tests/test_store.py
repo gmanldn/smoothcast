@@ -137,6 +137,12 @@ def test_future_schema_is_set_aside_with_catalogue_code_never_crashes(tmp_path):
     assert (tmp_path / "f.json.future").exists()
 
 
+def test_set_aside_record_does_not_reach_the_next_test():
+    """Runs after the future-schema test above, which sets ``f.json`` aside (#9276)."""
+    import store
+    assert store.set_aside_notice() is None
+
+
 def test_set_aside_notice_names_future_and_corrupt_files(tmp_path, monkeypatch):
     import json
     import store
