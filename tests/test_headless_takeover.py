@@ -435,3 +435,20 @@ def test_a_refused_seek_of_the_returned_cast_is_recovered_as_its_own():
     assert rig.owner.recover(offer(rig)["token"]) is None
     rig.run()
     assert rig.item() == "ann.mp4"
+
+
+@pytest.mark.parametrize("away", [{"is_stand_by": True}, {"is_active_input": False}])
+def test_an_error_on_a_tv_that_says_it_is_away_only_offers_the_remembered_cast(away):
+    rig = stuck_then_jumped()
+    watch = rw.ReceiverWatch(lambda event: rig.owner._apply_status(event, rig.owner._load_generation))
+    watch.arm("bob.mp4")
+    watch.feed({"player_state": "PLAYING", "content_id": "x"})
+    watch.feed({"player_state": "IDLE", "content_id": "x", "idle_reason": "ERROR", **away})
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4"] and rig.item() is None  # returning Ann would wake the TV
+    assert rig.card()["remembered"]["label"] == "Ann: waiting"
+    assert offer(rig)["label"] == "Try again"  # Bob's own, as for any failure
+    rig.wait(ct.COOLDOWN)
+    assert rig.owner.recover(token(rig)) is None  # Play now
+    rig.run()
+    assert rig.tv.loads() == ["bob.mp4", "ann.mp4"] and rig.item() == "ann.mp4"
