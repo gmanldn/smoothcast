@@ -158,9 +158,14 @@ class Journal:
                     return False
             elif current.phase != "intent" or current.intent != intent:
                 return False
-            db.execute("UPDATE rollout SET serial=?, phase=?, previous_sha=?, previous_instance=?, "
-                       "candidate_sha=? WHERE id=1", (intent.serial, phase, intent.previous_sha,
-                                                       intent.previous_instance, intent.candidate_sha))
+            written = db.execute("UPDATE rollout SET serial=?, phase=?, previous_sha=?, previous_instance=?, "
+                                 "candidate_sha=? WHERE id=1", (intent.serial, phase, intent.previous_sha,
+                                                                 intent.previous_instance, intent.candidate_sha))
+            # Verify the complete receipt inside the write transaction. A
+            # statement can succeed without applying the requested transition.
+            # Raise rather than return False so any unexpected effect rolls back.
+            if written.rowcount != 1 or self._read(db) != Receipt(intent.serial, phase, intent):
+                raise RuntimeError("rollout receipt write unconfirmed")
         return True
 
     def reconcile(self, intent: Intent, proof: RecoveryProof) -> bool:
