@@ -3939,7 +3939,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const q=input.value.trim();
     // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
     // Launch both independently; local search and either provider may stall.
-    if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
+    if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
     run();
   }
