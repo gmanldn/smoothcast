@@ -487,6 +487,7 @@ py-modules = [
     "playback_state",
     "playback_status_state",
     "playlist_control",
+    "playlist_formats",
     "portal",
     "portal_accents",
     "portal_audio_panel",
