@@ -20,7 +20,6 @@ from urllib.parse import parse_qs, urlsplit
 import mesh_backup
 import mesh_upload_cache
 import network_conditions
-import photo_slideshow
 import portal_uploads
 import share_ledger
 from portal_errors import PortalRequestError
@@ -95,6 +94,7 @@ def _stored_path(server, entry: dict) -> Path | None:
 
 def _shared_rows(server, me: str) -> tuple[list[dict], list[dict]]:
     """(pool rows for shared history, asks addressed to this participant)."""
+    import photo_slideshow
     ledger = ledger_for(server)
     if ledger is None:
         return [], []

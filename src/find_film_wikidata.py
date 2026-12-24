@@ -6,7 +6,6 @@ name that are not part of the title. Titles only: no availability claim.
 """
 from __future__ import annotations
 
-import difflib
 import re
 import threading
 import time
@@ -100,6 +99,7 @@ def _search(text: str, fetch) -> dict:
 
 def _close(word: str, other: str) -> bool:
     """The same word, or one long enough to judge that differs by a typing slip."""
+    import difflib
     return word == other or (len(word) > 2 and difflib.SequenceMatcher(
         None, word, other).ratio() >= 0.75)
 

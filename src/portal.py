@@ -54,7 +54,6 @@ import paths
 import portal_room
 import portal_find_suggest
 import portal_find_watch
-import torrent_intake
 import portal_host_receivers
 import portal_live_poster
 import portal_local_preview
@@ -67,7 +66,6 @@ import portal_mix_project_ui
 import portal_update_reload
 import portal_room_access
 import portal_reduce_motion
-import activity_feed
 import room_presence
 from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
 import room_activity
@@ -75,7 +73,6 @@ import room_event_replay
 import portal_screen_page
 import portal_library_http
 import mesh_upload_cache
-import upload_probe
 import portal_mesh_http
 import portal_update_http
 import portal_pwa
@@ -95,18 +92,15 @@ import portal_video_panel
 import portal_pool_panel
 import portal_queue_http
 import queue_duplicate
-import portal_browser_ranges
 import portal_cover
 import portal_preview
 from browser_range_transport import RangeRegistry
 from growing_file import Stalled
 import settings_catalog
-import portal_route_label
 import portal_routing
 import portal_screens_http
 import portal_external_identify
 import find_classify
-import find_lookup
 from portal_external_memory import ConfirmedMatches
 import portal_identify_panel
 import portal_sender_http
@@ -1203,6 +1197,7 @@ class _Handler(BaseHTTPRequestHandler):
         return True
 
     def handle_one_request(self) -> None:
+        import portal_route_label
         uploads = getattr(self.server, "uploads", None)
         if uploads is not None:
             uploads.sweep_stale_soon()  # hourly directory scan runs off the request thread
@@ -1349,6 +1344,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _room_payload(self, participant_id: str, *, host: bool = False) -> dict:
         """The authenticated status document shared by /api/status and /api/events."""
+        import activity_feed
         try:
             if self.server.status_snapshot is None:
                 state = self.server.dispatch("status", {})
@@ -2107,6 +2103,7 @@ class _Handler(BaseHTTPRequestHandler):
         portal_pool.get(self, path)
 
     def do_GET(self) -> None:  # noqa: N802
+        import portal_browser_ranges
         path = self._path()
         # The companion extension has its own origin rule; see portal_sender_http.
         if portal_sender_http.route(self, "GET", path):
@@ -2178,6 +2175,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         # The companion extension has its own origin rule; see portal_sender_http.
+        import upload_probe
+        import find_lookup
+        import torrent_intake
         if portal_sender_http.route(self, "POST", self._path()):
             return
         if not self._safe_origin(required=True):
@@ -2834,6 +2834,7 @@ class _Handler(BaseHTTPRequestHandler):
         return None
 
     def do_PUT(self) -> None:  # noqa: N802
+        import portal_browser_ranges
         path = self._path()
         if portal_browser_ranges.route(self, "PUT", path):
             return
