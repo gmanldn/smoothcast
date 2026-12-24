@@ -24,7 +24,7 @@ _GROUPS = {
              "mesh_library", "mesh_file"),
     "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "link_jobs",
                "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_watch",
-               "link_jobs_playback", "pool", "pool_action", "network",
+               "link_jobs_playback", "link_jobs_inspect", "pool", "pool_action", "network",
                "share_create", "share_pull", "share_pull_pause", "share_pull_status",
                "survey", "survey_prefs", "settings", "settings_shared", "settings_update", "magnet_settings",
                "magnet_settings_update", "find_watch", "find_suggest", "tmdb_settings", "tmdb_settings_update", "state_import",

@@ -3580,6 +3580,9 @@ queuePanel?.addEventListener("drop",event=>{
 });
 // Selects dropped files for review into Up Next; never uploads or casts by itself.
 function selectQueueFiles(files,say){
+  // Torrent-only drops go to the add-link box and leave a pending media selection alone.
+  const dropped=Array.from(files);
+  if(dropped.length&&dropped.every(f=>/\.torrent$/i.test(f.name))){void stageTorrentFiles(dropped);return}
   try{
     quickCastIntent=false;
     $("uploadQueue").checked=true;
@@ -3637,6 +3640,7 @@ window.addEventListener("drop",event=>{
 });
 $("uploadQueue").addEventListener("change",updateUploadControls);
 $("videoFile").addEventListener("change",()=>{
+  if(typeof takeTorrentFiles==="function")takeTorrentFiles();
   const file=$("videoFile").files[0],quick=quickCastIntent;quickCastIntent=false;
   // #4000 ruling 3: read the first few lengths now, so the upload never waits on a header.
   for(const picked of Array.from($("videoFile").files).slice(0,3))void lengthFor(picked);
@@ -3659,6 +3663,80 @@ $("cancelUpload").addEventListener("click",async()=>{
   cancelUpload=true;if(activeUploadController)activeUploadController.abort();$("cancelUpload").disabled=true;showError("uploadStatus","Cancelling upload…");if(uploading)return;
   uploading=true;updateUploadControls();try{await discardUpload()}catch(error){showError("uploadStatus",error.message);const f=$("queueFeedback");if(f)f.textContent=error.message}
   finally{finishUpload()}
+});
+// #9125: a .torrent file or a dropped/pasted magnet fills the existing add-link box.
+// Staging only: the guest still presses the existing add button to start a download.
+function magnetFromText(text){
+  const match=/^magnet:\?([^#\s]+)$/i.exec(String(text||"").trim());
+  if(!match)return null;
+  const xt=new URLSearchParams(match[1]).getAll("xt");
+  return xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0])?"magnet:?xt="+xt[0]:null;
+}
+function stageMagnet(url,message){
+  openLinkAcquisition();
+  const input=$("linkInput"),button=$("linkSubmit");
+  input.value=url;input.dispatchEvent(new Event("input"));
+  showError("linkFeedback",message);
+  input.scrollIntoView({block:"nearest"});
+  if(!button.disabled)button.focus({preventScroll:true});
+}
+async function stageTorrentFiles(files){
+  const file=files[0],session=csrf;
+  const say=text=>{showError("uploadStatus",text);showError("linkFeedback",text)};
+  if(!(file.size>0&&file.size<=2*1024*1024)){say(file.name+" is empty or over 2 MiB, so it is not a usable torrent file.");return}
+  openLinkAcquisition();
+  say("Checking "+file.name+"…");
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary="";
+    for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    const found=await post("/api/link-jobs/inspect",{torrent:btoa(binary)});
+    if(!session||csrf!==session)return;
+    const message="Torrent recognised: "+found.name+" ("+fileUnits(found.size)+"). Choose Add torrent media to Up Next."+
+      (files.length>1?" One torrent at a time: add the others afterwards.":"");
+    stageMagnet(found.url,message);showError("uploadStatus",message);
+  }catch(error){say(error.message)}
+}
+// Takes .torrent files out of the media selection; true when nothing else is left.
+function takeTorrentFiles(){
+  const picker=$("videoFile"),all=Array.from(picker.files);
+  const torrents=all.filter(f=>/\.torrent$/i.test(f.name));
+  if(!torrents.length)return false;
+  const media=all.filter(f=>!torrents.includes(f));
+  if(!media.length)picker.value="";
+  else{const rest=new DataTransfer();media.forEach(f=>rest.items.add(f));picker.files=rest.files}
+  if(quickCastIntent){quickCastIntent=false;endQuickCastFlow(0)}
+  void stageTorrentFiles(torrents);
+  return !media.length;
+}
+function magnetIntakeAllowed(event){
+  return !!csrf&&!stalePage&&!event.defaultPrevented&&!event.target?.closest?.("input,textarea,[contenteditable]");
+}
+document.addEventListener("paste",event=>{
+  const url=magnetFromText(event.clipboardData?.getData("text/plain"));
+  if(!url)return;
+  // The box itself only needs help when the trackers would overflow its length limit.
+  const oversized=event.target===$("linkInput")&&event.clipboardData.getData("text/plain").trim().length>1500;
+  if(!oversized&&!magnetIntakeAllowed(event))return;
+  event.preventDefault();
+  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
+});
+// Only text/uri-list: the queue's own reorder drag carries plain text. A dragged
+// file may carry a uri-list too, and stays with the file drop handlers.
+function linkDrag(event){
+  const types=event.dataTransfer?.types;
+  return !!types?.includes("text/uri-list")&&!types.includes("Files")&&magnetIntakeAllowed(event);
+}
+window.addEventListener("dragover",event=>{
+  if(!linkDrag(event))return;
+  event.preventDefault();event.dataTransfer.dropEffect="copy";
+});
+window.addEventListener("drop",event=>{
+  if(!linkDrag(event))return;
+  const url=magnetFromText(event.dataTransfer.getData("text/uri-list").split(/\r?\n/).find(line=>line&&line[0]!=="#"));
+  if(!url)return;
+  event.preventDefault();
+  stageMagnet(url,"Magnet recognised. Choose Add torrent media to Up Next.");
 });
 async function checkUnjoinedBuild(){
   // A tab may already have lost its session before the update completed.

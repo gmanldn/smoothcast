@@ -12,6 +12,7 @@ from pathlib import Path
 import error_log
 import magnet_index_migration
 import paths
+import search_query
 import task_runtime
 from cache_privacy import ensure_private_directory
 
@@ -141,6 +142,7 @@ class Catalogue:
         if not isinstance(query, str) or not 1 <= len(query) <= 200:
             return []
         terms = re.findall(r"[^\W_]+", query.casefold())[:12]
+        fallback_terms = re.findall(r"[^\W_]+", search_query.normalise(query))[:12]
         allowed = tuple(sorted(_PROVIDERS if providers is None else _PROVIDERS.intersection(providers)))
         if not terms or not allowed or type(limit) is not int or not 1 <= limit <= 100:
             return []
@@ -162,7 +164,7 @@ class Catalogue:
                     if not index_ready:
                         on_cold_index()
                 rows = (self._fts_rows(db, expression, allowed, limit, ranked=True)
-                        if index_ready else self._like_rows(db, terms, allowed))
+                        if index_ready else self._like_rows(db, fallback_terms, allowed))
             except sqlite3.OperationalError as exc:
                 message = str(exc).casefold()
                 if "interrupted" in message:
@@ -171,11 +173,11 @@ class Catalogue:
                     db.set_progress_handler(lambda: int(time.monotonic() >= fallback_deadline), 1000)
                     try:
                         rows = (self._fts_rows(db, expression, allowed, limit, ranked=False)
-                                if index_ready else self._like_rows(db, terms, allowed))
+                                if index_ready else self._like_rows(db, fallback_terms, allowed))
                     except sqlite3.OperationalError:
                         rows = []
                 elif "fts5" in message:
-                    rows = self._like_rows(db, terms, allowed)
+                    rows = self._like_rows(db, fallback_terms, allowed)
                 else:
                     raise
             found = {}
@@ -212,11 +214,15 @@ class Catalogue:
 
     @staticmethod
     def _like_rows(db, terms, allowed):
-        """Bounded parameterised fallback when SQLite lacks FTS5."""
+        """Bounded parameterised Unicode-aware fallback when SQLite lacks FTS5."""
+        if not terms:
+            return []
+        db.create_function("fold_title", 1, search_query.normalise, deterministic=True)
+
         def escape(term):
             return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         placeholders = ", ".join("?" for _ in allowed)
-        clauses = " AND ".join("lower(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
+        clauses = " AND ".join("fold_title(o.title) LIKE ? ESCAPE '\\'" for _ in terms)
         return db.execute(
             "SELECT lower(hex(o.infohash)) AS id, o.provider, o.title, o.license, o.size, o.last_seen, "
             "d.kind, d.archive_id FROM observations AS o "
@@ -224,7 +230,7 @@ class Catalogue:
             "AND d.title=o.title AND d.license=o.license AND d.size=o.size AND d.last_seen=o.last_seen "
             "WHERE o.provider IN (" + placeholders + ") AND " + clauses +
             " ORDER BY o.last_seen DESC, id, o.provider LIMIT 1000",
-            (*allowed, *("%" + escape(t) + "%" for t in terms))).fetchall()
+            (*allowed, *("%" + escape(search_query.normalise(t)) + "%" for t in terms))).fetchall()
 
     @staticmethod
     def _ensure_title_index(db, *, empty_only=False):
