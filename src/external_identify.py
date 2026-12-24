@@ -49,7 +49,7 @@ def _summary(value):
         return None
     text = " ".join("".join(parser.parts).split())
     text = re.sub(r"(?i)https?://\S+", "", text)
-    text = " ".join(ch if ch.isprintable() else " " for ch in text).split()
+    text = "".join(ch if ch.isprintable() else " " for ch in text).split()
     return " ".join(text)[:500] or None
 
 
