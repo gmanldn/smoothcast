@@ -442,8 +442,11 @@ class _Ticket:
 
 
 def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = None,
-            *, weight: int = 1) -> Permit:
-    """Reserve *weight* slots together; never wait while holding a partial reservation."""
+            *, weight: int = 1, clock=None, pause=None) -> Permit:
+    """Reserve *weight* slots together; never wait while holding a partial reservation.
+
+    *clock* and *pause(seconds)* replace the monotonic clock and the wait between polls (tests).
+    """
     slots = default_slots() if slots is None else slots
     if type(slots) is not int or not 1 <= slots <= MAX_SLOTS:
         raise ValueError(f"slots must be in 1..{MAX_SLOTS}")
@@ -455,10 +458,11 @@ def acquire(slots: int | None = None, wait: float = 60.0, root: Path | None = No
         raise BudgetWaitExceeded(f"requested {weight} permits but capacity is {slots}")
     root = Path(root) if root else default_root()
     root.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + wait
+    clock = clock or time.monotonic
+    deadline = clock() + wait
     ticket = _Ticket(root)
     try:
-        return _acquire_in_order(ticket, slots, weight, deadline, root)
+        return _acquire_in_order(ticket, slots, weight, deadline, root, clock=clock, pause=pause)
     finally:
         ticket.drop()
 
@@ -486,17 +490,25 @@ def acquire_micro_session(wait: float, root: Path | None = None) -> Permit | Non
 
 
 def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float, root: Path,
-                      *, queue: Path | None = None, first: int = 0) -> Permit:
+                      *, queue: Path | None = None, first: int = 0, clock=None, pause=None) -> Permit:
+    clock = clock or time.monotonic
+
+    def idle(generation: int, seconds: float) -> None:
+        if pause is None:
+            _wait_local_change(generation, seconds)
+        else:
+            pause(seconds)
+
     delay = POLL_SECONDS
     while True:
         # Snapshot before the authoritative checks: a release between checking
         # and waiting must not be lost. Other processes still use polling.
         generation = _local_snapshot()
         if not ticket.is_head(queue or root):
-            remaining = deadline - time.monotonic()
+            remaining = deadline - clock()
             if remaining <= 0:
                 raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait (queued)")
-            _wait_local_change(generation, min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
+            idle(generation, min(remaining, random.uniform(POLL_SECONDS / 2, POLL_SECONDS)))
             continue
         reservation = None
         complete = False
@@ -523,11 +535,11 @@ def _acquire_in_order(ticket: _Ticket, slots: int, weight: int, deadline: float,
                 # A speculative partial acquisition never made capacity available
                 # to callers. Avoid waking ourselves and other waiters in a loop.
                 reservation._release(notify=False)
-        remaining = deadline - time.monotonic()
+        remaining = deadline - clock()
         if remaining <= 0:
             raise BudgetWaitExceeded(f"no {weight} free permit(s) among {slots} within the wait")
         # Desynchronise dozens of agents and avoid a constant open/flock storm.
-        _wait_local_change(generation, min(remaining, random.uniform(delay / 2, delay)))
+        idle(generation, min(remaining, random.uniform(delay / 2, delay)))
         delay = min(MAX_POLL_SECONDS, delay * 1.5)
 
 
