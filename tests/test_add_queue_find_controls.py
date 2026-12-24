@@ -287,12 +287,24 @@ def test_youtube_search_failure_is_reported_not_swallowed(room_page):
     page.get_by_text("YouTube search unavailable.").wait_for()
 
 
+def test_empty_magnet_results_say_why_instead_of_a_blank_box(room_page):
+    page, net = room_page
+    net.reply("/api/search/magnets", "abort")
+    _open_find(page)
+    page.locator("#findInput").fill("sherlock")
+    _click_enabled(page.locator("#magnetSearch"))
+    status = page.locator("#magnetSearchStatus")
+    expect(status).to_have_text("Failed to fetch")
+    assert status.bounding_box()["height"] > 10  # to_be_visible accepts the 1px screen-reader box
+
+
 def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
     page, net = room_page
     net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
     _external_results(page, net)
     button = page.locator("#magnetResultsPanel .queue-actions button.tiny:not(.secondary)")
     button.wait_for()
+    assert page.locator("#magnetSearchStatus").bounding_box()["height"] <= 1  # results first (#8678)
     _enable_downloads(page, magnet=False, storage=False)
     button.click()
     expect(button).to_have_text("Download requested")
