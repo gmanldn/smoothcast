@@ -22,7 +22,7 @@ def test_repository_manual_edition_agrees_with_app():
     assert app is not None
     written = manual.parse(manual.SOURCE.read_text(encoding="utf-8"))["version"]
     stamp = json.loads(manual.STAMP.read_text(encoding="utf-8"))["edition"]
-    manual.validate_manual_edition(app, written, stamp)
+    assert manual.validate_manual_edition(app, written, stamp) == stamp
 
 
 @pytest.mark.parametrize("app,written,stamp", [
@@ -32,7 +32,7 @@ def test_repository_manual_edition_agrees_with_app():
     ("2.10.0", "v2.10.x", "2.10"),
 ])
 def test_matching_current_or_prepared_edition_is_valid(app, written, stamp):
-    manual.validate_manual_edition(app, written, stamp)
+    assert manual.validate_manual_edition(app, written, stamp) == stamp
 
 
 @pytest.mark.parametrize("app,written,stamp", [

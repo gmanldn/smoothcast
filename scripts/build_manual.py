@@ -497,7 +497,7 @@ def edition_of(version: str) -> str:
     return f"{found.group(1)}.{found.group(2)}"
 
 
-def validate_manual_edition(app_version: str, written_version: str, stamp: str) -> None:
+def validate_manual_edition(app_version: str, written_version: str, stamp: str) -> str:
     """Check source and render metadata together; allow a prepared next edition."""
     current = edition_of(app_version)
     written = edition_of(written_version)
@@ -505,6 +505,7 @@ def validate_manual_edition(app_version: str, written_version: str, stamp: str) 
         raise ValueError(f"manual source edition {written} disagrees with render stamp {stamp!r}")
     if tuple(map(int, written.split("."))) < tuple(map(int, current.split("."))):
         raise ValueError(f"manual edition {written} is older than app edition {current}")
+    return written
 
 
 def write_edition_stamp(version: str) -> None:

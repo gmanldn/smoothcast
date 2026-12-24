@@ -245,6 +245,8 @@ def _real_updater(world, body: str):
     link.symlink_to(sys.executable)
 
 
+# installed_update.refresh is a no-op by design without /proc (Linux-only boot updater).
+@pytest.mark.skipif(not Path("/proc/self/cmdline").is_file(), reason="the boot updater dispatch is Linux-only")
 @pytest.mark.parametrize("body,reason", [
     ("def broken(:\n", "exited 1"),                             # SyntaxError from an old release
     ("import no_such_module_ever\n", "exited 1"),

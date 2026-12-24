@@ -1,5 +1,6 @@
 """#8641: "Cast now" on a magnet queues at the top and casts when downloaded, only on a free TV."""
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -103,7 +104,7 @@ def test_free_tv_casts_the_top_item(room):
     host._enqueue(["/m/waiting.mp4"])
     deliver("/m/new.mp4")
     assert host.queue == ["/m/new.mp4", "/m/waiting.mp4"]
-    assert tv.casts == ["/m/new.mp4"]
+    assert tv.casts == [str(Path("/m/new.mp4"))]  # the owner casts a Path: native separators
 
 
 def test_a_batch_keeps_selection_order_and_only_the_first_casts(room):
@@ -116,7 +117,7 @@ def test_a_batch_keeps_selection_order_and_only_the_first_casts(room):
     assert tv.casts == []
     deliver("/m/one.mp4", 0)
     assert host.queue == ["/m/one.mp4", "/m/two.mp4", "/m/three.mp4", "/m/waiting.mp4"]
-    assert tv.casts == ["/m/one.mp4"]
+    assert tv.casts == [str(Path("/m/one.mp4"))]  # the owner casts a Path: native separators
 
 
 @pytest.mark.parametrize("change", ["playing", "external", "unreadable", "other_device", "signed_out"])

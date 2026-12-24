@@ -432,6 +432,12 @@ class PortalClient:
 
     def state(self) -> dict:
         status, data, _ = self.request("GET", "/api/status")
+        # The room paces reads (burst 16, 4/s); back off like the page does.
+        for _ in range(5):
+            if status != 429:
+                break
+            time.sleep(1.0)
+            status, data, _ = self.request("GET", "/api/status")
         assert status == 200, f"status returned {status}"
         return data["state"]
 
