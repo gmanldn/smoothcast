@@ -148,7 +148,8 @@ class Catalogue:
                 message = str(exc).casefold()
                 if "interrupted" in message:
                     # Deadline hit on a broad query: return cheap unranked partial rows.
-                    db.set_progress_handler(None, 0)
+                    fallback_deadline = time.monotonic() + 0.05
+                    db.set_progress_handler(lambda: int(time.monotonic() >= fallback_deadline), 1000)
                     try:
                         rows = self._fts_rows(db, expression, allowed, limit, ranked=False)
                     except sqlite3.OperationalError:
