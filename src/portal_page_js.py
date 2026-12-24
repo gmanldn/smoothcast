@@ -105,6 +105,13 @@ const OFFLINE_COPY="Can't reach SmoothCast. Check your phone is still on the sam
 const pendingControls=new Map(),editingControls=new Set();
 let csrf="",busy=false,uploading=false,cancelUpload=false,casting=false,pendingUpload=null,batchFiles=null,batchIndex=0,batchAdded=0,batchTotal=0,batchQueueOnly=true,activeUploadController=null,queueRevision=0,queueCommandSeq=0;const $=id=>document.getElementById(id),showError=(id,msg)=>$(id).textContent=msg;
 
+// #8950: the queue may have changed while Find was away, so a finished add is offered again.
+addEventListener("hashchange",()=>{
+  if(location.hash!=="#findPanel")return;
+  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
+    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
+  }
+});
 const roomInviteLink=location.origin+"/";
 $("roomLinkText").value=roomInviteLink;
 // #8950: plain-http LAN pages have no navigator.clipboard, so fall back to copying the selected field.
@@ -113,13 +120,6 @@ async function copyField(field){
   field.hidden=false;field.focus();field.select();
   try{return document.execCommand("copy")===true}catch(_){return false}
 }
-// #8950: the queue may have changed while Find was away, so a finished add is offered again.
-addEventListener("hashchange",()=>{
-  if(location.hash!=="#findPanel")return;
-  for(const button of document.querySelectorAll("#findPanel button[data-added]")){
-    button.textContent=button.dataset.added;button.disabled=false;delete button.dataset.added;button.dataset.again="1";
-  }
-});
 $("roomLinkCopy").addEventListener("click",async()=>{
   $("roomLinkStatus").textContent=await copyField($("roomLinkText"))
     ?"Room link copied. Share it with someone on the same Wi-Fi."
