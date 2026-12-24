@@ -89,7 +89,9 @@ class Journal:
     def _connect(self):
         _private(self.path.parent, directory=True)
         _private(self.path)
-        db = connect_bounded(self.path.as_uri() + "?mode=rw", "interactive",
+        # A lifecycle writer, not a UI read: wait out a competing durable commit. The 150 ms
+        # interactive budget raised "database is locked" on a slow disk (#9094).
+        db = connect_bounded(self.path.as_uri() + "?mode=rw", "background",
                              uri=True, isolation_level=None)
         try:
             # EXTRA in rollback-journal mode also syncs the journal unlink.

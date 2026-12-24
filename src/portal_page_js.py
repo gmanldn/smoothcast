@@ -1313,7 +1313,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists and subjects across open films and audio.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -1723,6 +1723,7 @@ function playbackFeedback(state){
   const feedback=state.cast_feedback;
   if(feedback&&feedback.receiver===state.receiver&&typeof feedback.message==="string"){
     if(feedback.state==="failed")return "Cast failed: "+feedback.message;
+    if(feedback.state==="unreachable")return feedback.message;
     if(feedback.state==="cancelled")return feedback.message;
     if(feedback.state==="preparing"&&state.busy)return feedback.message;
   }
@@ -3956,7 +3957,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const q=input.value.trim();
     // Only explicit submit sends a query to the search providers (suggestions ask Wikidata, #8909).
     // Launch both independently; local search and either provider may stall.
-    if(csrf&&q.length>=3&&!/[\w-]+:/.test(q))
+    if(csrf&&q.length>=3&&!/[\w-]+:(?=\S)/.test(q))
       input.dispatchEvent(new Event("sc-find-external"));
     run();
   }
@@ -4107,7 +4108,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         });
         actions.append(add);row.append(info,actions);out.append(row);
       }
-      status.textContent=out.children.length?out.children.length+" YouTube results. Choose a video to add to Up Next.":"No YouTube videos found.";
+      status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4151,17 +4152,6 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(!linkCapabilities.magnet_search){
-      panel.hidden=false;
-      const message=$("magnetAvailability").textContent;
-      status.textContent=message;
-      if(rows.size){
-        staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";
-        applyKind();
-        if(!status.textContent.includes(staleNote))status.textContent=staleNote;
-      }
-      return;
-    }
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
@@ -4201,9 +4191,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         syncPicks();
       });
       clear.addEventListener("click",()=>{for(const c of out.querySelectorAll(".find-pick"))c.checked=false;syncPicks()});
-      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text};
+      bar.append(text,add,cast,clear);out.after(bar);pickBar={bar,text,add,cast};
     }
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
+    pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
   function applyKind(){
     applyWorkKind();
@@ -4214,7 +4205,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     }
     const total=out.querySelectorAll(".queue-item").length;
     if(searchNote){
-      const previous=total?" Showing "+shown+" of "+total+" previous results.":"";
+      const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
       status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
       return;
     }
@@ -4249,7 +4240,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function metaText(result){
     const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
@@ -4277,8 +4268,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const source=document.createElement("a");
     source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
     updateSourceLink(source,result);info.append(source);
+    const discoveryOnly=result.discovery_only===true||result.kind==="book";
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
-    const actions=document.createElement("div");actions.className="queue-actions";actions.append(add);
+    const actions=document.createElement("div");actions.className="queue-actions";if(!discoveryOnly)actions.append(add);
     const copy=document.createElement("button");copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
     const link=document.createElement("input");link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+result.id;link.setAttribute("aria-label","Canonical magnet link");
     copy.addEventListener("click",async()=>{
@@ -4291,7 +4283,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     actions.append(copy);info.append(link);
     const request_id="magnet-"+Date.now()+"-"+Math.random().toString(36).slice(2);
     const cast=document.createElement("button");cast.type="button";cast.className="tiny secondary";cast.textContent="Cast now";
-    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");actions.append(cast);
+    cast.setAttribute("aria-label","Cast "+(result.title||"Open media")+" when downloaded");if(!discoveryOnly)actions.append(cast);
     const submit=async intent=>{
       if(!alive()||(!intent&&add.disabled))return;
       // Cached readiness is advisory; the authenticated server admits or rejects the request.
@@ -4309,10 +4301,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     };
     add.addEventListener("click",()=>submit(null));
     cast.addEventListener("click",()=>castRows([submit]));
-    row.castNow=submit;
+    // #9117: with no qualified download worker these can only fail; Copy still works.
+    if(linkCapabilities.magnet===false){add.disabled=cast.disabled=true;add.title=cast.title="No download worker is available; copy the magnet instead."}
+    if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
-    row.append(info,actions,pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4398,9 +4392,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         meta.textContent=[typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"",person?"Cast match":work.match_rank===2?"Exact title":work.match_rank===1?"Title match":"Catalogue match","Catalogue metadata · file availability not established"].filter(Boolean).join(" · ");
         const details=document.createElement("details"),summary=document.createElement("summary");
         details.className="find-work-details";
-        if(typeof work.identity_id==="string"&&work.identity_id.length<=80){
-          details.dataset.workId=work.identity_id;details.open=previousWorks.get(work.identity_id)===true;
-        }
+        // #9109: every card keeps its open state across redraws, with or without a catalogue id.
+        const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
+        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
@@ -4420,6 +4414,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(work.details_source==="TMDB"&&typeof work.description==="string"){
           const synopsis=document.createElement("p");synopsis.textContent=work.description.slice(0,500);details.append(synopsis);
         }
+        // Only TMDB-matched films: that marker means a key is saved and title lookups are on.
+        if(kind==="film"&&work.details_source==="TMDB")addCardWatch(details,work.title+year);
         const page=workCataloguePage(work);
         if(page){
           const link=document.createElement("a");
@@ -4436,6 +4432,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         group.append(credit);
       }
       sections.push(group);
+    }
+    if(sections.length){
+      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
     workBox.replaceChildren(...sections);applyWorkKind();
   }
@@ -4464,12 +4463,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
+    if(result.source==="Internet Archive books"||(result.provider==="archive_texts"&&result.source==="Cached Internet Archive books"))return "archive_texts";
     if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
     return "";
   }
   function updateSourceLink(anchor,result){
     const provider=catalogueId(result);
-    const url=provider==="archive"&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
+    const url=(provider==="archive"||provider==="archive_texts")&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
       ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
       :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
     anchor.href=url;anchor.hidden=!url;
@@ -4527,7 +4527,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function coverageNote(response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["webtorrent","WebTorrent"]];
+    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
     const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
@@ -4592,14 +4592,36 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
       (kindBox||status).after(watchBox);
     }
-    for(const p of data.providers.slice(0,8)){
+    watchLinks(watchBox,data.providers,false);
+  }
+  function watchLinks(box,providers,named){
+    for(const p of providers.slice(0,8)){
       let url=null;
       try{url=new URL(p&&p.link)}catch(error){continue}
       if(url.protocol!=="https:"||typeof p.provider!=="string"||!p.provider)continue;
       const a=document.createElement("a");a.className="find-watch-chip";a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";
-      a.textContent=p.provider;a.title=(watchOffer[p.offer_type]||"Watch")+" · data from TMDB";
-      watchBox.append(a);
+      const offer=watchOffer[p.offer_type]||"Watch";
+      a.textContent=named?p.provider+" · "+offer:p.provider;a.title=offer+" · data from TMDB";
+      box.append(a);
     }
+  }
+  // #9100: each film card says where it can be watched, asked only when the card is opened.
+  const cardWatch=new Map();
+  function addCardWatch(details,q){
+    const box=document.createElement("div");box.className="find-watch";
+    box.setAttribute("role","group");box.setAttribute("aria-label","Where to watch");details.append(box);
+    details.addEventListener("toggle",async()=>{
+      if(!details.open||box.dataset.asked)return;
+      box.dataset.asked="1";
+      let providers=cardWatch.get(q);
+      if(!providers){
+        try{providers=(await post("/api/find/watch",{q,kind:"film"})).providers}catch(error){}
+        if(!Array.isArray(providers)){delete box.dataset.asked;return}
+        if(providers.length)cardWatch.set(q,providers);
+      }
+      watchLinks(box,providers,true);
+      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+    });
   }
   async function drain(){
     if(busy||!pending)return;
@@ -4633,7 +4655,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
           row._title.textContent=result.title||"Open media";
           row._meta.textContent=metaText(result);
         }
-        searchNote=progressRows.size?progressRows.size+" results found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
         applyKind();
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
@@ -4704,10 +4726,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues, not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
+      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue results. "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
     }catch(err){

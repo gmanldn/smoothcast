@@ -337,7 +337,7 @@ def test_find_errors_never_hide_admission_or_invent_availability(status, monkeyp
     def lookup(name):
         return [{"kind": "film", "title": name}]
 
-    if status == 503:
+    if status in (429, 503):
         result = links.magnet_discovery_response(search, "Example Film", None,
                                                  lookup, lambda: False)
         assert result["work"]["title"] == "Example Film"

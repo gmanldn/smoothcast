@@ -82,8 +82,9 @@ def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
         lookup=fake(("film", "Example Film trailer")))
 
 
-@pytest.mark.parametrize("status", [502, 503, 504])
-def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
+@pytest.mark.parametrize("status", [429, 502, 503, 504])
+def test_catalogue_outage_returns_independent_work_not_false_no_match(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
@@ -95,17 +96,19 @@ def test_catalogue_outage_returns_independent_work_not_false_no_match(status):
 
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
-def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status):
+def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status, monkeypatch):
+    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
-    lookup = fake(("film", "Other Film")) if status == 503 else fake(("film", "Example Film"))
+    lookup = fake(("film", "Other Film")) if status in (429, 503) else fake(("film", "Example Film"))
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
     assert exc.value.status == status
 
 
-def test_revocation_during_metadata_lookup_prevents_partial_response():
+@pytest.mark.parametrize("status", [429, 503])
+def test_revocation_during_metadata_lookup_prevents_partial_response(status):
     revoked = False
 
     def lookup(name):
@@ -114,7 +117,7 @@ def test_revocation_during_metadata_lookup_prevents_partial_response():
         return [{"kind": "film", "title": name}]
 
     def search():
-        raise la.LinkError(503, "fixture failure")
+        raise la.LinkError(status, "fixture failure")
 
     with pytest.raises(la.LinkError) as exc:
         la.magnet_discovery_response(search, "Example Film", None, lookup, lambda: revoked)
@@ -217,64 +220,67 @@ const entries=[
   {kind:"film",title:""},{kind:"invalid",title:"Example"}
 ];
 showWorks(entries);
-assert.equal(workBox.children.length,4);
-assert.deepEqual(workBox.children.map(x=>x.dataset.kind),["film","show","music","book"]);
-assert.equal(workBox.children[0].children[1].children.length,1);
-const film=workBox.children[0].children[1].children[0].children[0];
+// #9117: the cards carry their own heading above the four category groups.
+assert.equal(workBox.children[0].textContent,"Titles found online");
+const groups=()=>workBox.children.filter(x=>x.dataset.kind);
+assert.equal(groups().length,4);
+assert.deepEqual(groups().map(x=>x.dataset.kind),["film","show","music","book"]);
+assert.equal(groups()[0].children[1].children.length,1);
+const film=groups()[0].children[1].children[0].children[0];
 assert.equal(film.children[0].children[0].className,"find-work-noposter");
 assert.equal(film.children[0].children[2].textContent,"Example (2012)");
-assert.equal(workBox.children[1].children[1].children[0].children[0].children[0].children[0].tag,"strong");
+assert.equal(groups()[1].children[1].children[0].children[0].children[0].children[0].tag,"strong");
 assert.equal(film.children[2].href,"https://itunes.apple.com/gb/movie/example/id123");
 assert.equal(film.children[2].rel,"noopener noreferrer");
-assert.ok(workBox.children[2].children[1].children[0].children[0].children[0].children[0].textContent.includes("Artist"));
+assert.ok(groups()[2].children[1].children[0].children[0].children[0].children[0].textContent.includes("Artist"));
 film.open=true;
-workBox.children[0].open=false;
+groups()[0].open=false;
 showWorks(entries);
-assert.equal(workBox.children[0].open,false);
-assert.equal(workBox.children[0].children[1].children[0].children[0].open,true);
+assert.equal(groups()[0].open,false);
+assert.equal(groups()[0].children[1].children[0].children[0].open,true);
 assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com/gb/movie/example/id124"}),"");
 assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"https://music.apple.com/gb/album/example/id4?i=123"}),"https://music.apple.com/gb/album/example/id4?i=123");
 assert.equal(workCataloguePage({identity_id:"apple:song:123",catalogue_url:"https://music.apple.com/gb/album/example/id4?i=123&next=https://example.invalid"}),"");
 assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com.evil/gb/movie/example/id123"}),"");
 kindFilter="music";applyWorkKind();
-assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
+assert.deepEqual(groups().filter(x=>!x.hidden).map(x=>x.dataset.kind),["music"]);
 kindFilter="";
 showWorks([{kind:"show",title:"Example"}],{film:"unavailable",show:"searched",music:"partial",book:"not_searched"});
-assert.equal(workBox.children.length,4);
-assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · live lookup unavailable");
-assert.equal(workBox.children[0].children[1].children[0].textContent,"No recognised works returned; metadata coverage is incomplete.");
-assert.equal(workBox.children[2].children[0].textContent,"Music · recognised works (0) · partial coverage");
-assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · live lookup not checked");
+assert.equal(groups().length,4);
+assert.equal(groups()[0].children[0].textContent,"Movies · recognised works (0) · live lookup unavailable");
+assert.equal(groups()[0].children[1].children[0].textContent,"No recognised works returned; metadata coverage is incomplete.");
+assert.equal(groups()[2].children[0].textContent,"Music · recognised works (0) · partial coverage");
+assert.equal(groups()[3].children[0].textContent,"Books · recognised works (0) · live lookup not checked");
 showWorks([],{film:"searched",show:"searched",music:"searched",book:"searched"});
-assert.equal(workBox.children.length,4);
-assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (0) · no matches");
-assert.equal(workBox.children[0].children[1].children[0].textContent,"No matching works from the checked metadata sources.");
+assert.equal(groups().length,4);
+assert.equal(groups()[0].children[0].textContent,"Movies · recognised works (0) · no matches");
+assert.equal(groups()[0].children[1].children[0].textContent,"No matching works from the checked metadata sources.");
 kindFilter="film";applyWorkKind();
-assert.deepEqual(workBox.children.filter(x=>!x.hidden).map(x=>x.dataset.kind),["film"]);
+assert.deepEqual(groups().filter(x=>!x.hidden).map(x=>x.dataset.kind),["film"]);
 kindFilter="";showWorks([]);
 showWorks([{kind:"film",title:"Example Film",year:1999}],{film:"searched",show:"searched",music:"searched",book:"partial"});
-assert.equal(workBox.children.length,4);
-assert.equal(workBox.children[0].children[0].textContent,"Movies · recognised works (1)");
-assert.equal(workBox.children[0].open,true);
-assert.equal(workBox.children[1].open,false);
-assert.equal(workBox.children[3].children[0].textContent,"Books · recognised works (0) · partial coverage");
+assert.equal(groups().length,4);
+assert.equal(groups()[0].children[0].textContent,"Movies · recognised works (1)");
+assert.equal(groups()[0].open,true);
+assert.equal(groups()[1].open,false);
+assert.equal(groups()[3].children[0].textContent,"Books · recognised works (0) · partial coverage");
 showWorks([]);
 showWorks([],{film:"unavailable",show:"searched",music:"searched",book:"searched"});
-assert.equal(workBox.children[0].open,false);
+assert.equal(groups()[0].open,false);
 const cast=[{kind:"film",title:"Elf",year:2003,match_rank:0,matched_person:"Will Ferrell"}];
 showWorks(cast,{film:"searched",show:"searched",music:"searched",book:"searched"});
-assert.equal(workBox.children[0].open,true,"newly populated filmography opens");
-const castDetails=workBox.children[0].children[1].children[0].children[0];
+assert.equal(groups()[0].open,true,"newly populated filmography opens");
+const castDetails=groups()[0].children[1].children[0].children[0];
 assert.equal(castDetails.children[0].children[2].textContent,"Elf (2003) · Featuring Will Ferrell");
 assert.ok(castDetails.children[1].textContent.includes("Cast match"));
 assert.ok(castDetails.children[1].textContent.includes("file availability not established"));
-workBox.children[0].open=false;
+groups()[0].open=false;
 showWorks(cast);
-assert.equal(workBox.children[0].open,false,"do not reopen a deliberately collapsed result group");
+assert.equal(groups()[0].open,false,"do not reopen a deliberately collapsed result group");
 showWorks([{kind:"film",title:"Other film",match_rank:0}]);
-assert.ok(workBox.children[0].children[1].children[0].children[0].children[1].textContent.includes("Catalogue match"));
+assert.ok(groups()[0].children[1].children[0].children[0].children[1].textContent.includes("Catalogue match"));
 showWorks([]);
-assert.ok(workBox.hidden&&workBox.children.length===0);
+assert.ok(workBox.hidden&&groups().length===0);
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
                    check=True, text=True, timeout=10)

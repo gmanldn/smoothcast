@@ -11,6 +11,7 @@ def panel_html() -> str:
 <div class="host-setting-grid">
 <label class="host-setting" for="magnetSettingArchive"><strong>Internet Archive catalogue</strong><input id="magnetSettingArchive" type="checkbox" aria-describedby="magnetArchiveHelp"><span id="magnetArchiveHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds public-domain and openly licensed films held by the Internet Archive. <span id="magnetHealthArchive"></span></span></label>
 <label class="host-setting" for="magnetSettingWebtorrent"><strong>WebTorrent open films</strong><input id="magnetSettingWebtorrent" type="checkbox" aria-describedby="magnetWebtorrentHelp"><span id="magnetWebtorrentHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds the reviewed WebTorrent open-film catalogue to Find results. <span id="magnetHealthWebtorrent"></span></span></label>
+<label class="host-setting" for="magnetSettingBooks"><strong>Internet Archive books</strong><input id="magnetSettingBooks" type="checkbox" aria-describedby="magnetBooksHelp"><span id="magnetBooksHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds public-domain and openly licensed books on the Internet Archive as copy-only magnet links in Find. Book downloads are not supported yet. <span id="magnetHealthBooks"></span></span></label>
 <label class="host-setting" for="magnetSettingLimit"><strong>Maximum search results</strong><input id="magnetSettingLimit" type="number" min="1" max="50" step="1" required aria-describedby="magnetLimitHelp"><span id="magnetLimitHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: keep Find short on a phone, or raise it to see more candidates (1 to 50 combined results; live catalogue work is separately bounded).</span></label>
 <label class="host-setting" for="magnetSettingDht"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox" aria-describedby="magnetDhtHelp"><span id="magnetDhtHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds peers without any tracker, so downloads still start when trackers are down. Default on; needs a qualified peer-capable worker.</span></label>
 </div>
@@ -127,6 +128,7 @@ function renderMagnetSettings(data){
   if(!policy)return;
   $("magnetSettingArchive").checked=policy.archive;
   $("magnetSettingWebtorrent").checked=policy.webtorrent;
+  $("magnetSettingBooks").checked=policy.archive_texts;
   $("magnetSettingDht").checked=policy.dht;
   $("magnetSettingLimit").value=String(policy.result_limit);
   if(Number.isSafeInteger(data.tracker_limit)&&data.tracker_limit>0)magnetTrackerLimit=data.tracker_limit;
@@ -135,7 +137,7 @@ function renderMagnetSettings(data){
   renderMagnetHealth(health);
 }
 function renderMagnetHealth(health){
-  for(const [key,id] of [["archive","magnetHealthArchive"],["webtorrent","magnetHealthWebtorrent"]]){
+  for(const [key,id] of [["archive","magnetHealthArchive"],["archive_texts","magnetHealthBooks"],["webtorrent","magnetHealthWebtorrent"]]){
     const row=health[key];if(!row){$(id).textContent="";continue}
     const when=row.last_success?new Date(row.last_success*1000).toLocaleString():"Not yet verified";
     $(id).textContent=row.origin+" · "+(row.ready?"Ready to try":"Cooling down")+" · Last success: "+when;
@@ -185,7 +187,7 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
   const lists=trackerListChoice();
   if(Object.keys(lists).length&&!Object.values(lists).some(Boolean)){status.textContent="Keep at least one published tracker list on.";return}
   magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
-  const policy={archive:$("magnetSettingArchive").checked,webtorrent:$("magnetSettingWebtorrent").checked,
+  const policy={archive:$("magnetSettingArchive").checked,archive_texts:$("magnetSettingBooks").checked,webtorrent:$("magnetSettingWebtorrent").checked,
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
     trackers:merged.entries,
     use_harvested_trackers:$("magnetSettingHarvested").checked};

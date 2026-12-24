@@ -2750,7 +2750,7 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == policy
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
-    assert set(decode(body)["health"]) == {"archive", "webtorrent"}
+    assert set(decode(body)["health"]) == {"archive", "archive_texts", "webtorrent"}
     # The dedicated host route accepts the entire bounded tracker list, even
     # when its JSON exceeds the generic action body limit.
     many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(32)]
@@ -3042,6 +3042,33 @@ def test_page_fingerprint_covers_static_injected_client_assets(monkeypatch):
     monkeypatch.setattr(portal.portal_pwa, "REGISTER_HEAD", portal.portal_pwa.REGISTER_HEAD + "<!--changed-->")
     assert portal.page_build.__wrapped__() != before
 
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_find_metadata_survives_missing_magnet_adapter(rig, monkeypatch, stream):
+    rig.server.link_jobs = None
+    rig.server.link_readiness_provider = None
+    rig.server.find_lookup = lambda name: [{"kind": "film", "title": name, "year": 1996}]
+    monkeypatch.setattr(portal.link_acquisition.magnet_catalogue, "cached_results", lambda *args: [])
+    token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
+    cookie, origin = f"sc_portal_session={token}", f"http://{rig.host}"
+    path = "/api/search/magnets" + ("/stream" if stream else "")
+    denied, _, _ = rig.request("POST", path, {"q": "Open film"}, cookie=cookie, origin=origin)
+    assert denied == 403
+    status, body, _ = rig.request("POST", path, {"q": "Open film"},
+                                  cookie=cookie, csrf=csrf, origin=origin)
+    assert status == 200
+    if stream:
+        events = body.decode("utf-8").split("\n\n")
+        final = next(event for event in events if event.startswith("event: final\n"))
+        payload = json.loads(final.split("\ndata: ", 1)[1])
+        assert any(event.startswith("event: done") for event in events)
+    else:
+        payload = decode(body)
+    assert payload["results"] == [] and payload["discovery_error"]
+    assert payload["works"][0]["title"] == "Open film"
+    assert payload["works"][0]["kind"] == "film"
+    assert payload["metadata_coverage"]["film"] == "not_searched"
 
 
 def test_progressive_magnet_search_streams_sources_and_final_metadata(rig):

@@ -57,7 +57,7 @@ def mock_torrent(monkeypatch, tmp_path):
     assert probe.save(provider.launcher, probe.Qualification(
         True, dict.fromkeys(probe.CHECKS, "pass"), "synthetic test receipt"), paths)
     policy = magnet_sources.Policy(tmp_path / "policy.json")
-    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "trackers": []})
+    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
     registry = magnet_sources.Registry(tmp_path / "sources.json")
     book = tracker_book.Book(tmp_path / "trackers.json")
     assert book.set_enabled(False)

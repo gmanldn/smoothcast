@@ -390,6 +390,8 @@ py-modules = [
     "mesh_acquisition_store",
     "mesh_acquisition_transfer",
     "mesh_authority",
+    "mesh_backup",
+    "mesh_backup_node",
     "mesh_beacon",
     "mesh_cache",
     "mesh_cache_forget",
@@ -832,6 +834,10 @@ smoothcast_assets = ["local.cast-control.png"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-q"
+# Hosted runs use pytest-timeout's thread method (180 s), which under xdist ends the worker with
+# no traceback ("node down: Not properly terminated"). faulthandler writes every thread's stack
+# to the real stderr first, without ending or failing the test (#9075).
+faulthandler_timeout = 150
 # Passing tests delete their own tmp_path at once and an all-green session removes its
 # basetemp; only failures are kept (3 sessions) so /tmp tmpfs cannot fill (#3640).
 tmp_path_retention_policy = "failed"
@@ -1112,6 +1118,8 @@ files = [
     "src/mesh_acquisition_pacing.py",
     "src/mesh_acquisition_rpc.py",
     "src/mesh_acquisition_store.py",
+    "src/mesh_backup.py",
+    "src/mesh_backup_node.py",
     "src/mesh_beacon.py",
     "src/mesh_cache.py",
     "src/mesh_cache_forget.py",

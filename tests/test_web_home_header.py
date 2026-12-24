@@ -300,6 +300,41 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
 
 @pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
                     reason="explicit opt-in: installed Playwright Chromium")
+def test_full_desktop_masthead_absorbs_wider_text_without_sideways_scrolling(server):
+    """#9073: CI fonts are wider than a developer's; letter-spacing stands in for them."""
+    from playwright.sync_api import sync_playwright
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 961, "height": 900}, service_workers="block",
+                                    java_script_enabled=False)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            page.evaluate("""() => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                document.getElementById("updateBtn").textContent = "Update available";
+                document.getElementById("barTransferCount").textContent = "2 transfers";
+                document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                for (const id of ["updateBtn", "barTransfers", "barNow"]) document.getElementById(id).hidden = false;
+                const wide = document.createElement("style");
+                wide.textContent = "#appBar *{letter-spacing:.05em!important}";
+                document.head.append(wide);
+            }""")
+            for width in (961, 1024):
+                page.set_viewport_size({"width": width, "height": 900})
+                assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
+        finally:
+            browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("width", [390, 760, 1024, 1440])
 def test_room_cast_target_dialog_is_centred_and_does_not_resize_masthead(server, scheme, width):

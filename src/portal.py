@@ -2298,7 +2298,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "upload_lane_busy" if created.get("queue_reason") == "cast_lane_busy"
                         else "upload_queue_requested" if created.get("queue_only")
                         else "upload_cast_lane")
-                portal_pool.note_started(self.server, created.get("id"), token)
+                portal_pool.note_started(self.server, created.get("id"), token, storage_only=storage_only)
                 # #4000 ruling 3: the browser's media-header length, until the host's probe confirms it.
                 cast_first_paint.remember_upload(self.server, created.get("id"), body.get("duration"))
             except PortalRequestError as exc:
@@ -2543,7 +2543,7 @@ class _Handler(BaseHTTPRequestHandler):
             unavailable = ("Magnet discovery is unavailable in this room."
                            if handler_name in {"search_magnets", "search_magnets_stream"}
                            else guest_messages.YOUTUBE_OFF)
-            if not callable(search):
+            if not callable(search) and handler_name == "search_youtube":
                 return self._error(503, unavailable)
             stream_gone = [False]
             stream_lock = threading.Lock()  # #8820: early works and source events share the stream
@@ -2566,6 +2566,11 @@ class _Handler(BaseHTTPRequestHandler):
                 # Read-only discovery can use a qualified HTTPS provider even
                 # if there is no peer-capable or storage-backed download worker.
                 def discover():
+                    if not callable(search):
+                        query = body.get("q")
+                        if not isinstance(query, str) or not 3 <= len(query.strip()) <= 200:
+                            raise link_acquisition.LinkError(400, "Enter a search of 3 to 200 characters.")
+                        raise link_acquisition.LinkError(503, unavailable)
                     if jobs is not None:
                         return (search(owner, body.get("q"), on_source=on_source)
                                 if progressive else search(owner, body.get("q")))

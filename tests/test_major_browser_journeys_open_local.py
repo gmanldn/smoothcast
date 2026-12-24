@@ -132,7 +132,7 @@ class Journey:
                     return
             except (ValueError, AttributeError):
                 pass
-        self.sent.append(f"{request.method} {request.url}")
+        self.sent.append(f"{request.method} {request.url} {(request.post_data or '')[:120]}".rstrip())
 
     def scrub(self, seconds: float) -> None:
         self.page.eval_on_selector("#openLocalSeek", """(el, value) => {
@@ -144,7 +144,7 @@ class Journey:
         }""", seconds)
 
     def finish(self) -> None:
-        leaked = [entry for entry in self.sent if not entry.split("?", 1)[0].endswith(BACKGROUND)]
+        leaked = [entry for entry in self.sent if not entry.split()[1].split("?", 1)[0].endswith(BACKGROUND)]
         assert leaked == [], f"local playback sent room requests: {leaked}"
         assert (self.room.app.now_playing, self.room.app.state, len(self.room.app.queue)) == self.before
         self.guest.assert_clean()
