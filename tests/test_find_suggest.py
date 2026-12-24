@@ -145,7 +145,7 @@ def test_a_newer_request_cancels_the_older_one_and_failures_give_no_rows():
 
 
 def test_outbound_lookups_are_rate_bounded_and_cached():
-    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0), Catalogue()
+    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0, sleep=lambda _: None), Catalogue()
     for number in range(10):
         lookups.search("s", find_suggest.wikidata_url(f"alien {number}"), lambda _: catalogue)
     assert len(catalogue.urls) == 6
@@ -275,7 +275,7 @@ def test_typed_operators_never_reach_the_film_only_search():
 def test_the_film_fill_leaves_the_main_search_its_budget_while_someone_types():
     """#9297: two film reads a keystroke emptied the bucket, so the finished title got nothing."""
     now = [0.0]
-    lookups = find_suggest.Lookups(clock=lambda: now[0])
+    lookups = find_suggest.Lookups(clock=lambda: now[0], sleep=lambda _: None)
     main, films = [], []
 
     def fetch(url):
@@ -295,3 +295,43 @@ def test_the_film_fill_leaves_the_main_search_its_budget_while_someone_types():
         text = f"other {number}"
         lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
     assert len(films) <= 12
+
+
+@pytest.mark.parametrize("title", ["alien", "jurassic", "the godfather"])
+def test_the_finished_word_gets_its_film_fill_at_a_steady_typing_pace(title):
+    """#9297: a refused fill-in spent a token, so only the first two prefixes were ever filled."""
+    now, typing = [0.0], [True]
+    lookups = find_suggest.Lookups(
+        clock=lambda: now[0],
+        # While someone types, the next key supersedes a waiting read before time passes.
+        sleep=lambda seconds: None if typing[0] else now.__setitem__(0, now[0] + seconds))
+    main, films = [], []
+
+    def fetch(url):
+        if "gsrsort=" in url:
+            films.append(url)
+            return {"query": {"pages": {}}}
+        main.append(url)
+        return {"search": []}
+
+    typed = [title[:size] for size in range(3, len(title) + 1) if title[size - 1] != " "]
+    for text in typed:
+        typing[0] = text != typed[-1]
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+        now[0] += 0.33
+    assert main[-1] == find_suggest.wikidata_url(title)
+    assert sorted(films[-2:]) == sorted(find_suggest.film_prefix_urls(title))  # read in parallel
+
+
+def test_a_superseded_wait_for_budget_leaves_without_spending():
+    newer = []
+
+    def supersede(_seconds):
+        if not newer:
+            newer.append(lookups.search("s", find_suggest.wikidata_url("alien 0"), lambda _: catalogue))
+
+    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0, sleep=supersede), Catalogue()
+    for number in range(6):  # empties the main budget; "alien 0" stays cached
+        lookups.search("s", find_suggest.wikidata_url(f"alien {number}"), lambda _: catalogue)
+    assert lookups.search("s", find_suggest.wikidata_url("alien 9"), lambda _: catalogue) == []
+    assert newer[0] and len(catalogue.urls) == 6
