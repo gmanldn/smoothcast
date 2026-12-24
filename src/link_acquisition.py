@@ -1126,7 +1126,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
         results = {}
-        for provider, budget in magnet_provider_defs.search_plan(policy, SEARCH_SECONDS):
+        plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
+        for provider, budget in plan:
             search = adapters[provider]
             if provider == "webtorrent":
                 terms = set(re.findall(r"[^\W_]+", text.casefold()))
@@ -1205,7 +1206,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         partial_sources = set()
         failure = None
         # Stable provider priority, regardless of completion order.
-        for provider, _, _ in providers:
+        for provider, _ in plan:
             if provider in results:
                 partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
@@ -1668,13 +1669,18 @@ class CommandProvider:
         self._warm_public_catalogue(policy)
         return found
 
-    def _warm_public_catalogue(self, policy):
+    def maintain_public_catalogue(self, active):
+        """Room maintenance may refresh reviewed identities without a user query."""
+        if active() and self.magnet_search_available():
+            self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
+
+    def _warm_public_catalogue(self, policy, *, active=lambda: True):
         if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
         def enabled():
-            return (self.launcher == launcher and str(self.archive_curl) == curl
+            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
                     and self.magnet_search_available()
                     and magnet_sources.Policy().read().get("webtorrent") is True)
 
@@ -1892,10 +1898,10 @@ class CommandProvider:
             stage("resolving")
             self._run(tool, [*common, "--bt-metadata-only=true", "--bt-save-metadata=true",
                              "--", source.url], directory, cancelled, progress, deadline)
-            metadata = directory / (source.identity + ".torrent")
-            if not metadata.is_file() or metadata.is_symlink() or metadata.stat().st_size > 2 * 1024**2:
+            torrent_file = directory / (source.identity + ".torrent")
+            if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
-            selected = inspect_torrent(metadata.read_bytes(), source.identity)
+            selected = inspect_torrent(torrent_file.read_bytes(), source.identity)
             if selected.size > limit:
                 raise LinkError(413, "The download is larger than its allowance.")
             clean = directory / "verified-source.torrent"

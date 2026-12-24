@@ -90,6 +90,14 @@ def test_unsafe_directory_or_service_name_refuses(private):
         pytest.fail("public directory admitted")
 
 
+@pytest.mark.parametrize("flag", ["O_NOFOLLOW", "O_DIRECTORY"])
+def test_missing_open_flag_refuses_before_touching_the_directory(private, monkeypatch, flag):
+    monkeypatch.delattr(os, flag)
+    monkeypatch.setattr(Path, "lstat", lambda self: pytest.fail("directory inspected"))
+    with pytest.raises(OSError, match="fence unavailable"), reserve(private, "mesh"):
+        pytest.fail("unsupported platform admitted")
+
+
 @pytest.mark.parametrize("when", ["first_open", "lock_open"])
 def test_directory_replacement_cannot_redirect_lock_creation(private, monkeypatch, when):
     original_open = os.open
