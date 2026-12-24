@@ -553,7 +553,7 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
             host = _settled_host(browser, room, (width, 900))
             page = host.page
             _select_group(page, "roomAccessPanel")
-            links, trackers = page.locator("#magnetLinkRows input"), page.locator("#magnetTrackerTicks input")
+            links, trackers = page.locator("#magnetLinkRows li>label input"), page.locator("#magnetTrackerTicks input")
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input').length >= 20")
             assert links.count() == 8 and all(box.is_checked() for box in links.all())
             ticked = sum(box.is_checked() for box in trackers.all())
@@ -562,21 +562,33 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
             url = extra.evaluate("el => el.closest('label').textContent")
             extra.check()
             links.first.uncheck()
+            shared = page.locator("#magnetLinkRows .tracker-row-actions input")
+            assert shared.count() == 8 and all(box.is_checked() for box in shared.all())
+            page.locator("#magnetLinkRows button[aria-label^='Edit ']").nth(2).click()
+            page.locator("#magnetLinkUrl").fill("https://private.example/s?passkey=abc123&q={query}")
+            page.locator("#magnetLinkAdd").click()
+            assert not shared.nth(2).is_checked(), "an edited address is hidden from guests"
+            page.locator("#magnetLinkName").fill("Mine")
+            page.locator("#magnetLinkUrl").fill("https://mine.example/?q={query}")
+            page.locator("#magnetLinkAdd").click()
+            assert not shared.nth(8).is_checked(), "an added address is hidden from guests"
+            shared.nth(8).check()
             page.locator("#magnetSettingsSave").click()
             page.wait_for_function("() => document.getElementById('magnetSettingsStatus').textContent.startsWith('Saved')")
             assert page.evaluate("() => ['magnetLinkRows','magnetTrackerTicks'].every(id => {"
                                  " const el = document.getElementById(id); return el.scrollWidth <= el.clientWidth + 1; })")
             page.reload()
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input:checked').length === 9")
-            assert page.locator("#magnetLinkRows input:checked").count() == 7
-            assert not page.locator("#magnetLinkRows input").first.is_checked()
+            assert links.count() == 9 and page.locator("#magnetLinkRows li>label input:checked").count() == 8
+            assert not links.first.is_checked()
+            assert [box.is_checked() for box in shared.all()] == [True, True, False] + [True] * 6
             assert url in page.evaluate("() => trackerDraft()")
             page.locator('nav a[href="#findPanel"]').first.click()
             page.locator("#findInput").fill("a b&c")
             page.locator("#magnetSearch").click()
             link = page.locator("#magnetSearchLinks a")
             link.first.wait_for(state="visible")
-            assert link.count() == 7 and "Search Internet Archive" not in link.all_inner_texts()
+            assert link.count() == 8 and "Search Internet Archive" not in link.all_inner_texts()
             assert [link.first.get_attribute(k) for k in ("target", "rel")] == ["_blank", "noopener noreferrer"]
             assert link.first.get_attribute("href") == (
                 "https://www.archive.org/search.php?query=a%20b%26c%20AND%20collection%3Afeature_films")
@@ -586,8 +598,11 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
 
 
 def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monkeypatch):
-    """#9139: guests may use the links; editing them stays with the host."""
+    """#9139: guests may use the links; editing them stays with the host, as does a private address."""
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    store = magnet_sources.SearchLinks()
+    store.save([*store.read(), {"name": "Private club", "on": True,
+                                "url": "https://private.example/s?passkey=abc123&q={query}"}])
     room = Room([])
     room.server.link_readiness_provider = FixtureProvider()
     room.server.library_search_stream = lambda text, limit: iter(
@@ -602,6 +617,8 @@ def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monke
             link = page.locator("#magnetSearchLinks a")
             link.first.wait_for(state="visible")
             assert link.count() == 8 and link.first.inner_text() == "Search Internet Archive"
+            served = page.evaluate("() => fetch('/api/find/links').then(r => r.text())")
+            assert "abc123" not in served and "Private club" not in served and "Internet Archive" in served
             assert not page.locator("#magnetSettingsPanel").is_visible()
             assert page.evaluate("document.documentElement.scrollWidth") <= 320
             guest.assert_clean()

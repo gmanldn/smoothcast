@@ -442,6 +442,8 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .host-setting.magnet-link-field>input{grid-column:1;grid-row:auto;justify-self:stretch}
 #magnetSettingsPanel .tracker-heading h6{margin:0;font-size:.88rem}
 #magnetSettingsPanel .magnet-ticks label{display:flex;flex:1 1 220px;align-items:center;gap:var(--sc-space-md);min-width:0;min-height:44px;margin:0;padding:0}
+#magnetSettingsPanel .magnet-ticks .tracker-row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--sc-space-sm)}
+#magnetSettingsPanel .magnet-ticks .tracker-row-actions label{flex:0 0 auto}
 #magnetSettingsPanel .magnet-ticks input{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
 #magnetSettingsPanel .magnet-ticks span{min-width:0;overflow-wrap:anywhere;color:var(--text);font-size:.86rem}
 #magnetSettingsPanel .magnet-ticks small{display:block;margin:0;font-size:.74rem}

@@ -23,6 +23,7 @@ DEFAULT_SEARCH_LINKS = (
     ("LinuxTracker", "https://linuxtracker.org/torrents/?q={query}"),
     ("FOSS Torrents", "https://fosstorrents.com/search/?query={query}"),
 )
+_PUBLIC_URLS = frozenset(url for _, url in DEFAULT_SEARCH_LINKS)
 
 
 def _search_url(value: object) -> str:
@@ -49,13 +50,16 @@ def validate_search_links(value: object) -> list[dict]:
         raise ValueError(f"Supply no more than {MAX_SEARCH_LINKS} torrent search links.")
     clean: dict[str, dict] = {}
     for item in value:
-        if not isinstance(item, dict) or set(item) != {"name", "url", "on"} or type(item["on"]) is not bool:
+        if (not isinstance(item, dict) or set(item) - {"guests"} != {"name", "url", "on"}
+                or any(type(item[key]) is not bool for key in ("on", "guests") if key in item)):
             raise ValueError("Each torrent search link needs a name, a link and a tick box.")
         name = item["name"].strip() if isinstance(item["name"], str) else ""
         if not 1 <= len(name) <= MAX_LINK_NAME or not name.isprintable():
             raise ValueError(f"Name each torrent search link in 1 to {MAX_LINK_NAME} characters.")
         url = _search_url(item["url"])
-        clean.setdefault(url, {"name": name, "url": url, "on": item["on"]})
+        # An address of the owner's own may carry a passkey: guests see it only once ticked for them.
+        clean.setdefault(url, {"name": name, "url": url, "on": item["on"],
+                               "guests": item.get("guests", url in _PUBLIC_URLS)})
     return list(clean.values())
 
 
@@ -70,12 +74,14 @@ class SearchLinks:
         try:
             return validate_search_links(self.store.read().get("links"))
         except ValueError:
-            return [{"name": name, "url": url, "on": True} for name, url in DEFAULT_SEARCH_LINKS]
+            return [{"name": name, "url": url, "on": True, "guests": True}
+                    for name, url in DEFAULT_SEARCH_LINKS]
 
     def save(self, value: list[dict]) -> bool:
         return self.store.write({"links": value})
 
 
 def shared_snapshot() -> dict:
-    """What anyone who may search sees: the ticked links only. Editing stays with the host."""
-    return {"search_links": [link for link in SearchLinks().read() if link["on"]]}
+    """What anyone who may search sees: ticked links the host shows to guests. Editing stays with the host."""
+    return {"search_links": [{key: link[key] for key in ("name", "url", "on")}
+                             for link in SearchLinks().read() if link["on"] and link["guests"]]}

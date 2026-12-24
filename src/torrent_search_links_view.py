@@ -3,7 +3,7 @@ from __future__ import annotations
 
 SETTINGS_HTML = """<div class="tracker-manager">
 <div class="tracker-heading"><h5>Torrent search links</h5><span id="magnetLinkCount" class="field-hint"></span></div>
-<p class="field-hint">Ticked links appear in Find, under Magnet search results, as “Search …” links that open in your browser. SmoothCast never fetches them. The starting list is open and lawful catalogues.</p>
+<p class="field-hint">Ticked links appear in Find, under Magnet search results, as “Search …” links that open in your browser. SmoothCast never fetches them. Guests see a link you add only after you tick Show to guests. The starting list is open and lawful catalogues.</p>
 <ul id="magnetLinkRows" class="magnet-ticks" aria-label="Torrent search links"></ul>
 <label class="host-setting magnet-link-field" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" type="text" maxlength="60" autocomplete="off"></label>
 <label class="host-setting magnet-link-field" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
@@ -41,6 +41,10 @@ function paintMagnetLinks(){
     const {row,box}=magnetTickRow(link.name,link.url),actions=document.createElement("div");
     box.checked=link.on;box.addEventListener("change",()=>{link.on=box.checked;countMagnetLinks();$("magnetLinkFeedback").textContent="Unsaved changes."});
     actions.className="tracker-row-actions";
+    const share=document.createElement("label"),shown=document.createElement("input");
+    shown.type="checkbox";shown.checked=link.guests===true;shown.setAttribute("aria-label","Show to guests: "+link.name);
+    shown.addEventListener("change",()=>{link.guests=shown.checked;$("magnetLinkFeedback").textContent="Unsaved changes."});
+    share.append(shown,"Show to guests");actions.append(share);
     for(const verb of ["Edit","Remove"]){
       const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=verb;
       button.setAttribute("aria-label",verb+" "+link.name);
@@ -58,9 +62,11 @@ function addMagnetLink(){
   const name=$("magnetLinkName").value.trim(),url=$("magnetLinkUrl").value.trim(),feedback=$("magnetLinkFeedback");
   if(!name||!/^https?:\/\/[^\s\/@{}]+[\/?#]\S*$/i.test(url)||!url.includes("{query}")){feedback.textContent="Give a name and an http or https address containing {query} after the site name.";return}
   if(magnetLinkDraft.some((l,i)=>l.url===url&&i!==magnetLinkEditing)){feedback.textContent="That address is already listed.";return}
-  if(magnetLinkEditing>=0&&magnetLinkDraft[magnetLinkEditing])Object.assign(magnetLinkDraft[magnetLinkEditing],{name,url});
+  const edited=magnetLinkEditing>=0?magnetLinkDraft[magnetLinkEditing]:null;
+  // A changed address is a new one: it stays hidden from guests until ticked again.
+  if(edited)Object.assign(edited,{name,url,guests:edited.url===url&&edited.guests});
   else if(magnetLinkDraft.length>=magnetLinkLimit){feedback.textContent="Maximum "+magnetLinkLimit+" links. Remove one first.";return}
-  else magnetLinkDraft.push({name,url,on:true});
+  else magnetLinkDraft.push({name,url,on:true,guests:false});
   resetMagnetLinkEditor();paintMagnetLinks();feedback.textContent="Unsaved changes. Save links to apply.";
 }
 let findShownQuery="",findSharedAfter=0;

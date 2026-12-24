@@ -369,6 +369,9 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "guests": {
+                  "type": "boolean"
+                },
                 "name": {
                   "maxLength": 60,
                   "type": "string"
@@ -1499,7 +1502,7 @@
             "session": []
           }
         ],
-        "summary": "The host's ticked torrent search links, for anyone who may search",
+        "summary": "The ticked torrent search links the host shows to guests",
         "tags": [
           "search"
         ]

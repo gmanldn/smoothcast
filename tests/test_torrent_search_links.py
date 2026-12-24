@@ -12,7 +12,7 @@ import tracker_book
 
 
 def _link(**change):
-    return {"name": "Mine", "url": "https://example.org/s?q={query}", "on": True, **change}
+    return {"name": "Mine", "url": "https://example.org/s?q={query}", "on": True, "guests": False, **change}
 
 
 def _stores(tmp_path):
@@ -43,7 +43,7 @@ def test_unsafe_link_templates_are_refused(url):
 
 def test_link_list_shape_and_bounds():
     for bad in (None, [_link(on=1)], [_link(name="")], [_link(name="x" * 61)], [_link(name="a\nb")],
-                [{"name": "n", "url": "https://example.org/{query}"}],
+                [{"name": "n", "url": "https://example.org/{query}"}], [_link(guests=1)], [_link(extra=True)],
                 [_link(url=f"https://example.org/{i}?q={{query}}") for i in range(25)]):
         with pytest.raises(ValueError):
             magnet_sources.validate_search_links(bad)
@@ -96,8 +96,25 @@ def test_snapshot_and_route_contract(tmp_path, monkeypatch):
 
 def test_guests_share_only_ticked_links_and_cannot_edit_them(tmp_path, monkeypatch):
     monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
-    magnet_sources.SearchLinks().save([_link(), _link(url="https://example.org/off?q={query}", on=False)])
-    assert magnet_sources.shared_snapshot() == {"search_links": [_link()]}
+    magnet_sources.SearchLinks().save([_link(guests=True),
+                                       _link(url="https://example.org/off?q={query}", on=False, guests=True)])
+    assert magnet_sources.shared_snapshot() == {"search_links": [
+        {"name": "Mine", "url": "https://example.org/s?q={query}", "on": True}]}
     assert magnet_sources.SearchLinks().read()[1]["on"] is False, "a saved choice is kept"
     assert api_spec.ROUTE_CAPABILITIES[("/api/find/links", "get")] == "link:search"
     assert ("/api/find/links", "post") not in api_spec.ROUTE_CAPABILITIES
+
+
+@pytest.mark.parametrize("flag", [{}, {"guests": False}])
+def test_an_owner_address_never_reaches_guests_until_ticked_for_them(tmp_path, monkeypatch, flag):
+    """#9139: a private search address may carry a passkey, so neither it nor its name is served."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    name, url = magnet_sources.DEFAULT_SEARCH_LINKS[0]
+    private = {"name": "Private club", "url": "https://private.example/s?passkey=abc123&q={query}", "on": True}
+    edited = {"name": name, "url": url + "&passkey=abc123", "on": True}  # an edited pre-filled address
+    public = {"name": name, "url": url, "on": True}
+    magnet_sources.SearchLinks().save([{**private, **flag}, {**edited, **flag}, public])
+    assert magnet_sources.shared_snapshot() == {"search_links": [public]}
+    assert [row["guests"] for row in magnet_sources.SearchLinks().read()] == [False, False, True]
+    magnet_sources.SearchLinks().save([{**private, "guests": True}, {**public, "guests": False}])
+    assert magnet_sources.shared_snapshot() == {"search_links": [private]}
