@@ -275,8 +275,10 @@ class Book:
         off = off if isinstance(off, list) else []
         return tuple(name for name in SOURCES if name not in off)
 
-    def set_sources(self, choice: object) -> bool:
-        """Persist which published lists to harvest; the cached rows stay until they age out."""
+    def set_sources(self, choice: object, *, enabled: bool | None = None) -> bool:
+        """Persist list choices and optional harvest switch in one book transaction."""
+        if enabled is not None and type(enabled) is not bool:
+            raise ValueError("Harvested trackers must be on or off.")
         if (not isinstance(choice, dict) or not choice or set(choice) - set(SOURCES)
                 or any(type(v) is not bool for v in choice.values())):
             raise ValueError("Choose tracker lists from the published list names, on or off.")
@@ -287,6 +289,8 @@ class Book:
             if len(off) == len(SOURCES):
                 raise ValueError("Keep at least one published tracker list on.")
             data["sources_off"] = sorted(off)
+            if enabled is not None:
+                data["enabled"] = enabled
         return self.store.update(update)
 
     def due_sources(self) -> tuple[str, ...]:
@@ -457,7 +461,8 @@ class Book:
                             for u, s in ranked[:MAX_BOOK] if u in rows]}
 
 
-def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None) -> int:
+def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None,
+            cancelled=lambda: False) -> int:
     """Fetch selected reviewed feeds (all by default) and retain last-good data.
 
     ``conditional(url, limit, etag)`` returns a ``read_reply`` payload and sends
@@ -472,6 +477,8 @@ def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None) 
     for name in selected:
         url, _weight = SOURCES[name]
         for endpoint in (url, *_MIRRORS.get(name, ())):
+            if cancelled():
+                return -1
             last = held.get(name)
             sent = last["etag"] if last and last["url"] == endpoint else ""
             etag = ""
@@ -495,6 +502,8 @@ def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None) 
                 if etag and len(urls) <= MAX_HELD_URLS:
                     keep[name] = {"url": endpoint, "etag": etag, "urls": urls}
                 break
+    if cancelled():
+        return -1  # revocation is not a provider failure or a fresh observation
     if not lists:
         if selected:
             book.note_failed_refresh(attempted=selected)
@@ -505,20 +514,26 @@ def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None) 
 _REFRESH_LOCK = threading.Lock()
 
 
-def refresh_in_background(fetch, book: Book | None = None, *, conditional=None) -> bool:
+def refresh_in_background(fetch, book: Book | None = None, *, conditional=None,
+                          active=lambda: True) -> bool:
     """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
-    if (not book.enabled() or not (book.due() or book.due_for_probe(1))
+    if (not active() or not book.enabled() or not (book.due() or book.due_for_probe(1))
             or not _REFRESH_LOCK.acquire(blocking=False)):
         return False
 
-    def run(_scope) -> None:
-        if book.enabled():
-            due = book.due_sources()
-            if due:
-                refresh(fetch, book, sources=due, conditional=conditional)
+    def run(scope) -> None:
+        def cancelled():
+            return scope.cancelled or not active() or not book.enabled()
+
+        if cancelled():
+            return
+        due = book.due_sources()
+        if due:
+            refresh(fetch, book, sources=due, conditional=conditional, cancelled=cancelled)
+        if not cancelled():
             import tracker_probe  # late: it imports this module
-            tracker_probe.probe_due(fetch, book)
+            tracker_probe.probe_due(fetch, book, cancelled=cancelled)
 
     # Runtime may cancel or expire queued work before entering run(). Its
     # Future, not the worker body, owns the lifetime of this admission.

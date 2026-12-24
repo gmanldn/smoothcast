@@ -99,6 +99,10 @@ class Journey:
         self.page = self.guest.page
         self.page.on("request", self._record)
         self.guest.open("homePanel")
+        # The host's Settings panels read their state once, after the settings arrive (#9128).
+        # On a slow runner that is after the join, so wait for both before recording.
+        self.page.wait_for_function("() => document.querySelector('#hostSpeed option') !== null"
+                                    " && document.getElementById('hostStorageCurrent').textContent !== ''")
         self.before = (self.room.app.now_playing, self.room.app.state, len(self.room.app.queue))
         self.sent.clear()
 
@@ -142,6 +146,10 @@ class Journey:
           el.dispatchEvent(new Event('change', {bubbles: true}));
           el.dispatchEvent(new PointerEvent('pointerup', {bubbles: true}));
         }""", seconds)
+
+    def expire_session(self) -> None:
+        # The page only declares expiry from its status poll, never with one still in flight.
+        self.page.wait_for_function("() => statusRequest === null && (expireSession(), true)")
 
     def finish(self) -> None:
         leaked = [entry for entry in self.sent if not entry.split()[1].split("?", 1)[0].endswith(BACKGROUND)]
@@ -668,7 +676,7 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             journey.scrub(12)
             journey.wait("s.time >= 12.2 && !s.paused", "local file never reached seek")
             page.locator("#openLocalToggle").focus()
-            page.evaluate("expireSession()")
+            journey.expire_session()
             page.locator("#dashboard").wait_for(state="hidden")
             page.locator("#login").wait_for(state="visible")
             page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
@@ -705,7 +713,7 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             journey.wait("!s.paused && s.time>25.2", "local resume after reconnect failed")
             # Closing during another expiry must also remove the recovery surface.
             page.locator("#homeHeading").focus()
-            page.evaluate("expireSession()")
+            journey.expire_session()
             page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
             # Focus outside the player still goes to the form that reconnects.
             assert journey.state()["focus"] == "name"
@@ -720,7 +728,7 @@ def test_private_file_remains_accessible_during_room_reconnection(viewport, medi
             journey.sent.clear()
             page.locator("#localFileRecovery").wait_for(state="hidden")
             assert journey.state()["focus"] == "openLocalToggle"
-            page.evaluate("expireSession()")
+            journey.expire_session()
             page.locator("#localFileRecovery #openLocal").wait_for(state="visible")
             assert journey.state()["focus"] == "openLocalToggle"
             with page.expect_file_chooser() as chooser:

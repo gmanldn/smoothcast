@@ -101,8 +101,19 @@ def _open_find(page):
 
 
 def _enable_downloads(page, youtube=True, magnet=True, storage=True):
-    page.evaluate("([y, m, s]) => { linkCapabilities = {youtube: y, magnet: m, youtube_search: true, magnet_search: true};"
-                  " linkStorageAvailable = s; }", [youtube, magnet, storage])
+    # The rig has no download worker, so every room state push says "magnet: False" and a
+    # result rendered after one has its buttons disabled (#9117). Pin what the test asks for.
+    page.evaluate("""([y, m, s]) => {
+      window.testCaps = {youtube: y, magnet: m};
+      if (!window.testCapsPinned) {
+        window.testCapsPinned = true;
+        const real = renderLinkJobs;
+        renderLinkJobs = state => real({...state, link_capabilities: window.testCaps,
+                                        link_search_available: true, magnet_search_available: true});
+      }
+      linkCapabilities = {youtube: y, magnet: m, youtube_search: true, magnet_search: true};
+      linkStorageAvailable = s;
+    }""", [youtube, magnet, storage])
 
 
 def _click_enabled(button):
@@ -124,6 +135,11 @@ def _search_library(page, net, items):
     page.locator("#findInput").fill("sherlock")
     page.locator("#findInput").press("Enter")
     page.locator("#findResults button").first.wait_for()
+
+
+def _room_calls(net):
+    """Calls that add or play. SmartFind also asks the torrent catalogues (#9145)."""
+    return [(path, body) for path, body in net.calls if not path.startswith("/api/search/")]
 
 
 # --- library result: Add to Up Next / Play ------------------------------------------------
@@ -170,7 +186,7 @@ def test_library_add_duplicate_offers_add_anyway_and_resends_without_the_warning
     page.get_by_role("button", name="Add Sherlock Holmes to Up Next").click()
     page.get_by_role("button", name="Add anyway").click()
     page.wait_for_function("() => document.querySelectorAll('#findResults .field-hint').length > 0")
-    first, second = [b for p, b in net.calls][:2]
+    first, second = [b for p, b in _room_calls(net)][:2]
     assert first.get("warn_duplicate") is True
     assert "warn_duplicate" not in second
 
@@ -182,7 +198,7 @@ def test_library_offline_copy_disables_add_and_play_with_an_explanation(room_pag
         button = page.get_by_role("button", name=name)
         assert button.is_disabled(), name
         assert button.get_attribute("title") == "Its computer is offline"
-    assert net.calls == []
+    assert _room_calls(net) == []
 
 
 # --- Find: search form, chips, reset ---------------------------------------------------------
@@ -353,6 +369,46 @@ def test_magnet_copy_button_never_leaves_the_user_without_the_link(room_page):
     field = page.get_by_label("Canonical magnet link")
     field.wait_for(state="visible")
     assert field.input_value() == "magnet:?xt=urn:btih:" + MAGNET_ID
+
+
+# --- #9161: a magnet staged from another pane is revealed ---------------------------------------
+
+_DISPATCH = """([kind, text]) => {
+  const transfer = new DataTransfer();
+  transfer.setData(kind === "paste" ? "text/plain" : "text/uri-list", text);
+  const init = {bubbles: true, cancelable: true};
+  document.body.dispatchEvent(kind === "paste" ? new ClipboardEvent("paste", {...init, clipboardData: transfer})
+                                               : new DragEvent("drop", {...init, dataTransfer: transfer}));
+}"""
+
+
+@pytest.mark.parametrize("pane", ["", "#findPanel"], ids=["home", "find"])
+@pytest.mark.parametrize("how", ["paste", "drop", "file"])
+def test_a_magnet_staged_from_another_pane_lands_on_the_queue_box(room_page, pane, how):
+    page, net = room_page
+    magnet = "magnet:?xt=urn:btih:" + MAGNET_ID
+    net.reply("/api/link-jobs", {"message": "Download requested; follow Queue."})
+    page.route(re.compile(r".*/api/link-jobs/inspect$"),
+               lambda route: _json(route, {"ok": True, "url": magnet, "name": "film.mkv", "size": 8}))
+    # Pin readiness: the room's state poll would otherwise disable the add button mid-test.
+    page.evaluate("() => { renderLinkJobs = () => {}; linkCapabilities = {magnet: true}; linkStorageAvailable = true; }")
+    if pane:
+        _open_find(page)
+    expect(page.locator("#linkInput")).to_be_hidden()
+    if how == "file":
+        page.locator("#videoFile").set_input_files(
+            {"name": "film.torrent", "mimeType": "application/x-bittorrent", "buffer": b"d4:infodee"})
+    else:
+        page.evaluate(_DISPATCH, [how, magnet])
+    expect(page.locator("#dashboard")).to_have_attribute("data-room-blade", "queuePanel")
+    expect(page.locator("#linkInput")).to_be_visible()
+    expect(page.locator("#linkInput")).to_have_value(magnet)
+    expect(page.locator("#linkSubmit")).to_be_focused()
+    assert net.count("/api/link-jobs") == 0  # nothing starts without the press
+    page.locator("#linkSubmit").press("Enter")
+    expect(page.locator("#linkInput")).to_have_value("")
+    assert net.count("/api/link-jobs") == 1
+    assert net.calls[-1][1]["url"] == magnet
 
 
 # Keep the original node IDs for archived acceptance receipts.

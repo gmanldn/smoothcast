@@ -26,7 +26,9 @@ def reserve(directory: Path, service: str):
     Unsupported platforms and uncertain identity raise; never fall back to an
     in-memory lock. All lifecycle entry points must cooperate with this fence.
     """
-    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    directory_only = getattr(os, "O_DIRECTORY", None)
+    if os.name != "posix" or no_follow is None or directory_only is None:
         raise OSError("native service lifecycle fence unavailable")
     import fcntl
 
@@ -38,13 +40,13 @@ def reserve(directory: Path, service: str):
         raise PermissionError("service lifecycle directory must be canonical and private")
     # Anchor lock creation to the verified directory, not a pathname that
     # could have been replaced between validation and open.
-    directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory_fd = os.open(directory, os.O_RDONLY | directory_only | no_follow)
     try:
         opened_parent = os.fstat(directory_fd)
         if not _private(opened_parent, directory=True) or not os.path.samestat(parent, opened_parent):
             raise OSError("service lifecycle directory identity changed")
         name = "." + service + ".rollout.lock"
-        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        flags = os.O_RDWR | os.O_CREAT | no_follow | os.O_NONBLOCK
         fd = os.open(name, flags, 0o600, dir_fd=directory_fd)
         try:
             info = os.fstat(fd)

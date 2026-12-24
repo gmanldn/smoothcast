@@ -16,6 +16,7 @@ import re
 import struct
 import sys
 import time
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 import zlib
 
@@ -31,11 +32,12 @@ class Golden:
     year: int = 0
     suggests: bool = False  # search completion offers it (films and series only)
     never: tuple = ()  # creators whose works share words with the query but are not it
+    artwork: bool = False  # a keyless catalogue offers its cover (films need the TMDB key)
 
 
 DOGMA = dict(kind="film", title="Dogma", year=1999)
-GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023)
-HYPNOTIZE = dict(kind="music", title="Hypnotize", creator="The Notorious B.I.G.", year=1997)
+GRAVE = dict(kind="book", title="The Running Grave", creator="Robert Galbraith", year=2023, artwork=True)
+HYPNOTIZE = dict(kind="music", title="Hypnotize", creator="The Notorious B.I.G.", year=1997, artwork=True)
 OTHER_HYPNOTIZE = ("System Of A Down", "The White Stripes")
 
 EXAMPLES = (
@@ -125,6 +127,11 @@ def assert_expected(example: Golden, works: list, classification: dict) -> None:
              and work.get("year") == example.year
              and (work.get("artist") or work.get("author") or "") == example.creator]
     assert found, f"{example.query!r} did not find {example.title!r}: {works}"
+    # #9188: the original leads its group, above any tribute, karaoke or cover.
+    first = next(work for work in works if work["kind"] == example.kind)
+    assert first in found, f"{example.query!r} listed {first} above the original"
+    if example.artwork:
+        assert first.get("poster", "").startswith("/api/external/artwork?token="), first
 
 
 def union_jack_png(width: int = 60, height: int = 30) -> bytes:
@@ -166,6 +173,9 @@ def live() -> int:
     import find_classify
     import find_lookup
     import find_suggest
+    import portal_find_watch
+
+    host = SimpleNamespace(title_lookup_enabled=lambda: True)
 
     catalogue_https.USER_AGENT = "media-catalogue-test/1"
     failed = 0
@@ -188,6 +198,7 @@ def live() -> int:
                 lambda: False, broad=True)(name)
 
         classification, _, works = find_classify.classify_with_works(example.query, lookup)
+        works = portal_find_watch.catalogue_art(host, "live", works)
         try:
             url = find_suggest.wikidata_url(example.query)
             suggestions = find_suggest.merge([], find_suggest.wikidata_rows(fetch(url)))

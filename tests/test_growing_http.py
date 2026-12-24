@@ -312,15 +312,17 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     srv = GrowingServer(wait=0.5)
     url = srv.add(g)
     srv.start()
-    sock = _raw_get(url)
+    # Not the 32 KiB default: that is two loopback segments on macOS, where the
+    # body stopped at the same byte on two runs (51516144713, 51594839167).
+    sock = _raw_get(url, rcvbuf=64 * 1024)
     received = bytearray()
     try:
-        while True:  # ~1 MiB/s: each 1 MiB chunk takes about 2 read-waits
+        while True:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
             data = sock.recv(16 * 1024)
             if not data:
                 break
             received += data
-            time.sleep(0.016)
+            time.sleep(0.024)
     finally:
         sock.close()
         srv.close()

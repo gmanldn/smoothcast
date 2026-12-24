@@ -61,15 +61,17 @@ def probe(fetch, url: str) -> tuple[bool, int, int]:
     return peers is not None, peers or 0, int((time.monotonic() - started) * 1000)
 
 
-def probe_due(fetch, book, *, limit: int = PER_RUN) -> int:
+def probe_due(fetch, book, *, limit: int = PER_RUN, cancelled=lambda: False) -> int:
     """Check the least recently probed scrapable trackers; returns how many were checked."""
     checked = 0
     for url in book.due_for_probe(limit * 4):
-        if checked >= limit:
+        if checked >= limit or cancelled():
             break
         if scrape_url(url) is None:
             continue
         ok, peers, millis = probe(fetch, url)
+        if cancelled():
+            break
         book.record_probe(url, ok=ok, peers=peers, millis=millis)
         checked += 1
     return checked
