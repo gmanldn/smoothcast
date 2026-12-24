@@ -72,6 +72,12 @@ def normalize(language: object) -> str:
     return _ALIASES.get(text, text if len(text) <= MAX_LANGUAGE_LEN else "")
 
 
+def known(language: object) -> bool:
+    """Whether *language* is a code or English name this module recognises."""
+    return isinstance(language, str) and re.split(
+        r"[-_]", language.strip().lower(), maxsplit=1)[0] in _ALIASES
+
+
 def series_key(path: object) -> str | None:
     """Lower-case series name from ``Show.Name.S01E02...`` / ``Show 1x02``; None for films."""
     stem = Path(str(path)).stem if path else ""
