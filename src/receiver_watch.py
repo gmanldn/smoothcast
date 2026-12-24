@@ -109,6 +109,7 @@ class ReceiverWatch:
         self.on_sample: Callable[[dict | None, bool], None] | None = None
         self._miss_limit = miss_limit
         self._lock = threading.Lock()
+        self._feed_token: object | None = None
         self._item: str | None = None
         self._generation: int | None = None
         self._require_content = False
@@ -164,9 +165,22 @@ class ReceiverWatch:
         with self._lock:
             self._item = None
 
-    def feed(self, info: dict | None) -> WatchEvent | None:
+    def bind_feed(self, token: object) -> None:
+        """Admit a feed lifetime without changing the armed LOAD."""
+        with self._lock:
+            self._feed_token = token
+
+    def retire_feed(self, token: object) -> None:
+        """Revoke only that lifetime; a late close cannot revoke its replacement."""
+        with self._lock:
+            if self._feed_token is token:
+                self._feed_token = None
+
+    def feed(self, info: dict | None, *, feed_token: object | None = None) -> WatchEvent | None:
         """One status read; returns (and reports) the outcome it settled, if any."""
         with self._lock:
+            if feed_token is not None and feed_token is not self._feed_token:
+                return None
             armed = self._item is not None
             youtube = native_youtube.video_id(self._item)
             event = self._classify(info) if armed else None
