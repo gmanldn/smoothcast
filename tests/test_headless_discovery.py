@@ -182,7 +182,8 @@ def test_status_publishes_receivers_and_host_ops_select_through_apply(isolated_h
     assert h.status()["receivers"][0]["name"] == "Living Room"
     h._portal_handle("host_receivers", {"op": "select", "id": "cast:192.168.1.20:8009",
                                         "_portal_auth_key": KEY})
-    assert h.status()["receiver"] == "192.168.1.20:8009"
+    assert h.status()["receiver"] == "Living Room"
+    assert h.owner.snapshot()["receiver"] == "192.168.1.20:8009"
     with pytest.raises(PortalRequestError) as err:
         h._portal_handle("host_receivers", {"op": "select", "id": "x", "_portal_auth_key": "g" * 64})
     assert err.value.status == 403

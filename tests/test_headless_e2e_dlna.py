@@ -94,7 +94,7 @@ def test_select_a_dlna_renderer_then_play_pause_seek_stop_through_the_portal(ser
     assert until(lambda: tv.state == "PLAYING"), "the renderer never started"
     assert tv.uri.startswith("http://127.0.0.1:")
     state = client.state()
-    assert state["active"] is True and state["receiver"] == renderer.key
+    assert state["active"] is True and state["receiver"] == renderer.name
 
     client.action("play_pause")
     assert until(lambda: tv.state == "PAUSED_PLAYBACK")
