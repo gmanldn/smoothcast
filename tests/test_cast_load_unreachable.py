@@ -24,6 +24,8 @@ import headless_owner
 import headless_portal
 import portal_page_js
 import streamer
+from headless_takeover import Caster
+from portal_errors import PortalRequestError
 
 ARGS = ["127.0.0.1:8009", "-d", "TV", "cast", "http://host/movie.m3u8"]
 
@@ -289,6 +291,22 @@ def test_an_unanswering_tv_is_said_plainly_and_try_again_keeps_working(threaded)
     settle()
     state = host.status()
     assert state["active"] and state["cast_recovery"] is None and state["cast_feedback"] is None
+
+
+def test_a_cast_from_the_page_by_a_named_person_says_it_and_can_be_tried_twice():
+    tv = RoomTV()
+    owner, host = _room(tv)
+    host._enqueue(["/m/a.wav"])
+    host._casting.caster = Caster("session-1", "Bob")  # as the page's own request sets it
+    with pytest.raises(PortalRequestError):
+        host._portal_queue_action("queue_play", {"id": host._portal_queue_status()[0]["id"]})
+    host._casting.caster = None
+    for _press in range(2):
+        state = host.status()
+        assert state["cast_feedback"]["message"] == ASKS
+        assert state["cast_recovery"]["label"] == "Try again"
+        owner.recover(state["cast_recovery"]["token"])
+    assert tv.loads == ["/m/a.wav"] * 3
 
 
 def test_a_refused_load_keeps_its_own_words():
