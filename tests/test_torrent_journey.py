@@ -244,7 +244,8 @@ def test_hostile_file_name_in_a_multi_file_torrent_downloads_nothing(room, hosti
 def test_hostile_name_on_a_single_file_torrent_downloads_nothing(room, name):
     magnet = room.swarm.add(name)
     jobs = room.open()
-    _refused(room, jobs, jobs.submit(OWNER, magnet, "hostile"))
+    row = _refused(room, jobs, jobs.submit(OWNER, magnet, "hostile"))
+    assert str(room.tmp) not in row["error"] and "escape" not in row["error"]
 
 
 @pytest.mark.parametrize("name, files, kwargs, reason", [
