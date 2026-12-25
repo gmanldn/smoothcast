@@ -174,7 +174,7 @@ async function postMagnetStream(body,signal,onSource){
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
-    body:JSON.stringify(body)
+    body:JSON.stringify(arguments[3]?{...body,more:true}:body)  // 4th: automatic further pass
   });
   if(!response.ok){
     let data={};
@@ -4303,7 +4303,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();
+    panel.hidden=false;out.replaceChildren();showMore("");
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
@@ -4375,7 +4375,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       nextThumb();
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
-      if(!total)status.textContent="No YouTube videos found.";
+      // Every row in this batch can be a live or upcoming stream while later ones are not.
+      const further=response.more===true&&page.offset<=90;
+      if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
+      else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
       else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
@@ -4398,6 +4401,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="",corrected=null;
   const progressRows=new Map();
+  // #9183: one submission keeps checking the reviewed sources by itself. Bounded;
+  // stops when a pass finds nothing left or makes no progress (cooldown), and on any new search.
+  const harvestPassLimit=20,harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
+  let shownResults=[];
+  function harvestOn(job,response){
+    const harvest=response.harvest;
+    if((job.pass||0)>=harvestPassLimit||(job.pass&&!(harvest?.more&&harvest.progress)))return;
+    setTimeout(()=>{
+      if(job.generation!==generation||csrf!==job.session||busy||pending)return;
+      pending={...job,pass:(job.pass||0)+1};void drain();
+    },harvestPauseMs);
+  }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
@@ -4407,7 +4422,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks("");const manual=$("magnetManualSearches");if(manual)manual.open=false}
+  function forget(){shownResults=[];rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks("");const manual=$("magnetManualSearches");if(manual)manual.open=false}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4792,7 +4807,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     anchor.href=url;anchor.hidden=!url;
   }
   function boundedMagnetRows(response){
-    return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
+    return Array.isArray(response.results)?response.results.slice(0,response.harvest?1000:magnetResultLimit):[];
   }
   function retainUnavailableRows(rows,seen,groups,response){
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
@@ -4962,13 +4977,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       out.before(progressBox);
     }
     progressBox.hidden=false;
-    for(const result of payload.results.slice(0,magnetResultLimit)){
+    const limit=current.pass?1000:magnetResultLimit;
+    for(const result of payload.results.slice(0,limit)){
       if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
       if(!row){
-        if(rows.size+progressRows.size>=magnetResultLimit)continue;
+        if(!current.pass){
+          if(rows.size+progressRows.size>=magnetResultLimit)continue;
+        }
+        else if(rows.size+progressRows.size>=limit)continue;
         row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
@@ -4999,6 +5018,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
     const current=()=>job.generation===generation&&csrf===job.session;
+    current.pass=job.pass;
     try{
       if(!current())return;
       searchNote="Searching SmoothCast’s known sources…";
@@ -5009,6 +5029,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
         // #9237: preserve query identity, disclosure state and visible anchor.
+        if(job.pass&&Array.isArray(payload.works))return;  // the identity is already shown
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
@@ -5017,7 +5038,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
-        activeMagnetController.signal,showProgress);
+        activeMagnetController.signal,showProgress,Boolean(job.pass));
       rejoinedFor="";
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
@@ -5026,8 +5047,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
       // Editions share a title ("The Godfather", "Godfather"): search it once.
-      if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
+      if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!job.pass&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
+      }
+      // A further pass adds to what is shown; it never takes rows away.
+      if(job.pass&&Array.isArray(response.results)){
+        const have=new Set(response.results.map(r=>r&&r.id));
+        response.results=response.results.concat(shownResults.filter(r=>r&&!have.has(r.id)));
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       const results=boundedMagnetRows(response).map((r,i)=>{
@@ -5037,12 +5063,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();
-      shownQuery=job.q;shownSession=job.session;
+      shownQuery=job.q;shownSession=job.session;shownResults=results.slice();
+      if(!job.pass){
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
+      }
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
@@ -5093,8 +5121,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
+      harvestOn(job,response);
       }finally{restore()}
     }catch(err){
+      if(job.pass&&err?.status!==401){  // the rows already found stay; say that checking stopped
+        if(current()){searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+" Further checking stopped: "+(err.message||"search unavailable.");applyKind()}
+        return;
+      }
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);

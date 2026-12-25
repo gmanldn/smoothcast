@@ -2651,11 +2651,12 @@ class _Handler(BaseHTTPRequestHandler):
                     results = discover()
                     if cancelled():
                         raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
+                    more = getattr(results, "more", False)  # #9510; lost once rows are reordered
                     seed = getattr(self.server, "youtube_metadata_seed", None)
                     if callable(seed):
                         seed(results)
                     results = youtube_order.ranked(body.get("q"), results)
-                    payload = {"results": results}
+                    payload = {"results": results, **({"more": True} if more else {})}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
                 portal_find_watch.decorate(self.server, owner, handler_name, payload)
