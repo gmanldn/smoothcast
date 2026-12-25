@@ -4546,14 +4546,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const searched=coverage!==null&&typeof coverage==="object";
     const records=Array.isArray(works)?works:[];
     const signature=JSON.stringify([records,coverage]);
-    if(workBox&&signature===workBox._workSignature)return;
+    if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
     if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
       workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
@@ -4562,13 +4562,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     for(const [kind,label] of categories){
       const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
       if(!entries.length&&!searched)continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
+      const groupSignature=JSON.stringify([entries,searched,observed]);
+      if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      const prior=previous.get(kind);
+      group._workSignature=groupSignature;
       group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed; the count stays on the summary.
       group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
-      const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -4629,9 +4631,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       sections.push(group);
     }
     if(sections.length){
-      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
+      const heading=workBox.children[0]?.tagName==="H3"?workBox.children[0]:document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
-    workBox.replaceChildren(...sections);workBox._workSignature=signature;applyWorkKind();
+    // Leave unchanged categories connected; a coverage update in Books must not
+    // detach a film card the reader is using. Keep the fallback for small DOM harnesses.
+    if(typeof workBox.insertBefore==="function"){
+      for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
+      while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
+    }else workBox.replaceChildren(...sections);
+    workBox._workSignature=signature;applyWorkKind();
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
@@ -4651,10 +4659,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!workBox)return;
     let shown=false;
     for(const group of workBox.querySelectorAll("details[data-kind]")){
-      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      const hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
     }
-    workBox.hidden=!shown;
+    if(workBox.hidden===shown)workBox.hidden=!shown;
   }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
