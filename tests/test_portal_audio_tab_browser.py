@@ -52,7 +52,7 @@ def browser():
 
 def open_advanced(page):
     """The artisan controls sit behind the pane's Advanced… disclosure (#8362)."""
-    page.locator("#audioAdvanced > summary").click()
+    page.locator("#audioAdvancedToggle").click()
     page.locator("#audioShapingAdvanced").wait_for(state="visible")
 
 
@@ -109,7 +109,7 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
     open_advanced(page)
     assert page.evaluate("document.getElementById('audioLaterHeading').checkVisibility()")
     assert [n.strip() for n in page.locator("#audioShapingAdvanced .audio-card h3 span:first-child").all_text_contents()] == [
-        "Equaliser and tone detail", "Compressor and loudness detail"]
+        "Equaliser and tone detail", "Compressor detail", "Gain and loudness", "Dialogue and timing"]
     assert page.locator("#audioShapingStatus").text_content() == "Saved on this computer."
 
 
@@ -572,3 +572,45 @@ def test_eq_bands_sit_on_one_line_each_at_desktop_width(tab):
     heights = page.evaluate("""() => [...document.querySelectorAll('#audioPanel .audio-eq-band:not([hidden])')]
       .map(row => Math.round(row.getBoundingClientRect().height))""")
     assert heights and max(heights) <= 70, heights
+
+
+@pytest.mark.parametrize("width,scheme", [(320,"dark"),(390,"light"),(768,"dark"),(1440,"light")])
+def test_advanced_is_under_mute_and_help_editors_close_without_saving(tab,width,scheme):
+    from playwright.sync_api import expect
+
+    page = tab(width,900,scheme)
+    toggle = page.locator("#audioAdvancedToggle")
+    mute = page.locator("#audioMute")
+    region = page.locator("#audioAdvanced")
+    expect(region).to_be_hidden()
+    expect(toggle).to_have_attribute("aria-expanded","false")
+    assert toggle.evaluate("el => el.previousElementSibling.id") == "audioMute"
+    assert toggle.get_attribute("class") == mute.get_attribute("class")
+    a,m = toggle.bounding_box(),mute.bounding_box()
+    assert abs(a["x"]-m["x"]) <= 1 and abs(a["width"]-m["width"]) <= 1
+    assert a["y"] >= m["y"]+m["height"]-1 and a["height"] >= 44
+    page.evaluate("window.audioSaved=[]")
+    toggle.press("Enter")
+    expect(region).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded","true")
+    expect(page.locator("#audioAdvancedHeading")).to_be_focused()
+    help_button=page.locator("#audioAdvancedHelp")
+    help_button.click()
+    expect(help_button).to_have_attribute("aria-pressed","true")
+    hint=page.locator("#audioSetting-audio_gain-help")
+    assert hint.bounding_box()["height"] > 1
+    expect(hint).to_contain_text("Why use it:")
+    editors=page.locator("#audioAdvancedEditors")
+    editors.click()
+    assert region.locator("details.audio-custom-compressor").evaluate("el => el.open")
+    assert region.locator("details.audio-legacy-tone").evaluate("el => el.open")
+    editors.click()
+    assert not region.locator("details.audio-custom-compressor").evaluate("el => el.open")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    help_button.click()
+    assert hint.bounding_box()["height"] <= 1
+    page.locator("#audioAdvancedClose").click()
+    expect(region).to_be_hidden()
+    expect(toggle).to_be_focused()
+    expect(toggle).to_have_attribute("aria-expanded","false")
+    assert page.evaluate("window.audioSaved") == []
