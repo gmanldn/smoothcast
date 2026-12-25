@@ -29,6 +29,7 @@ class ReceiverInfo(TypedDict, total=False):
     idle_reason: str
     media_session_id: int
     error_code: int
+    status_stamp: float  # when this media status arrived; same on redelivery
     is_stand_by: bool
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
