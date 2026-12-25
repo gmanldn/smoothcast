@@ -716,5 +716,33 @@ CSS += r"""
 }
 """
 
+# Live control deck: use the full width for telemetry, not an orphaned grid cell.
+CSS += r"""
+#playback .np-control-deck .np-audio{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+ align-items:center;gap:0 var(--sc-space-sm);min-width:0
+}
+#playback .np-control-deck .np-audio>.row{
+ min-width:0;align-items:center;flex-wrap:wrap;gap:var(--sc-space-xs);
+}
+#playback .np-control-deck .np-audio #volume{
+ width:100%;min-width:0;min-height:44px;margin:0
+}
+#playback .np-control-deck .np-audio #volumeHelp:not([hidden]){grid-column:1/-1}
+#playback .np-control-deck #masterLevels{
+ grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;
+ gap:var(--sc-space-xs) var(--sc-space-sm);margin:0;min-width:0;
+ padding-block-start:var(--sc-space-xs);border-top:var(--hair)
+}
+#playback .np-control-deck #masterLevels[hidden],
+#playback .np-control-deck #levelsClip[hidden]{display:none}
+#playback #masterLevels .np-levels-pair{flex:1 1 8rem;min-width:min(100%,6rem);max-width:none}
+#playback #masterLevels .np-levels-label{flex:0 0 auto}
+#playback #masterLevels .np-levels-text{
+ flex:0 1 auto;min-width:0;overflow-wrap:anywhere;line-height:1.35;
+ font-variant-numeric:tabular-nums
+}
+"""
+
 # The queue fragment stays last: tests pin that the finish CSS ends with it.
 CSS += QUEUE_FINISH_CSS
