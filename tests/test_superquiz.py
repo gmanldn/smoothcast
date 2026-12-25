@@ -187,6 +187,16 @@ def test_network_details_never_trust_the_host_header_and_lan_discovery_is_off(ri
     assert superquiz.network_details("127.0.0.1", 8080)["lan_enabled"] is False
 
 
+def test_the_feature_makes_no_outbound_request_and_writes_nothing():
+    """The request path itself: routing, decks, rooms and presence never fetch or write (#9458 keeps that)."""
+    import pathlib
+    for name in ("portal_superquiz_http", "superquiz_questions", "superquiz_rooms", "superquiz_presence"):
+        source = pathlib.Path(__import__(name).__file__).read_text(encoding="utf-8")
+        for banned in (r"urllib\.request", r"urlopen", r"http\.client", r"\bimport requests\b", r"(?<![\w.])open\(",
+                       r"write_text", r"write_bytes", r"threading\.Thread"):
+            assert not re.search(banned, source), (name, banned)
+
+
 def test_only_the_fetch_module_can_reach_the_internet_and_nothing_starts_a_raw_thread():
     import pathlib
     names = ("portal_superquiz_http", "superquiz_questions", "superquiz_rooms", "superquiz_presence", "superquiz_bank",
