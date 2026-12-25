@@ -72,6 +72,15 @@ class Playhead:
         length = _seconds(info.get("duration")) or self.clip
         return bool(not self.known and length and length <= ADVERT_CEILING)
 
+    def clip_over(self, reason: str) -> bool:
+        """An idle short clip ended: the app said so, or named no reason (or
+        INTERRUPTED) with the clip played out. Mid-clip, those are someone's action."""
+        if reason == "FINISHED":
+            return True
+        self.position, self._playing = self._now_at(), False  # idle: it moves no further
+        return bool(reason in ("", "INTERRUPTED") and self.clip and self.position is not None
+                    and self.position >= self.clip - SLACK)
+
     def advert(self, info: dict) -> bool:
         """This status's length is not the video's."""
         length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
