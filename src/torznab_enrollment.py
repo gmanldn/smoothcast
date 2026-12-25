@@ -169,3 +169,24 @@ class Registry:
         """Host status only; no credential or request URL in the response."""
         return tuple({"service": e.endpoint.service, "indexer": e.endpoint.indexer,
                       "port": e.endpoint.port, "enabled": e.enabled} for e in self.read())
+
+
+def _identity(endpoint):
+    return endpoint.service, endpoint.indexer, endpoint.port
+
+
+def change(entries, action, target):
+    """One lifecycle step on the list: enrol, rotate, enable, disable or remove. Pure."""
+    matches = [entry for entry in entries if _identity(entry.endpoint) == _identity(target)]
+    if action == "enrol":
+        if matches:
+            raise ValueError("Endpoint already enrolled. Use rotate to change its key.")
+        return (*entries, Enrollment(target, True))
+    if not matches:
+        raise ValueError("Endpoint is not enrolled.")
+    if action == "remove":
+        return tuple(entry for entry in entries if entry not in matches)
+    previous = matches[0]
+    replacement = (Enrollment(target, previous.enabled) if action == "rotate" else
+                   Enrollment(previous.endpoint, action == "enable"))
+    return tuple(replacement if entry == previous else entry for entry in entries)

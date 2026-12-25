@@ -56,6 +56,17 @@ def test_missing_length_never_erases_a_known_one(missing):
     assert feed(value, sample(20, missing), sample(21, missing, "BUFFERING"))[1] == FILM
 
 
+@pytest.mark.parametrize("advert, video", [(180.0, 45.0), (30.0, 19.0)])
+def test_longer_advert_without_a_catalogue_length_is_not_shown_for_the_video(advert, video):
+    value = clock(advert)
+    feed(value, sample(8, advert))
+    assert feed(value, sample(1, video)) == (1, None)
+    assert feed(value, sample(12, video)) == (12, None)
+    assert value.display()[2] == "PLAYING"  # the video is followed, not held as an advert
+    value.note_length(video)
+    assert value.duration() == video
+
+
 @pytest.mark.parametrize("latched", [AD, 1800.0, 0.0])
 def test_catalogue_length_outranks_the_advert_and_cannot_be_overwritten(latched):
     value = clock(latched)

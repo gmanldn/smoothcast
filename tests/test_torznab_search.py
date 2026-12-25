@@ -1,6 +1,6 @@
 import pytest
 
-from torznab_search import MAX_BYTES, PAGE_SIZE, MAX_PAGES, SearchResult, parse_page, search
+from torznab_search import MAX_BYTES, MAX_ITEMS, PAGE_SIZE, MAX_PAGES, SearchResult, parse_page, search
 
 CAPS = b'<caps><searching><search available="yes" supportedParams="q"/></searching></caps>'
 A, B, C = 'a' * 40, 'b' * 40, 'c' * 40
@@ -23,7 +23,7 @@ def test_only_single_consistent_hash_is_observed():
 
 @pytest.mark.parametrize('raw', [b'', b'<error/>', b'<rss/>', b'\xff', b'x' * (MAX_BYTES + 1),
     b'<!DOCTYPE rss [<!ENTITY x "bad">]><rss><channel/></rss>',
-    feed([item(A)] * (PAGE_SIZE + 1)), feed([item(A)], offset=1, total=3),
+    feed([item(A)] * (MAX_ITEMS + 1)), feed([item(A)], offset=1, total=3),
     feed([item(A)], total=0), feed([], total=1), feed([item(A)], total=100),
     b'<rss><channel/><channel/></rss>'])
 def test_bad_feeds_are_refused(raw):

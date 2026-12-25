@@ -10,6 +10,7 @@ import playback_state
 
 STARVE_LEAD = 6.0  # encoded seconds ahead of playback below which the receiver is running dry
 LENGTH_SLACK = 3.0  # receiver and catalogue lengths of one video differ by less than this
+MIDROLL_FLOOR = 480.0  # YouTube puts adverts inside videos of eight minutes or more only
 
 
 def _valid_source_seconds(value: object) -> float | None:
@@ -37,7 +38,7 @@ class StreamClock:
             self._display_base, self._display_at = offset, time.monotonic()
             self._display_state, self._sample = ("PLAYING" if confirmed else "BUFFERING"), None
             self._capture: tuple[object, float, str] | None = None
-            self._provider, self._known = False, None
+            self._provider, self._known, self._doubtful = False, None, False
 
     def clear(self) -> None:
         with self._lock:
@@ -46,7 +47,7 @@ class StreamClock:
             self._display_base, self._display_at = None, time.monotonic()
             self._display_state, self._sample = "IDLE", None
             self._capture = None
-            self._provider, self._known = False, None
+            self._provider, self._known, self._doubtful = False, None, False
 
     def native_player(self) -> None:
         """This stream plays in the receiver's own app (YouTube), whose status also
@@ -63,6 +64,7 @@ class StreamClock:
 
     def _relength(self, seconds: float) -> None:
         previous, self._duration = self._duration, seconds
+        self._doubtful = False
         if (previous is None or self._position is None or abs(seconds - previous) <= LENGTH_SLACK
                 or self._position > previous + LENGTH_SLACK):
             return
@@ -83,6 +85,12 @@ class StreamClock:
                 self._duration = None
             return False
         expected = self._known or self._duration
+        if self._known is None and expected is not None:
+            # A shorter length under MIDROLL_FLOOR cannot be a mid-roll, so the
+            # longer one was an advert or this one is: publish neither, keep following.
+            self._doubtful = expected < MIDROLL_FLOOR and reported < expected - LENGTH_SLACK
+            if self._doubtful:
+                return False
         if expected is not None and (reported < expected - LENGTH_SLACK
                                      or (self._known is not None and reported > expected + LENGTH_SLACK)):
             return True
@@ -202,7 +210,7 @@ class StreamClock:
 
     def duration(self) -> float | None:
         with self._lock:
-            return self._duration
+            return None if self._doubtful else self._duration
 
     def stream_time(self, source: float) -> float | None:
         """Receiver seconds for source second ``source``, if the HLS stream contains it."""
