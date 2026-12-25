@@ -382,12 +382,6 @@ class ReceiverStatus:
         self.watch.arm(item, generation=generation,
                        require_content_identity=require_content_identity)
 
-    def note_length(self, item: str, seconds: float) -> None:
-        """The catalogue length of the armed video: how its end is recognised."""
-        with self._lock:
-            if item == self._item:
-                self._head.note(seconds)
-
     def bind_content(self, content: str, *, generation: int) -> bool:
         return self.watch.bind_content(content, generation=generation)
 
