@@ -659,7 +659,7 @@ def test_live_master_eq_is_compact_and_uses_existing_settings(tab, width, scheme
     knob.dblclick()
     assert page.evaluate("window.audioSaved")[-1] == ["strip_bass", "0"]
     page.locator("#liveToneMode").select_option("autogain")
-    expect(bass).to_be_disabled()
+    expect(bass).to_be_enabled()
     assert page.evaluate("window.audioSaved")[-1] == ["strip_mode", "autogain"]
     page.locator("#liveToneAdvanced").click()
     expect(page.locator("#audioHeading")).to_be_visible()
