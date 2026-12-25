@@ -2046,7 +2046,7 @@ function applyStatus(d){
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     // #9530: the TV's caption state is unknown, so YouTube gets explicit on and off, never a toggle.
     $("subtitlesToggle").hidden=Boolean(s.can_set_captions);
-    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=$(id).disabled=!s.can_set_captions}
+    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=!s.can_set_captions;$(id).disabled=!s.can_set_captions||Boolean(s.starting)}
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
@@ -3113,7 +3113,7 @@ function smartSubtitleState(state){
   const active=Boolean(state&&state.active);
   const valid=active&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
-  const available=valid&&!state.busy&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
+  const available=valid&&!state.busy&&!state.starting&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
   return {active,available:Boolean(available),session:valid?state.session_id:null};
 }
 function renderSmartSubtitles(state){
@@ -3121,7 +3121,9 @@ function renderSmartSubtitles(state){
   if(!button||!dialog||!hint)return;
   const view=smartSubtitleState(state);
   button.hidden=!view.active;button.disabled=false;
-  hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
+  const restarting=view.active&&Boolean(state.starting);
+  hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
   const ours=dialog.commandPending||view.session===subtitleSession||(view.session&&view.session===dialog.commandFrom);

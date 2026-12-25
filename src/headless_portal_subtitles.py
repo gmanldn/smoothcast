@@ -40,13 +40,15 @@ class HeadlessSubtitlesMixin:
         return view, rows
 
     def _subtitle_status(self, item: str | None) -> dict:
+        locked = {"can_select_subtitle_track": False, "can_delay_subtitles": False,
+                  "can_toggle_subtitles": False}
+        shown = self._subtitle_shown
+        loading = self.owner.loading()
+        if loading and shown is not None and shown[0] == item:
+            # A restart of the same film: the picker stays, locked until it settles.
+            return {**shown[1], **locked}
         choices = self._subtitle_choices(item)
         if choices is None:
-            shown = self._subtitle_shown
-            if shown is not None and shown[0] == item and self.owner.loading():
-                # A restart of the same film: the picker stays, locked until it settles.
-                return {**shown[1], "can_select_subtitle_track": False,
-                        "can_delay_subtitles": False, "can_toggle_subtitles": False}
             self._subtitle_shown = None
             return {}
         view, rows = choices
@@ -60,7 +62,7 @@ class HeadlessSubtitlesMixin:
                   "subtitle_explicit_off": True, "can_select_subtitle_track": True,
                   "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
         self._subtitle_shown = (item, status)
-        return status
+        return {**status, **locked} if loading else status
 
     def _subtitle_command(self, operation: str, payload: dict) -> str:
         item = self.owner.room.snapshot()["playback"]["item"]
