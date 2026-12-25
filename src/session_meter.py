@@ -6,6 +6,10 @@ import threading
 import error_log
 import live_levels
 
+# Said on the page instead of empty bars: these sources never pass through our decoder.
+YOUTUBE_NOTE = "No level meter for YouTube: the TV's own app plays the sound."
+RELAY_NOTE = "No level meter for media streamed from another device or browser."
+
 
 class SessionMeter:
     """The meter for the one loaded stream of a windowless receiver owner (#9441).

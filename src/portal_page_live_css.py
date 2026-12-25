@@ -238,6 +238,7 @@ LIVE_CSS += r"""
 #playback .np-levels{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin-top:6px}
 #playback .np-levels-label{font-size:.85rem;color:var(--muted)}
 #playback .np-levels-pair{display:flex;flex-direction:column;gap:3px;flex:0 1 220px;min-width:96px}
+#playback .np-levels.unmeasurable .np-levels-pair{display:none}
 #playback .np-levels-track{position:relative;height:9px;border-radius:var(--sc-radius-pill);background:color-mix(in srgb,var(--media-surface) 30%,transparent);overflow:hidden}
 #playback .np-levels-fill{display:block;height:100%;width:var(--level,0%);border-radius:inherit;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--text)));transition:width 120ms linear}
 #playback .np-levels-fill:not(.live){background:var(--line)}
