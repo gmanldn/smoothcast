@@ -374,3 +374,10 @@ def test_invalid_playhead_never_samples_or_republishes_old_window():
         assert levels.payload(invalid, now=0.1) is None
         assert monitor.sample_calls == calls
     assert levels.payload(3, now=0.2)["l"] == -8
+
+
+def test_frames_stop_at_an_unanalysed_first_window():
+    sampler = live_levels.Sampler(live_levels.Meter())
+    sampler.monitor = SimpleNamespace(series=lambda *_args: [None, _sample(-12.0, -12.0, -6.0)])
+
+    assert sampler.frames(0.0) == []
