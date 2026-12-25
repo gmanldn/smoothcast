@@ -28,6 +28,8 @@ LABELS = {"creator": "YouTube captions (creator)", "auto": "YouTube captions (au
 OFF = "Turn on \"Look up external video duration\" in Settings to fetch YouTube captions."
 NONE = "YouTube lists no untranslated captions for this video."
 FAILED = "YouTube captions could not be fetched. Press Start to try again."
+SETUP = ("YouTube captions need link isolation set up first: Settings → Maintenance → "
+         "Set up link isolation, then restart SmoothCast.")
 _SUFFIX = re.compile(r"-[A-Za-z0-9_-]{11}\Z")  # yt-dlp's suffix for a named creator track
 
 
@@ -137,8 +139,8 @@ def start(w, engine, item: str) -> str:
         if os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
             return FAILED  # tests must inject a fake fetcher
         provider = w.owner.external.provider()
-        if provider is None:
-            return FAILED
+        if provider is None or not provider.launcher:
+            return SETUP
         fetcher = _Sandboxed(provider)
     token = engine.begin_captions(item)
     if token is None:

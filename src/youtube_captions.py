@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import urllib.parse
 
 import error_log
 import native_youtube
@@ -50,6 +51,21 @@ def known(video: str) -> bool:
         return video in _tracks
 
 
+def _untranslated(entries: object) -> bool:
+    """Speech recognition with no ``tlang``: the video's own words, not a translation."""
+    for entry in entries if isinstance(entries, list) else ():
+        url = entry.get("url") if isinstance(entry, dict) else None
+        if not isinstance(url, str) or len(url) > 8192:
+            continue
+        try:
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query, keep_blank_values=True)
+        except ValueError:
+            continue
+        if query.get("kind") == ["asr"] and "tlang" not in query:
+            return True
+    return False
+
+
 def remember_captions(video: str, info: dict) -> None:
     """Keep the track tags (never URLs) from an exact-video yt-dlp record."""
     creator, auto = info.get("subtitles"), info.get("automatic_captions")
@@ -59,12 +75,14 @@ def remember_captions(video: str, info: dict) -> None:
     def tags(tracks):
         return tuple(t for t in tracks if isinstance(t, str) and _TRACK.match(t))[:400]
 
+    records = auto
     creator, auto = tags(creator), tags(auto)
     if not creator and not auto:
         return  # an empty or unmatched list is unknown, never proof of no captions
     language = info.get("language")
     language = language if isinstance(language, str) and _TRACK.match(language) else ""
-    original = language or next((t[:-5] for t in auto if t.endswith("-orig")), "")
+    original = (language or next((t[:-5] for t in auto if t.endswith("-orig")), "")
+                or next((t for t in auto if _untranslated(records[t])), ""))
     # Every other automatic track is a machine translation of the original.
     auto = tuple(t for t in auto if original and _language(t.removesuffix("-orig")) == _language(original))
     with _tracks_lock:
