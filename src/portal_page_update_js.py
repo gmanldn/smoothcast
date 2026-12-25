@@ -262,6 +262,11 @@ JS = r"""(function(){
       await refreshAfterCommand(session);
     }
   });
+  // Every answer ends with this control shown, so hold its place as the joined
+  // room appears: the header must not grow when the first answer lands (#9799).
+  const room=document.getElementById("dashboard");
+  function reserve(){if(room.hidden||!btn.hidden)return;btn.hidden=false;btn.disabled=true;btn.textContent="Checking updates…"}
+  if(room&&typeof MutationObserver==="function"){new MutationObserver(reserve).observe(room,{attributes:true,attributeFilter:["hidden"]});reserve()}
   // Visible healthy status every 5 s; failed responses retain 20/40/60 s backoff.
   let last=-Infinity,lastSession=null;
   window.updateTick=function(){

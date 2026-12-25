@@ -194,9 +194,7 @@ def disable_autoplay(cast, *, send=None) -> None:
 
 def _post(cast, command: dict) -> None:
     """One command to the playing app's lounge session."""
-    from pychromecast.controllers.youtube import YouTubeController
-
-    controller = YouTubeController(timeout=CAPTION_WAIT)
+    controller = native_youtube.youtube_controller(CAPTION_WAIT)
     cast.register_handler(controller)
     try:
         controller.start_session_if_none()

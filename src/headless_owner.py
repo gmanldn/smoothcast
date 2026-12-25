@@ -551,6 +551,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         mine = state["owner"] == OWNER_ID
         if command == "play":
             self._ab_clear()  # a new cast, even of the same file, starts unmarked
+            self.room.forget_successor(args["media"])
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
@@ -601,6 +602,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             if position is not None:
                 return {**self._restart_play(port, state["item"], position), "command": command}
         if command == "stop":
+            self._stop_asked = self._load_generation
             self._ab_clear()  # even a refused Stop must not be followed by a loop
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
@@ -621,6 +623,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         elif command == "resume":
             ok = port.resume()
             if ok:
+                self._stop_asked = None  # they are watching on
                 self._send("play", item=state["item"] or "")
         else:
             return _refuse("unknown_command", command)

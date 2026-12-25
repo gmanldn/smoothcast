@@ -7,6 +7,7 @@ not every Cast receiver exposes enough media status to confirm ownership.
 """
 from __future__ import annotations
 
+import inspect
 import os
 import re
 import threading
@@ -91,10 +92,56 @@ def ours_to_close(info: dict, video: str, baseline: dict | None, seen) -> bool |
     return seen is None or session(info)[:2] == seen[:2]
 
 
+def _bounded_session(screen_id, timeout: float):
+    """casttube's session with a request timeout, which PyChromecast 13 does not set."""
+    import requests
+    from casttube import YouTubeSession
+    from casttube.YouTubeSession import HEADERS
+
+    class Bounded(YouTubeSession):
+        def _do_post(self, url, data=None, params=None, headers=None, session_request=False):
+            response = requests.post(url, headers={**HEADERS, **(headers or {})}, data=data,
+                                     params=params, timeout=timeout)
+            if response.status_code in (400, 404) and session_request:
+                self._bind()
+            response.raise_for_status()
+            if session_request:
+                self._req_count += 1
+            self._rid += 1
+            return response
+
+    return Bounded(screen_id=screen_id)
+
+
+def youtube_controller(timeout: float):
+    """A YouTube app controller whose lounge requests give up, on PyChromecast 13 and 14."""
+    from pychromecast.controllers.youtube import YouTubeController
+
+    if "timeout" in inspect.signature(YouTubeController).parameters:
+        return YouTubeController(timeout=timeout)
+
+    class Bounded(YouTubeController):  # 13.x takes no timeout (#9814)
+        def start_session_if_none(self):
+            previous = self._session
+            super().start_session_if_none()
+            if self._session is not previous:
+                self._session = _bounded_session(self._screen_id, timeout)
+
+    return Bounded()
+
+
 def _send(cast, video: str) -> None:
     from pychromecast.quick_play import quick_play
 
-    quick_play(cast, "youtube", {"media_id": video}, timeout=5)
+    if "timeout" in inspect.signature(quick_play).parameters:
+        quick_play(cast, "youtube", {"media_id": video}, timeout=5)
+        return
+    controller = youtube_controller(5)  # 13.x quick_play takes no timeout
+    cast.register_handler(controller)
+    try:
+        controller.play_video(video)
+    finally:
+        cast.unregister_handler(controller)
 
 
 def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.monotonic,
