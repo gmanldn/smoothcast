@@ -14,6 +14,12 @@ import native_youtube
 class CastReceiverYouTubeMixin:
     """Native YouTube LOAD on the receiver."""
 
+    def note_length(self, media: str, seconds: float) -> None:
+        """The catalogue length of the loaded video (see ``StreamClock.note_length``)."""
+        with self._lock:
+            if self._youtube_item == media:
+                self.clock.note_length(seconds)
+
     def _load_youtube(self, media: str, video: str, start: float, cancel) -> bool:
         # Do not feed provider identities to ffprobe/FFmpeg. The native YouTube
         # application handles playback, availability, authentication and adverts.
@@ -46,6 +52,7 @@ class CastReceiverYouTubeMixin:
                 self._native_unconfirmed = False
                 self.clock.start(0.0, runtime)
                 self.clock.observe(info, True)
+                self.clock.native_player()  # ``runtime`` may be a pre-roll advert's
                 if start > 0:
                     self.clock.transport("PLAYING", start)
             return True

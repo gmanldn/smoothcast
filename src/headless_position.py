@@ -9,6 +9,7 @@ import playback_state
 
 
 STARVE_LEAD = 6.0  # encoded seconds ahead of playback below which the receiver is running dry
+LENGTH_SLACK = 3.0  # receiver and catalogue lengths of one video differ by less than this
 
 
 class StreamClock:
@@ -25,6 +26,7 @@ class StreamClock:
             self._display_base, self._display_at = offset, time.monotonic()
             self._display_state, self._sample = ("PLAYING" if confirmed else "BUFFERING"), None
             self._capture: tuple[object, float, str] | None = None
+            self._provider, self._known = False, None
 
     def clear(self) -> None:
         with self._lock:
@@ -33,6 +35,49 @@ class StreamClock:
             self._display_base, self._display_at = None, time.monotonic()
             self._display_state, self._sample = "IDLE", None
             self._capture = None
+            self._provider, self._known = False, None
+
+    def native_player(self) -> None:
+        """This stream plays in the receiver's own app (YouTube), whose status also
+        reports its adverts, so the length is revised from later samples."""
+        with self._lock:
+            self._provider = True
+
+    def note_length(self, seconds: float) -> None:
+        """The video's own catalogue length: it outranks whatever a native player reports."""
+        with self._lock:
+            if self._provider and math.isfinite(seconds) and seconds > 0:
+                self._known = seconds
+                self._relength(seconds)
+
+    def _relength(self, seconds: float) -> None:
+        previous, self._duration = self._duration, seconds
+        if (previous is None or self._position is None or abs(seconds - previous) <= LENGTH_SLACK
+                or self._position > previous + LENGTH_SLACK):
+            return
+        # The place held so far was inside an advert, not the video.
+        self._position = self._display_base = self._offset
+        self._display_at = time.monotonic()
+        self._sample = None
+
+    def _advert(self, reported: object, seconds: float | None) -> bool:
+        """Follow a native player's length; True for an advert sample, which must not
+        replace the video's length or place."""
+        if (not self._provider or isinstance(reported, bool)
+                or not isinstance(reported, (int, float)) or not 0 < reported <= 1e9):
+            return False  # a missing length never erases a known one
+        if seconds is not None and seconds > reported + LENGTH_SLACK:
+            # Playback is past it: a length left over from an advert.
+            if self._known is None and self._duration is not None and seconds > self._duration + LENGTH_SLACK:
+                self._duration = None
+            return False
+        expected = self._known or self._duration
+        if expected is not None and (reported < expected - LENGTH_SLACK
+                                     or (self._known is not None and reported > expected + LENGTH_SLACK)):
+            return True
+        if self._known is None:
+            self._relength(float(reported))  # without a catalogue length, the longest wins
+        return False
 
     def observe(self, info: dict | None, active: bool) -> None:
         """Keep the latest confirmed position when playback goes idle or offline."""
@@ -50,7 +95,12 @@ class StreamClock:
                 seconds = None if isinstance(current, bool) else float(current) if isinstance(current, (int, float)) else None
             except OverflowError:
                 seconds = None
-            if seconds is None or not math.isfinite(seconds) or seconds < 0:
+            if seconds is not None and (not math.isfinite(seconds) or seconds < 0):
+                seconds = None
+            if self._advert((info or {}).get("duration"), seconds):
+                self._set_display_state("BUFFERING")  # the video is not advancing
+                return
+            if seconds is None:
                 self._set_display_state(state)
                 return
             stamp = (info or {}).get("status_stamp")
@@ -103,8 +153,10 @@ class StreamClock:
             self._set_display_state(state)
             if position is not None:
                 position = max(0.0, position)
-                if self._duration is not None:
-                    position = min(position, self._duration)
+                # A native player's unconfirmed length may be an advert's: never clamp to it.
+                limit = self._known if self._provider else self._duration
+                if limit is not None:
+                    position = min(position, limit)
                 # An acknowledged seek is the new confirmed place: a stale
                 # sample must not rewind to, nor a recovery resume, the old one.
                 self._position = self._display_base = position
