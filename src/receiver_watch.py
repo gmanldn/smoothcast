@@ -126,6 +126,8 @@ class ReceiverWatch:
         self._baseline_youtube = self._last_youtube
         self._youtube_session: tuple[str, str, str] | None = None
         self._head = native_youtube.Playhead()
+        self._youtube_advert = False  # our latest status was an advert's
+        self._youtube_replaced: set[tuple[str, str, str]] = set()
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
@@ -317,18 +319,21 @@ class ReceiverWatch:
             if (identity is not None and identity[0] == video and state in native_youtube.PLAYING
                     and (identity != self._baseline_youtube or self._idle_since_arm)):
                 self._youtube_session = identity
-                self._head.observe(info or {})
+                self._observe_youtube(info)
             return None
+        if self._renewed(identity, info, state):
+            self._youtube_replaced.add(self._youtube_session)
+            self._youtube_session = identity
         if identity != self._youtube_session:
-            if identity is not None and identity == self._baseline_youtube:
-                return None  # a late redelivery of what played before our LOAD
+            if identity is not None and (identity == self._baseline_youtube or identity in self._youtube_replaced):
+                return None  # a late redelivery of an earlier media session
             if self._up_next(info, identity, state):
                 return self._idle_event({"idle_reason": "FINISHED"})
             if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
                 return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.", allow_recovery=False)
             return None  # incomplete app/ad status never advances the room queue
         if state != "IDLE":
-            self._head.observe(info or {})
+            self._observe_youtube(info)
             return None
         reason = str((info or {}).get("idle_reason") or "").upper()
         if reason in ("", "FINISHED", "INTERRUPTED") and not self._head.ended():
@@ -337,6 +342,18 @@ class ReceiverWatch:
         elif reason in ("", "INTERRUPTED"):
             return self._idle_event({"idle_reason": "FINISHED"})
         return self._idle_event(info)
+
+    def _observe_youtube(self, info: dict | None) -> None:
+        self._youtube_advert = self._head.advert(info or {})
+        self._head.observe(info or {})
+
+    def _renewed(self, identity: tuple | None, info: dict | None, state: str) -> bool:
+        """An advert in our video can end in a new media session for it (#9465).
+        Without an advert, or past the end, a new session is someone else's choice."""
+        mine = self._youtube_session
+        return bool(identity and mine and identity != mine and identity[:2] == mine[:2]
+                    and state in ("PLAYING", "PAUSED", "BUFFERING") and identity not in self._youtube_replaced
+                    and (self._youtube_advert or self._head.advert(info or {})) and not self._head.ended())
 
     def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
         """The app moved on by itself as our video ended: the queue decides instead.
