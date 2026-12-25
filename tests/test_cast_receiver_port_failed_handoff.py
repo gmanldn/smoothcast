@@ -185,7 +185,17 @@ def off_label(rig):
     return rig.port.subtitle_view("new.mp4")["rows"][0]["label"]
 
 
-def test_the_retry_without_captions_casts_the_film_and_says_why(rig, monkeypatch):
+@pytest.mark.parametrize("captioned", [True, False])
+def test_a_load_that_fails_on_its_captions_is_tried_once_without_them(rig, monkeypatch, captioned):
+    """#8530: at most one caption-free attempt, and none when no captions were on."""
+    captions(rig, monkeypatch, selected=0 if captioned else subtitles.OFF)
+    starts = encoder(monkeypatch, caption_fail, caption_fail, caption_fail)
+    rig.port.begin_load()
+    assert rig.port.load("new.mp4", start=40.0) is False
+    assert starts == ([40.0, 40.0] if captioned else [40.0])
+
+
+def test_the_retry_without_captions_casts_the_film(rig, monkeypatch):
     """#8530: a caption failure before the LOAD must not end the film."""
     captions(rig, monkeypatch)
     starts = encoder(monkeypatch, caption_fail)
