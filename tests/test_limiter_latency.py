@@ -1,6 +1,7 @@
 """Lookahead limiter compensation: version gating, sample alignment and EOF flush (#6228)."""
 from __future__ import annotations
 
+import math
 import shutil
 import struct
 import subprocess
@@ -70,3 +71,19 @@ def test_limiter_preserves_impulse_position_tail_and_stereo_alignment(supported_
     assert abs(old[-channels]) < 1e-8 and abs(new[-channels]) > 0.24
     if channels == 2:
         assert abs(new[-1] + new[-2] / 2) < 1e-6
+
+
+@pytest.mark.parametrize("compensated", [False, True])
+def test_output_limiter_keeps_full_scale_tone_below_minus_one_dbfs(supported_ffmpeg, compensated):
+    binary, version = supported_ffmpeg
+    rate = 48000
+    tone = [math.sin(2 * math.pi * 997 * i / rate) for i in range(rate * 2)]
+    chain = [streamer._LIMITER]
+    if compensated:
+        chain = ffmpeg_compat.compensate_limiter_latency(chain, version)
+    out = subprocess.run([binary, "-v", "error", "-f", "f32le", "-ar", str(rate), "-ac", "1",
+                          "-i", "-", "-af", ",".join(chain), "-f", "f32le", "-"],
+                         input=struct.pack(f"<{len(tone)}f", *tone), capture_output=True,
+                         check=True, timeout=10).stdout
+    peak = max(abs(v) for v in struct.unpack(f"<{len(out) // 4}f", out))
+    assert peak <= 10 ** (-1 / 20), f"peak {20 * math.log10(peak):.3f} dBFS"
