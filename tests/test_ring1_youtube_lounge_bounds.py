@@ -30,18 +30,18 @@ def _only_the_type(logged):
     lines, seen = logged
     assert seen.wait(5.0)
     message, args, kwargs = lines[0]
-    assert "HTTPError" in message and "secret" not in repr((message, args, kwargs))
-    assert not kwargs.get("exc_info")
+    assert "secret" not in repr((message, args, kwargs)) and not kwargs.get("exc_info")
+    return message
 
 
 def test_a_failed_autoplay_logs_only_the_exception_type(logged):
     youtube_captions.disable_autoplay(object(), send=_refuse)
-    _only_the_type(logged)
+    assert "HTTPError" in _only_the_type(logged)
 
 
 def test_a_failed_captions_send_logs_only_the_exception_type(logged):
     assert youtube_captions.set_captions(object(), "dQw4w9WgXcQ", "en", send=_refuse) == "failed"
-    _only_the_type(logged)
+    assert "HTTPError" in _only_the_type(logged)
 
 
 def test_a_stuck_lounge_request_does_not_hold_the_next_for_good(logged, monkeypatch):
