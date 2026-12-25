@@ -23,6 +23,7 @@ def _digest(markup: str) -> str:
 @lru_cache(maxsize=1)
 def pane_builds() -> dict[str, str]:
     import portal_audio_panel
+    import portal_audio_scope
     import portal_mesh_panel
     import portal_network_panel
     import portal_page_template
@@ -31,7 +32,7 @@ def pane_builds() -> dict[str, str]:
     import portal_survey_panel
     import portal_video_panel
     import shortcut_map
-    panes = {"audioPanel": portal_audio_panel.panel_html(), "videoPanel": portal_video_panel.panel_html(),
+    panes = {"audioPanel": portal_audio_panel.panel_html() + portal_audio_scope.panel_html(), "videoPanel": portal_video_panel.panel_html(),
              "screensPanel": portal_screen_page.panel_html(), "meshPanel": portal_mesh_panel.panel_html(),
              "mediaPanel": portal_pool_panel.panel_html()}
     out = {key: _digest(html) for key, html in panes.items()}

@@ -121,10 +121,9 @@ ADVERTS = {
 @pytest.mark.parametrize("samples", ADVERTS.values(), ids=ADVERTS)
 def test_adverts_never_advance_or_lose_the_video(samples):
     room = Room([ITEM, SECOND], True)
-    # A changed media session is still a lost session mid-video (pinned): never an advance.
+    # A media session renewed by an advert is still our video (#9465): never an advance.
     room.feed(*samples)
-    changed = any(info["media_session_id"] != 1 for info in samples)
-    assert room.loads == [ITEM] and room.playing == (None if changed else ITEM) and not room.ended
+    assert room.loads == [ITEM] and room.playing == ITEM and not room.ended
 
 
 @pytest.mark.parametrize("ending, loads", [

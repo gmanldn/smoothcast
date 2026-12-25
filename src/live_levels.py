@@ -159,7 +159,7 @@ class Meter:
                 self._dynamics["capabilities"] = {"net_gain_db": True, "gain_reduction_db": False}
                 reduction = _gain_reduction(out_rms - in_rms, stage)
                 ref = getattr(sample, "ref_rms", None)
-                if type(ref) in (int, float) and math.isfinite(ref):
+                if isinstance(ref, (int, float)) and type(ref) in (int, float) and math.isfinite(ref):
                     reduction = round(max(0.0, min(-FLOOR_DB, ref - out_rms)), 1)
                 if reduction is not None:
                     self._dynamics["gain_reduction_db"] = reduction
@@ -284,7 +284,7 @@ class Sampler:
     def frames(self, position: float) -> list[list]:
         """Analysed windows from ``position`` on, one per ``FRAME_S``, for the page to play.
 
-        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None]``.
+        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None, clip_l, clip_r]``.
         Stops at the first window not analysed yet: nothing is extrapolated.
         """
         series = getattr(self.monitor, "series", None)
@@ -298,12 +298,15 @@ class Sampler:
             return []
         for index, sample in enumerate(samples):
             at = index * FRAME_S
-            meter.update(sample, at, stage=self.stage)
+            if not meter.update(sample, at, stage=self.stage):
+                break
             row = meter.payload(at)
+            if row is None:  # nothing analysed yet: stop, never extrapolate
+                break
             dyn = row.get("dynamics", {})
             out.append([row["l"], row["r"], row["peak_l"], row["peak_r"], int(row["clip"]),
                         dyn.get("in_l"), dyn.get("in_r"), dyn.get("net_gain_db"),
-                        dyn.get("gain_reduction_db")])
+                        dyn.get("gain_reduction_db"), int(row["clip_l"]), int(row["clip_r"])])
         return out
 
     def stop(self) -> None:
@@ -341,7 +344,8 @@ class Levels:
         if not self._sampler.sample(position, now):
             self.meter.reset()  # a gap must not retain another position's peak or clip
         payload = self.meter.payload(now)
-        if payload is not None:
+        # A payload survives only a numeric position; the check restates that for the type gate.
+        if payload is not None and isinstance(position, (int, float)):
             payload["frames"] = self._sampler.frames(float(position))
             payload["frame_s"] = FRAME_S
         return payload
