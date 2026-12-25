@@ -17,7 +17,7 @@ SONGS = ["/private/audio/song0.mp3"]
 VOLUME = "() => ({text: document.getElementById('audioVolumeText').textContent.trim(), slider: document.getElementById('audioVolume').value})"
 
 
-def test_idle_audio_pane_shows_host_volume_and_offers_no_mute_or_track_switch():
+def test_idle_audio_pane_shows_host_volume_and_offers_mute_but_no_track_switch():
     room = Room(SONGS)
     try:
         with chromium() as browser:
@@ -25,11 +25,14 @@ def test_idle_audio_pane_shows_host_volume_and_offers_no_mute_or_track_switch():
             guest.open("audioPanel")
             page = guest.page
             assert page.locator("#audioHeading").inner_text() == "Audio"
-            assert page.locator("#audioMute").is_disabled()
+            # #9361: the TV's own mute needs nothing playing.
+            page.wait_for_function("() => !document.getElementById('audioMute').disabled")
             page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
             assert page.locator("#audioTrack").is_disabled()
             assert room.app.now_playing is None and room.app.volume == 40
-            assert "volume" not in room.app.actions  # merely opening the pane never sends a command
+            assert not {"volume", "mute"} & set(room.app.actions)  # merely opening the pane never sends a command
+            page.locator("#audioMute").click()
+            wait_until(lambda: room.app.muted, "idle mute reaches the host", pump=page)
             guest.assert_clean()
     finally:
         room.close()
