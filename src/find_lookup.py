@@ -176,7 +176,7 @@ def _exact_film(name, fetch, cancelled):
     return [row] if row is not None and not cancelled() else []
 
 
-def _merge_film_observations(primary, exact):
+def _merge_film_observations(primary, exact, *, prefer_exact=True):
     """Never substitute anonymous fallback facts for an identified edition."""
     rows, status = primary
     other, other_status = exact
@@ -186,7 +186,11 @@ def _merge_film_observations(primary, exact):
                  and (external_identify._normal(row.get("title")), row.get("year")) not in seen]
     # Keep the independent exact observation within the bounded film budget,
     # even if a broad title query filled the entire primary result list.
-    merged = [*additions, *rows][:20]
+    if prefer_exact:
+        merged = [*additions, *rows][:20]
+    else:
+        # Neither broad catalogue may crowd the other out of the display budget.
+        merged = rows[:max(10, 20 - len(additions))] + additions[:max(10, 20 - len(rows))]
     if other_status == "not_searched":
         return merged, status
     if status == "not_searched":
@@ -262,7 +266,10 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             if stopped():
                 return [], "not_searched"
             if kind == "film_tmdb":
-                found = extra_films(name, stopped, deadline)
+                try:
+                    found = extra_films(name, stopped, deadline)
+                except Exception:  # noqa: BLE001 - an optional provider must not erase other results
+                    found = None
                 return (found, "searched") if isinstance(found, list) and not stopped() else ([], "unavailable")
             succeeded = failed = False
 
@@ -307,7 +314,8 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
                 slot.release()
 
     try:
-        for kind in _FIND_KINDS:
+        kinds = _FIND_KINDS if fetch is not None or extra_films is None else ()
+        for kind in kinds:
             future = submit(kind)
             if future is not None:
                 futures[kind] = future
@@ -343,7 +351,8 @@ def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
             found, status = observation(kind)
             if kind == "film":
                 found, status = _merge_film_observations((found, status), observation("film_exact"))
-                found, status = _merge_film_observations((found, status), observation("film_tmdb"))
+                found, status = _merge_film_observations((found, status), observation("film_tmdb"),
+                                                        prefer_exact=False)
             coverage[kind] = status
             rows.extend(found[:20])
         return MetadataMatches(rows, coverage)
