@@ -135,6 +135,16 @@ def test_adverts_never_advance_or_lose_the_video(samples, length):
     assert room.loads == [ITEM] and room.playing == ITEM and not room.ended
 
 
+@pytest.mark.parametrize("ending, loads", [
+    ([at(600, state="IDLE", idle_reason="FINISHED")], [ITEM, SECOND]),
+    ([pick()], [ITEM]),
+], ids=["finished still advances", "a video changed mid-way stays unconfirmed"])
+def test_without_a_catalogue_length_only_a_finish_advances(ending, loads):
+    room = Room([ITEM, SECOND], False, length=None)
+    room.feed(at(1), at(300), *ending)
+    assert room.loads == loads
+
+
 def test_a_video_picked_during_an_advert_of_unknown_length_is_left_alone():
     room = Room([ITEM, SECOND], True, length=None)
     room.feed(at(0, 15), at(13, 15), pick())
