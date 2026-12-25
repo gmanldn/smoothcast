@@ -73,6 +73,8 @@ LIVE_TONE_STYLE = r"""<style>
 #audioMasterTrim .live-tone-band input{left:auto;right:0;top:0;transform:none}
 #audioMasterTrim .live-tone-band[data-active=true] output{color:var(--entry-outline)}
 @media(max-width:480px){#playback #liveToneStrip{grid-template-columns:minmax(0,1fr)}#playback .live-tone-mode{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}}
+/* At 320px the label, list and button cannot share a row: the list showed only "Autog". */
+@media(max-width:379px){#playback .live-tone-mode{grid-template-columns:minmax(0,1fr) auto}#playback .live-tone-mode label{grid-column:1/-1}}
 @media(forced-colors:active){:is(#playback,#audioMasterTrim) .live-tone-pointer{stroke:Highlight}:is(#playback,#audioMasterTrim) .live-tone-rim,:is(#playback,#audioMasterTrim) .live-tone-face{stroke:CanvasText}}
 </style>"""
 

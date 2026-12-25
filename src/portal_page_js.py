@@ -4385,7 +4385,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
     if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
-      status.textContent=$("youtubeAvailability").textContent;
+      status.textContent="YouTube search is off: see the note under the YouTube button.";
       return;
     }
     pending={q,session,current,offset:0,seen:new Set()};
