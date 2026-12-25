@@ -1082,12 +1082,16 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                         const a=lum(rgb(foreground,background)), b=lum(rgb(background));
                         return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
                       }
-                      return els.map(row => {
+                      return els.map((row, index) => {
                         const bounds = row.getBoundingClientRect();
                         const style = getComputedStyle(row);
                         const rail = row.querySelector('.queue-actions');
                         const probe = document.createElement('span');
-                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) 34%,var(--input))';
+                        const active = row.getAttribute('aria-current') === 'true';
+                        const hasCurrent = !!row.parentElement.querySelector(':scope > .queue-item[aria-current="true"]');
+                        const lead = active || (!hasCurrent && index === 0);
+                        const mix = lead ? 16 : row.dataset.expanded === 'true' ? 38 : 34;
+                        probe.style.backgroundColor = 'color-mix(in srgb,var(--info) '+mix+'%,var(--input))';
                         row.append(probe);
                         const expected = getComputedStyle(probe).backgroundColor;
                         probe.remove();
@@ -1150,7 +1154,26 @@ def test_accepted_queue_classic_rail_geometry_and_theme(scheme, tmp_path):
                 expect(selection).to_be_checked()
                 expect(rows.nth(1).locator(".queue-row-inspect")).to_be_visible()
                 selected_tint = rows.nth(1).evaluate("row => getComputedStyle(row).backgroundColor")
-                assert selected_tint == rows.first.evaluate("row => getComputedStyle(row).backgroundColor")
+                assert selected_tint == rows.last.evaluate("row => getComputedStyle(row).backgroundColor")
+                # Exercise the final CSS against an explicit idle/current transition
+                # using the same DOM; production identity/order is tested separately.
+                assert rows.evaluate_all("""els => {
+                  const queue=els[0].parentElement;
+                  const pinned=[...queue.querySelectorAll(':scope > .pinned[aria-current="true"]')];
+                  const originals=els.map(el=>el.getAttribute('aria-current'));
+                  const tint=el=>getComputedStyle(el).backgroundColor;
+                  try {
+                    pinned.forEach(el=>el.setAttribute('aria-current','false'));
+                    els.forEach(el=>el.setAttribute('aria-current','false'));
+                    const idle=tint(els[0]), waiting=tint(els[2]);
+                    els[2].setAttribute('aria-current','true');
+                    return idle!==waiting && tint(els[2])===idle && tint(els[0])===waiting;
+                  } finally {
+                    els.forEach((el,i)=>originals[i]===null?el.removeAttribute('aria-current'):
+                      el.setAttribute('aria-current',originals[i]));
+                    pinned.forEach(el=>el.setAttribute('aria-current','true'));
+                  }
+                }""")
             finally:
                 context.close()
                 browser.close()
@@ -1205,9 +1228,25 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                         children[0].height>=44 && children[0].bottom<=children[1].top+1;
                     }""")
                 assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                if width >= 1440:
+                    assert dialog.evaluate("""el => {
+                      const box=el.getBoundingClientRect(), groups=el.querySelectorAll('.queue-add-option');
+                      const a=groups[0].getBoundingClientRect(), b=groups[1].getBoundingClientRect();
+                      return box.width>=900 && box.height<box.width/2 &&
+                        Math.abs(a.top-b.top)<=1 && a.right<=b.left;
+                    }""")
                 page.locator("#openLinkAcquisition").click()
                 link = page.locator("#linkInput")
                 expect(link).to_be_visible()
+                assert page.locator("#linkAcquisition").evaluate("""el => {
+                  const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+                  const field=el.querySelector('#linkInput').getBoundingClientRect();
+                  const submit=el.querySelector('#linkSubmit').getBoundingClientRect();
+                  return box.width>=parent.width*.94 && box.right<=innerWidth+1 &&
+                    field.height>=44 && submit.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
+                    (innerWidth>=1440 ? Math.abs(field.top-submit.top)<=1 && field.right<=submit.left :
+                      field.bottom<=submit.top+1);
+                }""")
                 link.fill("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
                 picker.set_input_files({"name": "draft.mp4", "mimeType": "video/mp4",
