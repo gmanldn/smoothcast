@@ -594,7 +594,7 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
 
     assert until(seekable, LOAD_WAIT), (seen[-3:], service.status()["room"]["playback"])
 
-    def scrub(value, *, loads, seeks, settles=True):
+    def scrub(value, *, loads, seeks, settles=True, states=("PLAYING", "BUFFERING")):
         before = len(service.calls("LOAD")), len(service.calls("SEEK"))
         room_before, facts_before = service.status()["room"]["playback"], _stream_facts(service)
         guest.action("seek", value=value)
@@ -609,7 +609,7 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
             if doc:
                 seen.append({key: doc.get(key) for key in ("state", "starting", "position",
                                                            "duration", "can_seek", "last_error")})
-            return (doc.get("state") in ("PLAYING", "BUFFERING") and not doc.get("starting")
+            return (doc.get("state") in states and not doc.get("starting")
                     and abs(doc.get("position", -99.0) - value) < 20
                     # A restarted stream keeps the whole 90 s axis and names its origin.
                     and doc.get("source_start") == value
@@ -629,7 +629,8 @@ def test_guest_scrub_outside_the_retained_hls_window_restarts_there_and_plays(au
     scrub(60.0, loads=1, seeks=0)   # ahead of the encoder: restart at 60 s and play
     guest.action("play_pause")
     assert until(lambda: state().get("state") == "PAUSED", TRANSPORT_WAIT), service.status()["room"]["playback"]
-    scrub(20.0, loads=1, seeks=0)   # scrubbed while paused, before this stream: plays from 20 s
+    # Scrubbed while paused, before this stream: restarts at 20 s and stays paused.
+    scrub(20.0, loads=1, seeks=0, states=("PAUSED",))
     assert until(lambda: encoded() >= 12.0, LOAD_WAIT), _stream_facts(service)
     # Already encoded and retained: an instant in-place seek, no restart. (The fake fetches
     # its short stream once and then finishes, so only the wire command is asserted.)
