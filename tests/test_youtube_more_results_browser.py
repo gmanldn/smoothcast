@@ -35,7 +35,9 @@ class Provider:
         if offset == 10 and self.fail:
             self.fail = False
             raise acquisition.LinkError(502, "YouTube search is unavailable right now.")
-        return {0: _rows(range(10)), 10: _rows(range(8, 18))}.get(offset, [])
+        page = acquisition.SearchRows({0: _rows(range(10)), 10: _rows(range(8, 18))}.get(offset, []))
+        page.more = offset < 20
+        return page
 
 
 def _room() -> Room:
@@ -78,9 +80,12 @@ def test_more_results_append_without_duplicates_until_exhausted():
             more.wait_for(state="hidden")
             assert rows.count() == 18
             assert "No further results from YouTube" in status.inner_text()
+            end = page.locator("#youtubeEnd")
+            assert "End of results" in end.inner_text()
+            assert end.bounding_box()["y"] > rows.last.bounding_box()["y"]
             assert provider.asked == [0, 10, 10, 20]
             page.locator("#findInput").fill("other")
-            assert rows.count() == 0 and more.is_hidden()
+            assert rows.count() == 0 and more.is_hidden() and page.locator("#youtubeEnd").is_hidden()
             # The one deliberate failed page is the only failure allowed.
             assert not ann.errors and not ann.blocked, (ann.errors, ann.blocked)
             assert len(ann.http_errors) == 1, ann.http_errors

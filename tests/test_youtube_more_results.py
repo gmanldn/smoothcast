@@ -12,54 +12,86 @@ import mesh_acquisition_bridge as bridge_mod
 from test_mesh_acquisition_app import VIDEO, WORKER, make
 
 
-def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
+def _walking_provider(monkeypatch, ranking):
+    """A provider whose worker prints ``ranking(depth)``: (rank numbers, live numbers)."""
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
     monkeypatch.setattr(provider, "_search_verified", lambda *_a, **_k: True)
     commands = []
 
-    def launch(command, **kwargs):
-        commands.append(command)
+    def launch(command, stdout=None, **kwargs):
+        commands.append(command[-1])
+        assert "--playlist-items" not in command
+        depth = int(command[-1].split(":")[0].removeprefix("ytsearch"))
+        stdout.write(_walk(*ranking(depth)))
         return NS(poll=lambda: 0, returncode=0)
 
     monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
-    provider.search_youtube("song", lambda: False)
-    provider.search_youtube("song", lambda: False, offset=20)
-    provider.search_youtube("song", lambda: False, offset=90)
-    assert [command[-1] for command in commands] == ["ytsearch30:song", "ytsearch50:song", "ytsearch100:song"]
-    assert not any("--playlist-items" in command for command in commands)
-    assert _page(20, range(0)) == (list(range(21, 31)), True)
+
+    def page(offset, query="song"):
+        rows = provider.search_youtube(query, lambda: False, offset=offset)
+        return [int(row["id"][5:]) for row in rows], rows.more
+
+    return page, commands
 
 
-def _walk(count: int, live: range) -> bytes:
-    """Ranked flat rows 1..count, those ranked in ``live`` streaming now."""
+def _walk(numbers, live=()) -> bytes:
+    """Flat rows in this order, those in ``live`` streaming now."""
     return b"\n".join(json.dumps({"id": f"video{n:06d}", "title": f"Video {n}",
                                   "live_status": "is_live" if n in live else None}).encode()
-                      for n in range(1, count + 1))
+                      for n in numbers)
 
 
-def _page(offset: int, live: range, total: int = 200):
-    page = acquisition.youtube_page(_walk(min(offset + 30, 100, total), live), offset)
-    return [int(row["id"][5:]) for row in page], page.more
+def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
+    page, commands = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
+    assert page(0) == (list(range(1, 11)), True)
+    assert page(20) == (list(range(21, 31)), True)
+    assert page(30) == (list(range(31, 41)), True)
+    assert commands == ["ytsearch30:song", "ytsearch60:song"]
 
 
-def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps():
-    live = range(1, 11)
-    assert _page(0, live) == (list(range(11, 21)), True)
-    assert _page(10, live) == (list(range(21, 31)), True)
+def test_a_reranked_deeper_search_neither_repeats_nor_skips_rows(monkeypatch):
+    def ranking(depth):  # every deeper search promotes newcomers above rows already shown
+        head = list(range(1, depth + 1))
+        return (head if depth == 30 else head[30:] + head[:30]), ()
+
+    page, commands = _walking_provider(monkeypatch, ranking)
+    served = [page(offset)[0] for offset in range(0, 100, 10)]
+    assert served[:3] == [list(range(1, 11)), list(range(11, 21)), list(range(21, 31))]
+    assert sum(served, []) and sorted(sum(served, [])) == list(range(1, 101))
+    assert len(commands) < 6 and commands[0] == "ytsearch30:song"
+    assert page(10)[0] == served[1] and page(0)[0] == served[0]  # a retry or second guest
+    assert len(commands) < 6
+    assert page(90)[1] is False
 
 
-def test_batches_that_are_all_live_say_more_until_videos_appear():
-    live = range(1, 51)
-    assert [_page(offset, live) for offset in (0, 10, 20)] == [([], True)] * 3
-    assert _page(30, live) == (list(range(51, 61)), True)
+def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps(monkeypatch):
+    page, _ = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), range(1, 11)))
+    assert page(0) == (list(range(11, 21)), True)
+    assert page(10) == (list(range(21, 31)), True)
 
 
-def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap():
-    assert _page(0, range(1, 8), total=10) == ([8, 9, 10], False)
-    assert _page(0, range(1, 11), total=10) == ([], False)
-    assert _page(90, range(0)) == (list(range(91, 101)), False)
+def test_batches_that_are_all_live_say_more_until_videos_appear(monkeypatch):
+    page, _ = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), range(1, 51)))
+    assert [page(offset) for offset in (0, 10)] == [([], True)] * 2
+    later = [page(offset)[0] for offset in (20, 30, 40)]
+    assert sum(later, [])[:10] == list(range(51, 61))
+
+
+def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap(monkeypatch):
+    page, commands = _walking_provider(
+        monkeypatch, lambda depth: (range(1, 13), ()))
+    assert page(0) == (list(range(1, 11)), True)
+    assert page(10) == ([11, 12], False)
+    assert commands == ["ytsearch30:song"]
+    short, _ = _walking_provider(monkeypatch, lambda depth: (range(1, 11), range(1, 8)))
+    assert short(0) == ([8, 9, 10], False)
+    empty, _ = _walking_provider(monkeypatch, lambda depth: (range(1, 11), range(1, 11)))
+    assert empty(0) == ([], False)
+    deep, asked = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
+    assert deep(90) == (list(range(91, 101)), False)
+    assert asked == ["ytsearch100:song"]
 
 
 @pytest.mark.parametrize("offset", [-10, 5, 100, "10", True, 10.0])
