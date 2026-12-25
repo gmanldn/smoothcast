@@ -207,7 +207,7 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                 document.getElementById("barTransferProgress").textContent = "12 MB/s";
                 document.getElementById("barNowTitle").textContent = "A deliberately long currently playing title to exercise truncation";
             }""")
-            for width in (320, 360, 361, 390, 559, 560, 561, 759, 760, 761, 959, 960, 961,
+            for width in (320, 360, 361, 390, 399, 400, 430, 559, 560, 561, 759, 760, 761, 959, 960, 961,
                           1024, 1025, 1099, 1100, 1440, 1920):
                 page.set_viewport_size({"width": width, "height": 900})
                 for state in range(8):
@@ -264,8 +264,8 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     # Independent, owner-approved geometry, not derived from CSS.
-                    expected_height = (112 if (width <= 960 and (update or transfer))
-                                       or (width <= 760 and playing)
+                    second_row = (width <= 960 and (update or transfer)) or (width <= 760 and playing)
+                    expected_height = ((100 if width <= 560 else 112) if second_row
                                        else 76 if width <= 560 else 92)
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])
                     assert result["token"] == expected_height, case
