@@ -13,7 +13,8 @@ CSS = """
 #localPreview .local-preview-status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
 #localPreview .local-preview-status button,#localPreviewChooser button,#localPreviewChooser select{min-height:44px}
 #localPreviewChooser:not([open]){display:none!important}
-#localPreviewChooser{width:min(92vw,38rem);max-width:calc(100% - 2rem);padding:var(--sc-space-lg);box-sizing:border-box}
+#localPreviewChooser{width:min(92vw,38rem);max-width:calc(100% - 2rem);max-height:calc(100dvh - 2rem);overflow:auto;padding:var(--sc-space-lg);box-sizing:border-box;background:var(--card);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-md)}
+#localPreviewChooser::backdrop{background:var(--scrim)}
 #localPreviewChooser h3{margin:0 0 var(--sc-space-sm)}
 #localPreviewChooser select{width:100%;min-width:0;margin:0}
 #localPreviewChooser .local-choice-actions{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:var(--sc-space-sm)}
@@ -775,12 +776,14 @@ disclosure?.addEventListener("click",event=>{
   if(session&&source&&!root.hidden&&chooser&&!chooser.open)chooser.showModal();
 });
 document.getElementById("localPreviewChooserCancel")?.addEventListener("click",closeQueueChooser);
+// Keyboard activity in the modal must not bubble to room transport shortcuts.
+chooser?.addEventListener("keydown",event=>event.stopPropagation());
 play.addEventListener("click",()=>{
-  if(!session||!source||running)return;
+  if(!chooser?.open||!session||!source||running)return;
   closeQueueChooser();void begin();
 });
 device?.addEventListener("click",()=>{
-  if(session&&source&&playlist.some(row=>row.id===source.id)){
+  if(chooser?.open&&session&&source&&playlist.some(row=>row.id===source.id)){
     closeQueueChooser();
     window.dispatchEvent(new CustomEvent("sc-play-to-device",{detail:{id:source.id}}));
   }

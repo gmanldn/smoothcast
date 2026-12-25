@@ -114,6 +114,8 @@ const CustomEvent=function(type,opts){this.detail=opts.detail};
     checks = r"""
 const click=node=>node.events.click({preventDefault(){}});
 assert.equal(chooser.open,false);
+click(play);click(device);assert.equal(starts,0);assert.equal(casts.length,0);
+let stopped=false;chooser.events.keydown({stopPropagation(){stopped=true}});assert.equal(stopped,true);
 click(disclosure);assert.equal(chooser.open,true);assert.equal(starts,0);
 click(el("localPreviewChooserCancel"));assert.equal(chooser.open,false);assert.equal(starts,0);
 click(disclosure);click(play);assert.equal(chooser.open,false);assert.equal(starts,1);
