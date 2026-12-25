@@ -1099,7 +1099,7 @@ def test_advanced_numeric_tooltips_include_bounds_and_all_groups_are_distinct():
 def test_live_master_tone_preserves_single_host_authority_and_catalogue_bounds():
     html = audio.live_tone_html()
     assert html.count('id="liveToneStrip"') == 1 and 'id="liveToneStrip" hidden' in html
-    for key in ("strip_bass", "strip_mid", "strip_top"):
+    for key in ("strip_bass", "strip_mid", "strip_top", "strip_trim"):
         assert html.count(f'data-tone-knob="{key}"') == 1
         assert html.count(f'data-tone-input="{key}"') == 1
         tag = re.search(rf'<input id="liveTone-{key}"[^>]*>', html).group(0)
@@ -1109,6 +1109,9 @@ def test_live_master_tone_preserves_single_host_authority_and_catalogue_bounds()
         assert settings_catalog.HOST_CONTROLS[key]["max"] == 12
         assert settings_catalog.HOST_CONTROLS[key]["step"] == 0.5
         assert PANEL.count(f'data-audio-mirror="hostSetting-{key}"') == 1
+    assert PANEL.count('id="audioMasterTrim"') == 1
+    assert PANEL.count('id="audioTone-strip_trim"') == 1
+    assert 'Trim · next cast' in PANEL
     assert "Next cast / restart" in html and "Autogain bypasses manual tone" in html
     assert "touch-action:none" in audio.LIVE_TONE_STYLE
     assert "min-height:44px" in audio.LIVE_TONE_STYLE
@@ -1131,13 +1134,13 @@ class Node{
   setPointerCapture(){}
   click(){this.dispatchEvent({type:"click"})}
 }
-const keys=["strip_bass","strip_mid","strip_top"], nodes={}, saves=[], frames=[];
-for(const id of ["liveToneStrip","dashboard","hostSettingsControls","liveToneMode","liveToneStatus","liveToneAdvanced","hostSettingsStatus"])nodes[id]=new Node();
+const keys=["strip_bass","strip_mid","strip_top","strip_trim"], nodes={}, saves=[], frames=[];
+for(const id of ["liveToneStrip","audioMasterTrim","dashboard","hostSettingsControls","liveToneMode","liveToneStatus","liveToneAdvanced","hostSettingsStatus"])nodes[id]=new Node();
 nodes.dashboard.attrs["data-room-blade"]="homePanel";
 nodes["hostSetting-strip_mode"]=new Node("manual");
 const bands=keys.map((key,i)=>{
   const input=new Node("0");input.dataset.toneInput=key;
-  const real=new Node(["3","0","-1.5"][i]),knob=new Node(),out=new Node();
+  const real=new Node(["3","0","-1.5","0"][i]),knob=new Node(),out=new Node();
   nodes["hostSetting-"+key]=real;
   real.addEventListener("change",()=>saves.push([key,real.value]));
   return {key,input,real,knob,out};
@@ -1146,6 +1149,10 @@ nodes["hostSetting-strip_mode"].addEventListener("change",()=>saves.push(["strip
 const root=nodes.liveToneStrip;
 root.querySelectorAll=()=>bands.map(b=>b.input);
 root.querySelector=sel=>{const key=sel.split('"')[1],b=bands.find(b=>b.key===key);return sel.includes("knob")?b.knob:b.out};
+const rail=nodes.audioMasterTrim, railTrim={key:"strip_trim",input:new Node("0"),knob:new Node(),out:new Node(),real:bands[3].real};
+railTrim.input.dataset.toneInput="strip_trim";
+rail.querySelectorAll=()=>[railTrim.input];
+rail.querySelector=sel=>sel.includes("knob")?railTrim.knob:railTrim.out;
 const document={getElementById:id=>nodes[id],querySelector:()=>({click(){}})};
 const window={};
 class Event{constructor(type){this.type=type}}
@@ -1186,6 +1193,26 @@ pointer(bass.knob,"pointerdown",100);pointer(bass.knob,"pointermove",0);
 nodes.dashboard.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
 pointer(bass.knob,"pointerup",0);eq(saves.length,5);
 nodes.dashboard.attrs["data-room-blade"]="homePanel";window.scAudioTabSync();flush();eq(bass.input.value,"0");
+const liveTrim=bands[3];
+eq(liveTrim.input.disabled,false);eq(railTrim.input.disabled,true);
+change(liveTrim.input,"-2");eq(saves.at(-1),["strip_trim","-2"]);eq(saves.length,6);
+nodes.dashboard.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
+eq(railTrim.input.value,"-2");eq(railTrim.out.textContent,"-2.0 dB");eq(liveTrim.input.disabled,true);
+pointer(railTrim.knob,"pointerdown",100);pointer(railTrim.knob,"pointermove",70);
+eq(railTrim.input.value,"2");eq(saves.length,6);
+pointer(railTrim.knob,"pointerup",70);eq(saves.at(-1),["strip_trim","2"]);eq(saves.length,7);
+nodes.dashboard.attrs["data-room-blade"]="homePanel";window.scAudioTabSync();flush();
+eq(liveTrim.input.value,"2");eq(liveTrim.out.textContent,"+2.0 dB");
+pointer(liveTrim.knob,"pointerdown",100);pointer(liveTrim.knob,"pointermove",55);
+nodes.dashboard.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
+pointer(liveTrim.knob,"pointerup",55);eq(saves.length,7);eq(railTrim.input.value,"2");
+railTrim.knob.dispatchEvent(new Event("dblclick"));eq(saves.at(-1),["strip_trim","0"]);
+eq(railTrim.input.value,"0");eq(saves.length,8);
+nodes.hostSettingsControls.hidden=true;window.scAudioTabSync();flush();
+eq(rail.hidden,true);eq(railTrim.input.disabled,true);
+nodes.hostSettingsControls.hidden=false;window.scAudioTabSync();flush();eq(rail.hidden,false);
+nodes["hostSetting-strip_mode"].value="autogain";window.scAudioTabSync();flush();
+eq(railTrim.input.disabled,true);eq(saves.length,8);
 """
     script = audio.LIVE_TONE_SCRIPT.replace("<script>", "").replace("</script>", "")
     result = subprocess.run(["node", "-e", harness + script + checks],
