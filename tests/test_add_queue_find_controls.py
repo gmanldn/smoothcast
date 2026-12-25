@@ -311,7 +311,9 @@ def test_empty_magnet_results_say_why_instead_of_a_blank_box(room_page):
     _click_enabled(page.locator("#magnetSearch"))
     status = page.locator("#magnetSearchStatus")
     expect(status).to_have_text("Failed to fetch")
-    assert status.bounding_box()["height"] > 10  # to_be_visible accepts the 1px screen-reader box
+    line = page.locator("#magnetLiveSummary")  # the one visible line; the status is screen-reader only (#9451)
+    expect(line).to_have_text("No magnets returned · Search incomplete: Failed to fetch")
+    assert line.bounding_box()["height"] > 10  # to_be_visible accepts the 1px screen-reader box
 
 
 def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
