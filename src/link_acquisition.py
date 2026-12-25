@@ -76,7 +76,9 @@ TERMINAL = frozenset({"ready", "failed", "cancelled", "delivery_uncertain"})
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 SEARCH_LIMIT = 10
-SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SECONDS
+SEARCH_MAX_ROWS = 600  # safety bound on "More results"; YouTube usually runs out first
+SEARCH_MAX_OFFSET = SEARCH_MAX_ROWS - SEARCH_LIMIT
+SEARCH_ROW_BYTES = 4096  # output allowance per ranked row; flat rows are about 2 KiB
 SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten a page (#9510)
 SEARCH_WALK_TTL = 900.0  # a new first page after this asks YouTube again
 SEARCH_WALKS = 8  # queries whose paging stays stable
@@ -93,6 +95,16 @@ _MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
 _SLOT_HELD_BY_CONTINUATION = threading.Event()
 _SEARCH_WAITING = threading.Event()
 SEARCH_YIELD_SECONDS = 6  # one sandboxed fetch; stays inside the mesh bridge's bound
+
+
+def search_seconds(depth: int) -> int:
+    """A deeper YouTube walk fetches more continuation pages, so it gets longer."""
+    return SEARCH_SECONDS + max(0, depth - 100) // 10
+
+
+def page_seconds(offset: int) -> int:
+    """Longest walk a page may need, for callers that wait on another host."""
+    return search_seconds(SEARCH_MAX_ROWS if offset else 0)
 
 
 def search_waiting() -> bool:
@@ -640,11 +652,13 @@ class SearchWalk:
 
     def wanted(self, offset: int) -> int:
         """How deep to search before serving ``offset``; 0 when the list already covers it."""
-        if (self.ends.get(offset, 0) > self.start(offset) or self.ended or self.depth >= SEARCH_MAX_OFFSET + SEARCH_LIMIT
+        if (self.ends.get(offset, 0) > self.start(offset) or self.ended or self.depth >= SEARCH_MAX_ROWS
                 or len(self.rows) - self.start(offset) >= SEARCH_LIMIT):
             return 0
-        return min(max(offset + SEARCH_LIMIT, self.depth) + SEARCH_SURPLUS,
-                   SEARCH_MAX_OFFSET + SEARCH_LIMIT)
+        # Every walk restarts at rank one: doubling keeps the number of walks small.
+        grown = self.depth * 2 if self.depth > SEARCH_LIMIT + SEARCH_SURPLUS else 0
+        return min(max(max(offset + SEARCH_LIMIT, self.depth) + SEARCH_SURPLUS, grown),
+                   SEARCH_MAX_ROWS)
 
     def add(self, found: list[dict], depth: int, ranked: int) -> None:
         for row in found:
@@ -665,7 +679,7 @@ class SearchWalk:
             end = self.ends[offset] = max(start, min(start + SEARCH_LIMIT, len(self.rows)))
         page = SearchRows(dict(row) for row in self.rows[start:end])  # callers decorate rows
         page.more = offset < SEARCH_MAX_OFFSET and (
-            len(self.rows) > end or (not self.ended and self.depth < SEARCH_MAX_OFFSET + SEARCH_LIMIT))
+            len(self.rows) > end or (not self.ended and self.depth < SEARCH_MAX_ROWS))
         return page
 
 
@@ -708,7 +722,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     if exact_video and cancelled():
         return []
     slot = _DURATION_SLOT if exact_video else _SEARCH_SLOT
-    budget = EXACT_OUTPUT_LIMIT if exact_video else SEARCH_OUTPUT_LIMIT
+    budget = EXACT_OUTPUT_LIMIT if exact_video else max(SEARCH_OUTPUT_LIMIT, depth * SEARCH_ROW_BYTES)
     if not slot.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
@@ -724,7 +738,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
                 process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                            stdout=output, stderr=subprocess.DEVNULL, **kwargs)
-                deadline = time.monotonic() + SEARCH_SECONDS
+                deadline = time.monotonic() + (SEARCH_SECONDS if exact_video else search_seconds(depth))
                 try:
                     while process.poll() is None:
                         if cancelled():
@@ -739,7 +753,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                     output.seek(0)
                     found = output.read(budget + 1)
                     if not exact_video:
-                        rows = SearchRows(row for _, row in _youtube_rows(found))
+                        rows = SearchRows(row for _, row in _youtube_rows(found, budget))
                         rows.ranked = len(found.splitlines())
                         return rows
                     rows = youtube_results(found, limit=budget)
@@ -1938,7 +1952,7 @@ class CommandProvider:
         scope = runtime.scope(deadline=5.0)
         deadline = time.monotonic() + 5.0
 
-        def measure(identity):
+        def measure(identities):
             def work(worker_scope):
                 def stopped():
                     return worker_scope.cancelled or cancelled()
@@ -1947,25 +1961,26 @@ class CommandProvider:
                     if stopped():
                         raise LinkError(504, "Seed observation expired.")
                     return _archive_fetch(launcher, curl, url, limit, stopped,
-                                          min(deadline, time.monotonic() + 3))
+                                          # ends before the publish cut: a slow tracker keeps earlier counts
+                                          min(deadline - 0.5, time.monotonic() + 3))
 
                 if stopped():
                     return None
-                count = tracker_probe.seeders(fetch, ranked, identity)
-                if stopped() or type(count) is not int or count < 0:
-                    return None
-                return count, time.time()
+                counts = tracker_probe.seeders_many(fetch, ranked, identities)
+                return None if stopped() else (counts, time.time())
 
             return runtime.submit("magnet_seed_probe", scope, work)
 
         futures = {}
         try:
-            for row in rows:
+            # One scrape covers many rows, so every row fits the window with few requests.
+            for start in range(0, len(rows), tracker_probe.SCRAPE_BATCH):
                 if scope.cancelled or cancelled():
                     break
-                future = measure(row["id"])
+                batch = rows[start:start + tracker_probe.SCRAPE_BATCH]
+                future = measure([row["id"] for row in batch])
                 if future is not None:
-                    futures[future] = row
+                    futures[future] = batch
             done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
             # Workers never own a result row. Only completed observations from
             # this request can be published, even if a tracker ignores cancellation.
@@ -1974,10 +1989,14 @@ class CommandProvider:
                     if future.cancelled():
                         continue
                     observation = future.result()
-                    if observation is not None:
-                        count, observed_at = observation
-                        futures[future].update(seeders=count, seeders_observed_at=observed_at,
-                                               seed_provenance="observed")
+                    if observation is None:
+                        continue
+                    counts, observed_at = observation
+                    for row in futures[future]:
+                        count = counts.get(row["id"])
+                        if type(count) is int and count >= 0:
+                            row.update(seeders=count, seeders_observed_at=observed_at,
+                                       seed_provenance="observed")
         finally:
             scope.cancel()
         rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))

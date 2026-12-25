@@ -5,6 +5,7 @@ Mixins for ``ReceiverStatusMixin`` and ``ReceiverWatch``; same ``self`` contract
 """
 from __future__ import annotations
 
+from dataclasses import replace
 
 import castctl
 import native_youtube
@@ -91,8 +92,11 @@ class YouTubeReattachMixin:
                 and state["status"] == "idle" and state["owner"] is None)
 
 
+SHORT_SETTLE = 15.0  # an advert's video resumes well within this
+
+
 class HeldEndMixin:
-    """``ReceiverWatch`` part: a video that had finished before we looked."""
+    """``ReceiverWatch`` part: a finished video whose end is not yet certain."""
 
     def seed(self, info: dict) -> None:
         """A status already read; a video it shows as finished is held until a change."""
@@ -102,3 +106,36 @@ class HeldEndMixin:
             if (identity and identity[0] == native_youtube.video_id(self._item)
                     and castctl.player_state(info) == "IDLE" and info.get("idle_reason") == "FINISHED"):
                 self._youtube_session, self._youtube_held = identity, True
+
+    @property
+    def short_end_held(self) -> bool:
+        """A status that settles a held short clip may never be pushed: keep reading."""
+        return self._item is not None and self._short_since is not None
+
+    def _short_end(self, video: str, identity: tuple | None, info: dict,
+                   state: str) -> tuple:
+        """A finished short clip of unknown length is an advert or the whole video (#9710).
+        Our video resuming says advert; another video, or idle for long enough, says the
+        video. Returns whether this status was consumed, and the outcome if settled."""
+        mine = self._youtube_session
+        reason = str(info.get("idle_reason") or "").upper()
+        same_app = info.get("app_id") == native_youtube.APP and info.get("receiver_session_id") == mine[1]
+        finishing = (state == "IDLE" and reason == "FINISHED" and identity in (None, mine)
+                     and self._head.short_clip(info))
+        if self._short_since is None:
+            if not (finishing and same_app):
+                return False, None
+            self._short_since = self._head.clock()
+            return True, None
+        other = identity is not None and identity[0] != video and identity[1] == mine[1]
+        idle = same_app and state == "IDLE" and reason in ("", "FINISHED", "INTERRUPTED") and (
+            identity is None or identity == mine)
+        if idle and self._head.clock() - self._short_since < SHORT_SETTLE:
+            return True, None
+        if other or idle:
+            event = self._idle_event({"idle_reason": "FINISHED"})
+            return True, replace(event, ran_out=True)
+        if same_app and identity is None and state != "IDLE":
+            return True, None  # still loading whatever comes next
+        self._short_since = None
+        return False, None
