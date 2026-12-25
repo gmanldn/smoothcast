@@ -25,7 +25,8 @@ MODEL = "tiny"
 CHUNK = 20.0
 RATE = 16000
 CUT_WINDOW = 6.0  # a full chunk ends at its quietest tenth of a second in this tail
-SEEK = 30.0  # further ahead than this after loading is a seek, not the load itself
+SHORT_CHUNK = 10.0  # used until the transcript is this far ahead, so lines arrive while still spoken
+SHORT_CUT_WINDOW = 4.0
 CUE_SECONDS = 7.0
 CUE_CHARS = 90
 AHEAD = 90.0
@@ -36,14 +37,14 @@ def emit(**row) -> None:
     print(json.dumps(row), flush=True)
 
 
-def extract(ffmpeg: str, source: str, start: float, target: str) -> bool:
+def extract(ffmpeg: str, source: str, start: float, target: str, seconds: float) -> bool:
     """One chunk of the first audio stream as 16 kHz mono; False at the end of the film.
 
     Raises ``subprocess.CalledProcessError`` when ffmpeg fails, which includes a
     file with no audio stream: neither is a completed transcript.
     """
     done = subprocess.run(
-        [ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{CHUNK:g}",
+        [ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{seconds:g}",
          "-i", source, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
          "-f", "wav", target],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -95,10 +96,10 @@ def cues(segments, offset: float, language: str):
                    "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
 
 
-def silence_cut(samples) -> int:
+def silence_cut(samples, window: float = CUT_WINDOW) -> int:
     """Where to end a full chunk so that the boundary does not fall inside a word."""
     frame = RATE // 10
-    first = len(samples) - int(CUT_WINDOW * RATE)
+    first = len(samples) - int(window * RATE)
     tail = samples[first:first + (len(samples) - first) // frame * frame].reshape(-1, frame)
     energy = (tail ** 2).mean(axis=1)
     quietest = len(energy) - 1 - int(energy[::-1].argmin())  # the latest of equals
@@ -106,7 +107,7 @@ def silence_cut(samples) -> int:
 
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]") -> None:
-    position, language, loading = start, None, True
+    position, language = start, None
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         at = start
@@ -119,11 +120,12 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 if latest is None:
                     return
                 position = latest
-            if not loading or position - at > SEEK:
-                at = max(at, position)  # a seek forward skips what nobody will hear
-            loading = False
+            at = max(at, position)  # what has already played, loading included, is not waited for
+            # A full chunk takes long enough to transcribe that playback would overtake a small lead.
+            wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW) if at == start or at - position < SHORT_CHUNK
+                              else (CHUNK, CUT_WINDOW))
             try:
-                if not extract(ffmpeg, source, at, wav):
+                if not extract(ffmpeg, source, at, wav, wanted):
                     emit(finished=True)
                     return
             except subprocess.CalledProcessError as exc:
@@ -131,13 +133,14 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 emit(failed="no_audio" if "matches no streams" in detail else "extract",
                      detail=detail[-2000:])
                 return
-            samples, length = load(wav), CHUNK
-            if len(samples) >= (CHUNK - 0.5) * RATE:  # not the short last chunk
-                end = silence_cut(samples)
+            samples, length = load(wav), wanted
+            if len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
+                end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
             segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
                                               condition_on_previous_text=False)
-            if language is None and info.language_probability >= 0.5:
+            # Too little speech in a short chunk to fix the language for the film.
+            if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
                 language = info.language
             for cue in cues(segments, at, info.language):
                 emit(cue=cue)
@@ -181,15 +184,16 @@ def main(argv: list[str]) -> int:
         if hasattr(os, "nice"):
             os.nice(10)  # playback and its encoder come first
         from faster_whisper import WhisperModel
+        positions: "queue.Queue[float | None]" = queue.Queue()
+        if not checking:  # read while the model loads, so the first chunk starts at the playhead
+            runtime = task_runtime.shared()
+            runtime.spawn_daemon("speech-positions", runtime.scope(), lambda _scope: _read_positions(positions))
         model = WhisperModel(folder, device="cpu", compute_type="int8", cpu_threads=2,
                              local_files_only=True)
         if checking:
             check(model)
             return 0
         source, start, ffmpeg = argv[2:5]
-        positions: "queue.Queue[float | None]" = queue.Queue()
-        runtime = task_runtime.shared()
-        runtime.spawn_daemon("speech-positions", runtime.scope(), lambda _scope: _read_positions(positions))
         run(model, source, float(start), ffmpeg, positions)
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr

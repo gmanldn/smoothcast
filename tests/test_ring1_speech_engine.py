@@ -104,7 +104,7 @@ def test_the_engine_gets_samples_not_a_path(tmp_path, monkeypatch, capsys):
     numpy = pytest.importorskip("numpy")  # arrives with faster-whisper, not with SmoothCast
     heard = []
 
-    def extract(_ffmpeg, _source, start, target):
+    def extract(_ffmpeg, _source, start, target, _seconds):
         if start:
             return False
         with wave.open(target, "wb") as audio:
@@ -175,7 +175,7 @@ def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
     audio[17 * 16000:17 * 16000 + 1600] = 0.0
     starts, heard = [], []
     monkeypatch.setattr(subtitle_transcribe, "extract",
-                        lambda _f, _s, start, _t: starts.append(start) or len(starts) == 1)
+                        lambda _f, _s, start, _t, _n: starts.append(start) or len(starts) == 1)
     monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: audio)
     model = SimpleNamespace(transcribe=lambda samples, **_kw: heard.append(len(samples)) or (
         [], SimpleNamespace(language="en", language_probability=1.0)))
@@ -183,14 +183,61 @@ def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
     assert starts == [0.0, 17.05] and heard == [int(17.05 * 16000)]
 
 
-def test_playback_moving_while_the_model_loads_skips_nothing(monkeypatch, capsys):
-    starts = []
+@pytest.mark.parametrize("reported,first", [(50.0, 50.0), (58.0, 58.0), (20.0, 50.0)])
+def test_the_first_chunk_is_short_and_starts_at_the_playhead(monkeypatch, capsys, reported, first):
+    asked = []
     monkeypatch.setattr(subtitle_transcribe, "extract",
-                        lambda _f, _s, start, _t: bool(starts.append(start)))
+                        lambda _f, _s, start, _t, seconds: bool(asked.append((start, seconds))))
     waited: queue.Queue = queue.Queue()
-    waited.put(58.0)
+    waited.put(reported)
     subtitle_transcribe.run(None, "film", 50.0, "ffmpeg", waited)
-    assert starts == [50.0]
+    assert asked == [(first, 10.0)]
+
+
+def test_short_chunks_build_a_lead_without_a_hole(monkeypatch, capsys):
+    numpy = pytest.importorskip("numpy")
+    rate = 16000
+    film = numpy.ones(90 * rate, dtype=numpy.float32)
+    film[6 * rate:6 * rate + 1600] = 0.0  # an early pause makes the first chunk as short as it gets
+    asked, positions, languages, heard, playhead = [], queue.Queue(), [], [], []
+    chunk = []
+
+    def extract(_ffmpeg, _source, start, _target, seconds):
+        asked.append((start, seconds))
+        chunk[:] = [film[int(start * rate):int((start + seconds) * rate)]]
+        return len(asked) < 6
+
+    def transcribe(samples, language, **_kw):
+        languages.append(language)
+        heard.append(len(samples) / rate)
+        playhead.append(sum(heard) * 0.35)  # a slow computer: playback runs on meanwhile
+        positions.put(playhead[-1])
+        return [], SimpleNamespace(language="fr", language_probability=0.9)
+
+    monkeypatch.setattr(subtitle_transcribe, "extract", extract)
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: chunk[0])
+    subtitle_transcribe.run(SimpleNamespace(transcribe=transcribe), "film", 0.0, "ffmpeg", positions)
+    done = [json.loads(line)["done"] for line in capsys.readouterr().out.splitlines() if "done" in line]
+    assert 6.0 <= done[0] <= 6.1  # the cut falls in the pause
+    starts = [start for start, _ in asked]
+    assert starts[1:] == done  # nothing is jumped over
+    assert all(start >= now for start, now in zip(starts[1:], playhead[1:]))  # never overtaken
+    assert [seconds for _start, seconds in asked][:2] == [10.0, 10.0] and asked[-1][1] == 20.0
+    assert languages[:3] == [None, None, None] and languages[-1] == "fr"  # short chunks do not fix it
+
+
+def test_a_film_without_audio_is_not_logged_as_a_backend_failure(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **kw: logged.append(kw.get("code")))
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    for reason, expected in (("no_audio", []), ("extract", ["cast.backend_failure"])):
+        folder = tmp_path / reason
+        folder.mkdir()
+        speech, child = engine(folder, rows=[{"failed": reason, "detail": "x"}])
+        speech._child, logged[:] = child, []
+        speech._read(child, None, io.BytesIO())
+        assert logged == expected and speech.view(None, None)["error"] == subtitle_engine.FAILURES[reason]
 
 
 @pytest.mark.parametrize("stderr,reason", [(b"Stream map '' matches no streams.", "no audio track"),
