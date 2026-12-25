@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port
 import cast_receiver_subtitles as subtitles
+import errors
 import streamer
 
 OLD = "http://host:1/old.m3u8"
@@ -74,6 +75,10 @@ def rig(monkeypatch):
 
 def fail():
     raise RuntimeError("receiver refused the LOAD")
+
+
+def caption_fail():
+    raise errors.coded(streamer.StreamError("no stream within 90s"), "ffmpeg.encoder_stalled")
 
 
 def test_a_failed_load_stops_the_replaced_item_once(rig):
@@ -150,48 +155,96 @@ def test_a_session_that_cannot_be_built_still_stops_the_replaced_item(rig, monke
     assert rig.stops == [("dev", "stop")]
 
 
-@pytest.mark.parametrize("captioned", [True, False])
-def test_a_load_that_fails_on_its_captions_is_tried_once_without_them(rig, monkeypatch, captioned):
-    """#8530: a failed caption restart must not end the film."""
-    starts = []
-
+def captions(rig, monkeypatch, *, selected=0):
+    """Fake caption selection: ``selected`` unless the room's choice is off."""
     def subtitle_args(media, info, cfg):
         off = rig.port._subtitle_choice[1] == subtitles.OFF
-        rig.port._subtitle_loaded = {"media": media, "delay": 0, "selected":
-                                     subtitles.OFF if off or not captioned else 0}
+        rig.port._subtitle_loaded = {"media": media, "delay": 0, "sidecar": Path("new.srt"),
+                                     "tracks": [], "selected": subtitles.OFF if off else selected}
         return {}
+
+    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
+    monkeypatch.setattr(rig.port, "preview_media", lambda media: object())
+
+
+def encoder(monkeypatch, *failures):
+    """Each start runs the next failure; after them the fake encoder succeeds."""
+    starts, queue, started = [], list(failures), Session.start_transcode
 
     def start(session, info, start_at, **kwargs):
         starts.append(start_at)
-        fail()
-
-    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
-    monkeypatch.setattr(Session, "start_transcode", start)
-    rig.port.begin_load()
-    assert rig.port.load("new.mp4", start=40.0) is False
-    assert starts == ([40.0, 40.0] if captioned else [40.0])
-
-
-def test_the_retry_without_captions_casts_the_film(rig, monkeypatch):
-    attempts = []
-    started = Session.start_transcode
-
-    def subtitle_args(media, info, cfg):
-        off = rig.port._subtitle_choice[1] == subtitles.OFF
-        rig.port._subtitle_loaded = {"media": media, "delay": 0,
-                                     "selected": subtitles.OFF if off else 0}
-        return {}
-
-    def start(session, info, start_at, **kwargs):
-        attempts.append(start_at)
-        if len(attempts) == 1:
-            fail()
+        if queue:
+            queue.pop(0)()
         started(session, info, start_at, **kwargs)
 
-    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
     monkeypatch.setattr(Session, "start_transcode", start)
-    assert rig.load("new.mp4")
-    assert len(attempts) == 2 and rig.stops == [] and rig.port._session is not None
+    return starts
+
+
+def off_label(rig):
+    return rig.port.subtitle_view("new.mp4")["rows"][0]["label"]
+
+
+def test_the_retry_without_captions_casts_the_film_and_says_why(rig, monkeypatch):
+    """#8530: a caption failure before the LOAD must not end the film."""
+    captions(rig, monkeypatch)
+    starts = encoder(monkeypatch, caption_fail)
+    rig.port.begin_load()
+    assert rig.port.load("new.mp4", start=40.0)
+    assert starts == [40.0, 40.0] and rig.stops == [] and rig.port._session is not None
+    assert off_label(rig) == subtitles.FAILED_LABEL
+    assert rig.port.choose_subtitle("new.mp4", index=subtitles.OFF)  # the viewer has seen it
+    assert off_label(rig) == "Subtitles off"
+
+
+@pytest.mark.parametrize("second", [caption_fail, fail])
+def test_captions_are_not_blamed_when_the_film_fails_without_them_too(rig, monkeypatch, second):
+    captions(rig, monkeypatch, selected=subtitles.GENERATED)
+    starts = encoder(monkeypatch, caption_fail, second)
+    choice = rig.port._subtitle_choice
+    assert rig.load("new.mp4") is False
+    assert len(starts) == 2 and rig.stops == [("dev", "stop")]
+    assert rig.port._subtitle_choice == choice and rig.port.captions_failed is False
+
+
+@pytest.mark.parametrize("error", [
+    OSError(28, "No space left on device"),
+    errors.coded(streamer.StreamError("server did not start"), "cast.stream_server_failed"),
+    errors.coded(streamer.StreamError("stalled: No space left on device"), "ffmpeg.encoder_stalled"),
+    RuntimeError("anything else"),
+])
+def test_an_unrelated_failure_keeps_the_captions_and_is_not_retried(rig, monkeypatch, error):
+    def broken():
+        raise error
+
+    captions(rig, monkeypatch)
+    starts = encoder(monkeypatch, broken)
+    choice = rig.port._subtitle_choice
+    assert rig.load("new.mp4") is False
+    assert len(starts) == 1 and rig.port._subtitle_choice == choice
+    assert rig.stops == [("dev", "stop")]
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_a_load_that_reached_the_receiver_is_never_tried_again(rig, monkeypatch, bound):
+    """The watch binds one URL per LOAD: a second attempt is refused, and it used to
+    leave the replaced stream playing with no STOP."""
+    seen = []
+    captions(rig, monkeypatch)
+    if bound:
+        rig.port.bind_hls_identity(lambda url: not seen and not seen.append(url))
+    starts, started = [], Session.start_transcode
+
+    def start(session, info, start_at, **kwargs):
+        starts.append(start_at)
+        started(session, info, start_at, **kwargs)
+        caption_fail()  # after the URL was offered to the receiver
+
+    monkeypatch.setattr(Session, "start_transcode", start)
+    choice = rig.port._subtitle_choice
+    assert rig.load("new.mp4") is False
+    assert len(starts) == 1 and rig.port._subtitle_choice == choice
+    assert rig.stops == [("dev", "stop")]
 
 
 def test_a_superseded_load_is_never_replayed_without_captions(rig, monkeypatch):
