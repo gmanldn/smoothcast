@@ -458,6 +458,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 error_log.log("Headless receiver load failed", exc_info=True,
                               code="cast.backend_failure")
+                self._drop_failed_subtitles(media, cancel)
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.

@@ -30,6 +30,7 @@ import portal_commands
 import portal_cover
 import portal_cover_cache
 import portal_preview
+import portal_transcript
 import portal_dispatch
 import portal_loopback
 import lan_sweep
@@ -39,6 +40,7 @@ from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
 import paths
+import subtitle_engine
 from config_persistence import configure, flush_config, load_config, save_config
 import headless_discovery
 import headless_external
@@ -364,6 +366,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
 
     def _publish_portal_status(self) -> None:
         self._crawl_sync()
+        portal_transcript.watch(self)  # no page needs to be open for a Stop to be noticed
         self._portal_status.publish(self.status())
 
 
@@ -520,6 +523,8 @@ class HostedPortal:
             self.host._save(self.host.cfg)
 
     def close(self) -> None:
+        if self.host._speech is not None:
+            self.host._speech.close()
         self.host._closing = True
         self.host.close_queue_crawl()
         self.server.preview_bridge.publish(None, allow_decode=False)
@@ -557,6 +562,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
     if not hermetic:
         from media_knowledge import MediaKnowledge
+        subtitle_engine.sweep_captions()
         owner.external.remember_pauses(paths.state_dir() / "external-paused.json")
         owner.external.duration_cache = MediaKnowledge(
             paths.data_dir() / "media-knowledge" / "metadata.sqlite3")

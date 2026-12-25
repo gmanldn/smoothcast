@@ -1,0 +1,294 @@
+"""The optional local speech engine: install on request, run one film at a time (#8530).
+
+``faster-whisper`` is never a dependency of SmoothCast. It is installed, and its
+model downloaded, only when the host presses the install control; audio stays on
+this computer.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+import error_log
+import paths
+import subtitle_asr
+import task_runtime
+
+PACKAGE = "faster-whisper>=1.0,<2"
+CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
+MIN_FREE_BYTES = 700 * 1024 * 1024
+SHOW_AFTER_END = 1.5
+LOG_TAIL = 2000
+FAILURES = {"no_audio": "This film has no audio track to transcribe.",
+            "extract": "The film's audio could not be read, so the transcript stopped."}
+
+
+def _tail(data: bytes | str | None) -> str:
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", "replace")
+    return (data or "")[-LOG_TAIL:].strip()
+
+
+def model_dir() -> pathlib.Path:
+    return paths.data_dir() / "speech-model-tiny"
+
+
+def sweep_captions() -> None:
+    """Off-thread at startup: caption files a killed run left behind."""
+    def work() -> None:
+        import transcript_tv  # first use: not at daemon import (import budget)
+        transcript_tv.sweep()
+    SpeechEngine._spawn("speech-sweep", "sc-speech-sweep", work)
+
+
+def _package_present() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def _can_install() -> bool:
+    # Only ever into SmoothCast's own environment, never the system Python.
+    return sys.prefix != sys.base_prefix and importlib.util.find_spec("pip") is not None
+
+
+def _free_bytes() -> int:
+    import psutil
+    return int(psutil.virtual_memory().available)
+
+
+class SpeechEngine:
+    """Thread-safe owner of the install and of the single transcription child."""
+
+    def __init__(self, *, run=None, popen=subprocess.Popen, present=_package_present,
+                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes) -> None:
+        self._run, self._popen = run or self._run_tracked, popen
+        self._installer = None  # the running install step, so that closing can kill it
+        self._closed = False
+        self._temp = ""  # the child's scratch directory: it holds the film's audio
+        self._present, self._can_install = present, can_install
+        self._folder, self._free = folder, free_bytes
+        self._lock = threading.RLock()
+        self._installing = False
+        self._error = ""
+        self._child = None
+        self._item = ""
+        self._cues: subtitle_asr.CueSession | None = None
+        self._finished = False
+        self._covered = 0.0  # film time the child has transcribed up to
+        self._whole = False  # the TV needs more than the page's short look-ahead
+        import transcript_tv  # with the engine, not at daemon start (import budget)
+        self.tv = transcript_tv.TvCaptions()
+
+    def ready(self) -> bool:
+        return (self._folder() / "ready").is_file() and self._present()
+
+    def install(self) -> bool:
+        with self._lock:
+            if self._closed or self._installing or self.ready() or not (self._present() or self._can_install()):
+                return False
+            self._installing, self._error = True, ""
+        self._spawn("speech-install", "sc-speech-install", self._install)
+        return True
+
+    @staticmethod
+    def _spawn(name: str, thread_name: str, work) -> None:
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon(name, runtime.scope(), lambda _scope: work(), thread_name=thread_name)
+
+    def _run_tracked(self, command, *, check, capture_output, timeout):
+        """``subprocess.run`` for the install steps, but ``close`` can reach the process."""
+        with self._lock:
+            if self._closed:
+                raise OSError("SmoothCast is closing")
+            process = self._installer = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out, err = process.communicate(timeout=timeout)
+        finally:
+            self._installer = None
+            if process.returncode is None:  # timed out or interrupted
+                process.kill()
+                process.wait()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, out, err)
+
+    def close(self) -> None:
+        """Daemon shutdown: end the transcript and any running install."""
+        with self._lock:
+            self._closed, process = True, self._installer
+        if process is not None:
+            process.kill()
+        self.stop(discard=True)
+
+    def _install(self) -> None:
+        folder = self._folder()
+        try:
+            if not self._present():
+                self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", PACKAGE],
+                          check=True, capture_output=True, timeout=900)
+                importlib.invalidate_caches()
+            folder.mkdir(parents=True, exist_ok=True)
+            self._run([sys.executable, CHILD, "--download", str(folder)],
+                      check=True, capture_output=True, timeout=900)
+            self._run([sys.executable, CHILD, "--check", str(folder)],
+                      check=True, capture_output=True, timeout=300)
+            if not self._closed:
+                (folder / "ready").write_text("tiny\n")
+        except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            if self._closed:
+                return  # killed by us, not a failure
+            error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
+                          exc_info=True, code="cast.backend_failure")
+            self._error = "Installation failed. Check the internet connection and free disk space, then try again."
+        finally:
+            self._installing = False
+
+    def start(self, item: str, position: float, duration: float, ffmpeg: str) -> str:
+        """Transcribe ``item`` from ``position``; returns "" or why it cannot."""
+        with self._lock:
+            self.stop()
+            if not self.ready():
+                return "The speech engine is not installed."
+            if not pathlib.Path(item).is_file():
+                return "Only a film stored on this computer can be transcribed."
+            if self._free() < MIN_FREE_BYTES:
+                return "Not enough free memory to run speech recognition now."
+            subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
+            errors = tempfile.TemporaryFile()  # a file, so a chatty child can never block
+            # Ours to delete: a killed child cannot remove the film audio it extracted.
+            temp = tempfile.mkdtemp(prefix="sc-asr-")
+            try:
+                child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
+                                     f"{max(0.0, position):.3f}", ffmpeg],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=errors, text=True,
+                                    env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
+            except OSError:
+                errors.close()
+                shutil.rmtree(temp, ignore_errors=True)
+                raise
+            self._temp = temp
+            self._child, self._item, self._finished, self._error = child, item, False, ""
+            self._covered, self._whole = max(0.0, position), False
+            self._cues = subtitle_asr.CueSession(item, duration or None)
+        cues = self._cues
+        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
+        return ""
+
+    def _read(self, child, session: subtitle_asr.CueSession, errors, temp: str = "") -> None:
+        try:
+            self._follow(child, session, errors)
+        finally:  # however the child ended, an OOM kill included
+            if temp:
+                shutil.rmtree(temp, ignore_errors=True)
+
+    def _follow(self, child, session: subtitle_asr.CueSession, errors) -> None:
+        for line in child.stdout:
+            try:
+                row = json.loads(line)
+                with self._lock:
+                    if child is not self._child:
+                        break
+                    if "cue" in row:
+                        session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
+                    self._finished = self._finished or bool(row.get("finished"))
+                    if "done" in row:
+                        self._covered = max(self._covered, float(row["done"]))
+                    if "failed" in row:
+                        self._error = FAILURES.get(row["failed"], FAILURES["extract"])
+                        if row["failed"] != "no_audio":  # a silent film is not our fault
+                            error_log.log(f"Speech audio extraction failed: {_tail(row.get('detail'))}",
+                                          code="cast.backend_failure")
+            except (ValueError, TypeError, AttributeError):
+                continue  # a library's stray print is not a cue
+        status = child.wait()
+        with self._lock:
+            failed = bool(status) and child is self._child
+            if child is self._child:
+                self._child = None
+                if failed:
+                    self._error = "Speech recognition stopped unexpectedly."
+        with errors:
+            if failed:  # a kill we asked for is not a failure
+                errors.seek(max(0, errors.seek(0, 2) - LOG_TAIL))
+                error_log.log(f"Speech recognition exited {status}: {_tail(errors.read())}",
+                              code="cast.backend_failure")
+
+    def stop(self, *, discard: bool = False) -> None:
+        with self._lock:
+            child, self._child, self._cues, self._item = self._child, None, None, ""
+            temp, self._temp = self._temp, ""
+            self.tv.reset(discard=discard)
+        if child is not None:
+            child.kill()
+        if temp:  # now, not only in the reader thread, which a closing daemon may not run
+            shutil.rmtree(temp, ignore_errors=True)
+
+    @property
+    def item(self) -> str:
+        return self._item
+
+    def transcript(self) -> tuple[list[subtitle_asr.Cue], float, bool, bool]:
+        """Cues so far, the film time they reach, and whether it is complete or still running."""
+        with self._lock:
+            cues = list(self._cues.cues) if self._cues is not None else []
+            return cues, self._covered, self._finished, self._child is not None
+
+    def read_whole_film(self) -> None:
+        """Lift the child's look-ahead limit, so a restart of the TV is worth making."""
+        with self._lock:
+            child = None if self._whole else self._child
+            self._whole = self._whole or child is not None
+        if child is not None:
+            try:
+                child.stdin.write("all\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+
+    def read_ahead_only(self) -> None:
+        """Put the look-ahead limit back: the TV no longer wants the whole film."""
+        with self._lock:
+            child, self._whole = (self._child if self._whole else None), False
+        if child is not None:
+            try:
+                child.stdin.write("limit\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+
+    def view(self, item: str | None, position: float | None) -> dict:
+        """State for the page; also tells the child how far playback has got."""
+        with self._lock:
+            if self._item and self._item != item:
+                self.stop(discard=True)  # another film, or playback ended
+            child, cues = self._child, self._cues
+            line, last = "", 0.0
+            if cues is not None and cues.cues:
+                last = cues.cues[-1].end + SHOW_AFTER_END
+            if cues is not None and position is not None:
+                line = next((c.text for c in reversed(cues.cues)
+                             if c.start <= position < c.end + SHOW_AFTER_END), "")
+            ready = self.ready()
+            state = ("installing" if self._installing else
+                     "running" if child is not None else
+                     "finished" if cues is not None and self._finished else
+                     "ready" if ready else
+                     "missing" if self._present() or self._can_install() else "unavailable")
+            count = len(cues.cues) if cues is not None else 0
+            error = self._error
+            # The page keeps asking while there is still text ahead of playback.
+            follow = child is not None or bool(last and (position is None or position < last))
+        if child is not None and position is not None:
+            try:
+                child.stdin.write(f"pos {position:.1f}\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+        return {"state": state, "line": line, "cues": count, "error": error, "follow": follow}

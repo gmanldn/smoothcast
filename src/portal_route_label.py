@@ -22,7 +22,7 @@ _GROUPS = {
                "upload_chunk", "upload_cancel"),
     "mesh": ("mesh", "mesh_events", "mesh_heartbeat", "mesh_profiles", "mesh_diagram",
              "mesh_library", "mesh_file"),
-    "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "link_jobs",
+    "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "transcript", "link_jobs",
                "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_watch",
                "link_jobs_playback", "link_jobs_inspect", "pool", "pool_action", "network",
                "share_create", "share_pull", "share_pull_pause", "share_pull_status",
