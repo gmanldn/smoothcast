@@ -459,14 +459,19 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         """On the load worker, after a withdrawn LOAD settled."""
         try:
             port.stop_cutoff = self._stop_cutoff
+            port.stop_unconfirmed = self._report_unconfirmed_stop
             ok = port.stop()
         except Exception:  # noqa: BLE001 - report an unconfirmed Stop instead of losing the worker
             error_log.log("Stop after a withdrawn load failed", exc_info=True)
             ok = False
         with self._lock:
             if not ok and self._on_tv and self._queued_load is None:  # a refused STOP is not proof that playback ended
-                self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
+                self._report_unconfirmed_stop()
             self._on_tv = False
+
+    def _report_unconfirmed_stop(self) -> None:
+        """Lock-free: the port's late watch calls this from its own thread."""
+        self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
 
     def step(self, delta: int) -> dict:
         """Play the queue neighbour ``delta`` places from the current item (next/previous)."""
