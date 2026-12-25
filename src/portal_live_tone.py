@@ -130,7 +130,7 @@ LIVE_TONE_SCRIPT = r"""<script>
     if(String(value)===real.value)return;
     real.value=String(value);
     real.dispatchEvent(new Event("change",{bubbles:true}));
-    sync();
+    original?.();sync();
   }
   mode.addEventListener("change",()=>{if(["manual","autogain"].includes(mode.value))write("strip_mode",mode.value)});
   get("liveToneAdvanced").addEventListener("click",()=>document.querySelector('nav a[href="#audioPanel"]')?.click());
@@ -159,6 +159,7 @@ LIVE_TONE_SCRIPT = r"""<script>
   let queued=false;
   function request(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;sync()})}
   const original=window.scAudioTabSync;
+  window.scLiveToneSync=request;
   window.scAudioTabSync=()=>{original?.();request()};
   const watch=new MutationObserver(request);
   watch.observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
