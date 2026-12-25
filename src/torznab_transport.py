@@ -59,12 +59,17 @@ class LocalEndpoint:
     api_key: str = field(repr=False)
 
     def __post_init__(self):
+        # "torznab" is any other app that publishes Torznab at /<name>/api on this
+        # computer (NZBHydra2 and bitmagnet use /torznab/api). Some have no key.
+        slug = isinstance(self.indexer, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", self.indexer)
         valid_id = (isinstance(self.indexer, str) and
-                    ((self.service == "jackett" and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", self.indexer)
-                      and self.indexer != "all") or
+                    ((self.service == "jackett" and slug and self.indexer != "all") or
+                     (self.service == "torznab" and slug) or
                      (self.service == "prowlarr" and re.fullmatch(r"[1-9][0-9]{0,8}", self.indexer))))
+        keyless = self.service == "torznab" and self.api_key == ""
         if (not valid_id or type(self.port) is not int or not 1024 <= self.port <= 65535
-                or not isinstance(self.api_key, str) or not re.fullmatch(r"[A-Za-z0-9]{16,128}", self.api_key)):
+                or not isinstance(self.api_key, str)
+                or not (keyless or re.fullmatch(r"[A-Za-z0-9]{16,128}", self.api_key))):
             raise ValueError("Invalid local Torznab enrollment")
 
     def _target(self, params):
@@ -76,7 +81,7 @@ class LocalEndpoint:
                 raise ValueError("Invalid Torznab request")
         path = (f"/api/v2.0/indexers/{self.indexer}/results/torznab/api"
                 if self.service == "jackett" else f"/{self.indexer}/api")
-        return path + "?" + urlencode({**params, "apikey": self.api_key})
+        return path + "?" + urlencode({**params, **({"apikey": self.api_key} if self.api_key else {})})
 
     def fetch(self, params, max_bytes, cancelled, deadline, *, clock=time.monotonic,
               connection=HTTPConnection):
