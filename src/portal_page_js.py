@@ -3960,6 +3960,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       field.value=String(browserJumpSeconds(direction));repaint();
     });
   }
+  window.addEventListener("storage",event=>{
+    if(event.key!==null&&event.key!=="sc_jump_back"&&event.key!=="sc_jump_forward")return;
+    for(const [direction,id] of [["back","browserJumpBack"],["forward","browserJumpForward"]]){
+      const field=$(id);if(field)field.value=String(browserJumpSeconds(direction));
+    }
+    repaint();
+  });
   repaint();
 })();
 (()=>{
