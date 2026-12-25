@@ -28,6 +28,7 @@ from cast_receiver_subtitles import CastReceiverSubtitlesMixin
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
+import growing_http
 import headless_pace
 import headless_position
 import reliability_metrics
@@ -473,9 +474,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         path = getattr(info, "path", None)
-        if (isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None
-                and getattr(session, "_growing_input_path", None) is None):
-            self._meter.start(path, session)  # before publication, so any retire stops it
+        if isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None:
+            # An arriving upload is read through the same loopback URL as its encoder.
+            self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
             self._session, self._retired = session, None
             self._mesh_source = mesh_source
@@ -623,6 +624,19 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return None
         position, _rate, state = self.clock.display()
         return self._meter.view(session, position, paused=state == "PAUSED")
+
+    def levels_note(self, media: str) -> str | None:
+        """Why the matching loaded source cannot be metered; None when it can be."""
+        with self._lock:
+            if not self._loaded.is_set():
+                return None
+            youtube, info = self._youtube_item, self._loaded_media
+        if youtube == media:
+            return session_meter.YOUTUBE_NOTE
+        if (getattr(info, "browser_source", None) is not None
+                and str(getattr(info, "path", None)) == str(pathlib.Path(media))):
+            return session_meter.RELAY_NOTE
+        return None
 
     def pace_view(self, media: str) -> dict | None:
         """The loaded stream's encode pace for the room status (cached; no I/O)."""
