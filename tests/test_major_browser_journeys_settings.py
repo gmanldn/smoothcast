@@ -594,6 +594,8 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
             page.locator("#findInput").fill("a b&c")
             page.locator("#magnetSearch").click()
             link = page.locator("#magnetSearchLinks a")
+            link.first.wait_for(state="attached")
+            page.locator("#magnetManualSearches > summary").click()
             link.first.wait_for(state="visible")
             assert link.count() == 8 and "Search Internet Archive" not in link.all_inner_texts()
             assert [link.first.get_attribute(k) for k in ("target", "rel")] == ["_blank", "noopener noreferrer"]
@@ -622,6 +624,8 @@ def test_a_guest_gets_the_ticked_search_links_but_no_link_editor(tmp_path, monke
             page.locator("#findInput").fill("a b&c")
             page.locator("#magnetSearch").click()
             link = page.locator("#magnetSearchLinks a")
+            link.first.wait_for(state="attached")
+            page.locator("#magnetManualSearches > summary").click()
             link.first.wait_for(state="visible")
             assert link.count() == 8 and link.first.inner_text() == "Search Internet Archive"
             served = page.evaluate("() => fetch('/api/find/links').then(r => r.text())")

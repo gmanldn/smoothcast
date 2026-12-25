@@ -50,6 +50,19 @@ def test_authorised_live_fixture_download_has_expected_content(kind: str, tmp_pa
         pytest.fail("opted-in fixture is not runnable through the qualified owner "
                     f"sandbox; missing: {', '.join(readiness['missing']) or 'unknown'}")
 
+    if kind == "magnet":
+        query = os.environ.get("SMOOTHCAST_LINK_FIXTURE_MAGNET_QUERY", "").strip()
+        if not 3 <= len(query) <= 200:
+            pytest.fail("set SMOOTHCAST_LINK_FIXTURE_MAGNET_QUERY to the authorised fixture title; a pasted hash alone is not discovery evidence")
+        assert provider.magnet_search_available(), "qualified automatic magnet discovery is unavailable"
+        observations = []
+        rows = provider.search_magnets(query, lambda: False,
+                                       on_source=lambda origin, found: observations.extend((origin, row) for row in found))
+        matches = [row for row in rows if row.get("id") == source.identity and not row.get("discovery_only")]
+        assert len(matches) == 1, "automatic title search did not recover the expected authorised hash"
+        assert any(origin != "retained" and row.get("id") == source.identity for origin, row in observations), "no fresh source recovered the expected hash"
+        source = acquisition.parse_link("magnet:?xt=urn:btih:" + matches[0]["id"])
+
     stages: list[str] = []
     root = tmp_path / "fixture"
     root.mkdir()

@@ -255,3 +255,144 @@ def test_seed_observations_expire_independently_of_the_cached_answer():
     expired = {"id": "a" * 40, "seeders": None, "seeders_observed_at": None, "seed_provenance": "unknown"}
     assert cache.get(("q",)) == [expired, rows[1]]
     assert cache.lookup("a" * 40) == expired
+
+
+def test_streamed_repeat_emits_cached_rows_before_live_refresh(monkeypatch):
+    import link_acquisition as la
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: None)
+    policy = dict(la.magnet_sources.DEFAULT_POLICY)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(policy))
+    old = {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+    new = {**old, "id": "b" * 40}
+    calls, events = [], []
+
+    def search(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return la.MagnetSearchResults([old])
+        callback = kwargs["on_source"]
+        if callback is not None:
+            callback("archive", [new])
+        return la.MagnetSearchResults([new])
+
+    monkeypatch.setattr(la, "_archive_search_command", search)
+    assert provider.search_magnets("Sintel", lambda: False) == [old]
+    assert provider.search_magnets("SINTEL", lambda: False) == [old]
+    refreshed = provider.search_magnets(
+        "Sintel", lambda: False, on_source=lambda source, rows: events.append((source, rows)))
+    assert len(calls) == 2
+    assert events == [("retained", [old]), ("archive", [new])]
+    assert refreshed == [new]
+    assert provider.search_magnets("Sintel", lambda: False) == [new]
+    assert len(calls) == 2
+
+    # Revocation during the retained event prevents a new live request.
+    import pytest
+    stopped = [False]
+    with pytest.raises(la.LinkError) as exc:
+        provider.search_magnets(
+            "Sintel", lambda: stopped[0],
+            on_source=lambda *_: stopped.__setitem__(0, True))
+    assert exc.value.status == 403
+    assert len(calls) == 2
+
+    # A changed source policy must not expose a previous policy's cached rows.
+    policy["webtorrent"] = not policy["webtorrent"]
+    events.clear()
+    provider.search_magnets(
+        "Sintel", lambda: False, on_source=lambda source, rows: events.append((source, rows)))
+    assert events == [("archive", [new])]
+    assert len(calls) == 3
+
+
+def test_streamed_warm_cache_survives_availability_only_refresh_failure(monkeypatch):
+    import pytest
+    import link_acquisition as la
+
+    now = [0.0]
+    cache = magnet_cache.Cache(ttl=60, clock=lambda: now[0])
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la, "_MAGNET_CACHE", cache)
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
+    measured = []
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: measured.append(1))
+    policy = dict(la.magnet_sources.DEFAULT_POLICY)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(policy))
+    old = {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+    events = []
+
+    def prime(*args, **kwargs):
+        return la.MagnetSearchResults([old])
+
+    monkeypatch.setattr(la, "_archive_search_command", prime)
+    assert provider.search_magnets("Sintel", lambda: False) == [old]
+    assert measured == [1]
+
+    status = [429]
+    after = [lambda: None]
+    revoked = [False]
+
+    def fail(*args, **kwargs):
+        after[0]()
+        raise la.LinkError(status[0], "fixture refresh failure")
+
+    monkeypatch.setattr(la, "_archive_search_command", fail)
+
+    def refresh(query="Sintel"):
+        return provider.search_magnets(query, lambda: revoked[0],
+                                       on_source=lambda source, rows: events.append((source, rows)))
+
+    now[0] = 30.0
+    for code in (429, 502, 503, 504):
+        status[0] = code
+        events.clear()
+        result = refresh()
+        assert result == [old]
+        assert events == [("retained", [old])]
+        assert result.unavailable_sources == tuple(name for name in la.magnet_sources.ORIGINS
+                                                   if policy.get(name) is True)
+        assert result.partial_sources == ()
+        assert measured == [1]
+
+    for code in (400, 403, 413, 422, 500):
+        status[0] = code
+        with pytest.raises(la.LinkError) as exc:
+            refresh()
+        assert exc.value.status == code
+
+    status[0] = 503
+    with pytest.raises(la.LinkError) as exc:
+        refresh("Cold title")
+    assert exc.value.status == 503
+
+    # Policy changes during an unsuccessful refresh cannot resurrect rows.
+    original = policy["webtorrent"]
+    after[0] = lambda: policy.__setitem__("webtorrent", not original)
+    with pytest.raises(la.LinkError) as exc:
+        refresh()
+    assert exc.value.status == 503
+    policy["webtorrent"] = original
+
+    after[0] = lambda: revoked.__setitem__(0, True)
+    with pytest.raises(la.LinkError) as exc:
+        refresh()
+    assert exc.value.status == 403
+    revoked[0] = False
+
+    # Expiry during refresh must remain expiry; repeated failure cannot renew TTL.
+    after[0] = lambda: now.__setitem__(0, 60.0)
+    with pytest.raises(la.LinkError) as exc:
+        refresh()
+    assert exc.value.status == 503
+    assert cache.lookup(old["id"]) is None
+    assert measured == [1]

@@ -2128,3 +2128,53 @@ def test_publisher_cancel_during_final_fetch_refuses_rows(monkeypatch, reviewed_
         acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: cancelled[0],
                                         time.monotonic() + 20)
     assert exc.value.status == 403
+
+
+@pytest.mark.parametrize("origin", ["archive", "archive_texts"])
+@pytest.mark.parametrize("cancel_after_timeout", [False, True])
+def test_archive_candidate_deadlines_preserve_later_matches(monkeypatch, origin, cancel_after_timeout):
+    from types import SimpleNamespace
+
+    now = [0.0]
+    cancelled = [False]
+    deadlines = []
+    candidates = [{"archive_id": ident, "title": "Open fixture"} for ident in ("slow", "healthy", "last")]
+    monkeypatch.setattr(acquisition, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(acquisition, "_rank_archive_candidates", lambda rows, query: candidates)
+
+    def fetch(launcher, curl, url, limit, stopped, deadline):
+        assert not stopped()
+        if "advancedsearch.php" in url:
+            # Pagination has already consumed most of this source's budget.
+            now[0] = 13.0
+            return b'{"response":{"docs":[],"numFound":0}}'
+        ident = url.split("/")[-2]
+        deadlines.append((ident, now[0], deadline))
+        assert now[0] < deadline <= 20.0
+        if ident == "slow":
+            now[0] = deadline
+            cancelled[0] = cancel_after_timeout
+            raise acquisition.LinkError(504, "slow fixture")
+        return b"verified fixture metadata"
+
+    def result(candidate, raw):
+        assert raw == b"verified fixture metadata"
+        return {**candidate, "id": hashlib.sha1(candidate["archive_id"].encode()).hexdigest()}
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "archive_torrent_result", result)
+    monkeypatch.setattr(acquisition, "archive_text_result", result)
+    search = acquisition._archive_search_results if origin == "archive" else acquisition._archive_texts_search_results
+    if cancel_after_timeout:
+        with pytest.raises(acquisition.LinkError) as error:
+            search("fixture", "fixture", "Open fixture", lambda: cancelled[0], 20.0)
+        assert error.value.status == 403
+        assert len(deadlines) == 1
+    else:
+        rows = search("fixture", "fixture", "Open fixture", lambda: cancelled[0], 20.0)
+        assert [row["archive_id"] for row in rows] == ["healthy", "last"]
+        assert rows.partial_sources == (origin,)
+        assert [ident for ident, _, _ in deadlines] == ["slow", "healthy", "last"]
+        assert deadlines[-1][2] == 20.0
+    assert deadlines[0][2] == pytest.approx(13.0 + 7.0 / 3.0)
+    assert all(0 < until - started <= 7.0 for _, started, until in deadlines)
