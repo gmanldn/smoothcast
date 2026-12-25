@@ -10,6 +10,18 @@ from urllib.parse import urlencode
 import task_runtime
 
 
+class RequestFailed(OSError):
+    """Where a request stopped: ``connect``, ``request``, ``status`` or ``read``.
+
+    Fixed words and the HTTP status only. The request target holds the key, so
+    nothing from the underlying error or the peer's reply is ever carried.
+    """
+
+    def __init__(self, stage: str, status: int = 0):
+        super().__init__("Local Torznab request failed")
+        self.stage, self.status = stage, status
+
+
 def _interrupt(wire):
     # HTTPConnection may relinquish its socket when Connection: close is
     # received. The response file still owns that wire until it is closed.
@@ -83,8 +95,10 @@ class LocalEndpoint:
 
         conn = connection("127.0.0.1", self.port, timeout=remaining())
         watcher = response = None
+        stage, status = "connect", 0
         try:
             conn.connect()
+            stage = "request"
             wire = conn.sock
             if wire is not None:
                 wire.settimeout(remaining())
@@ -104,7 +118,9 @@ class LocalEndpoint:
                 conn.sock.settimeout(remaining())
             response = conn.getresponse()
             if response.status != 200:
+                stage, status = "status", response.status
                 raise OSError("Torznab response refused")
+            stage = "read"
             declared = response.getheader("Content-Length")
             if declared is not None and (not re.fullmatch(r"[0-9]{1,12}", declared)
                                          or int(declared) > max_bytes):
@@ -126,7 +142,7 @@ class LocalEndpoint:
             return bytes(chunks)
         except (OSError, HTTPException, ValueError):
             # The request target contains credentials; never propagate underlying details.
-            raise OSError("Local Torznab request failed") from None
+            raise RequestFailed(stage, status) from None
         finally:
             finished.set()
             if watcher is not None:
