@@ -5109,7 +5109,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length));
+      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length)||["unavailable","incomplete","not_checked"].includes(response.indexer_coverage));
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. The first answer is short; keep searching to check every listed item, subject to host settings and provider coverage. Trackers discover peers, not titles.";
