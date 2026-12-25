@@ -49,6 +49,7 @@ class ReceiverStatusMixin:
         self._recovery_revision: int | None = None
         self._recovery_evidence = None  # private; never part of room status
         self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
+        self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -134,6 +135,7 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
+            self._ran_out = event.ran_out
             how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
             failure = ("" if event.kind == receiver_watch.FINISHED
@@ -156,7 +158,7 @@ class ReceiverStatusMixin:
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
                     if youtube:
-                        getattr(port, "end_youtube", _ignore)()  # or it autoplays
+                        getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays
                     self._send("stop")  # nothing plays now; the receiver stays ours
             else:
                 self.last_error = event.detail or "The receiver stopped playing."
@@ -202,7 +204,7 @@ class ReceiverStatusMixin:
             media, items, {**self.settings(), "autonext": True, "loop": False},
             successor=self.room.successors.after(media, items))
         if not following or following == media or failures + 1 >= SKIP_LIMIT:
-            getattr(port, "end_youtube", _ignore)()
+            getattr(port, "end_youtube", _ignore)(self._ran_out)
             return False
         self._advance_locked(port, following, failures + 1)
         self.last_error = "Skipped an item that did not start."

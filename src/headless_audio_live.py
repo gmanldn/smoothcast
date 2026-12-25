@@ -23,6 +23,7 @@ class AudioLiveMixin:
         _lock: threading.Lock
         _port: Any
         _closing: bool
+        _load_generation: int
         _load_idle: threading.Event
         _schedule: Callable[..., Callable[[], None]]
         _restart_play: Callable[[Any, str, float], dict]
@@ -51,18 +52,39 @@ class AudioLiveMixin:
         stale = getattr(port, "audio_stale", None)
         return stale is not None and bool(stale(item, self.settings))
 
+    def _audio_due_locked(self, attempts: int) -> tuple[Any, str, int] | None:
+        """(port, item, load generation) when a restart is wanted now. A cast paused from
+        the room or the TV remote is left alone."""
+        port = self._port
+        state = self.room.snapshot()["playback"]
+        if (self._closing or port is None or state["owner"] != self._owner_id
+                or state["status"] != "playing"):
+            return None  # paused applies on resume; the next LOAD reads the new settings anyway
+        if not self._load_idle.is_set():  # that LOAD may have read the old settings
+            self._arm_audio_locked(attempts - 1)
+            return None
+        if not self._audio_stale(port, state["item"]):
+            return None
+        shown = getattr(port, "playback_display", None)
+        display = shown(state["item"]) if shown is not None else None
+        if display is not None and display[2] == "PAUSED":  # paused on the TV: wait, no I/O
+            self._arm_audio_locked(attempts)
+            return None
+        return port, state["item"], self._load_generation
+
     def _apply_audio(self, attempts: int) -> None:
         with self._lock:
-            port = self._port
-            state = self.room.snapshot()["playback"]
-            if (self._closing or port is None or state["owner"] != self._owner_id
-                    or state["status"] != "playing"):
-                return  # paused applies on resume; the next LOAD reads the new settings anyway
-            if not self._load_idle.is_set():  # that LOAD may have read the old settings
+            due = self._audio_due_locked(attempts)
+        if due is None:
+            return
+        read = getattr(due[0], "live_state", None)
+        live = read(due[1]) if read is not None else "PLAYING"  # outside the lock
+        with self._lock:
+            if self._audio_due_locked(attempts) != due or live == "":
+                return  # something newer happened, or the TV is no longer on our stream
+            port, item, _generation = due
+            position = port.position() if live == "PLAYING" else None
+            if position is None:  # paused or unreadable TV; never restart at 0
                 self._arm_audio_locked(attempts - 1)
-            elif self._audio_stale(port, state["item"]):
-                position = port.position()
-                if position is None:  # never restart at 0
-                    self._arm_audio_locked(attempts - 1)
-                else:
-                    self._restart_play(port, state["item"], position)
+            else:
+                self._restart_play(port, item, position)
