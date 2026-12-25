@@ -18,7 +18,11 @@ MAX_PAGES = 3
 _HASH = re.compile(r"[0-9a-fA-F]{40}")
 BACKOFF_SECONDS, MAX_BACKOFF_SECONDS = 30, 900
 MAX_RETRY_AFTER_SECONDS = 3600
-# Per enrolled endpoint: (failures in a row, monotonic time before which it is left alone).
+# Outrunning our own time share once may be a slow query. This many times in a
+# row is a failure, if each share was long enough to judge the indexer by.
+OVERRUN_LIMIT, MIN_OVERRUN_SECONDS = 2, 1.5
+# Per enrolled endpoint: (failures in a row, monotonic time before which it is left
+# alone, overruns since it last answered).
 # Memory only; a changed key or port is a new endpoint and starts clean.
 _cooling: dict = {}
 _cooling_lock = threading.Lock()
@@ -30,10 +34,21 @@ def _note(endpoint, fault, now):
         if fault is None:
             _cooling.pop(endpoint, None)
             return
-        failures = min(8, _cooling.get(endpoint, (0, 0))[0] + 1)
+        failures, _, overruns = _cooling.get(endpoint, (0, 0, 0))
+        failures = min(8, failures + 1)
         delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
                     min(MAX_RETRY_AFTER_SECONDS, fault))
-        _cooling[endpoint] = failures, now + delay
+        _cooling[endpoint] = failures, now + delay, overruns
+
+
+def _note_overrun(endpoint, now):
+    """Record a request still unanswered when our own time share for it ran out."""
+    with _cooling_lock:
+        failures, until, overruns = _cooling.get(endpoint, (0, 0, 0))
+        overruns = min(OVERRUN_LIMIT, overruns + 1)
+        _cooling[endpoint] = failures, until, overruns
+    if overruns >= OVERRUN_LIMIT:
+        _note(endpoint, 0, now)
 
 
 def _rested(endpoints, now):
@@ -41,7 +56,7 @@ def _rested(endpoints, now):
     with _cooling_lock:
         for stale in set(_cooling) - set(endpoints):
             del _cooling[stale]
-        return tuple(e for e in endpoints if now >= _cooling.get(e, (0, 0))[1])
+        return tuple(e for e in endpoints if now >= _cooling.get(e, (0, 0, 0))[1])
 
 
 @dataclass(frozen=True)
@@ -49,6 +64,8 @@ class SearchResult:
     hashes: tuple[str, ...]
     complete: bool
     fault: int | None = field(default=None, compare=False)  # Retry-After seconds of a failure
+    # Seconds the indexer was given, when they ran out before it answered anything.
+    overran: float | None = field(default=None, compare=False)
 
 
 def _channel(raw: bytes):
@@ -119,6 +136,11 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
     def stopped():
         return cancelled() or clock() >= deadline
 
+    started = clock()
+
+    def overran():
+        return deadline - started if not cancelled() and clock() >= deadline else None
+
     if stopped():
         return SearchResult((), False)
     import torznab_caps
@@ -127,12 +149,12 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
     except (OSError, ValueError) as exc:
         # Running out of our own time share is not the indexer's failure.
         fault = None if stopped() else getattr(exc, "retry_after", 0)
-        return SearchResult((), False, fault)
+        return SearchResult((), False, fault, overran())
     if not caps.supports("search", "q") or stopped():
         return SearchResult((), False)
     found = {}
     complete = False
-    fault = None
+    fault = late = None
     for page in range(MAX_PAGES):
         if stopped():
             break
@@ -146,6 +168,8 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
             # Our own budget never counts; past page one only a refusal to serve does.
             if not stopped() and (page == 0 or getattr(exc, "status", 0) in (429, 503)):
                 fault = getattr(exc, "retry_after", 0)
+            if page == 0:
+                late = overran()
             break
         if stopped():
             break
@@ -157,7 +181,7 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
             break
     if cancelled():
         return SearchResult((), False)
-    return SearchResult(tuple(found), complete and not stopped(), fault)
+    return SearchResult(tuple(found), complete and not stopped(), fault, late)
 
 
 @dataclass(frozen=True)
@@ -166,6 +190,7 @@ class ReviewedResult:
     attempted: bool
     complete: bool
     fault: int | None = field(default=None, compare=False)
+    overran: float | None = field(default=None, compare=False)
 
 
 def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled, deadline,
@@ -209,7 +234,7 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     approved = {row["id"] for row in candidates if row.get("provider") in providers}
     if not approved:
         return empty
-    fault = None
+    fault = overran = None
     try:
         # Reserve time for the mandatory second canonical read. Otherwise a
         # later page timing out consumes the entire budget and discards even
@@ -219,22 +244,22 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
             return empty
         network_deadline = deadline - min(0.5, remaining / 4)
         result = search(query, endpoint.fetch, approved, cancelled, network_deadline, clock=clock)
-        fault = result.fault
+        fault, overran = result.fault, result.overran
         if stopped() or read_policy() != policy:
-            return ReviewedResult((), True, False, fault)
+            return ReviewedResult((), True, False, fault, overran)
         # Read the same canonical authority again: an index reply must not
         # resurrect a removed/changed record or a now-disabled publisher.
         current = {row["id"]: row for row in
                    catalogue.search(query, providers=providers, limit=100)
                    if row.get("provider") in providers}
         if stopped() or read_policy() != policy:
-            return ReviewedResult((), True, False, fault)
+            return ReviewedResult((), True, False, fault, overran)
     except (OSError, sqlite3.Error, ValueError):
-        return ReviewedResult((), True, False, fault)
+        return ReviewedResult((), True, False, fault, overran)
     rows = tuple(current[digest] for digest in result.hashes if digest in current)
     complete = (result.complete and len(candidates) < 100 and len(current) < 100
                 and approved == set(current) and len(rows) <= limit)
-    return ReviewedResult(rows[:limit], True, complete, fault)
+    return ReviewedResult(rows[:limit], True, complete, fault, overran)
 
 
 def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_policy, cancelled, deadline,
@@ -269,7 +294,10 @@ def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_polic
             query, endpoint, catalogue, read_policy,
             lambda: cancelled() or not unchanged(), budget, clock=clock)
         if result.attempted and not cancelled() and unchanged():
-            _note(endpoint, result.fault, clock())
+            if result.overran is None:
+                _note(endpoint, result.fault, clock())
+            elif result.overran >= MIN_OVERRUN_SECONDS:
+                _note_overrun(endpoint, clock())
         attempted |= result.attempted
         complete &= result.complete
         for row in result.rows:
