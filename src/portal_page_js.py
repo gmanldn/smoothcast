@@ -2808,6 +2808,8 @@ function showShortcutHelp(){
 $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
 function shortcutCommand(action,state,seek,volume,steps={back:10,forward:10}){
+  // #9539: the TV's level and mute need no media playing.
+  if(state&&(action==="mute"||action==="volume_up"||action==="volume_down"))state={...state,active:true};
   if(!state||state.busy||!state.active)return null;
   // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
   if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
@@ -4303,7 +4305,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();
+    panel.hidden=false;out.replaceChildren();showMore("");
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
@@ -4375,7 +4377,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       nextThumb();
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
-      if(!total)status.textContent="No YouTube videos found.";
+      // Every row in this batch can be a live or upcoming stream while later ones are not.
+      const further=response.more===true&&page.offset<=90;
+      if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
+      else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
       else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
