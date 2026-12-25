@@ -5,7 +5,8 @@ import json
 import sys
 import warnings
 
-from torznab_enrollment import Enrollment, Registry
+import torznab_enrollment
+from torznab_enrollment import Registry
 from torznab_transport import LocalEndpoint
 
 
@@ -15,30 +16,10 @@ class Parser(argparse.ArgumentParser):
         super().error("Invalid arguments. Use --help; enter keys only at the prompt.")
 
 
-def _identity(endpoint):
-    return endpoint.service, endpoint.indexer, endpoint.port
-
-
 def _read_key():
     with warnings.catch_warnings():
         warnings.simplefilter("error", GetPassWarning)
         return getpass("Local indexer API key (hidden): ")
-
-
-def change(entries, action, target):
-    matches = [entry for entry in entries if _identity(entry.endpoint) == _identity(target)]
-    if action == "enrol":
-        if matches:
-            raise ValueError("Endpoint already enrolled. Use rotate to change its key.")
-        return (*entries, Enrollment(target, True))
-    if not matches:
-        raise ValueError("Endpoint is not enrolled.")
-    if action == "remove":
-        return tuple(entry for entry in entries if entry not in matches)
-    previous = matches[0]
-    replacement = (Enrollment(target, previous.enabled) if action == "rotate" else
-                   Enrollment(previous.endpoint, action == "enable"))
-    return tuple(replacement if entry == previous else entry for entry in entries)
 
 
 def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
@@ -72,7 +53,7 @@ def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
             target = LocalEndpoint(args.service, args.indexer, args.port, "0" * 16)
             if args.action in ("enrol", "rotate"):
                 target = LocalEndpoint(args.service, args.indexer, args.port, read_key())
-            registry.edit(lambda current: change(current, args.action, target))
+            registry.edit(lambda current: torznab_enrollment.change(current, args.action, target))
         print(json.dumps(registry.summary(), indent=2), file=out)
         return 0
     except (KeyboardInterrupt, EOFError, GetPassWarning):
