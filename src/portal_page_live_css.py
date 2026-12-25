@@ -313,6 +313,10 @@ LIVE_CSS += r"""
 #dashboard #homePanel #homeFooter>details>summary{
   min-height:44px;align-content:center;font-size:.85rem;line-height:1.3;
 }
+@media(max-width:480px){
+  #dashboard #homePanel #playback #livePlaybackExtras>details:not([open]){flex-basis:8rem}
+  #dashboard #homePanel #playback #livePlaybackExtras>#localPreview{flex-basis:100%}
+}
 @media(forced-colors:active){
   #dashboard #homePanel #playback #livePlaybackExtras>details{border-color:CanvasText}
 }

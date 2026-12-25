@@ -279,6 +279,9 @@ def test_lower_live_uses_width_and_only_expands_open_disclosure(browser, width, 
             assert len({round(i["y"]) for i in m["items"]}) == 1
             assert len({round(i["y"]) for i in m["room"]}) == 1
             assert m["extras"]["h"] <= 80 and m["footer"]["h"] <= 80
+        elif m["extras"]["w"] >= 264:
+            assert len({round(i["y"]) for i in m["items"]}) == 2
+            assert m["extras"]["h"] <= 125
         page.locator("#npFine > summary").click()
         expanded = page.evaluate(measure)
         assert expanded["items"][1]["open"]
