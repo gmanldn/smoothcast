@@ -83,3 +83,57 @@ def test_switching_unverified_results_off_forgets_held_keys():
     torznab_search._recent[("alpha", ())] = (0.0, ())
     torznab_settings.set_unverified({"action": "unverified", "enabled": False}, Registry())
     assert not torznab_search._recent
+
+
+@pytest.mark.parametrize("fault", [False, True])
+def test_one_find_submit_counts_once_on_both_paths(monkeypatch, fault):
+    """#9820: the verified and unverified searches of one submit are one query."""
+    from torznab_transport import LocalEndpoint
+
+    endpoint = LocalEndpoint("prowlarr", "1", 9696, "x" * 32)
+    now = [0.0]
+
+    def fetch(*_args):
+        if not fault:
+            now[0] += 10.0
+        raise OSError("no answer")
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+
+    class Registry:
+        def active(self):
+            return (endpoint,)
+
+    class Catalogue:
+        def search(self, *_args, **_kwargs):
+            return [{"id": "a" * 40, "provider": "archive"}]
+
+    def verified(query):
+        torznab_search.search_enrolled_catalogues(
+            query, Registry(), (endpoint,), Catalogue(), lambda: {"archive": True, "result_limit": 8},
+            lambda: False, now[0] + 8.0, clock=lambda: now[0])
+
+    def unverified(query):
+        torznab_search.search_unverified(query, (endpoint,), lambda: False, now[0] + 8.0,
+                                         clock=lambda: now[0])
+
+    def entry():
+        return torznab_search._cooling[endpoint]
+
+    verified("Open film")
+    if fault:
+        now[0] += torznab_search.BACKOFF_SECONDS - 1   # still the same submit
+        monkeypatch.setattr(torznab_search, "_rested", lambda endpoints, _now: endpoints)
+    unverified(" open  FILM ")
+    assert entry()[0 if fault else 2] == 1
+    if not fault:
+        assert torznab_search._rested((endpoint,), now[0]) == (endpoint,)
+        unverified("open film")   # a second submit does count
+        assert torznab_search._rested((endpoint,), now[0]) == ()
+
+
+def test_different_queries_on_the_two_paths_both_count():
+    endpoint = Endpoint(None)
+    torznab_search._note_overrun(endpoint, 0.0, "alpha", "verified")
+    torznab_search._note_overrun(endpoint, 1.0, "bravo", "unverified")
+    assert torznab_search._rested((endpoint,), 1.0) == ()
