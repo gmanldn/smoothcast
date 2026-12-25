@@ -450,6 +450,9 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
                 return _refuse("not_playing", command)
             items = [entry["item"] for entry in snap["queue"]["items"]]
             index = items.index(state["item"]) + delta if state["item"] in items else -1
+            if delta > 0 and state["item"] not in items:  # removed while playing (#5990)
+                following = self.room.successors.after(state["item"], items)
+                index = items.index(following) if following else -1
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             wait_loaded = getattr(port, "wait_loaded", None)
@@ -665,7 +668,8 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         self._send("release")  # never leave ownership held for media that did not start
         _record("cast_failed")
         message = _refused_message(media, port, recovery_guard)
-        if self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None):
+        if (self._outcome_locked(port, "failed", message, start, retry=recovery_guard is None)
+                or self._skip_failed_locked(port, media)):
             return _refuse("receiver_rejected", "play")
         self.last_error = message
         if recovery_guard is None:  # a failed guarded recovery is never re-offered (#8142)
@@ -726,7 +730,8 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             message = _refused_message(media, port, guard)
             back = self._returning  # a refused automatic return: the other caster keeps the card
             # Else a waiting or remembered cast has the TV now.
-            if not self._outcome_locked(port, "failed", message, start, retry=guard is None):
+            if not (self._outcome_locked(port, "failed", message, start, retry=guard is None)
+                    or self._skip_failed_locked(port, media)):
                 self._disarm()
                 self._pending_status = None
                 self.last_error = self._notice if back else message
