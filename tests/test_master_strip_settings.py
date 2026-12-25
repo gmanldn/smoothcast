@@ -312,3 +312,23 @@ def test_saved_eq_json_rejects_malformed_or_deeply_nested_payloads(payload, expe
     import streamer
 
     assert streamer._saved_eq_bands(SimpleNamespace(eq_bands=payload)) == expected
+
+
+@pytest.mark.parametrize("key", ["strip_bass", "strip_mid", "strip_top", "strip_trim"])
+def test_turning_a_tone_control_in_autogain_switches_to_manual_and_reaches_the_filters(key):
+    import portal_host_ops
+    import settings
+    import streamer
+
+    cfg = {"strip_mode": "autogain"}
+    values = portal_host_ops.settings_update(cfg, {"key": key, "value": -6}, save=lambda _cfg: None)
+    assert cfg["strip_mode"] == values["strip_mode"] == "manual"
+    assert streamer.master_strip_filters(settings.AudioSettings.from_config(cfg))
+
+
+def test_resetting_a_tone_control_to_neutral_keeps_autogain():
+    import portal_host_ops
+
+    cfg = {"strip_mode": "autogain"}
+    portal_host_ops.settings_update(cfg, {"key": "strip_bass", "value": 0}, save=lambda _cfg: None)
+    assert cfg["strip_mode"] == "autogain"
