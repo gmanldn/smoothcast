@@ -25,7 +25,6 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-import link_acquisition
 import mesh_upload_cache
 import settings
 import task_runtime
@@ -68,6 +67,7 @@ class DaemonLinks:
     def attach(self) -> None:
         """Publish the provider, jobs when a worker is ready, then qualify search off-thread."""
         try:
+            import link_acquisition
             factory = self._factory or link_acquisition.CommandProvider
             provider = self.provider = factory(link_kinds(self.cfg))
             self.server.link_readiness_provider = provider
@@ -136,6 +136,7 @@ class DaemonLinks:
         ``owner_off`` (no link kind allowed), ``restart_needed`` (a live journal
         predates the worker), ``search_only`` or ``unavailable``.
         """
+        import link_acquisition
         factory = self._factory or link_acquisition.CommandProvider
         with self._lock:
             stopping = getattr(self.server, "stopping", None)
@@ -164,6 +165,7 @@ class DaemonLinks:
         return "ready" if jobs is not None and any(jobs.capabilities().values()) else "search_only"
 
     def _publish(self) -> None:
+        import link_acquisition
         server = self.server
         with self._lock:
             provider = self.provider
