@@ -6,13 +6,21 @@ import portal_local_audio
 CSS = """
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
-#localPreview:not([open])>.local-preview-bar,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
+#localPreview:not([open])>.local-preview-status,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
 #localPreview>summary{display:list-item;cursor:pointer;font-weight:650;padding:var(--sc-space-xs) 0;min-height:44px;align-content:center;list-style:revert}
 #localPreview:not([open]){gap:0}
 #localPreview>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-#localPreview .local-preview-bar button{min-height:44px}
-#localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
+#localPreview .local-preview-status{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-xs)}
+#localPreview .local-preview-status button,#localPreviewChooser button,#localPreviewChooser select{min-height:44px}
+#localPreviewChooser:not([open]){display:none!important}
+#localPreviewChooser{width:min(92vw,38rem);max-width:calc(100% - 2rem);padding:var(--sc-space-lg);box-sizing:border-box}
+#localPreviewChooser h3{margin:0 0 var(--sc-space-sm)}
+#localPreviewChooser select{width:100%;min-width:0;margin:0}
+#localPreviewChooser .local-choice-actions{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin-top:var(--sc-space-sm)}
+#localPreviewChooser .local-choice-actions button{flex:1 1 8rem;min-width:0;white-space:normal}
+#localPreviewChooser .local-choice-actions button[hidden]{display:none}
+#localPreviewChooser #localPreviewChooserCancel{flex:0 1 auto}
+
 #localPreviewControls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px;border:1px solid var(--border);border-radius:var(--sc-radius-sm)}
 #localPreviewControls[hidden]{display:none}
 #localPreviewSmartSubs{margin-inline-start:auto}
@@ -58,8 +66,7 @@ CSS = """
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
 #dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
-#dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
-#dashboard #homePanel #playback #localPreview .local-preview-bar button{width:auto;min-height:44px}
+#dashboard #homePanel #playback #localPreview .local-preview-status button{width:auto;min-height:44px}
 #dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm);gap:var(--sc-space-xs)}
 #dashboard #homePanel #playback .np-timeline[hidden]{display:none}
 #dashboard #homePanel #playback #progress{height:6px;margin:var(--sc-space-xs) 0}
@@ -83,12 +90,9 @@ CSS = """
 
 HTML = """
 <details id="localPreview" hidden aria-label="Independent queued media playback">
-<summary id="localPreviewDisclosure">Play queued media locally or on device</summary>
+<summary id="localPreviewDisclosure" aria-haspopup="dialog" aria-controls="localPreviewChooser" title="Choose queued media to play here or on a device">Queued media…</summary>
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
-<div class="local-preview-bar">
-<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
-<button id="localPreviewPlay" data-entry-action="true" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
-<button id="localPreviewDevice" data-entry-action="true" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
+<div class="local-preview-status">
 <button id="localPreviewStop" data-entry-action="true" type="button" class="secondary" title="Stop only the local browser player" hidden>Stop local</button>
 <span id="localPreviewPath" role="note" hidden></span>
 <p id="localPreviewStatus" class="field-hint" role="status"></p>
@@ -144,6 +148,16 @@ __SC_LOCAL_LISTENING__
 <p class="field-hint local-preview-hint">Local only · focus the video for Space/K, ←/→, M, F, R (replay dialogue) and 0–9 shortcuts.</p>
 </details>
 </div></details>
+<dialog id="localPreviewChooser" aria-labelledby="localPreviewChooserHeading">
+<h3 id="localPreviewChooserHeading">Play queued media</h3>
+<label for="localPreviewItem">Choose media</label>
+<select id="localPreviewItem" aria-label="Choose an item to play locally" title="Choose a local playlist item"></select>
+<div class="local-choice-actions">
+<button id="localPreviewPlay" data-entry-action="true" type="button" class="secondary" title="Play this queued media in your browser, independently of the TV">Play Locally</button>
+<button id="localPreviewDevice" data-entry-action="true" type="button" class="secondary" title="Ask before playing this item on the selected TV or speaker" disabled>Play to Device</button>
+<button id="localPreviewChooserCancel" type="button" class="secondary">Cancel</button>
+</div>
+</dialog>
 """
 
 SCRIPT = r"""
@@ -750,10 +764,26 @@ video.addEventListener("error",()=>{
   }
   clear();note("Local playback unavailable. Retry or choose another item.");
 });
-play.addEventListener("click",()=>void begin());
+// The chooser is a separate modal, never part of the inline player layout.
+const chooser=document.getElementById("localPreviewChooser");
+const disclosure=document.getElementById("localPreviewDisclosure");
+function closeQueueChooser(){
+  if(chooser?.open)chooser.close();
+}
+disclosure?.addEventListener("click",event=>{
+  event.preventDefault();
+  if(session&&source&&!root.hidden&&chooser&&!chooser.open)chooser.showModal();
+});
+document.getElementById("localPreviewChooserCancel")?.addEventListener("click",closeQueueChooser);
+play.addEventListener("click",()=>{
+  if(!session||!source||running)return;
+  closeQueueChooser();void begin();
+});
 device?.addEventListener("click",()=>{
-  if(session&&source&&playlist.some(row=>row.id===source.id))
+  if(session&&source&&playlist.some(row=>row.id===source.id)){
+    closeQueueChooser();
     window.dispatchEvent(new CustomEvent("sc-play-to-device",{detail:{id:source.id}}));
+  }
 });
 stop.addEventListener("click",()=>{clear();removed=false;ready();root.open=false;document.getElementById("localPreviewDisclosure")?.focus()});
 root.addEventListener("toggle",()=>{if(running&&!root.open)root.open=true});
@@ -766,23 +796,24 @@ window.scLocalPreview={
     root.dataset.external=String(external);
     roomBusy=!!(s&&(s.active||s.preparing));
     const changedSession=session!==credential;
-    if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;root.open=false;picture.open=false;resetPicture()}
+    if(changedSession){closeQueueChooser();clear();source=null;session=credential;removed=false;chosenLocal=null;root.open=false;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
     syncRoomTimeline();
     if(running){
       const current=playlist.find(row=>row.id===source?.id);
       if(current){source={...source,title:current.title};root.hidden=false;root.open=true;if(device)device.disabled=false;syncControls();return}
-      clear();removed=true;
+      closeQueueChooser();clear();removed=true;
     }
     const next=credential?select(s):null;
     if(source?.key!==next?.key){source=next;if(!removed)ready()}
     else source=next;
     root.hidden=!source&&!removed;
+    if(!source)closeQueueChooser();
     if(root.hidden)root.open=false;
     play.disabled=!source;if(device)device.disabled=!source;syncControls();
     if(removed){root.open=true;note("Local playback stopped: the current item was removed from the room queue.")}
   },
-  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;root.open=false;delete root.dataset.external;note("")},
+  reset(){roomBusy=false;clear();closeQueueChooser();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;root.open=false;delete root.dataset.external;note("")},
   active(){return running}
 };
 })();
