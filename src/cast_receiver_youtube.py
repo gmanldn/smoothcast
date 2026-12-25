@@ -106,7 +106,7 @@ class CastReceiverYouTubeMixin:
     def taken_over(self) -> bool:
         """After a refused LOAD: the TV left the app session our video was in."""
         left = self._left_youtube
-        if left is None:
+        if left is None or self._left_for_file:  # our own file receiver replaced YouTube
             return False
         try:
             info = self._own_backend("info")(self._device, timeout=2) or {}
@@ -115,6 +115,8 @@ class CastReceiverYouTubeMixin:
         app = info.get("app_id")
         return app is not None and (app != native_youtube.APP
                                     or info.get("receiver_session_id") != left[1])
+
+    _left_for_file = False  # ``_left_youtube`` was left by a file LOAD of ours
 
     _youtube_attempt: str | None = None  # sent to the TV, not yet confirmed
 
@@ -150,6 +152,7 @@ class CastReceiverYouTubeMixin:
             if cancel is not None and cancel.is_set():
                 return False
             self._left_youtube = self._youtube_session or self._left_youtube
+            self._left_for_file = False
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
             self._youtube_attempt = video

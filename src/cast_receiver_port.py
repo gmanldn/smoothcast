@@ -437,6 +437,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             previous_source, self._mesh_source = self._mesh_source, None
             replaced, self._metrics = self._metrics, None
             self._loaded_media = None
+            if self._youtube_session is not None:  # a refused LOAD leaves it playing: end_youtube needs it
+                self._left_youtube, self._left_for_file = self._youtube_session, True
             self._youtube_item = self._youtube_session = None
             self._native_unconfirmed = False
             self.clock.clear()
@@ -505,6 +507,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
             self._session, self._retired = session, None
+            self._left_youtube = None
             self._offered.clear()
             self._mesh_source = mesh_source
             self._metrics = attempt
