@@ -183,3 +183,11 @@ def test_the_portal_keeps_its_other_names(server):
     status, page, _ = ask(server, "GET", "/", host=f"127.0.0.1:{port}")
     assert status == 200 and b"SmoothCast" in page
     assert ask(server, "GET", "/", host="evil.test")[0] == 400
+
+
+def test_the_way_back_names_the_house_address_under_this_name():
+    """"/" is SuperQuiz again under superquiz.local, so the page must not send Back there."""
+    import superquiz_page_script_b as script
+
+    assert r'if (/^superquiz\.local\.?$/.test(location.hostname))' in script.PART
+    assert '"http://smoothcast.local" + (location.port ? ":" + location.port : "") + "/"' in script.PART
