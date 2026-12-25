@@ -44,7 +44,7 @@ def _load_marker(path: Path, now: float) -> dict | None:
         if (native_youtube.video_id(row["item"]) and isinstance(row["receiver"], str)
                 and isinstance(row["app_session"], str) and 0 <= now - row["time"] <= MARKER_MAX_AGE):
             return row
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         pass
     return None
 
