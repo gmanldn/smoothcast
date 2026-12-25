@@ -17,9 +17,9 @@ import tracker_book
 import torrent_frontier as tf  # noqa: E402
 
 
-def blob(bitfield: bytes, total=8000):
+def blob(bitfield: bytes, total=8000, piece=1000):
     return (struct.pack(">HII", 1, 1, 20) + b"\x01" * 20
-            + struct.pack(">IQQI", 1000, total, 0, len(bitfield)) + bitfield + struct.pack(">I", 0))
+            + struct.pack(">IQQI", piece, total, 0, len(bitfield)) + bitfield + struct.pack(">I", 0))
 
 
 def test_read_playable_reports_prefix_and_tail(tmp_path):
@@ -193,3 +193,47 @@ else:
 
     assert path.read_bytes() == data
     assert seconds == [123.456]
+
+
+@pytest.mark.parametrize("folder", [None, "Film"])
+def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeypatch, folder):
+    movie = b"x" * 16384
+    name = folder or "movie.mp4"
+    files = b"d6:lengthi16384e" if folder is None else b"d5:filesld6:lengthi16384e4:pathl9:movie.mp4eee"
+    info = (files + b"4:name%d:%s12:piece lengthi16384e6:pieces20:%se"
+            % (len(name), name.encode(), hashlib.sha1(movie).digest()))
+    identity = hashlib.sha1(info).hexdigest()
+    relative = Path("movie.mp4") if folder is None else Path(folder, "movie.mp4")
+
+    def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None):
+        if "--bt-metadata-only=true" in args:
+            (directory / (identity + ".torrent")).write_bytes(b"d4:info" + info + b"e")
+            return
+        payload = directory / "payload"
+        (payload / relative).parent.mkdir(parents=True, exist_ok=True)
+        (payload / relative).write_bytes(movie)
+        # aria2 names the control file after the top directory of a multi-file torrent.
+        (payload / (name + ".aria2")).write_bytes(blob(b"\x80", total=16384, piece=16384))
+        watch()
+
+    policy = magnet_sources.Policy(tmp_path / "policy.json")
+    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
+    book = tracker_book.Book(tmp_path / "trackers.json")
+    assert book.set_enabled(False)
+    monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
+    monkeypatch.setattr(tracker_book, "Book", lambda: book)
+    provider = la.CommandProvider(("magnet",))
+    provider.launcher = provider.probe = "unused"
+    provider.tools["magnet"] = "aria2c"
+    monkeypatch.setattr(provider, "capabilities", lambda: {"magnet": True})
+    monkeypatch.setattr(provider, "_run", run)
+    monkeypatch.setattr(la.subprocess, "run",
+                        lambda *a, **k: SimpleNamespace(returncode=0, stdout=b"video\n"))
+    frontier = []
+
+    path = provider.acquire(la.Source("magnet", identity), tmp_path, lambda stage: None,
+                            lambda received, total: None, lambda: False,
+                            frontier=lambda *state: frontier.append(state))
+
+    assert path == tmp_path / "payload" / relative
+    assert frontier == [(16384, True)]
