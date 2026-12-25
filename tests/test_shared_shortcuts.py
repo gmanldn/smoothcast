@@ -87,8 +87,9 @@ def test_browser_js_has_no_syntax_errors_when_node_is_available():
         with open(page, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(source)
         # A file argument, not stdin: piping stdin to node hangs on Windows runners.
-        subprocess.run(["node", "--check", page], capture_output=True, text=True,
-                       check=True, timeout=30, stdin=subprocess.DEVNULL)
+        result = subprocess.run(["node", "--check", page], capture_output=True, text=True,
+                                timeout=30, stdin=subprocess.DEVNULL)
+        assert result.returncode == 0, result.stderr
 
 
 def test_mute_is_authorized_and_rejected_when_receiver_offline():
@@ -142,7 +143,9 @@ assert.deepEqual(command.payload,{value:45});
 assert.equal(command.expected_revision,4);
 assert.equal(extraTransportEnvelope("seek_back",{...state,session_id:"bad"},50,0,steps),null);
 """
-    subprocess.run(["node", "-e", html[start:end] + checks], check=True, timeout=30)
+    result = subprocess.run(["node", "-e", html[start:end] + checks],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
 
 
 def test_browser_jump_settings_are_compact_named_and_explained():
@@ -187,4 +190,6 @@ blocked=true;$("browserJumpForward").value="60";$("browserJumpForward").listener
 assert.equal($("browserJumpForward").value,"10");
 assert.match($("browserJumpStatus").textContent,/could not be saved/);
 """
-    subprocess.run(["node", "-e", harness + helpers + editor + checks], check=True, timeout=30)
+    result = subprocess.run(["node", "-e", harness + helpers + editor + checks],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
