@@ -160,7 +160,14 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     if not approved:
         return empty
     try:
-        result = search(query, endpoint.fetch, approved, cancelled, deadline, clock=clock)
+        # Reserve time for the mandatory second canonical read. Otherwise a
+        # later page timing out consumes the entire budget and discards even
+        # earlier approved observations. Never extend the endpoint deadline.
+        remaining = deadline - clock()
+        if cancelled() or remaining <= 0:
+            return empty
+        network_deadline = deadline - min(0.5, remaining / 4)
+        result = search(query, endpoint.fetch, approved, cancelled, network_deadline, clock=clock)
         if stopped() or read_policy() != policy:
             return ReviewedResult((), True, False)
         # Read the same canonical authority again: an index reply must not
