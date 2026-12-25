@@ -155,8 +155,8 @@ def panel_html() -> str:
 
 _PANEL = r"""
 <section id="tmdbPanel" class="preference-map" hidden aria-labelledby="tmdbHeading">
-<h4 id="tmdbHeading">Where to watch, posters and synopses</h4>
-<p>Optional. Add a free TMDB API key to show streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops posters and synopses. The key stays on this computer and is never shown again.</p>
+<h4 id="tmdbHeading">Movie discovery, where to watch, posters and synopses</h4>
+<p>Optional. Add a free TMDB API key for an additional independent movie search source, streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops movie discovery, posters and synopses. The key stays on this computer and is never shown again.</p>
 <form id="tmdbForm" class="queue-actions">
 <input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
 <button type="submit" id="tmdbSave">Save key</button>

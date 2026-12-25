@@ -56,6 +56,49 @@ def _match(data: dict, title: str, year: int) -> dict:
     return found
 
 
+def search_titles(text, key, http_get, cancelled, deadline):
+    """Bounded independent title discovery; None is unavailable, [] is a real miss."""
+    parsed = external_identify.parse(text)
+    if not key or parsed is None or cancelled():
+        return None
+    title, year, season, episode = parsed
+    if season is not None or episode is not None:
+        return []
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    params = {"query": title, "include_adult": "false", "language": "en-GB"}
+    if year is not None:
+        params["primary_release_year"] = year
+    data = tmdb._get_json(http_get, tmdb._url("/search/movie", key, **params),
+                          min(remaining, tmdb.TIMEOUT))
+    results = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(results, list) or cancelled():
+        return None
+    rows = []
+    seen = set()
+    for hit in results[:20]:
+        if not isinstance(hit, dict) or hit.get("adult") is not False:
+            continue
+        ident = hit.get("id")
+        name = external_identify._display(hit.get("title"))
+        released = hit.get("release_date")
+        if (type(ident) is not int or ident <= 0 or ident in seen or not name
+                or not isinstance(released, str)
+                or not re.fullmatch(r"(?:18|19|20|21)\\d{2}-\\d{2}-\\d{2}", released)
+                or not external_identify.find_query.title_relevance_rank(title, name)):
+            continue
+        made = int(released[:4])
+        if year is not None and year != made:
+            continue
+        seen.add(ident)
+        row = {"kind": "film", "title": name, "year": made, "provider": "TMDB"}
+        if released > time.strftime("%Y-%m-%d", time.gmtime()):
+            row["unreleased"] = True
+        rows.append(row)
+    return rows
+
+
 def _ident(work) -> tuple | None:
     if not isinstance(work, dict) or work.get("kind") != "film" or type(work.get("year")) is not int:
         return None
