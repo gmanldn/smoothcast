@@ -1451,6 +1451,7 @@ SCRIPT = r"""<script>
   let queued=false;
   const shown=()=>dash.getAttribute("data-room-blade")==="audioPanel";
   function request(){
+    window.scLiveToneSync?.();
     if(queued||!shown())return;queued=true;
     requestAnimationFrame(()=>{queued=false;if(shown())try{sync()}catch(_){}});
   }
