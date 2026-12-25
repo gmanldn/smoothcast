@@ -43,6 +43,7 @@ STAGES = (("title", ("title",), False), ("all", None, False), ("fuzzy", None, Tr
 class Cursor:
     offset: int = 0                              # listed items already read in this stage
     rows: int = PAGE_SIZES[0]                    # current page size
+    fit: int = PAGE_SIZES[0]                     # largest page this walk has found to fit
     lean: bool = False                           # page asked for without descriptions
     stage: int = 0                               # index into STAGES
     matched: bool = False                        # an exact search has listed something usable
@@ -53,6 +54,7 @@ class Cursor:
     retries: dict = field(default_factory=dict)
     empty: int = 0
     failed: int = 0
+    too_large: int = 0                           # torrents refused by the download size limit
     state: str = "more"                          # more, exhausted, incomplete, capped
 
 
@@ -109,8 +111,8 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
             return listed, total, size
         except links.OversizedResponse:
             smaller = next((step for step in PAGE_SIZES if step < size), None)
-            if smaller:
-                at.rows = smaller
+            if smaller:  # remembered, but one heavy item must not drop the walk to single rows
+                at.rows, at.fit = smaller, max(smaller, PAGE_SIZES[-2])
             elif not at.lean:
                 at.lean = True
             else:
@@ -122,7 +124,8 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
 def _advance(at: Cursor, size: int) -> None:
     at.offset += size
     # Past the heavy item: the biggest page which starts here, descriptions again.
-    at.rows, at.lean = next(step for step in PAGE_SIZES if not at.offset % step), False
+    at.rows, at.lean = next(
+        step for step in PAGE_SIZES if step <= at.fit and not at.offset % step), False
 
 
 def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, pages, texts=False):
@@ -223,7 +226,7 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
         else:
             cursor.stage = following
         cursor.offset, cursor.total, cursor.empty = 0, None, 0
-        cursor.rows, cursor.lean = PAGE_SIZES[0], False
+        cursor.rows, cursor.lean = cursor.fit, False
         return True
 
     while (links._archive_query_params(text) and cursor.state == "more"
@@ -238,8 +241,8 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
             if cursor.offset >= MAX_PAGES * size:
                 cursor.state = "capped"
                 break
-        if limit - time.monotonic() < RESERVE:
-            break
+        if limit - time.monotonic() < RESERVE or (progressed and links.search_waiting()):
+            break  # out of time, or another request is waiting for the search slot
         if not cursor.pending:
             if listed_now >= PASS_PAGES * size:
                 break
@@ -294,6 +297,7 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
         except links.LinkError as exc:
             if exc.status in (413, 422) or isinstance(exc, links.OversizedResponse):  # refused for good
                 cursor.seen.add(ident)
+                cursor.too_large += exc.status == 413
                 progressed = True
                 continue
             if exc.status not in (502, 503, 504):
@@ -375,17 +379,23 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
 
     unavailable: tuple = ()
     partial_sources: tuple = ()
+    busy = False
+    # Read before dispatch: a cooldown may expire during the pass, and a source
+    # that was never contacted must not be reported as not answering.
+    resting = {name for name in ("webtorrent", *ARCHIVES)
+               if registry is not None and live.get(name) and not registry.ready(name)}
     if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
         try:
             found = links._archive_search_command(
                 launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
-                on_source=on_source, result_cap=MAX_ROWS,
+                on_source=on_source, result_cap=MAX_ROWS, continuation=True,
                 adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
             unavailable, partial_sources = found.unavailable_sources, found.partial_sources
         except links.LinkError as exc:
             if exc.status not in (429, 502, 503, 504) or not session.rows:
                 raise
-            if exc.status != 429:
+            busy = exc.status == 429
+            if not busy:
                 unavailable = tuple(name for name in ARCHIVES if live.get(name))
     with _LOCK:
         fresh = [row for ident, row in session.rows.items() if ident not in known]
@@ -399,14 +409,16 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
             if policy.get(name) is not True:
                 states[name] = "disabled"
             elif name in unavailable:
-                states[name] = "cooling" if registry is not None and not registry.ready(name) else "unavailable"
+                cooling = name in resting or (registry is not None and not registry.ready(name))
+                states[name] = "cooling" if cooling else "unavailable"
             elif name in ARCHIVES:
                 states[name] = session.cursors[name].state
             else:
                 states[name] = "more" if name in partial_sources else "exhausted"
-        progress = _position(session) != before
+        progress = busy or _position(session) != before  # busy: ask again, nothing was tried
+        too_large = sum(cursor.too_large for cursor in session.cursors.values())
     rows.sort(key=lambda row: find_query.title_order(text, row.get("title")))
     result = links.MagnetSearchResults(rows, unavailable, partial_sources)
-    result.harvest = {"sources": states, "progress": progress,
+    result.harvest = {"sources": states, "progress": progress, "too_large": too_large,
                       "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
     return result
