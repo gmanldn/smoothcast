@@ -95,7 +95,7 @@ def test_a_single_active_stage_never_leaves_the_limiter_off():
 
 # ---- per-stage measured response ---------------------------------------------------------
 @needs_ffmpeg
-def test_parametric_peak_boost_reaches_the_output_without_a_preamp():
+def test_parametric_peak_boost_is_measured_relative_to_the_headroom_preamp():
     chain = parametric_eq.filter_args("custom", [parametric_eq.band("peak", 1000, 6, 1.0)]
                                       + [parametric_eq.band("peak", 3000, 0)] * 5)
     at_centre, away = _gain_db(1000, chain), _gain_db(100, chain)

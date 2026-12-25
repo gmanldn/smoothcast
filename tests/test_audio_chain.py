@@ -110,7 +110,7 @@ def test_loudness_target_after_the_limiter_cannot_raise_the_peak_over_the_ceilin
 
 
 # ---- bounded run: the speech stage must not stall ffmpeg at realistic gain (#6228) ----------
-def test_speech_chain_finishes_in_bounded_time_with_finite_output_when_hot():
+def test_speech_chain_finishes_in_bounded_time_with_finite_output_at_realistic_gain():
     """Hot sine through de-esser + speechnorm + compressor + limiter.
 
     Without a clamp ``deesser`` emits NaN on a signal far over full scale and ``speechnorm``
