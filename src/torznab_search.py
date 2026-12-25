@@ -110,3 +110,109 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
     if cancelled():
         return SearchResult((), False)
     return SearchResult(tuple(found), complete and not stopped())
+
+
+@dataclass(frozen=True)
+class ReviewedResult:
+    rows: tuple[dict, ...]
+    attempted: bool
+    complete: bool
+
+
+def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled, deadline,
+                              *, clock=time.monotonic):
+    """Corroborate canonical publisher records via an explicitly enrolled endpoint.
+
+    The caller must own endpoint enrolment and scheduling. No new rights, source
+    identity, seed evidence or persistence authority comes from the indexer.
+    Completeness is relative to this bounded candidate set, never the internet.
+    """
+    import sqlite3
+    from copy import deepcopy
+
+    import magnet_provider_defs
+    from torznab_transport import LocalEndpoint
+
+    empty = ReviewedResult((), False, False)
+    if (not isinstance(endpoint, LocalEndpoint) or not isinstance(query, str)
+            or not 3 <= len(query.strip()) <= 200 or not query.isprintable()):
+        return empty
+
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    if stopped():
+        return empty
+    try:
+        policy = deepcopy(read_policy())
+        if not isinstance(policy, dict):
+            return empty
+        providers = tuple(key for key in magnet_provider_defs.defaults()
+                          if policy.get(key) is True)
+        limit = policy.get("result_limit")
+        if not providers or type(limit) is not int or not 1 <= limit <= 50:
+            return empty
+        candidates = catalogue.search(query, providers=providers, limit=100)
+        if not candidates or stopped() or read_policy() != policy:
+            return empty
+    except (OSError, sqlite3.Error, ValueError):
+        return empty
+    approved = {row["id"] for row in candidates if row.get("provider") in providers}
+    if not approved:
+        return empty
+    try:
+        result = search(query, endpoint.fetch, approved, cancelled, deadline, clock=clock)
+        if stopped() or read_policy() != policy:
+            return ReviewedResult((), True, False)
+        # Read the same canonical authority again: an index reply must not
+        # resurrect a removed/changed record or a now-disabled publisher.
+        current = {row["id"]: row for row in
+                   catalogue.search(query, providers=providers, limit=100)
+                   if row.get("provider") in providers}
+        if stopped() or read_policy() != policy:
+            return ReviewedResult((), True, False)
+    except (OSError, sqlite3.Error, ValueError):
+        return ReviewedResult((), True, False)
+    rows = tuple(current[digest] for digest in result.hashes if digest in current)
+    complete = (result.complete and len(candidates) < 100 and len(current) < 100
+                and approved == set(current) and len(rows) <= limit)
+    return ReviewedResult(rows[:limit], True, complete)
+
+
+def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_policy, cancelled, deadline,
+                               *, clock=time.monotonic):
+    """One bounded aggregate worker; return only independently verified rows.
+
+    The snapshot is private. Any enrolment change invalidates the whole answer,
+    including key rotation; an empty or skipped check is not a live success.
+    """
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    def unchanged():
+        try:
+            return registry.active() == endpoints
+        except (OSError, ValueError):
+            return False
+
+    if not endpoints or stopped() or not unchanged():
+        return ReviewedResult((), False, False)
+    rows = {}
+    attempted = False
+    complete = True
+    for index, endpoint in enumerate(endpoints):
+        if stopped() or not unchanged():
+            return ReviewedResult((), attempted, False)
+        # Reserve a fair share for the remaining endpoints even on a slow peer.
+        now = clock()
+        budget = now + max(0.0, deadline - now) / (len(endpoints) - index)
+        result = search_reviewed_catalogue(
+            query, endpoint, catalogue, read_policy,
+            lambda: cancelled() or not unchanged(), budget, clock=clock)
+        attempted |= result.attempted
+        complete &= result.complete
+        for row in result.rows:
+            rows.setdefault(row["id"], row)
+    if stopped() or not unchanged():
+        return ReviewedResult((), attempted, False)
+    return ReviewedResult(tuple(rows.values())[:50], attempted, complete and len(rows) <= 50)

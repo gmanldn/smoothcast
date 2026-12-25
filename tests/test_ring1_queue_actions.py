@@ -1544,6 +1544,7 @@ const $=()=>({textContent:"Unavailable"});
 const requests=[];
 function drain(){requests.push(pending);pending=null}
 function applyKind(){status.textContent="Existing results. "+staleNote}
+function clearOnlineOffers(){}
 """
     checks = r"""
 const row={requestId:"same-request"};
@@ -1582,7 +1583,7 @@ def test_magnet_filter_preserves_pending_search_feedback():
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node.js unavailable; Find progress feedback unverified")
-    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    start = JS.index("  function paintMagnetSummary(", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
     source = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
     harness = r"""
 const assert=require("node:assert/strict");
@@ -1592,6 +1593,7 @@ const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
   {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
 const applyWorkKind=()=>{}; // work-identity sections are outside this slice
+const $=()=>null,magnetIncomplete=false,progressBox=null,progressRows=new Map();
 """
     checks = r"""
 searchNote="Searching trusted open-media sources…";
@@ -1626,7 +1628,7 @@ def test_partial_magnet_coverage_warning_survives_filter_changes():
         pytest.skip("Node.js unavailable; partial Find feedback unverified")
     start = JS.index("  function coverageNote(response){")
     note = JS[start:JS.index("  async function drain(){", start)]
-    start = JS.index("  function applyKind(){", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
+    start = JS.index("  function paintMagnetSummary(", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
     apply_kind = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
     harness = r"""
 const assert=require("node:assert/strict");
@@ -1636,6 +1638,7 @@ const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
   {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
 const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
 const applyWorkKind=()=>{}; // work-identity sections are outside this slice
+const $=()=>null,magnetIncomplete=false,progressBox=null,progressRows=new Map();
 """
     checks = r"""
 assert.equal(coverageNote({}),"");

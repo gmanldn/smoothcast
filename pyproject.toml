@@ -46,6 +46,7 @@ packaging = [
 [project.scripts]
 smoothcast = "cli:main"
 sc = "cli:main"
+smoothcast-torznab = "torznab_admin:main"
 
 [project.gui-scripts]
 smoothcast-gui = "cli:main"
@@ -366,6 +367,7 @@ py-modules = [
     "lyrics_sync",
     "magnet_cache",
     "magnet_catalogue",
+    "magnet_harvest",
     "magnet_index_migration",
     "magnet_provider_defs",
     "magnet_settings_view",
@@ -770,12 +772,17 @@ py-modules = [
     "subtitle_search",
     "subtitle_style",
     "subtitle_upload",
+    "superquiz_bank",
     "superquiz_catalogue",
+    "superquiz_daily",
+    "superquiz_fetch",
     "superquiz_page",
     "superquiz_page_markup",
     "superquiz_page_script_a",
     "superquiz_page_script_b",
+    "superquiz_page_script_c",
     "superquiz_presence",
+    "superquiz_providers",
     "superquiz_questions",
     "superquiz_rooms",
     "supervisor",
@@ -797,7 +804,9 @@ py-modules = [
     "torrent_search_links",
     "torrent_search_links_view",
     "torrent_swarm_sim",
+    "torznab_admin",
     "torznab_caps",
+    "torznab_enrollment",
     "torznab_search",
     "torznab_transport",
     "track_choices",
@@ -846,6 +855,7 @@ py-modules = [
     "web_scrub_preview",
     "wikimedia_duration",
     "win_console",
+    "youtube_order",
     "youtube_queue_metadata",
     "zoom_pan",
 ]
