@@ -223,6 +223,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         if not following or following == media or failures + 1 >= SKIP_LIMIT:
             getattr(port, "end_youtube", _ignore)(self._ran_out)
             return False
+        if native_youtube.video_id(following) is None:
+            getattr(port, "end_youtube", _ignore)(self._ran_out)  # as after a finished video
         self._advance_locked(port, following, failures + 1)
         self.last_error = "Skipped an item that did not start."
         return True
