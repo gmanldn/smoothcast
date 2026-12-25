@@ -9,6 +9,7 @@ import subprocess
 import re
 from types import MethodType, SimpleNamespace
 import sys
+import tempfile
 import threading
 import json
 import time
@@ -17,6 +18,7 @@ from unittest import mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import error_log
 import portal
 from gui_source import requires_gui_modules
 from portal_url_contract import assert_no_literal_http_destination
@@ -33,8 +35,19 @@ _TRANSIENT_CONNECTION_ERRORS = (ConnectionAbortedError, ConnectionResetError,
                                 BrokenPipeError, ConnectionRefusedError, TimeoutError)
 
 
+def _keep_out_of_the_users_log():
+    """Probe and screenshot scripts run this rig in the user's HOME, without conftest (#9809)."""
+    if "PYTEST_VERSION" not in os.environ and not isinstance(error_log.LOG, _ProbeLog):
+        error_log.LOG = _ProbeLog(Path(tempfile.mkdtemp(prefix="smoothcast-probe-")) / error_log.FILENAME)
+
+
+class _ProbeLog(error_log.ErrorLog):
+    pass
+
+
 class PortalRig:
     def __init__(self, uploads=None, clock=None, queue=None):
+        _keep_out_of_the_users_log()
         self.calls = []
         self.queue = list(queue or [])
         self.settings = portal.settings_catalog.host_setting_values({})
