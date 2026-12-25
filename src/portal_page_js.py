@@ -4444,6 +4444,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
+  function visibleProgressCount(){
+    let shown=0;
+    if(!progressBox||progressBox.hidden)return shown;
+    for(const row of progressRows.values()){
+      row.hidden=Boolean(kindFilter)&&row.dataset.kind!==kindFilter;
+      if(!row.hidden)shown++;
+    }
+    return shown;
+  }
   function applyKind(){
     applyWorkKind();
     let shown=0;
@@ -4451,18 +4460,21 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
       if(!group.hidden)shown+=group.querySelectorAll(".queue-item").length;
     }
-    const total=out.querySelectorAll(".queue-item").length;
+    const total=out.querySelectorAll(".queue-item").length,partial=visibleProgressCount();
+    const provisional=progressBox&&!progressBox.hidden?progressRows.size:0;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
-      status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
-      paintMagnetSummary(searchNote+previous);
+      const note=partial?partial+(partial===1?" result":" results")+" found; checking remaining sources…":
+        provisional?"No incoming magnets match this filter; checking remaining sources…":searchNote;
+      status.textContent=note+previous+(staleNote?" "+staleNote:"");
+      paintMagnetSummary(note+previous);
       return;
     }
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
-    const partial=progressBox&&!progressBox.hidden?progressRows.size:0;
-    const count=total?shown:partial;
-    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found in automatic catalogues")+(magnetIncomplete?" · Search incomplete":""));
+    const count=shown+partial;
+    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total+provisional?"No magnets match this filter":"No magnets found in automatic catalogues")+(magnetIncomplete?" · Search incomplete":""));
+    return {count,total:total+provisional};
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
   // #8747: age measurements on the host clock, then use a local monotonic deadline.
@@ -4926,14 +4938,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
       if(!row){
-        if(!current.more&&progressRows.size>=magnetResultLimit)continue;
+        if(!current.more&&rows.size+progressRows.size>=magnetResultLimit)continue;
         row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
         link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+id;
         link.setAttribute("aria-label","Canonical magnet link");
         copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
-        const alive=()=>current()&&!progressBox.hidden&&progressRows.get(id)===row;
+        const alive=()=>current()&&!progressBox.hidden&&!row.hidden&&progressRows.get(id)===row;
         copy.addEventListener("click",async()=>{
           if(!alive())return;
           const copied=await copyField(link);
@@ -4945,6 +4957,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
         progressRows.set(id,row);progressBox.append(row);
       }
+      row.dataset.kind=groupKind(result);
+      row.hidden=Boolean(kindFilter)&&row.dataset.kind!==kindFilter;
       const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
       if(row._title.textContent!==title)row._title.textContent=title;
       if(row._meta.textContent!==meta)row._meta.textContent=meta;
@@ -4969,7 +4983,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
-        searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        searchNote="Searching SmoothCast’s known sources…";
         applyKind();
         }finally{restore()}
       };
@@ -5083,8 +5097,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
-      const kept=out.querySelectorAll(".queue-item").length||progressRows.size;
-      paintMagnetSummary((kept?kept+" magnet "+(kept===1?"result":"results")+" retained":"No magnets returned")+" · Search incomplete");
+      const kept=applyKind();
+      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete");
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
