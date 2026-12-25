@@ -1,11 +1,7 @@
 """Guest capability presets and persistence (#2886)."""
-import inspect
-import re
-
 import api_spec
 import pytest
 
-import portal
 import room_policy
 import settings_catalog
 
@@ -106,8 +102,6 @@ def test_server_invalid_policy_file_is_default(tmp_path):
 def assert_only_audio_settings_are_open_to_guests():
     assert settings_catalog.AUDIO_KEYS and "autonext" not in settings_catalog.AUDIO_KEYS
     assert all(settings_catalog.HOST_CONTROLS[key]["group"] == "Audio" for key in settings_catalog.AUDIO_KEYS)
-    source = inspect.getsource(portal._Handler)
-    assert re.search(r"name in settings_catalog\.AUDIO_KEYS\s+or self\.server\.session_is_host", source)
 
 
 def test_default_guest_workflows_are_direct_and_admin_is_host_only():
@@ -119,7 +113,8 @@ def test_default_guest_workflows_are_direct_and_admin_is_host_only():
     for method in ("put", "delete"):
         assert api_spec.ROUTE_CAPABILITIES[("/api/uploads/{id}", method)] in guest
     # #9361: a guest may write the audio controls, so the route asks for room:write and the
-    # handler holds every other settings key to the host.
+    # handler holds every other settings key to the host (HTTP behaviour:
+    # test_portal.py::test_guest_may_write_audio_controls_over_http_and_nothing_else).
     assert api_spec.ROUTE_CAPABILITIES[("/api/settings", "post")] == "room:write"
     assert_only_audio_settings_are_open_to_guests()
     for route in ("/api/room/rename", "/api/room/access", "/api/import"):
