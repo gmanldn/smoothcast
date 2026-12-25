@@ -74,8 +74,10 @@ def test_local_player_uses_explicit_device_action_below_timeline():
     assert "Play Locally</button>" in local.HTML
     assert "Play to Device</button>" in local.HTML
     # Below the room timeline, or below the control deck while an external stream is active.
-    assert 'const anchor=external&&deck?deck:timeline' in local.SCRIPT
-    assert 'anchor.after(root)' in local.SCRIPT
+    import portal
+    page = portal._page().decode("utf-8")
+    assert page.index('class="np-timeline"') < page.index('id="localPreview"')
+    assert 'after(root)' not in local.SCRIPT  # placement is static: status never moves the player
     assert 'disableremoteplayback' in local.HTML
     assert 'new CustomEvent("sc-play-to-device"' in local.SCRIPT
     assert '"/api/action"' not in local.SCRIPT
