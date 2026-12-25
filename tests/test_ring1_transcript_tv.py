@@ -313,7 +313,7 @@ def test_the_host_flag_comes_from_the_session_never_the_request():
     sent = []
     for capabilities in ({"room:write"}, {"room:write", "room:host"}):
         server = SimpleNamespace(session_participant=lambda t: "p", _session_key=lambda t: "k",
-                                 session_key_has_capability=lambda key, cap: cap in capabilities,
+                                 session_key_has_capability=lambda key, cap, held=capabilities: cap in held,
                                  dispatch=lambda _op, payload: sent.append(payload) or {})
         handler = SimpleNamespace(server=server, _cookie_token=lambda: "t", _send=lambda *a: None)
         portal_transcript.respond(handler, {"op": "tv_on", "_portal_host": True, "_portal_auth_key": "x"})
@@ -322,7 +322,7 @@ def test_the_host_flag_comes_from_the_session_never_the_request():
 
 def test_caption_files_left_by_a_killed_run_are_swept(tmp_path, monkeypatch):
     monkeypatch.setattr(transcript_tv, "folder", lambda: tmp_path)
-    for name in ("a.srt", "b.part", "keep.txt"):
+    for name in ("a.srt", ".a.srt-x.tmp", "keep.txt"):
         (tmp_path / name).write_text("x")
     transcript_tv.sweep()
     assert [path.name for path in tmp_path.iterdir()] == ["keep.txt"]

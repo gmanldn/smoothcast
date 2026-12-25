@@ -205,7 +205,7 @@ class SpeechEngine:
                         if row["failed"] != "no_audio":  # a silent film is not our fault
                             error_log.log(f"Speech audio extraction failed: {_tail(row.get('detail'))}",
                                           code="cast.backend_failure")
-            except (ValueError, TypeError, AttributeError):
+            except (ValueError, TypeError, AttributeError, RecursionError):
                 continue  # a library's stray print is not a cue
         status = child.wait()
         with self._lock:

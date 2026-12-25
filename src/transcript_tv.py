@@ -9,12 +9,12 @@ of the host). The opt-in belongs to one cast: a Stop or another cast ends it.
 from __future__ import annotations
 
 import hashlib
-import os
 import pathlib
 import threading
 
 import error_log
 import paths
+import store
 
 LEAD = 600.0  # seconds of captions a restart must add before the transcript is complete
 EDGE = 15.0  # refresh this close to the end of what the TV was given
@@ -54,10 +54,7 @@ def write(cues, item: str) -> pathlib.Path:
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Named for the film, so one film can never be given another's captions.
     path = target / f"{hashlib.sha256(item.encode('utf-8', 'surrogateescape')).hexdigest()[:16]}.srt"
-    part = path.with_suffix(".part")
-    with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
-        out.write(srt(cues))
-    os.replace(part, path)
+    store.replace_bytes(path, srt(cues).encode("utf-8"), durable=False)
     for old in target.glob("*.srt"):
         if old != path:
             old.unlink(missing_ok=True)
@@ -67,7 +64,7 @@ def write(cues, item: str) -> pathlib.Path:
 def sweep() -> None:
     """Remove files a run that was killed left behind."""
     try:
-        for pattern in ("*.srt", "*.part"):
+        for pattern in ("*.srt", "*.tmp"):
             for old in folder().glob(pattern):
                 old.unlink(missing_ok=True)
     except OSError:
