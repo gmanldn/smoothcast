@@ -56,7 +56,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
  #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
  #appBar .brand,#appBar #projectHeaderControl,#appBar #receiverChip{flex-shrink:999}
 }
-/* The label outranks a long TV name: it stays whole and the other controls ellipsize (#9788).
+/* The label outranks a long TV name: it stays whole and the other controls ellipsize (issue 9788).
    Below 1200 px a floor would push a full bar sideways. */
 @media(min-width:1200px){#appBar #barNow{min-width:11.5em}}
 /* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
