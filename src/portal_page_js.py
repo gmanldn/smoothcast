@@ -3052,8 +3052,8 @@ $("subtitleTrackJump")?.addEventListener("change",()=>{
   if(value!=="off"&&!tracks.some(track=>track&&track.id===value&&track.available))return;
   const signature=JSON.stringify([state.session_id,tracks.filter(t=>t&&typeof t.id==="string"&&typeof t.label==="string").map(t=>[t.id,t.label,t.available,t.reason])]);
   if(pick.dataset.sig!==signature)return;
-  void act("subtitle_track",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
-    expected_session_id:state.session_id,expected_revision:state.revision,payload:{track_id:value}});
+  // Sent like the other dialog controls, so the dialog follows the rotated session (#9652).
+  void changeSubtitles("subtitle_track",{track_id:value});
 });
 $("pictureOpen")?.addEventListener("click",()=>$("pictureDialog").showModal());
 $("pictureDialog")?.addEventListener("change",event=>{
