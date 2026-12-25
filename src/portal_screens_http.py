@@ -19,6 +19,8 @@ import portal_media
 import portal_local_preview_http
 import portal_screen_page
 import portal_screens
+import guest_messages
+import volume_ceiling
 import portal_routing
 
 _SCREEN_ROUTE = re.compile(r"^/api/screens/([a-f0-9]{8})(?:/(poll|report|command))?$")
@@ -350,9 +352,17 @@ def _command(handler, screen_id: str) -> None:
         receipt = _play(handler, screen_id, item, follow=bool(body.get("follow")),
                         start=body.get("start") or 0.0, command_id=command_id)
     else:
+        value = body.get("value")
+        if (action == "volume" and type(value) is int
+                and not handler.server.session_is_host(handler._cookie_token())):
+            value = volume_ceiling.guest_percent(value, next(
+                (row.get("volume") for row in handler.server.screens.snapshot()
+                 if row.get("id") == screen_id), None))
+            if value is None:
+                raise portal_screens.ScreenError(409, guest_messages.GUEST_VOLUME_LIMITED)
         receipt = handler.server.screens.command(
             screen_id, action if isinstance(action, str) else "",
-            command_id=command_id, value=body.get("value"))
+            command_id=command_id, value=value)
     handler.server.room.record(_participant(handler), "screen",
                                {"action": action, "screen": screen_id})
     handler._send(202, receipt)
