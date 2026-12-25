@@ -29,6 +29,10 @@ except ImportError:  # resource is not available on Windows.
     resource = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+if __name__ == "__main__":  # before src imports: they fix config and log paths (#9813)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import isolated_state
+    isolated_state.isolate()
 import transfer_metrics
 from http_listener import ThreadingHTTPServer
 
