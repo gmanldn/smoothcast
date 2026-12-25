@@ -238,3 +238,10 @@ def test_read_guard_is_owned_by_the_task_runtime(monkeypatch, closed_before):
     assert conn.closed
     assert bool(conn.requests) is not closed_before
     assert runtime.daemon_count == 0
+
+
+@pytest.mark.parametrize("status,header,wait", [(429, "600", 600), (503, "soon", 0), (500, "600", 0)])
+def test_only_a_numeric_retry_after_on_429_or_503_is_kept(status, header, wait):
+    with pytest.raises(OSError) as error:
+        call(Reply(status, b"", header))
+    assert error.value.retry_after == wait
