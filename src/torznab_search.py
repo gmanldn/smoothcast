@@ -128,12 +128,14 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     Completeness is relative to this bounded candidate set, never the internet.
     """
     import sqlite3
+    from copy import deepcopy
 
     import magnet_provider_defs
     from torznab_transport import LocalEndpoint
 
     empty = ReviewedResult((), False, False)
-    if not isinstance(endpoint, LocalEndpoint):
+    if (not isinstance(endpoint, LocalEndpoint) or not isinstance(query, str)
+            or not 3 <= len(query.strip()) <= 200 or not query.isprintable()):
         return empty
 
     def stopped():
@@ -142,16 +144,18 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     if stopped():
         return empty
     try:
-        policy = read_policy()
+        policy = deepcopy(read_policy())
+        if not isinstance(policy, dict):
+            return empty
         providers = tuple(key for key in magnet_provider_defs.defaults()
                           if policy.get(key) is True)
         limit = policy.get("result_limit")
         if not providers or type(limit) is not int or not 1 <= limit <= 50:
             return empty
         candidates = catalogue.search(query, providers=providers, limit=100)
+        if not candidates or stopped() or read_policy() != policy:
+            return empty
     except (OSError, sqlite3.Error, ValueError):
-        return empty
-    if not candidates or stopped() or read_policy() != policy:
         return empty
     approved = {row["id"] for row in candidates if row.get("provider") in providers}
     if not approved:
