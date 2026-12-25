@@ -142,6 +142,12 @@ class DlnaReceiverPort:
         """Cached volume (whole percent) and mute; no receiver I/O."""
         return dict(self._audio) if self.has_volume_control() else {"volume": None, "muted": None}
 
+    def fresh_volume(self) -> int | None:
+        """Whole percent read from the renderer now, or None; never the cache."""
+        info = self.poll() if self.has_volume_control() else None
+        level = info.get("volume_level") if info else None
+        return int(round(level * 100)) if isinstance(level, (int, float)) else None
+
     def refresh_audio(self) -> dict:
         """One bounded RenderingControl read, then the cache."""
         if self.has_volume_control():
