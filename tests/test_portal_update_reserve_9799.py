@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -70,12 +71,12 @@ def test_browser_header_does_not_grow_when_the_update_answer_lands(width, height
             page.locator("#name").fill("Snap")
             page.locator("#loginForm button").click()
             page.locator("#dashboard").wait_for(state="visible", timeout=10000)
-            for _ in range(100):
-                if held:
-                    break
-                page.wait_for_timeout(100)
+            frame = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))"
+            deadline = time.monotonic() + 10
+            while not held and time.monotonic() < deadline:
+                page.evaluate(frame)  # also lets the route handler run
             assert held, "the update status was never requested"
-            page.wait_for_timeout(300)
+            page.evaluate(frame)  # the joined room has been laid out
             bar, room = page.locator("#appBar"), page.locator("#dashboard")
             before = bar.bounding_box()["height"], room.bounding_box()["y"]
             held[0].continue_()
