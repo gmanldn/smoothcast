@@ -12,7 +12,7 @@ import mesh_acquisition_bridge as bridge_mod
 from test_mesh_acquisition_app import VIDEO, WORKER, make
 
 
-def test_every_page_walks_past_itself_and_never_beyond_the_depth_cap(monkeypatch):
+def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
@@ -29,6 +29,7 @@ def test_every_page_walks_past_itself_and_never_beyond_the_depth_cap(monkeypatch
     provider.search_youtube("song", lambda: False, offset=90)
     assert [command[-1] for command in commands] == ["ytsearch30:song", "ytsearch50:song", "ytsearch100:song"]
     assert not any("--playlist-items" in command for command in commands)
+    assert _page(20, range(0)) == (list(range(21, 31)), True)
 
 
 def _walk(count: int, live: range) -> bytes:
