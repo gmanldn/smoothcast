@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from portal_errors import PortalRequestError
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -84,6 +85,31 @@ def test_idle_volume_slider_reaches_the_host_without_an_error():
 
 SETTLED = """() => { const c = document.getElementById('hostSettingsControls');
   return c && !c.hidden && !c.querySelector('[id^=hostSetting-]:disabled'); }"""
+
+
+def test_guest_sees_the_computer_only_note_and_no_shaping_controls():
+    """Until the computer has sent the sound settings, a guest gets the note, not dead controls."""
+    room = Room(SONGS)
+    answer = room.server.dispatch
+
+    def unavailable(action, payload):
+        if action == "settings_shared_read":
+            raise PortalRequestError(503, "Shared settings are unavailable")
+        return answer(action, payload)
+
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False
+            room.server.dispatch = unavailable
+            guest = Guest(browser, room, "Guest", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
+            assert page.locator("#audioShapingGuest").is_visible()
+            assert page.locator("#audioShaping").is_hidden() and page.locator("#audioShapingRest").is_hidden()
+            assert "settings_update" not in room.app.actions and not guest.errors
+    finally:
+        room.close()
 
 
 def test_guest_shapes_the_sound_and_still_cannot_change_anything_else():
