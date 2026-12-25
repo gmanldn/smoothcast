@@ -39,7 +39,8 @@ COMMAND_CACHE = 64
 MAX_POSITION = 24 * 60 * 60
 POLL_WAIT_MAX = 8.0
 
-ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume"})
+ACTIONS = frozenset({"play", "pause", "resume", "seek", "stop", "volume", "board"})
+_BOARD_ROOM = re.compile(r"^[A-Z0-9]{4,12}$")   # a SuperQuiz room code; the address is built here, never sent in
 STATES = frozenset({"idle", "loading", "playing", "paused", "buffering", "ended", "error"})
 _ID = re.compile(r"^[a-f0-9]{8}$")
 _ITEM = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -175,6 +176,8 @@ def _intent(action: str, item: object, start: object, value: object,
         return (action, _number(value))
     if action == "volume":
         return (action, value if type(value) is int else None)
+    if action == "board":
+        return (action, value if isinstance(value, str) else None)
     return (action,)
 
 
@@ -514,6 +517,14 @@ class ScreenRegistry:
                     if value is None:
                         raise ScreenError(409, guest_messages.GUEST_VOLUME_LIMITED)
                 order["value"] = value
+            elif action == "board":
+                # The screen leaves its player page to show the SuperQuiz board, so it
+                # must be idle; the address is built here from a checked room code.
+                if not isinstance(value, str) or not _BOARD_ROOM.fullmatch(value):
+                    raise ScreenError(400, "That quiz room code is not valid")
+                if screen.item:
+                    raise ScreenError(409, "That screen is playing something. Stop it first.")
+                order["url"] = f"/superquiz/tv?room={value}&from=screen"
             elif action in {"pause", "resume"} and not screen.item:
                 raise ScreenError(409, "Nothing is playing on that screen")
             screen.seq += 1
