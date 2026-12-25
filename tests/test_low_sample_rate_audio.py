@@ -32,7 +32,8 @@ def test_only_known_low_rates_are_resampled(profile):
     assert streamer._rate_safe(["alimiter"], 8000) == ["alimiter"]
 
 
-def test_cast_of_a_16khz_file_resamples_ahead_of_the_compressor(tmp_path, monkeypatch):
+def _cast_chain(tmp_path, monkeypatch, measured=None, **cast):
+    """The -af chain a real cast of a 16 kHz file hands to FFmpeg."""
     if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
         pytest.skip("ffmpeg not installed")
     source = tmp_path / "speech.wav"
@@ -40,11 +41,13 @@ def test_cast_of_a_16khz_file_resamples_ahead_of_the_compressor(tmp_path, monkey
                     "sine=sample_rate=16000:duration=1", str(source)], check=True, timeout=30)
     media = streamer.ffprobe(source)
     assert media.audio_streams[0].sample_rate == 16000
+    if measured is not None:
+        key = streamer._volume_cache_key(str(media.path), 60, 0)
+        monkeypatch.setitem(streamer._VOLUME_CACHE, key, measured)
     for name, value in (("ROOT", tmp_path), ("SESSION_FILE", tmp_path / "session.json"),
                         ("PROGRESS_FILE", tmp_path / "progress.log"),
                         ("FFMPEG_LOG", tmp_path / "ffmpeg.log"),
-                        ("require_compatible_ffmpeg", lambda: None),
-                        ("_source_auto_trim_gain", lambda *_args: 0.0)):
+                        ("require_compatible_ffmpeg", lambda: None)):
         monkeypatch.setattr(streamer, name, value)
     monkeypatch.setattr(streamer.cache_privacy, "ensure_private_directory", lambda _path: None)
     monkeypatch.setattr(streamer.process_priority, "launch_kwargs", lambda _low: {})
@@ -65,7 +68,22 @@ def test_cast_of_a_16khz_file_resamples_ahead_of_the_compressor(tmp_path, monkey
     for name in ("_start_server", "_start_sampler", "_await_receiver"):
         monkeypatch.setattr(session, name, lambda *_args, **_kwargs: None)
     monkeypatch.setattr(session, "_wait_for_segments", lambda _timeout: True)
-    session.start_transcode(media, 0, device="fixture", quality="balanced", audio_profile="dialogue",
-                            subs_file=None, burn_subs=False, title="Speech")
-    chain = captured[0][captured[0].index("-af") + 1]
-    assert chain.startswith("aresample=48000,mcompand=")
+    session.start_transcode(media, 0, device="fixture", quality="balanced",
+                            audio_profile=cast.pop("audio_profile", "dialogue"),
+                            subs_file=None, burn_subs=False, title="Speech", **cast)
+    return captured[0][captured[0].index("-af") + 1]
+
+
+def test_cast_of_a_16khz_file_resamples_ahead_of_the_compressor(tmp_path, monkeypatch):
+    assert _cast_chain(tmp_path, monkeypatch).startswith("aresample=48000,mcompand=")
+
+
+@pytest.mark.parametrize("profile", ["dialogue", "night"])
+def test_cast_gets_no_boost_even_with_a_cached_quiet_measurement(tmp_path, monkeypatch, profile):
+    chain = _cast_chain(tmp_path, monkeypatch, measured=-40.0, audio_profile=profile)
+    assert "volume=" not in chain
+
+
+def test_cast_applies_exactly_the_manual_gain(tmp_path, monkeypatch):
+    chain = _cast_chain(tmp_path, monkeypatch, measured=-40.0, audio_gain_db=4.0)
+    assert [part for part in chain.split(",") if part.startswith("volume=")] == ["volume=4dB"]
