@@ -1213,6 +1213,10 @@ eq(rail.hidden,true);eq(railTrim.input.disabled,true);
 nodes.hostSettingsControls.hidden=false;window.scAudioTabSync();flush();eq(rail.hidden,false);
 nodes["hostSetting-strip_mode"].value="autogain";window.scAudioTabSync();flush();
 eq(railTrim.input.disabled,true);eq(saves.length,8);
+nodes["hostSetting-strip_mode"].value="manual";window.scAudioTabSync();flush();
+nodes.dashboard.attrs["data-room-blade"]="homePanel";
+change(railTrim.input,"5");eq(saves.length,8);eq(railTrim.real.value,"0");
+flush();
 """
     script = audio.LIVE_TONE_SCRIPT.replace("<script>", "").replace("</script>", "")
     result = subprocess.run(["node", "-e", harness + script + checks],
