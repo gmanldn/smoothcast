@@ -962,7 +962,7 @@ def test_audio_frames_outrank_the_pane_border_rule():
 
 @pytest.mark.unit
 def test_master_rail_and_legacy_tone_disclosures_are_compact_by_default():
-    assert 'class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' in PANEL
+    assert 'class="audio-legacy-tone"><summary>Precision master tone &amp; trim (also on Live)</summary>' in PANEL
     assert "justify-content:flex-start;gap:var(--sc-space-md);align-self:start" in audio.STYLE
     assert "position:sticky;top:calc(var(--bar-h,64px) + var(--sc-space-md))" in audio.STYLE
     assert "settings master" in audio.STYLE
@@ -1093,3 +1093,23 @@ def test_advanced_numeric_tooltips_include_bounds_and_all_groups_are_distinct():
             assert "Range:" in tag and "step " in tag and "Default:" in tag and "Why use it:" in tag
     assert len(audio.ADVANCED) == 4
     assert "data-show-help=true" in audio.STYLE
+
+
+@pytest.mark.unit
+def test_live_master_tone_preserves_single_host_authority_and_catalogue_bounds():
+    html = audio.live_tone_html()
+    assert html.count('id="liveToneStrip"') == 1 and 'id="liveToneStrip" hidden' in html
+    for key in ("strip_bass", "strip_mid", "strip_top"):
+        assert html.count(f'data-tone-knob="{key}"') == 1
+        assert html.count(f'data-tone-input="{key}"') == 1
+        tag = re.search(rf'<input id="liveTone-{key}"[^>]*>', html).group(0)
+        assert 'type="range"' in tag and 'min="-12" max="12" step="0.5"' in tag
+        assert 'disabled' in tag and "Why use it:" in tag
+        assert settings_catalog.HOST_CONTROLS[key]["min"] == -12
+        assert settings_catalog.HOST_CONTROLS[key]["max"] == 12
+        assert settings_catalog.HOST_CONTROLS[key]["step"] == 0.5
+        assert PANEL.count(f'data-audio-mirror="hostSetting-{key}"') == 1
+    assert "Next cast / restart" in html and "Autogain bypasses manual tone" in html
+    assert "touch-action:none" in audio.LIVE_TONE_STYLE
+    assert "min-height:44px" in audio.LIVE_TONE_STYLE
+    assert "fetch(" not in audio.LIVE_TONE_SCRIPT
