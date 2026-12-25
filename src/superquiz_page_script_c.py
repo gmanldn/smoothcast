@@ -1,0 +1,336 @@
+"""SuperQuiz page: script, slice 3 of 3 (#9458). Joined by ``superquiz_page``; split only to keep modules small.
+
+The QR encoder is carried over from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later).
+"""
+from __future__ import annotations
+
+PART = r"""}
+
+function hostSheet() {
+  const saved = Object.assign({topic: "", count: 10, clock: 20, read: 5, listed: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
+  if (!(sources.topics || []).includes(saved.topic)) saved.topic = "";
+  const styles = h("div", {class: "chips", role: "group", "aria-label": "Answer styles"}, STYLES.map(([value, text]) =>
+    h("button", {class: "chip", type: "button", "aria-pressed": String(saved.styles.includes(value)), text, onclick: (event) => {
+      const on = !saved.styles.includes(value);
+      if (!on && saved.styles.length === 1) { toast("Keep at least one answer style."); return; }
+      saved.styles = on ? saved.styles.concat(value) : saved.styles.filter((s) => s !== value);
+      event.currentTarget.setAttribute("aria-pressed", String(on)); sfx.tap();
+    }})));
+  const go = h("button", {class: "btn primary wide", type: "button", text: "Open the room", onclick: async () => {
+    store.set("partySetup", saved); go.disabled = true; go.textContent = "Opening…";
+    try {
+      const room = await api("POST", "/rooms", {count: saved.count, host_name: profile.name, category: saved.topic || null, reveal_seconds: saved.read,
+        listed: saved.listed, formats: saved.styles, timer_seconds: saved.clock});
+      closeSheet(); enterRoom({code: room.code, playerId: room.host_player_id, hostToken: room.host_token});
+    } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
+  }});
+  sheet("Host a room",
+    chipGroup("Topic", topicOptions(), saved.topic, (value) => { saved.topic = value; }),
+    chipGroup("Questions", PARTY_LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
+    chipGroup("Clock per question", PARTY_CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
+    h("div", {class: "field"}, h("span", {text: "Answer styles"}), styles),
+    chipGroup("Time to read the answer", READ_TIMES.map(([v, t]) => [v, t + " · " + v + "s"]), saved.read, (value) => { saved.read = Number(value); }),
+    toggle("Show in the room list", "People on this Wi-Fi can find it without the code", saved.listed, (on) => { saved.listed = on; }),
+    go);
+}
+
+async function joinRoom(code) {
+  if (!profile.name) { askName(() => joinRoom(code)); return; }
+  try {
+    const seat = await api("POST", "/rooms/" + encodeURIComponent(code) + "/join", {name: profile.name});
+    presence.dismissed.push(code); presence.invites = presence.invites.filter((i) => i.code !== code);
+    sfx.join(); enterRoom({code, playerId: seat.player_id, hostToken: ""});
+  } catch (error) {
+    if (/already in this room/i.test(error.message)) {
+      const input = h("input", {class: "input", maxlength: "32", value: profile.name + " 2", "aria-label": "Name for this room"});
+      const retry = async () => {
+        try { const seat = await api("POST", "/rooms/" + encodeURIComponent(code) + "/join", {name: cleanName(input.value)}); closeSheet(); enterRoom({code, playerId: seat.player_id, hostToken: ""}); }
+        catch (again) { toast(again.message); }
+      };
+      sheet("Someone here is already " + profile.name, h("p", {class: "muted", text: "Pick a different name for this room."}), input,
+        h("button", {class: "btn primary wide", type: "button", text: "Join", onclick: retry}));
+    } else { toast(error.message); if (error.status === 404) partyStart(code); }
+  }
+}
+
+function enterRoom(seat) {
+  party = seat; store.set("party", seat); window.sqBusy = true;
+  const path = "/rooms/" + encodeURIComponent(seat.code);
+  const headers = {"X-SuperQuiz-Player": seat.playerId || "", "X-SuperQuiz-Host": seat.hostToken || ""};
+  const post = (action, body) => api("POST", path + "/" + action, Object.assign({host_token: seat.hostToken, player_id: seat.playerId}, body || {}), headers);
+  let snap = null, screenKey = "", timer = 0, busy = false, deadline = 0, lastTick = 0, readDoneAt = 0, celebrated = -1, paint = () => {}, offline = false, stopped = false;
+  const me = () => (snap ? snap.players.find((p) => p.id === seat.playerId) : null);
+  const leaveLocal = () => { stopped = true; clearInterval(timer); party = null; store.drop("party"); window.sqBusy = false; window.sqLeave = null; };
+  window.sqLeave = leaveLocal;
+  const act = async (action, body, quiet) => {
+    if (busy) return null; busy = true;
+    try { const reply = await post(action, body); return reply; }
+    catch (error) { if (!quiet) toast(error.message); return null; }
+    finally { busy = false; poll(); }
+  };
+
+  const ended = (title, text) => {
+    leaveLocal();
+    show(h("section", {class: "card stack result"}, h("span", {class: "eyebrow", text: "Party mode"}), h("h2", {text: title}), h("p", {class: "muted", text}),
+      h("button", {class: "btn primary wide", type: "button", text: "Home", onclick: home})));
+  };
+
+  const rosterChips = () => snap.players.slice().sort((a, b) => b.score - a.score).map((p) => h("div", {class: "score-chip" + (p.id === seat.playerId ? " me" : "")},
+    avatar(p.name), h("span", {text: p.name}), h("b", {text: fmt(p.score)}),
+    snap.revealed && p.gained ? h("span", {class: "plus", text: "+" + p.gained}) : snap.state === "playing" && !snap.revealed && p.answered ? h("span", {class: "tick", text: "✓"}) : null));
+
+  // ---- lobby ----
+  const lobby = () => {
+    const host = snap.is_host;
+    const players = h("div", {class: "list"}), nearby = h("div", {class: "list"}), summary = h("p", {class: "muted small"}), count = h("span", {class: "pill"});
+    const ready = h("button", {class: "btn wide", type: "button", onclick: () => act("ready", {ready: !(me() && me().ready)})});
+    const start = h("button", {class: "btn primary wide", type: "button", text: "Start the game", onclick: () => act("start", {round: snap.round})});
+    let known = [];
+    const loadNearby = async () => {
+      if (!host) return;
+      try { known = ((await api("GET", "/presence")).players || []).filter((p) => p.id !== presence.id); } catch (_) { known = []; }
+      paint();
+    };
+    paint = () => {
+      players.replaceChildren(...snap.players.map((p) => h("div", {class: "item"}, avatar(p.name),
+        h("span", {class: "grow"}, h("b", {text: p.name}), p.is_host_player ? h("span", {class: "small muted", text: "  host"}) : null),
+        h("span", {class: "dot" + (p.ready ? " on" : ""), title: p.ready ? "Ready" : "Not ready yet"}),
+        host && !p.is_host_player ? h("button", {class: "icon-btn", type: "button", "aria-label": "Remove " + p.name, text: "✕", onclick: () => act("remove", {player_id: p.id})}) : null)));
+      count.textContent = snap.players.length + " / 12";
+      summary.textContent = snap.players.length === 1 ? "Just you so far. Share the code." : snap.ready_count + " of " + snap.players.length + " ready.";
+      ready.textContent = me() && me().ready ? "Not ready after all" : "I'm ready";
+      ready.classList.toggle("primary", !(me() && me().ready));
+      const inRoom = new Set(snap.players.map((p) => p.name.toLowerCase()));
+      const others = known.filter((p) => !inRoom.has(p.name.toLowerCase()));
+      nearby.replaceChildren(...(others.length ? [h("span", {class: "eyebrow", text: "Also on this Wi-Fi"})] : []), ...others.map((p) =>
+        h("div", {class: "item"}, avatar(p.name), h("span", {class: "grow", text: p.name}),
+          h("button", {class: "btn small", type: "button", text: "Invite", onclick: async (event) => { const button = event.currentTarget; button.disabled = true;
+            const ok = await act("invite", {target_id: p.id}); button.textContent = ok ? "Invited" : "Invite"; if (!ok) button.disabled = false; }}))));
+    };
+    const link = snap.join_url || "";
+    const qr = link ? qrSvg(link) : null;
+    show(
+      h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: snap.round > 1 ? "Round " + snap.round + " · same room" : "Room code"}),
+        h("div", {class: "code-big", translate: "no", text: seat.code}),
+        h("div", {class: "share"}, qr ? h("div", {class: "qr"}, qr) : null,
+          h("div", {class: "stack"},
+            h("p", {class: "muted small", text: link ? "Scan the code, or open SuperQuiz from SmoothCast's Settings and type it in. Same Wi-Fi only."
+              : "Open SuperQuiz on another device on this Wi-Fi and type the code."}),
+            link ? h("button", {class: "btn small", type: "button", text: "Copy the join link", onclick: () => copyText(link, "Join link copied.")}) : null,
+            h("p", {class: "dim small", text: snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + "s each" : " · no clock")})))),
+      h("section", {class: "card stack"}, h("div", {class: "row"}, h("h2", {class: "grow", text: "In the room"}), count), players, summary, nearby),
+      h("div", {class: "actions"},
+        host ? h("button", {class: "btn danger", type: "button", text: "Close room", onclick: async () => { if (await act("close", {})) ended("Room closed", "Thanks for hosting."); }})
+          : h("button", {class: "btn ghost", type: "button", text: "Leave", onclick: async () => { await act("leave", undefined, true); leaveLocal(); home(); }}),
+        host ? start : ready));
+    paint(); loadNearby(); every(6000, loadNearby);
+  };
+
+  // ---- a question ----
+  const playing = () => {
+    const q = snap.question || {};
+    const mine = me();
+    const total = snap.question_count, index = snap.question_index;
+    const roster = h("div", {class: "scores"}), status = h("div", {}), hostBar = h("div", {class: "actions"});
+    const NS = "http://www.w3.org/2000/svg";
+    const ring = h("div", {class: "ring", "aria-hidden": "true"}), ringText = h("b", {});
+    let fill = null;
+    if (snap.timer_seconds && !snap.revealed) {
+      const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 60 60");
+      const track = document.createElementNS(NS, "circle"); fill = document.createElementNS(NS, "circle");
+      for (const c of [track, fill]) { c.setAttribute("cx", "30"); c.setAttribute("cy", "30"); c.setAttribute("r", "26"); }
+      track.setAttribute("class", "track"); fill.setAttribute("class", "fill"); fill.setAttribute("stroke-dasharray", "163.4");
+      svg.append(track, fill); ring.append(svg, ringText);
+    }
+    let options = q.type === "true_false" ? ["True", "False"] : (q.options || []);
+    const typed = q.type === "short_answer";
+    let sent = mine && mine.answered ? "sent" : "";
+    const submit = async (text) => {
+      if (sent || snap.revealed) return;
+      sent = text; sfx.tap(); paintAnswers();
+      try { await post("answer", {answer: text, question_index: index, round: snap.round}); announce("Answer locked in."); }
+      catch (error) { sent = ""; toast(error.message); }
+      poll();
+    };
+    const answers = h("div", {class: "answers" + (!typed && options.every((o) => String(o).length <= 28) ? " grid" : ""), role: "group", "aria-label": "Answers"});
+    const input = h("input", {class: "input grow", maxlength: "200", placeholder: "Type your answer", autocomplete: "off", "aria-label": "Your answer"});
+    const paintAnswers = () => {
+      if (typed) {
+        const done = !!sent || snap.revealed;
+        input.disabled = done;
+        answers.className = "typed";
+        if (!answers.firstChild) {
+          answers.append(input, h("button", {class: "btn primary", type: "button", text: "Lock in", onclick: () => { const text = input.value.trim(); if (text) submit(text); }}));
+          input.addEventListener("keydown", (event) => { if (event.key === "Enter" && input.value.trim()) submit(input.value.trim()); });
+        }
+        answers.lastChild.disabled = done;
+        return;
+      }
+      answers.replaceChildren(...options.map((text, i) => {
+        const pickedBy = snap.revealed ? snap.players.filter((p) => p.answer !== null && p.answer !== undefined && String(p.answer).toLowerCase() === String(text).toLowerCase()) : [];
+        const isRight = snap.revealed && String(q.answer).toLowerCase() === String(text).toLowerCase();
+        const myPick = (snap.revealed && mine && mine.answer !== null && String(mine.answer).toLowerCase() === String(text).toLowerCase()) || sent === text;
+        return h("button", {class: "ans" + (isRight ? " right" : snap.revealed && myPick ? " wrong" : myPick ? " picked" : ""), type: "button",
+          disabled: !!sent || snap.revealed, onclick: () => submit(text)},
+          h("span", {class: "key", text: "ABCD"[i] || "•"}), h("span", {text}),
+          pickedBy.length ? h("span", {class: "who-picked"}, pickedBy.slice(0, 6).map((p) => avatar(p.name))) : null);
+      }));
+    };
+    paint = () => {
+      roster.replaceChildren(...rosterChips());
+      if (snap.revealed) {
+        const right = mine && mine.correct;
+        const link = safeLink(q.source_url);
+        status.replaceChildren(h("div", {class: "fb " + (right ? "good" : "poor")},
+          right && mine.gained ? h("span", {class: "pts", text: "+" + mine.gained}) : null,
+          h("b", {text: right ? (mine.streak >= 3 ? mine.streak + " in a row!" : "Correct!") : mine && mine.answered ? "Not quite." : "No answer in time."}),
+          h("span", {text: "The answer: " + q.answer}),
+          q.explanation ? h("p", {class: "muted small", text: q.explanation}) : null,
+          link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: "Read more at " + sourceLabel(q) + " ↗"}) : null));
+      } else if (sent) {
+        status.replaceChildren(h("div", {class: "wait", text: "Locked in. " + snap.answered_count + " of " + snap.players.length + " answered."}));
+      } else {
+        status.replaceChildren(h("p", {class: "muted small", text: snap.answered_count + " of " + snap.players.length + " answered."}));
+      }
+      if (snap.is_host) {
+        const left = Math.ceil((snap.reveal_remaining_ms || 0) / 1000);
+        hostBar.replaceChildren(
+          h("button", {class: "btn danger small", type: "button", text: "End", onclick: async () => { if (confirmLeave() && await act("close", {})) ended("Room closed", "Thanks for hosting."); }}),
+          snap.revealed ? h("button", {class: "btn primary", type: "button", disabled: left > 0, text: left > 0 ? "Next in " + left + "…" : index + 1 >= total ? "Show the results" : "Next question",
+              onclick: () => act("next", {round: snap.round})})
+            : h("button", {class: "btn", type: "button", text: "Reveal now", onclick: () => act("reveal", {round: snap.round})}));
+      }
+      paintAnswers();
+    };
+    show(
+      h("div", {class: "hud"}, h("div", {class: "bar"}, h("i", {style: {width: (100 * (index + 1) / total) + "%"}})),
+        h("span", {class: "pill", text: (index + 1) + " / " + total}), h("span", {class: "pill", translate: "no", text: seat.code})),
+      roster,
+      h("article", {class: "qcard"}, fill ? ring : null,
+        h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),
+          h("span", {class: "tag " + (q.difficulty || "medium"), text: q.difficulty || "medium"}), h("span", {class: "tag src", text: sourceLabel(q)})),
+        h("h2", {class: "qtext", tabindex: "-1", text: q.question || ""})),
+      answers, status, snap.is_host ? hostBar : null);
+    paint();
+    if (typed && !sent && !snap.revealed) input.focus({preventScroll: true});
+    if (snap.revealed && celebrated !== index) {
+      celebrated = index;
+      if (mine && mine.correct) { sfx.right(); buzz(30); if (mine.streak && mine.streak % 5 === 0) confetti(60); } else { sfx.wrong(); }
+    }
+    if (fill) {
+      lastTick = snap.timer_seconds + 1;
+      const tick = setInterval(() => {
+        const left = Math.max(0, deadline - performance.now()), whole = Math.ceil(left / 1000);
+        fill.setAttribute("stroke-dashoffset", String(163.4 * (1 - left / (snap.timer_seconds * 1000))));
+        ringText.textContent = String(whole); ring.classList.toggle("low", whole <= 5);
+        if (whole <= 5 && whole < lastTick && whole > 0 && !sent) sfx.tick();
+        lastTick = whole;
+      }, 100);
+      onLeave(() => clearInterval(tick));
+    }
+    const keys = (event) => {
+      if (typed || sent || snap.revealed || layer.firstChild || event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase(), slot = "1234".indexOf(key) >= 0 ? "1234".indexOf(key) : "abcd".indexOf(key);
+      if (slot >= 0 && options[slot]) { event.preventDefault(); submit(options[slot]); }
+    };
+    document.addEventListener("keydown", keys); onLeave(() => document.removeEventListener("keydown", keys));
+  };
+
+  // ---- the end ----
+  const finished = () => {
+    const ranked = snap.players.slice().sort((a, b) => b.score - a.score);
+    const mine = me(), place = mine ? ranked.findIndex((p) => p.id === seat.playerId) + 1 : 0;
+    const review = h("details", {class: "fold"}, h("summary", {text: "Review the answers"}), h("div", {class: "list"}, h("div", {class: "wait", text: "Loading…"})));
+    review.addEventListener("toggle", async () => {
+      if (!review.open || review.dataset.loaded) return;
+      try {
+        const data = await api("GET", path + "/review", undefined, headers); review.dataset.loaded = "1";
+        review.lastChild.replaceChildren(...data.cards.map((card) => {
+          const result = card.entry ? card.entry.result : "";
+          const link = safeLink(card.source_url);
+          return h("div", {class: "review " + (result === "correct" ? "good" : result ? "poor" : "")}, h("p", {text: card.index + ". " + card.prompt}),
+            h("small", {text: (card.entry ? (card.entry.answer === null ? "no answer" : card.entry.answer) + (result === "correct" ? " ✓ · " : " ✗ · ") : "") + "answer: " + card.correct_answer}),
+            card.explanation ? h("small", {text: card.explanation}) : null,
+            link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: (card.source || "Source") + " ↗"}) : null);
+        }));
+      } catch (error) { review.lastChild.replaceChildren(h("p", {class: "muted small", text: error.message})); }
+    });
+    const counted = seat.code + ":" + snap.round;
+    if (mine && store.get("partyCounted", "") !== counted) {
+      store.set("partyCounted", counted);
+      stats.games += 1; stats.answered += snap.question_count; stats.correct += mine.correct_count || 0;
+      stats.bestStreak = Math.max(stats.bestStreak, mine.best_streak || 0); store.set("stats", stats);
+    }
+    sfx.win(); confetti(place === 1 ? 180 : 90);
+    paint = () => {};
+    show(
+      h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: place === 1 ? "You won!" : place ? "You finished " + place + (["th", "st", "nd", "rd"][place] || "th") : "Final scores"}),
+        podium(ranked.map((p) => ({name: p.name, score: p.score}))),
+        h("div", {class: "list"}, ranked.map((p, i) => h("div", {class: "item"}, h("span", {class: "rank", text: String(i + 1)}), avatar(p.name),
+          h("span", {class: "grow", text: p.name + (p.id === seat.playerId ? " (you)" : "")}),
+          h("span", {class: "small muted", text: (p.correct_count || 0) + " right · 🔥" + (p.best_streak || 0)}), h("span", {class: "val", text: fmt(p.score)}))))),
+      review,
+      snap.is_host ? null : h("div", {class: "wait", text: "The host can start another round in this room."}),
+      h("div", {class: "actions"},
+        snap.is_host ? h("button", {class: "btn danger", type: "button", text: "Close room", onclick: async () => { if (await act("close", {})) ended("Room closed", "Thanks for hosting."); }})
+          : h("button", {class: "btn", type: "button", text: "Home", onclick: () => { leaveLocal(); home(); }}),
+        h("button", {class: "btn", type: "button", text: "Share", onclick: () => copyText("SuperQuiz party: " + ranked.map((p, i) => (i + 1) + ". " + p.name + " " + fmt(p.score)).join(", "), "Result copied.")}),
+        snap.is_host ? h("button", {class: "btn primary", type: "button", text: "Play again", onclick: async (event) => {
+          const button = event.currentTarget; button.disabled = true; button.textContent = "Dealing…";
+          if (!await act("replay", {round: snap.round})) { button.disabled = false; button.textContent = "Play again"; } }}) : null));
+  };
+
+  const render = () => {
+    const key = [snap.state, snap.round, snap.question_index, snap.revealed].join("|");
+    if (key !== screenKey) {
+      screenKey = key;
+      if (snap.state === "waiting") lobby(); else if (snap.state === "playing") playing(); else finished();
+    } else { paint(); }
+  };
+
+  async function poll() {
+    if (stopped) return;
+    let fresh;
+    try { fresh = await api("GET", path, undefined, headers); }
+    catch (error) {
+      if (stopped) return;
+      if (error.status === 404) return ended("This room has ended", "The host closed it, or it sat idle for too long.");
+      if (error.status === 403) return ended("You're no longer in this room", "The host may have removed you. You can join again with the code.");
+      if (!offline) { offline = true; toast("Reconnecting to the room…"); }
+      return;
+    }
+    if (stopped) return;
+    offline = false; snap = fresh;
+    if (snap.time_remaining_ms !== null && snap.time_remaining_ms !== undefined) deadline = performance.now() + snap.time_remaining_ms;
+    render();
+    if (snap.is_host && snap.state === "playing" && !busy) {
+      if (!snap.revealed && snap.all_answered) { act("reveal", {round: snap.round}, true); }
+      else if (snap.revealed && prefs.autoNext) {
+        if (snap.reveal_remaining_ms > 0) readDoneAt = 0;
+        else if (!readDoneAt) readDoneAt = performance.now();
+        else if (performance.now() - readDoneAt > 1400) { readDoneAt = 0; act("next", {round: snap.round}, true); }
+      }
+    }
+  }
+  timer = setInterval(poll, 1200);
+  show(h("div", {class: "wait", text: "Joining room " + seat.code + "…"}));
+  poll();
+}
+
+// ---- boot ----
+savePrefs(); paintLive();
+(async () => {
+  await loadSources();
+  const wanted = (new URLSearchParams(location.search).get("room") || "").replace(/[^a-z0-9]/gi, "").toUpperCase().slice(0, 12);
+  const saved = store.get("party", null);
+  if (wanted) { home(); needName(() => joinRoom(wanted)); return; }
+  if (saved && saved.code && (saved.playerId || saved.hostToken)) {
+    try { await api("GET", "/rooms/" + encodeURIComponent(saved.code), undefined, {"X-SuperQuiz-Player": saved.playerId || "", "X-SuperQuiz-Host": saved.hostToken || ""}); enterRoom(saved); return; }
+    catch (_) { store.drop("party"); }
+  }
+  home();
+  if (!profile.name) askName();
+})();
+</script>
+</body>
+</html>"""

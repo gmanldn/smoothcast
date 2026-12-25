@@ -1,9 +1,8 @@
-"""SuperQuiz question catalogue and deck building for the SmoothCast easter egg (#9442).
+"""SuperQuiz deck building for the SmoothCast easter egg (#9442, #9458).
 
-Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). Offline only:
-the packaged catalogue is the single source. The original's online providers and persistent
-question bank are deliberately not ported, so this feature makes no outbound request and
-writes no state. Standard library only; no file or network access.
+Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). Decks are
+drawn from two places: the live bank of questions gathered from public sources
+(``superquiz_bank``) and the packaged catalogue, which always works with no internet.
 """
 from __future__ import annotations
 
@@ -12,9 +11,11 @@ import random
 import secrets
 from typing import Optional
 
+import superquiz_bank
 import superquiz_catalogue
+import superquiz_providers
 
-VERSION = "1.3.6-sc1"
+VERSION = "2.0.0-sc2"
 DEFAULT_QUESTION_COUNT = 12
 MAX_TABLE_PLAYERS = 4
 MAX_QUESTION_COUNT = 100
@@ -302,37 +303,62 @@ def _avoid_previous_opening(questions, previous, alternatives):
             return [question, *questions[1:]]
     return questions
 
+def _topic(category: Optional[str]) -> Optional[str]:
+    name = str(category or "").strip()
+    return superquiz_providers.topic_for(name, default=name) if name else None
+
+
+def _pool(category: Optional[str], excluded: set[tuple[str, str, str]]) -> list[dict[str, object]]:
+    """Every playable question for a topic: the live bank first, then the packaged catalogue."""
+    banked = [_normalize_question(q, str(q.get("source", "Online"))) for q in superquiz_bank.shared().all(_topic(category))]
+    local = _local_questions(category, len(_load_local_question_catalog()), excluded_signatures=excluded)
+    return [q for q in banked if _question_signature(q) not in excluded] + local
+
+
 def gather_questions(category: Optional[str], count: int,
                      excluded_signatures: Optional[set[tuple[str, str, str]]] = None) -> list[dict[str, object]]:
-    """A randomised, duplicate-free deck from the packaged catalogue.
+    """A randomised, duplicate-free room deck from the live bank and the packaged catalogue.
 
-    Unseen questions come first; when the exclusions exhaust the catalogue the remainder is
-    filled from already-seen questions, as the original did after its providers ran dry.
+    Unseen questions come first; when the exclusions exhaust the pool the remainder is
+    filled from already-seen questions. Never waits for the internet: a top-up is only
+    requested for next time.
     """
     if count <= 0:
         return []
     excluded = excluded_signatures or set()
-    gathered = _local_questions(category, count, excluded_signatures=excluded)
+    gathered = _randomize_unique_questions(_pool(category, excluded), count)
     if len(gathered) < count and excluded:
-        gathered.extend(_local_questions(category, count - len(gathered), excluded_signatures=set()))
-    return _randomize_unique_questions(gathered, count, excluded_signatures=set())
+        gathered.extend(_randomize_unique_questions(
+            _pool(category, set()), count - len(gathered),
+            excluded_signatures={_question_signature(q) for q in gathered}))
+    superquiz_bank.shared().request_refill(_topic(category))
+    return gathered
 
 
 def get_questions(category: Optional[str], count: int, *,
                   excluded_signatures: Optional[set[tuple[str, str, str]]] = None,
                   excluded_openings: Optional[set[str]] = None,
                   difficulty: Optional[str] = None) -> list[dict[str, object]]:
-    """Solo and table decks: the original bank's selection rules over the offline catalogue."""
+    """Solo and table decks. ``challenge`` stays the curated packaged deck, as in the original."""
     excluded = excluded_signatures or set()
-    pool = _local_questions(category, len(_load_local_question_catalog()), excluded_signatures=excluded)
     if difficulty == "challenge":
-        pool = [q for q in pool if str(q.get("difficulty", "")).strip().casefold() in {"medium", "hard"}]
-    elif difficulty:
-        pool = [q for q in pool if _difficulty_matches(difficulty, q)]
+        pool = [q for q in _local_questions(category, len(_load_local_question_catalog()), excluded_signatures=excluded)
+                if str(q.get("difficulty", "")).strip().casefold() in {"medium", "hard"}]
+    else:
+        pool = _pool(category, excluded)
+        if difficulty:
+            pool = [q for q in pool if _difficulty_matches(difficulty, q)]
     if excluded_openings:
         pool = [q for q in pool if _opening_key(q["question"]) not in excluded_openings]
+    superquiz_bank.shared().request_refill(_topic(category))
     return _randomize_unique_questions(pool, count, excluded_signatures=excluded)
 
 
 def catalogue_size() -> int:
     return len(_load_local_question_catalog())
+
+
+def topic_names() -> list[str]:
+    """Topics with something to play, in the game's own order."""
+    have = set(_quiz_category_names()) | set(superquiz_bank.shared().topics())
+    return [name for name in superquiz_providers.TOPICS if name in have]

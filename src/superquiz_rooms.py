@@ -1,7 +1,9 @@
 """Small in-memory rooms for local-network SuperQuiz matches (#9442).
 
-Ported unchanged in behaviour from the owner's actifix ``superquiz`` module 1.3.6
-(GPL-3.0-or-later). Standard library only; bounded and thread-safe.
+Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). Standard
+library only; bounded and thread-safe. Changed for #9458: an optional answer timer the
+server enforces and reveals by itself, points for speed and streaks, and a snapshot that
+carries nothing an answer could be read from until the reveal.
 """
 from __future__ import annotations
 
@@ -16,10 +18,31 @@ MAX_PLAYERS = 12
 REVEAL_MIN_SECONDS = 3.0  # 1.4s guest polling + >=1s reading time.
 REVEAL_MAX_SECONDS = 10
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+TIMER_CHOICES = (0, 10, 15, 20, 30, 45, 60)
+TIMER_GRACE_SECONDS = 1.5   # a tap made on the last tick still counts after its network trip
+POINTS_CORRECT, POINTS_SPEED, POINTS_STREAK_STEP, POINTS_STREAK_MAX = 100, 50, 10, 50
+_HIDDEN_UNTIL_REVEAL = frozenset({"answer", "explanation", "incorrect_answers", "source_url"})
 
 
 def _answer_key(value: object) -> str:
     return " ".join("".join(char.lower() if char.isalnum() else " " for char in str(value or "")).split())
+
+
+def answer_matches(given: object, wanted: object) -> bool:
+    """Typed answers: ignore case, punctuation and a leading article; forgive one slip in a longer word."""
+    def key(value: object) -> str:
+        words = _answer_key(value).split()
+        return " ".join(words[1:] if len(words) > 1 and words[0] in {"the", "a", "an"} else words)
+    a, b = key(given), key(wanted)
+    if a == b:
+        return bool(a)
+    if min(len(a), len(b)) < 5 or abs(len(a) - len(b)) > 1 or a.isdigit() or b.isdigit():
+        return False
+    if len(a) == len(b):   # one wrong letter, or two neighbours swapped
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long = (a, b) if len(a) < len(b) else (b, a)   # one missing letter
+    return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
 
 
 class RoomStore:
@@ -49,8 +72,10 @@ class RoomStore:
         *, join_url_base: str = "", lan_enabled: bool = False,
         lan_address_available: bool = False, reveal_seconds: int = 3,
         settings: dict[str, Any] | None = None, listed: bool = True,
-        seen_signatures: set[tuple[str, str, str]] | None = None,
+        seen_signatures: set[tuple[str, str, str]] | None = None, timer_seconds: int = 0,
     ) -> dict[str, Any]:
+        if isinstance(timer_seconds, bool) or timer_seconds not in TIMER_CHOICES:
+            raise ValueError("The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds")
         if isinstance(reveal_seconds, bool) or not isinstance(reveal_seconds, int) or not 3 <= reveal_seconds <= REVEAL_MAX_SECONDS:
             raise ValueError("Answer reading time must be 3–10 seconds")
         if not questions:
@@ -78,7 +103,9 @@ class RoomStore:
                 # Prompts already played in this room (origin signatures, never sent to clients).
                 "seen_signatures": {tuple(signature) for signature in (seen_signatures or ())},
                 "state": "waiting",
-                "players": {host_player_id: {"name": clean_host_name, "score": 0, "answers": {}, "ready": True}},
+                "players": {host_player_id: self._player(clean_host_name, ready=True)},
+                "timer_seconds": timer_seconds,
+                "shown_at": None,
                 "questions": [dict(question) for question in questions],
                 "question_index": 0,
                 "revealed": False,
@@ -98,6 +125,47 @@ class RoomStore:
                 "lan_address_available": self._rooms[code]["lan_address_available"],
             }
 
+    @staticmethod
+    def _player(name: str, *, ready: bool) -> dict[str, Any]:
+        return {"name": name, "score": 0, "answers": {}, "ready": ready, "streak": 0, "best_streak": 0, "correct": 0}
+
+    def _time_left_locked(self, room: dict[str, Any]) -> float | None:
+        """Seconds left to answer, or None when this question has no clock running."""
+        if not room.get("timer_seconds") or room["state"] != "playing" or room["revealed"] or room.get("shown_at") is None:
+            return None
+        return room["timer_seconds"] - (self._clock() - room["shown_at"])
+
+    def _reveal_locked(self, room: dict[str, Any]) -> None:
+        """Score the current question once and show its answer."""
+        index = room["question_index"]
+        if index not in room["scored_questions"]:
+            limit = room.get("timer_seconds") or 0
+            for player in room["players"].values():
+                record = player["answers"].get(index)
+                if record and record["correct"]:
+                    player["streak"] += 1
+                    player["best_streak"] = max(player["best_streak"], player["streak"])
+                    player["correct"] += 1
+                    speed = round(POINTS_SPEED * max(0.0, 1 - record.get("seconds", limit) / limit)) if limit else 0
+                    streak = min(POINTS_STREAK_MAX, POINTS_STREAK_STEP * (player["streak"] - 1))
+                    record["points"] = POINTS_CORRECT + speed + streak
+                    player["score"] += record["points"]
+                else:
+                    player["streak"] = 0
+                    if record:
+                        record["points"] = 0
+            room["scored_questions"].add(index)
+        if not room["revealed"]:
+            room["revealed_at"] = self._clock()
+        room["revealed"] = True
+        room["updated_at"] = self._clock()
+
+    def _expire_locked(self, room: dict[str, Any]) -> None:
+        """When the clock has run out, reveal without waiting for the host's device."""
+        left = self._time_left_locked(room)
+        if left is not None and left <= -TIMER_GRACE_SECONDS:
+            self._reveal_locked(room)
+
     def join(self, code: str, name: str) -> dict[str, str]:
         normalized_code = str(code or "").strip().upper()
         clean_name = " ".join(str(name or "").split())[:32]
@@ -112,7 +180,7 @@ class RoomStore:
             if any(player["name"].casefold() == clean_name.casefold() for player in room["players"].values()):
                 raise ValueError("That name is already in this room")
             player_id = self._token_factory(12)
-            room["players"][player_id] = {"name": clean_name, "score": 0, "answers": {}, "ready": False}
+            room["players"][player_id] = self._player(clean_name, ready=False)
             room["updated_at"] = self._clock()
             return {"player_id": player_id, "name": clean_name}
 
@@ -249,7 +317,7 @@ class RoomStore:
             if room["state"] != "waiting":
                 raise ValueError("This game has already started")
             room["state"] = "playing"
-            room["updated_at"] = self._clock()
+            room["shown_at"] = room["updated_at"] = self._clock()
             return self._snapshot(room, is_host=True)
 
     def answer(self, code: str, player_id: str, answer: object, *, question_index: int | None = None,
@@ -257,6 +325,7 @@ class RoomStore:
         with self._lock:
             room = self._room_locked(code)
             self._check_round(room, round_id)
+            self._expire_locked(room)
             if room["state"] != "playing" or room["revealed"]:
                 raise ValueError("Answers are not being accepted right now")
             player = room["players"].get(player_id)
@@ -271,8 +340,11 @@ class RoomStore:
             normalized = str(answer or "").strip()[:200]
             if not normalized:
                 raise ValueError("Enter an answer before locking it in")
-            correct = _answer_key(normalized) == _answer_key(question.get("answer"))
-            player["answers"][index] = {"answer": normalized, "correct": correct}
+            typed = str(question.get("type") or "") == "short_answer"
+            correct = (answer_matches(normalized, question.get("answer")) if typed
+                       else _answer_key(normalized) == _answer_key(question.get("answer")))
+            taken = self._clock() - room["shown_at"] if room.get("shown_at") is not None else 0.0
+            player["answers"][index] = {"answer": normalized, "correct": correct, "seconds": max(0.0, taken)}
             room["updated_at"] = self._clock()
             # Correctness is private until host reveal; this endpoint must not
             # leak it to a guest before the shared answer panel is visible.
@@ -285,17 +357,7 @@ class RoomStore:
             self._check_round(room, round_id)
             if room["state"] != "playing":
                 raise ValueError("The game is not in progress")
-            index = room["question_index"]
-            if index not in room["scored_questions"]:
-                for player in room["players"].values():
-                    answer_record = player["answers"].get(index)
-                    if answer_record and answer_record["correct"]:
-                        player["score"] += 1
-                room["scored_questions"].add(index)
-            if not room["revealed"]:
-                room["revealed_at"] = self._clock()
-            room["revealed"] = True
-            room["updated_at"] = self._clock()
+            self._reveal_locked(room)
             return self._snapshot(room, is_host=True)
 
     def advance(self, code: str, host_token: str, *, round_id: int | None = None) -> dict[str, Any]:
@@ -313,7 +375,7 @@ class RoomStore:
             room["revealed_at"] = None
             if room["question_index"] >= len(room["questions"]):
                 room["state"] = "finished"
-            room["updated_at"] = self._clock()
+            room["shown_at"] = room["updated_at"] = self._clock()
             return self._snapshot(room, is_host=True)
 
     def snapshot(self, code: str, *, player_id: str = "", host_token: str = "") -> dict[str, Any]:
@@ -322,6 +384,7 @@ class RoomStore:
             is_host = bool(host_token and secrets.compare_digest(room["host_token"], host_token))
             if not is_host and player_id not in room["players"]:
                 raise ValueError("Join this room to see the game")
+            self._expire_locked(room)
             room["updated_at"] = self._clock()
             return self._snapshot(room, is_host=is_host, viewer_player_id=player_id)
 
@@ -376,8 +439,7 @@ class RoomStore:
                 raise ValueError("The round is still in progress")
             host_player_id = room.get("host_player_id")
             for player_id, player in room["players"].items():
-                player["score"] = 0
-                player["answers"] = {}
+                player.update(score=0, answers={}, streak=0, best_streak=0, correct=0)
                 player["ready"] = player_id == host_player_id
             room["questions"] = [dict(question) for question in questions]
             room["seen_signatures"] |= {tuple(signature) for signature in (signatures or ())}
@@ -385,6 +447,7 @@ class RoomStore:
             room["revealed"] = False
             room["revealed_at"] = None
             room["scored_questions"] = set()
+            room["shown_at"] = None
             room["state"] = "waiting"
             room["round"] += 1
             room["updated_at"] = self._clock()
@@ -462,14 +525,17 @@ class RoomStore:
         if question is not None:
             safe_question = {
                 key: value for key, value in question.items()
-                if key not in {"answer", "explanation"} or room["revealed"]
+                if key not in _HIDDEN_UNTIL_REVEAL or room["revealed"]
             }
         revealed_at = room.get("revealed_at")
         remaining = (max(0, round(1000 * (room["reveal_seconds"] - (self._clock() - revealed_at))))
                      if room["revealed"] and revealed_at is not None else 0)
+        left = self._time_left_locked(room)
         return {
             "state": room["state"],
             "round": room["round"],
+            "timer_seconds": room.get("timer_seconds", 0),
+            "time_remaining_ms": None if left is None else max(0, round(1000 * left)),
             "join_url": room.get("join_url", ""),
             "lan_enabled": bool(room.get("lan_enabled", False)),
             "lan_address_available": bool(room.get("lan_address_available", False)),
@@ -492,6 +558,10 @@ class RoomStore:
                     "is_host_player": player_id == room.get("host_player_id"),
                     "ready": player["ready"],
                     "score": player["score"],
+                    "streak": player["streak"],
+                    "best_streak": player["best_streak"],
+                    "correct_count": player["correct"],
+                    "gained": player["answers"].get(index, {}).get("points") if room["revealed"] else None,
                     "answered": index in player["answers"],
                     "answer": player["answers"].get(index, {}).get("answer") if room["revealed"] else None,
                     "correct": player["answers"].get(index, {}).get("correct") if room["revealed"] else None,

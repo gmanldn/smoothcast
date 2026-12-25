@@ -85,7 +85,7 @@ def test_phone_keeps_the_row_under_the_transport_and_pairs_the_actions():
     assert phone, "phone layout for Cast & add"
     rules = phone.group(1) + "}"
     assert QUICK + ",#dashboard #homePanel #playback>#homeActions{order:1}" in rules
-    assert "#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}" in rules
+    assert "#dashboard #homePanel #playback>#livePlaybackExtras{order:2}" in rules
     assert QUICK + " .actions{grid-template-columns:repeat(2,minmax(0,1fr))}" in rules
     assert "border-top:var(--hair)" in rules and "border-bottom:0" in rules
     assert "#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}" in rules
@@ -239,3 +239,63 @@ def test_phone_companion_offer_stacks_copy_over_two_equal_answers(browser, monke
     assert round(answers[0]["top"]) == round(answers[1]["top"]) and abs(answers[0]["w"] - answers[1]["w"]) <= 3
     assert all(a["h"] >= 44 for a in answers) and answers[1]["right"] <= offer["right"]
     assert m["scrollWidth"] <= m["clientWidth"]
+
+
+def test_lower_live_disclosures_have_compact_and_expanded_layout_contract():
+    assert "display:flex;flex-wrap:wrap;align-items:flex-start" in _rule(
+        "#dashboard #homePanel #playback>#livePlaybackExtras")
+    assert "display:none" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details[hidden]")
+    assert "flex:1 0 100%" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details[open]")
+    assert "min-height:44px" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details>summary")
+
+
+@pytest.mark.parametrize("width", [1280, 390, 320])
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_lower_live_uses_width_and_only_expands_open_disclosure(browser, width, scheme):
+    page = browser.new_page(viewport={"width": width, "height": 900}, color_scheme=scheme)
+    try:
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(portal._page(host_client=True).decode(), wait_until="domcontentloaded")
+        page.evaluate(REVEAL)
+        page.evaluate("""() => {
+          const local=document.getElementById('localPreview');
+          local.hidden=false;local.open=false;
+        }""")
+        measure = """() => {
+          const box=e=>{const r=e.getBoundingClientRect();return {
+              x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};
+          const extras=document.getElementById('livePlaybackExtras'),footer=document.getElementById('homeFooter');
+          const rows=el=>[...el.querySelectorAll(':scope > details:not([hidden])')].map(d=>({
+            ...box(d),summary:box(d.querySelector('summary')),open:d.open}));
+          return {extras:box(extras),footer:box(footer),items:rows(extras),room:rows(footer),
+              scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth};
+        }"""
+        m = page.evaluate(measure)
+        assert len(m["items"]) == len(m["room"]) == 3
+        for panel, items in ((m["extras"], m["items"]), (m["footer"], m["room"])):
+            assert all(i["summary"]["h"] >= 44 for i in items)
+            assert all(i["x"] >= panel["x"] - 1 and i["right"] <= panel["right"] + 1 for i in items)
+            assert not any(i["open"] for i in items)
+        assert m["scroll"] <= m["client"] + 1
+        if width == 1280:
+            assert len({round(i["y"]) for i in m["items"]}) == 1
+            assert len({round(i["y"]) for i in m["room"]}) == 1
+            assert m["extras"]["h"] <= 80 and m["footer"]["h"] <= 80
+        elif m["extras"]["w"] >= 264:
+            assert len({round(i["y"]) for i in m["items"]}) == 2
+            # layout-limit: two 44px disclosure rows plus spacing; 125px allows 37px of padding, gap and font slack
+            assert m["extras"]["h"] <= 125
+        page.locator("#npFine > summary").click()
+        expanded = page.evaluate(measure)
+        assert expanded["items"][1]["open"]
+        assert abs(expanded["items"][1]["w"] - expanded["extras"]["w"]) <= 1
+        assert expanded["scroll"] <= expanded["client"] + 1
+        page.locator("#npFine > summary").click()
+        page.evaluate("document.getElementById('localPreview').hidden=true")
+        hidden = page.evaluate(measure)
+        assert len(hidden["items"]) == 2
+        if width == 1280:
+            assert hidden["extras"]["h"] <= 80
+            assert hidden["items"][0]["w"] > m["items"][1]["w"]
+    finally:
+        page.close()
