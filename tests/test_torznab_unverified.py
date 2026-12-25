@@ -8,7 +8,7 @@ import pytest
 import portal
 import torznab_search
 import torznab_settings
-from portal_rig import PIN, PortalRig, decode
+from test_portal import PIN, PortalRig, decode
 from torznab_enrollment import Enrollment, Registry
 from torznab_transport import LocalEndpoint
 
