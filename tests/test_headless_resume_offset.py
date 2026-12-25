@@ -17,6 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import cast_receiver_port  # noqa: E402
 import headless_owner as ho  # noqa: E402
 import receiver_watch as rw  # noqa: E402
+import streamer  # noqa: E402
+
+
+def session_state(info, offset, speed):
+    """The real record, so a field the port starts reading cannot go missing here."""
+    return streamer.SessionState(file=str(info.path), mode="transcode", offset=offset,
+                                 duration=info.duration, device="tv", title=info.path.name,
+                                 speed=speed)
 
 
 class Session:
@@ -27,7 +35,11 @@ class Session:
 
     def start_transcode(self, info, offset, **_kwargs):
         self.log.append(("start", offset))
-        self.state = SimpleNamespace(offset=offset, speed=self.speed)
+        self.state = session_state(info, offset, self.speed)
+
+    def progress(self):
+        # The encoder is 10 s past source second 800, so that target sits in the live window.
+        return SimpleNamespace(out_time=46.0 / self.speed + 10.0, done=False)
 
     def stop(self, device, *, send_stop=True):
         self.log.append(("stop", send_stop))
@@ -39,7 +51,7 @@ def make_port(monkeypatch, duration=3600.0):
     monkeypatch.setattr(port, "_connect", lambda: "dev")
     monkeypatch.setattr(port, "_device", "dev")
     monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe",
-                        lambda path: SimpleNamespace(duration=duration))
+                        lambda path: SimpleNamespace(path=path, duration=duration))
     monkeypatch.setattr(cast_receiver_port.castctl, "command",
                         lambda device, *args, **_kw: commands.append(args) or (True, ""))
     return port, log, commands
@@ -93,6 +105,7 @@ def test_seek_is_source_time_on_a_resumed_stream(monkeypatch):
     port, log, commands = make_port(monkeypatch)
     owner = ho.HeadlessOwner(port=port)
     assert owner._play(port, "a.mkv", start=754.0)["accepted"]
+    assert port.playback_display("a.mkv") is not None  # the fake session is this item's
     assert owner.handle("seek", {"position": 800.0})["accepted"]
     assert commands[-1] == ("seek", "46.0")  # inside the stream
     assert owner.handle("seek", {"position": 100.0})["accepted"]
