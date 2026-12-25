@@ -1,11 +1,16 @@
 """Independent TMDB title discovery: metadata only, no live network."""
 import json
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 import find_film_tmdb
 import find_lookup
+import find_watch
 import task_runtime
+from test_portal import PIN, PortalRig, decode
 
 
 def _hit(ident, title, date="2026-11-01", **extra):
@@ -99,3 +104,73 @@ def test_tmdb_merge_preserves_identity_and_shares_budget():
                                                         (extra, "searched"), prefer_exact=False)
     assert status == "searched" and len(rows) == 20
     assert rows[:10] == apple[:10] and rows[10:] == extra[1:11]
+
+
+@pytest.mark.parametrize("body, expected", [
+    (b"not json", None), (b"[]", None), (b'{"results":null}', None), (b'{"results":"x"}', None),
+    (b'{"results":[null,7,"x",{},{"adult":false,"id":"1","title":3}]}', [])])
+def test_malformed_tmdb_reply_adds_nothing(body, expected):
+    assert find_film_tmdb.search_titles("Example", "key", lambda *a, **kw: body,
+                                        lambda: False, time.monotonic() + 5) == expected
+
+
+def test_a_future_release_is_marked_unreleased():
+    body = json.dumps({"results": [_hit(1, "Example", "2199-01-01")]}).encode()
+    rows = find_film_tmdb.search_titles("Example", "key", lambda *a, **kw: body,
+                                        lambda: False, time.monotonic() + 5)
+    assert rows[0]["unreleased"] is True
+
+
+def test_a_stalled_tmdb_keeps_completed_results(monkeypatch):
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    film = {"kind": "film", "title": "Example", "year": 2025, "provider": "Apple", "provider_id": 1}
+    release = threading.Event()
+
+    def candidate(name, kind, fetch, cancelled):
+        fetch("https://itunes.apple.com/search?term=Example")
+        return [film] if kind == "film" else []
+
+    def stalled(*args):
+        release.wait(10)
+        return []
+
+    monkeypatch.setattr(find_lookup.external_identify, "find_title_candidates", candidate)
+    monkeypatch.setattr(find_lookup, "_exact_film", lambda *a: [])
+    try:
+        rows = find_lookup.live_candidates("Example", lambda _: {"results": []}, lambda: False,
+                                           time.monotonic() + 2, extra_films=stalled)
+        assert rows == [film]
+        assert rows.coverage["film"] == "partial"
+    finally:
+        release.set()
+        runtime.shutdown(budget=5)
+
+
+@pytest.mark.parametrize("consent, key, asked", [(True, True, True), (False, True, False),
+                                                 (True, False, False)])
+def test_portal_search_asks_tmdb_only_with_consent_and_key_and_needs_no_magnet_worker(
+        tmp_path, consent, key, asked):
+    requests = []
+
+    def get(url, **_kwargs):
+        requests.append(urlsplit(url).path)
+        return json.dumps({"results": [_hit(1, "Example Returns", "2020-01-01")]}).encode()
+
+    rig = PortalRig()
+    try:
+        rig.server.title_lookup_enabled = lambda: consent
+        rig.server.find_lookup = lambda _: []
+        rig.server.find_watch = find_watch.WatchService(tmp_path / "tmdb-key.json", http_get=get)
+        if key:
+            rig.server.find_watch.set_key("0" * 32)
+        token, secret, _ = rig.server.login("127.0.0.1", PIN, "Host")
+        status, raw, _ = rig.request("POST", "/api/search/magnets", {"q": "Example Returns"},
+                                     cookie=f"sc_portal_session={token}", csrf=secret,
+                                     origin=f"http://{rig.host}")
+    finally:
+        rig.close()
+    assert ("/3/search/movie" in requests) is asked
+    titles = [work["title"] for work in decode(raw).get("works", [])]
+    assert titles == (["Example Returns"] if asked else [])
+    assert status == 200 and decode(raw)["discovery_error"]  # no magnet worker here
