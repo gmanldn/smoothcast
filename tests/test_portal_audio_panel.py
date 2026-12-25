@@ -1045,6 +1045,8 @@ def test_style_comments_name_issues_without_a_hash():
 
 
 def test_advanced_console_disclosure_help_and_editor_state_do_not_write_settings():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
     start = audio.SCRIPT.index("  function wireAdvanced(get){")
     end = audio.SCRIPT.index("  wireAdvanced(get);", start)
     harness = r"""
