@@ -147,14 +147,10 @@ def film_prefix_urls(query: str) -> tuple[str, ...]:
 
 
 def film_prefix_rows(query: str, pages: dict) -> list[dict]:
-    """Film rows in the search's own order whose title completes ``query``."""
+    """Film rows in the search's own order (non-numbers last) that complete ``query``."""
     typed = _folded(query).split()
     found = []
-    def rank(page):  # provider data: anything but a number sorts last
-        index = page.get("index")
-        return (False, index) if type(index) is int else (True, 0)
-
-    for page in sorted(pages.values(), key=rank):
+    for page in sorted(pages.values(), key=lambda p: i if type(i := p.get("index")) is int else float("inf")):
         terms = page["entityterms"]
         found.append({field: (terms.get(field) or [None])[0] for field in ("label", "description")})
     return [row for row in wikidata_rows({"search": found}) if _completes(typed, row["title"])]
@@ -234,9 +230,7 @@ class Lookups:
             if hit and self._clock() < hit[0]:
                 return list(hit[1])
         self._rate.wait("room", budget, cost, cancelled, self._sleep)  # outside the slot
-        held = 0  # one slot per request in flight; a superseded read frees its slot quickly
-        while held < cost and self._slots.acquire(timeout=0.5):
-            held += 1
+        held = sum(self._slots.acquire(timeout=0.5) for _ in range(cost))  # one per request in flight
         try:
             if held < cost or cancelled() or self._rate.retry_after("room", budget, cost) > 0:
                 return None
