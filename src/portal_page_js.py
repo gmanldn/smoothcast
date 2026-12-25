@@ -4311,7 +4311,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks("");const manual=$("magnetManualSearches");if(manual)manual.open=false}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";

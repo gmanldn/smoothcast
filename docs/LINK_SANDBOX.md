@@ -159,8 +159,7 @@ hash, then downloads that returned hash and verifies SHA-256. A pasted hash
 alone is not discovery evidence. Use a small authorised fixture, with a known
 title, publisher licence, expected infohash and payload digest. Missing URL or
 digest settings skip that fixture; a configured magnet fixture without a query
-fails. Other missing fixture settings skip that fixture;
-an explicitly configured fixture with missing worker capability fails with
+fails. An explicitly configured fixture with missing worker capability fails with
 actionable readiness details. This command can contact the supplied source and
 download media, so use only a small fixture whose distribution is authorised.
 Cancellation, malformed metadata/path, quotas, unavailable peers, worker

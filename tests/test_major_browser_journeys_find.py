@@ -757,6 +757,10 @@ def test_magnet_panel_never_contains_online_metadata_even_when_no_hashes_return(
                     "el => !document.getElementById('magnetResultsPanel').contains(el)")
                 assert page.locator("#magnetManualSearches").evaluate(
                     "el => !document.getElementById('magnetResultsPanel').contains(el)")
+            page.locator("#findInput").fill("New unsubmitted query")
+            expect(page.locator(".find-work-catalogue")).to_be_hidden()
+            expect(page.locator("#magnetManualSearches")).to_be_hidden()
+            expect(page.locator("#findOnlineOffers")).to_be_hidden()
             guest.assert_clean()
     finally:
         room.close()
