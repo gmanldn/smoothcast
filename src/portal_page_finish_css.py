@@ -558,12 +558,19 @@ CSS += r"""
 #playback .np-time-labels>span{display:block;min-width:0;font-variant-numeric:tabular-nums}
 #playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;font-size:.82em}
 #playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
+#playback:not([data-mirror="true"]) .np-time-labels>span:first-child{border-inline-end:1px solid var(--line);padding-inline-end:var(--sc-space-sm)}
+#playback:not([data-mirror="true"]) .np-time-labels #timelineStart{color:var(--muted);font-weight:500}
 #playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
 #playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #playback .np-timeline>#timelineTrack{grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
 #playback #timelineTrack>:is(#progress,#seek){width:100%;margin:0;min-width:0}
 #playback #timelineTrack>:is(#progress,#seek)[hidden]{display:none}
 #playback #timelineTrack>#progress:not([hidden])~#timelineResumeMarker{top:50%}
+"""
+
+# Short labels stay on one line in the looper's three narrow columns (#9626).
+CSS += r"""
+#playback #abRepeatRow button{white-space:nowrap;padding-inline:var(--sc-space-xs)}
 """
 
 # Final queue layer retains the exact owner-approved cascade order.

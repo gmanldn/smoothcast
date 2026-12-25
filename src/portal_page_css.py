@@ -162,7 +162,8 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .yt-thumb{flex:0 0 96px;width:96px;height:54px;object-fit:cover;background:var(--line);border-radius:var(--sc-radius-sm)}
 #findPanel #youtubeResults .yt-info{flex:1 1 0;min-width:0}
 #findPanel #youtubeResults .queue-item strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.9rem;line-height:1.25}
-#findPanel #youtubeResults .yt-info .muted{font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findPanel #youtubeResults .yt-info .muted{display:flex;font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden}
+#findPanel #youtubeResults .yt-channel{min-width:0;overflow:hidden;text-overflow:ellipsis}#findPanel #youtubeResults .yt-len{flex:none;white-space:pre}
 #findPanel #youtubeResults .queue-actions{width:auto}
 #findPanel #youtubeMore{width:100%;margin-top:var(--sc-space-sm)}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item{gap:6px;padding:2px 6px}#findPanel #youtubeResults .yt-thumb{flex-basis:56px;width:56px;height:32px}#findPanel #youtubeResults .queue-item strong{font-size:.82rem;line-height:1.15}#findPanel #youtubeResults .yt-info .muted{font-size:.72rem;line-height:1.2}#findPanel #youtubeResults .queue-actions button{white-space:normal;min-width:44px;max-width:5em;min-height:44px;padding:2px var(--sc-space-xs);font-size:.75rem;line-height:1.15}}
