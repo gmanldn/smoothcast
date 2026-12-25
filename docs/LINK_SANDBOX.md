@@ -147,12 +147,19 @@ Then set `SMOOTHCAST_LINK_LIVE_FIXTURES=1`, plus one or both pairs:
 - `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_URL` and
   `SMOOTHCAST_LINK_FIXTURE_YOUTUBE_SHA256`
 - `SMOOTHCAST_LINK_FIXTURE_MAGNET_URL` and
-  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256`
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_SHA256` plus
+  `SMOOTHCAST_LINK_FIXTURE_MAGNET_QUERY` (the authorised fixture title)
 
 Run `python3 -m pytest -q tests/test_link_acquisition_live.py`. Each expected
 digest is the SHA-256 of the selected payload. The test uses the application's
 qualified `CommandProvider`, its normal metadata and piece-integrity checks,
-and a temporary staging directory. Missing fixture settings skip that fixture;
+and a temporary staging directory. The magnet case first runs actual automatic
+catalogue discovery and requires a fresh source event containing the expected
+hash, then downloads that returned hash and verifies SHA-256. A pasted hash
+alone is not discovery evidence. Use a small authorised fixture, with a known
+title, publisher licence, expected infohash and payload digest. Missing URL or
+digest settings skip that fixture; a configured magnet fixture without a query
+fails. Other missing fixture settings skip that fixture;
 an explicitly configured fixture with missing worker capability fails with
 actionable readiness details. This command can contact the supplied source and
 download media, so use only a small fixture whose distribution is authorised.

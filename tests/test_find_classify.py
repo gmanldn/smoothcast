@@ -208,7 +208,7 @@ class Element {
     walk(this);return found;
   }
 }
-const document={createElement:tag=>new Element(tag)},out={before(){}};
+const document={createElement:tag=>new Element(tag)},out={before(){}},panel={after(){}};
 let workBox=null,kindFilter="";
 """
     scenario = r"""

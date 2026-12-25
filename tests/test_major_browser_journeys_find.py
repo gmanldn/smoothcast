@@ -724,3 +724,39 @@ def test_magnet_result_count_is_visible_and_manual_searches_are_not_results(widt
             guest.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_magnet_panel_never_contains_online_metadata_even_when_no_hashes_return(width):
+    from playwright.sync_api import expect
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Separate discovery lanes", (width, 844))
+            guest.open("findPanel")
+            page = guest.page
+            works = [{"kind": "film", "title": "Example catalogue film", "match_rank": 1}]
+            def reply(route):
+                q = route.request.post_data_json["q"]
+                _final_event(route, {"results": [FIXTURE[0]] if q == "mixed fixture" else [],
+                                     "works": works, "metadata_coverage": {"film": "searched"}})
+            page.route("**/api/search/magnets/stream", reply)
+            panel = page.locator("#magnetResultsPanel")
+            for query, count in (("metadata only", 0), ("mixed fixture", 1)):
+                page.locator("#findInput").fill(query)
+                page.locator("#magnetSearch").click()
+                expect(page.locator(".find-work-catalogue")).to_be_visible()
+                expect(panel.locator("#magnetResults .queue-item")).to_have_count(count)
+                expect(panel.locator(".find-work-catalogue,.find-work-group,.find-watch,#magnetManualSearches,.find-kind")).to_have_count(0)
+                expect(page.locator("#magnetLiveSummary")).to_have_text(
+                    "1 magnet result" if count else "No magnets found in automatic catalogues")
+                assert page.locator(".find-work-catalogue").evaluate(
+                    "el => !document.getElementById('magnetResultsPanel').contains(el)")
+                assert page.locator("#magnetManualSearches").evaluate(
+                    "el => !document.getElementById('magnetResultsPanel').contains(el)")
+            guest.assert_clean()
+    finally:
+        room.close()

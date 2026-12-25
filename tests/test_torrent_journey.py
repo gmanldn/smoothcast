@@ -347,3 +347,40 @@ def test_retained_file_that_no_longer_matches_its_hash_is_downloaded_again(room)
     assert room.swarm.commands == ["metadata", "payload"] * 2
     [path] = room.delivered
     assert path != kept and path.read_bytes() == _content(BUNNY)
+
+
+@pytest.mark.parametrize("title", ["Big Buck Bunny", "Sintel", "Cosmos Laundromat", "Tears of Steel"])
+def test_reviewed_archive_title_search_to_verified_queue_delivery(room, monkeypatch, title):
+    # Synthetic licensed catalogue and torrent bytes, real title adapter and job path.
+    # No direct/pasted test magnet enters the acquisition call.
+    name = title + ".mp4"
+    expected = room.swarm.add(name)
+    raw = room.swarm.torrents[expected][0]
+    requests = []
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        requests.append(url)
+        assert not cancelled()
+        if url.startswith("https://archive.org/advancedsearch.php?"):
+            return json.dumps({"response": {"numFound": 1, "docs": [
+                {"identifier": "open_fixture", "title": title, "mediatype": "movies",
+                 "licenseurl": "https://creativecommons.org/licenses/by/3.0/"}
+            ]}}).encode()
+        assert url == "https://archive.org/download/open_fixture/open_fixture_archive.torrent"
+        return raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    rows = acquisition._archive_search_results("fixture", "fixture", title, lambda: False,
+                                               time.monotonic() + 5)
+    assert len(rows) == 1 and rows[0]["id"] == acquisition.parse_link(expected).identity
+    assert rows[0]["seeders"] is None and rows[0]["seed_provenance"] == "unknown"
+    assert len(requests) == 2
+    jobs = room.open()
+    ident = jobs.submit(OWNER, "magnet:?xt=urn:btih:" + rows[0]["id"], "found-title")
+    result = _finish(jobs, ident)
+    assert result["stage"] == "ready"
+    assert room.swarm.commands == ["metadata", "payload"]
+    [payload] = room.delivered
+    assert Path(payload).read_bytes() == _content(name)
+    [receipt] = _journal(jobs.root)
+    assert receipt["identity"] == rows[0]["id"]
+    assert receipt["sha256"] == hashlib.sha256(_content(name)).hexdigest()
