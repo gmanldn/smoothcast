@@ -447,6 +447,29 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm);border-width:0 0 1px;border-radius:0;min-height:36px;font-size:.84rem}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
 #magnetSettingsPanel .tracker-manager #magnetSettingTrackers{min-height:14rem;font:0.84rem/1.45 ui-monospace,monospace;white-space:pre;overflow:auto}
+#magnetSettingsPanel .magnet-guide ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--sc-space-xs) var(--sc-space-md)}
+#magnetSettingsPanel .magnet-guide li{display:grid;gap:2px;align-content:start;padding:var(--sc-space-xs) 0;border-top:1px solid var(--line);font-size:.84rem;line-height:1.35}
+#magnetSettingsPanel .magnet-guide li span{color:var(--muted)}
+#magnetSettingsPanel .magnet-guide button{justify-self:start;min-height:28px;padding:2px 10px;font-size:.84rem;font-weight:650}
+#magnetSettingsPanel .torznab-manager{padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
+#magnetSettingsPanel .torznab-manager h5{margin:0}
+#magnetSettingsPanel .torznab-manager #torznabRows:empty{display:none}
+#magnetSettingsPanel .torznab-manager .torznab-row{align-items:flex-start;padding:var(--sc-space-xs) 0}
+#magnetSettingsPanel .torznab-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+#magnetSettingsPanel .torznab-name [data-on="true"]{color:var(--ok)}
+#magnetSettingsPanel .torznab-test{flex:1 0 100%;margin:0}
+#magnetSettingsPanel .torznab-test[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel .torznab-test[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel .torznab-rotate{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center}
+#magnetSettingsPanel .torznab-rotate input{flex:1 1 14rem;min-width:0}
+#magnetSettingsPanel .torznab-paste{display:grid;gap:var(--sc-space-xs);margin-bottom:var(--sc-space-sm)}
+#magnetSettingsPanel .torznab-paste input{width:100%;max-width:none;box-sizing:border-box}
+#magnetSettingsPanel .torznab-manager small.field-hint{font-size:.78rem}
+#magnetSettingsPanel #torznabPasteNote[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel #torznabPasteNote[data-ok="false"]{color:var(--danger)}
+#magnetSettingsPanel .torznab-facts{font-size:.84rem;line-height:1.45}
+#magnetSettingsPanel [id^="magnetGuide"]{scroll-margin-top:6rem}
+#magnetSettingsPanel [id^="magnetGuide"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #magnetSettingsPanel .tracker-manager .tracker-problems{margin:0;padding-left:1.1rem;color:var(--danger);font-size:.84rem;overflow-wrap:anywhere}
 #magnetSettingsPanel .tracker-manager .tracker-problems:empty{display:none}
 #magnetSettingsPanel .tracker-manager .tracker-measure{flex:0 1 auto;text-align:right}

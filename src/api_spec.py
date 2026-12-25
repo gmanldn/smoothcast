@@ -73,6 +73,10 @@ PATHS: dict[str, dict] = {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
+    "/api/settings/torznab": {
+        "get": _op("Read the owner's own Torznab indexers on this computer (never a key)", tag="settings"),
+        "post": _op("Connect, change key, switch, remove or test one own Torznab indexer (key write-only, host only)",
+                    csrf=True, method_body="TorznabSettings", tag="settings")},
     "/api/find/links": {"get": _op("Ticked search links the host shows to guests, list switches and new releases",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
@@ -348,6 +352,8 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
+    ("/api/settings/torznab", "get"): "room:host",
+    ("/api/settings/torznab", "post"): "room:host",
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
@@ -514,6 +520,13 @@ SCHEMAS = {
                               "additionalProperties": {"type": "boolean"}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
+    "TorznabSettings": {"type": "object", "additionalProperties": False,
+                        "required": ["action", "service", "indexer", "port"], "properties": {
+        "action": {"type": "string", "enum": ["enrol", "rotate", "enable", "disable", "remove", "test"]},
+        "service": {"type": "string", "enum": ["prowlarr", "jackett", "torznab"]},
+        "indexer": {"type": "string", "maxLength": 64},
+        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+        "api_key": {"type": "string", "maxLength": 128}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
     "FindWatch": {"type": "object", "required": ["q"], "properties": {

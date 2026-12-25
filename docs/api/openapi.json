@@ -852,6 +852,50 @@
         ],
         "type": "object"
       },
+      "TorznabSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "enrol",
+              "rotate",
+              "enable",
+              "disable",
+              "remove",
+              "test"
+            ],
+            "type": "string"
+          },
+          "api_key": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "indexer": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "port": {
+            "maximum": 65535,
+            "minimum": 1024,
+            "type": "integer"
+          },
+          "service": {
+            "enum": [
+              "prowlarr",
+              "jackett",
+              "torznab"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "service",
+          "indexer",
+          "port"
+        ],
+        "type": "object"
+      },
       "Transcript": {
         "properties": {
           "op": {
@@ -3837,6 +3881,79 @@
           }
         ],
         "summary": "Set or clear the optional TMDB key (write-only, host only)",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/torznab": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "Read the owner's own Torznab indexers on this computer (never a key)",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TorznabSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Connect, change key, switch, remove or test one own Torznab indexer (key write-only, host only)",
         "tags": [
           "settings"
         ]

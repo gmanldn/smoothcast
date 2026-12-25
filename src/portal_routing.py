@@ -77,6 +77,8 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/find/watch", "find_watch", throttle="mutation", body_schema="FindWatch"),
     _get("/api/settings/tmdb", "tmdb_settings", throttle="read"),
     _post("/api/settings/tmdb", "tmdb_settings_update", throttle="mutation", body_schema="TmdbKey"),
+    _get("/api/settings/torznab", "torznab_settings", throttle="read"),
+    _post("/api/settings/torznab", "torznab_settings_update", throttle="mutation", body_schema="TorznabSettings"),
     _post("/api/search/youtube", "search_youtube", throttle="mutation", body_schema="YouTubeSearch"),
     _post("/api/profile", "profile", throttle="mutation", body_schema="Profile"),
     _get("/api/settings", "settings", throttle="read"),
