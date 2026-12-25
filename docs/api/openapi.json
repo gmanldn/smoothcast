@@ -973,6 +973,11 @@
       },
       "YouTubeSearch": {
         "properties": {
+          "offset": {
+            "maximum": 90,
+            "minimum": 0,
+            "type": "integer"
+          },
           "q": {
             "maxLength": 200,
             "minLength": 1,
