@@ -72,7 +72,7 @@ EARLY_WARNING_TESTS = tuple("tests/" + name for name in (
     # #7851: the Projects pane help copy drifted from its static page contract on merge.
     "test_portal_mix_projects_ui.py",
     # #8460: compact offline matrix for cast, upload and Find.
-    "test_ring1_core_functionality.py", "test_torznab_search.py"))
+    "test_ring1_core_functionality.py"))
 MAX_EARLY_WARNING_TESTS = 44
 # #8882: the quick guards any src/ change can break. Ship runs them first, in one
 # process: as separate files they queued for test slots and a busy host ran none.
