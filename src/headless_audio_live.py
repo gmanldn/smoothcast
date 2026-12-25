@@ -20,6 +20,7 @@ import error_log
 DEBOUNCE = 1.5  # seconds of quiet after the last edit
 ATTEMPTS = 40   # one minute of waiting for a LOAD or a confirmed position
 HELD_TTL = 90.0  # seconds; an older held volume or mute is no longer what anyone asked for
+END_MARGIN = 5.0  # seconds; a restream never starts closer than this to the end
 
 
 class AudioLiveMixin:
@@ -153,6 +154,17 @@ class AudioLiveMixin:
             return None
         return port, state["item"], self._load_generation
 
+    def _playhead(self, port, item: str) -> float | None:
+        """Where the TV is now; the last reported position may be seconds old, or the start."""
+        shown = getattr(port, "playback_display", None)
+        display = shown(item) if shown is not None else None
+        live = display is not None and display[2] == "PLAYING"
+        position = display[0] if live and display[0] is not None else port.position()
+        length = getattr(port, "duration", lambda: None)()
+        if position is None or not length:
+            return position
+        return min(position, max(0.0, length - END_MARGIN))  # a stale report can run to the end
+
     def _apply_audio(self, attempts: int) -> None:
         with self._lock:
             due = self._audio_due_locked(attempts)
@@ -164,7 +176,7 @@ class AudioLiveMixin:
             if self._audio_due_locked(attempts) != due or live == "":
                 return  # something newer happened, or the TV is no longer on our stream
             port, item, _generation = due
-            position = port.position() if live == "PLAYING" else None
+            position = self._playhead(port, item) if live == "PLAYING" else None
             if position is None:  # paused or unreadable TV; never restart at 0
                 self._arm_audio_locked(attempts - 1)
             else:

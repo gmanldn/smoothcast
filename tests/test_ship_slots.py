@@ -238,3 +238,12 @@ def test_returning_ship_queues_ahead_of_later_arrivals(tmp_path):
     assert slot.permit is not None
     slot.release()
     later.drop()
+
+
+def test_suite_never_queues_on_the_host_ship_pool(monkeypatch):
+    """#9478: an agent test calling cmd_ship must not wait on, or occupy, a real ship slot."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from ci import ship_slots
+
+    monkeypatch.delenv("SMOOTHCAST_PROCESS_BUDGET_DIR", raising=False)
+    assert ship_slots.ship_root() != ship_slots.pb.default_root() / "ship"

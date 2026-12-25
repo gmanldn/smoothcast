@@ -149,8 +149,9 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
             if len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
+            # Word times keep a line where it is spoken; without them it stretches over the pauses.
             segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
-                                              condition_on_previous_text=False)
+                                              condition_on_previous_text=False, word_timestamps=True)
             # Too little speech in a short chunk to fix the language for the film.
             if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
                 language = info.language

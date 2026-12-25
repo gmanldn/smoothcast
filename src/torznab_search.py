@@ -9,9 +9,10 @@ import time
 from xml.etree import ElementTree
 
 NS = "{http://torznab.com/schemas/2015/feed}"
-MAX_BYTES = 256 * 1024
+MAX_BYTES = 512 * 1024
 MAX_ELEMENTS = 4096
-PAGE_SIZE = 50
+PAGE_SIZE = 50    # what is asked for
+MAX_ITEMS = 100   # what is accepted: real Prowlarr ignores the asked size and sends its own page
 MAX_PAGES = 3
 _HASH = re.compile(r"[0-9a-fA-F]{40}")
 
@@ -38,7 +39,7 @@ def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
         raise ValueError("Invalid Torznab feed")
     channel = channels[0]
     items = channel.findall("item")
-    if len(items) > PAGE_SIZE:
+    if len(items) > MAX_ITEMS:
         raise ValueError("Oversized Torznab page")
     hashes = []
     for item in items:
@@ -60,7 +61,7 @@ def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
     if not items and int(total) > offset:
         raise ValueError("Inconsistent empty Torznab page")
     complete = offset + len(items) >= int(total)
-    if not complete and len(items) != PAGE_SIZE:
+    if not complete and len(items) < PAGE_SIZE:
         raise ValueError("Short non-terminal Torznab page")
     return tuple(hashes), complete
 

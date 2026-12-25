@@ -30,3 +30,19 @@ SOAP reply. No multicast or real devices; loopback only. Synthetic combinations
 are not claimed to occur on a specific model. Expand this register with
 source, model/firmware where known, reproducible trace, expected safety invariant
 and corresponding test, retaining failed seeds as permanent regressions.
+
+
+## Status-sequence matrix (second slice)
+
+`tests/test_virtual_receiver_status_sequences.py` exercises the production
+ReceiverWatch at its normalized status boundary, without sockets or sleeps.
+The 96 seeds cover every combination of three starting playback states,
+four power/input histories and eight terminal outcomes. Each seed shuffles
+five groups of incomplete telemetry, stale terminal messages, short outages,
+and retired-feed callbacks, with verified observations between groups.
+Expected outcomes are independently specified: no premature finish,
+exactly one terminal event, generation fencing, no automatic reclaim of a
+foreign session or switched input, and exact recovery evidence only when
+confirmed. The matrix complements, not replaces, native TLS/SOAP tests.
+It does not reproduce the raw Android TV empty MEDIA_STATUS wire message or
+certify any particular firmware; those protocol-level tests remain follow-ups.

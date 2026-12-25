@@ -334,6 +334,26 @@ def _no_real_owner_checkout_sync(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _private_ship_slot_pool(monkeypatch):
+    """``agent.cmd_ship`` takes a host-wide ship slot; a test must never queue behind real
+    ships or hold one of their slots (#9478). Only the ship slot root moves: the pytest
+    permit pool is untouched. A test that sets the budget dir itself still steers it."""
+    scripts = str(Path(__file__).resolve().parents[1] / "scripts")
+    if scripts not in sys.path:
+        sys.path.append(scripts)
+    from ci import ship_slots
+
+    real, outer = ship_slots.ship_root, os.environ.get("SMOOTHCAST_PROCESS_BUDGET_DIR")
+
+    def private(root=None):
+        if root is None and os.environ.get("SMOOTHCAST_PROCESS_BUDGET_DIR") == outer:
+            root = Path(_HOME) / "ship-slots"
+        return real(root)
+
+    monkeypatch.setattr(ship_slots, "ship_root", private)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_local_lease_table(monkeypatch):
     """Coordination tests mock GitHub; they must not touch the real host-wide lease table (#3269)."""
     monkeypatch.setenv("SC_LOCAL_LEASES", "0")

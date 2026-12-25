@@ -20,7 +20,6 @@ import sys
 import threading
 import time
 import traceback
-from concurrent.futures import Future
 from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
@@ -278,10 +277,6 @@ AUDIO_FILTERS = {
     ],
 }
 
-# Target mean loudness (dBFS) for auto input trim. The soft knees ease
-# into compression around -18 dB for dialogue and -22 dB for night.
-_AUTO_TRIM_TARGET_DB = -16.0
-_AUTO_TRIM_CLAMP_DB = (-12.0, 24.0)
 AUDIO_LABELS = {
     "original": "Original audio",
     "dialogue": "Dialogue auto-fix",
@@ -327,7 +322,10 @@ def eq_filters(audio: settings.AudioSettings | None) -> list[str]:
     """Saved parametric EQ; empty for flat, bypassed or absent settings (#6224)."""
     if audio is None:
         return []
-    return parametric_eq.filter_args(audio.eq_preset, audio.eq_curve(), audio.eq_bypass)
+    # One final limiter: a manual strip that limits comes after the EQ and covers it.
+    return parametric_eq.filter_args(
+        audio.eq_preset, audio.eq_curve(), audio.eq_bypass,
+        limiter=tone_knobs.LIMITER not in master_strip_filters(audio))
 
 
 def master_strip_filters(audio: settings.AudioSettings | None) -> list[str]:
@@ -530,9 +528,6 @@ def rotation_filters(degrees: int) -> list[str]:
 _VOLUME_CACHE: "OrderedDict[tuple, float]" = OrderedDict()
 _VOLUME_CACHE_LIMIT = 64
 _VOLUME_LOCK = threading.Lock()
-_TRIM_PENDING: OrderedDict[tuple, Future] = OrderedDict()
-_TRIM_SCOPES: dict[tuple, task_runtime.Scope] = {}
-_TRIM_PENDING_LOCK = threading.RLock()
 
 
 def _volume_cache_key(path: str, max_seconds: int, track: int,
@@ -602,56 +597,6 @@ def measure_mean_volume(path: str, max_seconds: int = 60,
 def auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
                    downmix: str | None = None) -> float:
     """Deprecated compatibility shim; compressor profiles do not auto-trim."""
-    return 0.0
-
-
-def _cached_auto_trim_gain(path: str, profile: str, audio_track_index: int = 0,
-                           downmix: str | None = None) -> float:
-    """Use a completed trim measurement or schedule it without delaying playback.
-
-    A late result is stored under the file fingerprint, track and mix that
-    produced it, so it can only affect a later start of that same source.
-    """
-    if profile == "original":
-        return 0.0
-    track = (audio_track_index if type(audio_track_index) is int
-             and audio_track_index >= 0 else 0)
-    key = _volume_cache_key(path, 60, track, downmix)
-    if key is None:
-        return 0.0
-    with _VOLUME_LOCK:
-        if key in _VOLUME_CACHE:
-            _VOLUME_CACHE.move_to_end(key)
-            mean = _VOLUME_CACHE[key]
-        else:
-            mean = None
-    if mean is not None:
-        lo, hi = _AUTO_TRIM_CLAMP_DB
-        return max(lo, min(hi, _AUTO_TRIM_TARGET_DB - mean))
-
-    with _TRIM_PENDING_LOCK:
-        if key not in _TRIM_PENDING:
-            # Keep queued work bounded; the active measurement is never cancelled.
-            if len(_TRIM_PENDING) < 4:
-                runtime = task_runtime.shared()
-                scope = runtime.scope(deadline=35.0)
-                future = runtime.submit(
-                    "cpu", scope,
-                    lambda _scope: measure_mean_volume(path, 60, track, downmix))
-                if future is None:
-                    scope.cancel()
-                    return 0.0
-                _TRIM_PENDING[key] = future
-                _TRIM_SCOPES[key] = scope
-
-                def finished(_future: Future, cache_key: tuple = key) -> None:
-                    with _TRIM_PENDING_LOCK:
-                        _TRIM_PENDING.pop(cache_key, None)
-                        completed_scope = _TRIM_SCOPES.pop(cache_key, None)
-                    if completed_scope is not None:
-                        completed_scope.cancel()
-
-                future.add_done_callback(finished)
     return 0.0
 
 
@@ -1535,13 +1480,6 @@ def ffprobe_mesh(source, name: str, *, cancel: threading.Event | None = None) ->
     except BaseException:  # noqa: BLE001 - release failed preparation then re-raise
         source.close()
         raise
-
-
-def _source_auto_trim_gain(media: MediaInfo, profile: str, track: int, downmix) -> float:
-    """Cold remote mesh uses the local cold-start trim default, without a file scan."""
-    if _is_mesh_source(media.browser_source):
-        return 0.0
-    return _cached_auto_trim_gain(str(media.path), profile, audio_track_index=track, downmix=downmix)
 
 
 def _browser_encoder_input(media: MediaInfo) -> list[str]:
@@ -2908,17 +2846,8 @@ class Session:
             media.path, audio_track.index if audio_track is not None else 0,
             audio_profile, downmix=downmix, pre_filters=tuple(profile_filters),
         ) if music_autogain_active else None)
-        if profile_filters and not music_autogain_active:
-            # Auto-trim the selected soundtrack so the compressor always
-            # engages, then apply the user's manual gain on top.  Store the
-            # total so the monitor and resume paths use the exact same chain.
-            # Cold mesh playback keeps the streaming filters and user gain.
-            # Never run a separate path-based analysis against an unverified copy.
-            trim = _source_auto_trim_gain(
-                media, audio_profile, audio_track.index if audio_track is not None else 0, downmix)
-            effective_gain = trim + audio_gain_db
-        else:
-            effective_gain = 0.0
+        # Only the user's manual gain: there is no automatic loudness boost.
+        effective_gain = audio_gain_db if profile_filters and not music_autogain_active else 0.0
         if music_autogain_active:
             filters = list(profile_filters)
             filters.append(loudness.music_filter(music_analysis))

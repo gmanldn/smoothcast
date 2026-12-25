@@ -259,9 +259,8 @@ def test_mesh_dialogue_preserves_cold_trim_without_local_analysis(monkeypatch):
     source = MeshPlaybackSource(SimpleNamespace(peer_url=lambda origin: "http://127.0.0.1:666/"),
                                 KEY, "peer", "http://127.0.0.1:666/", 1024, "generation")
     media = streamer.MediaInfo(path=Path("film.mp4"), browser_source=source)
-    monkeypatch.setattr(streamer, "_cached_auto_trim_gain",
+    monkeypatch.setattr(streamer, "measure_mean_volume",
                         lambda *a, **k: pytest.fail("local analysis of incomplete file"))
-    assert streamer._source_auto_trim_gain(media, "dialogue", 0, None) == 0
     monkeypatch.setattr(streamer.video_policy, "load_flags", lambda: (False, False))
     monkeypatch.setattr(streamer, "_browser_encoder_input", lambda media: ["-i", "fixture"])
 
