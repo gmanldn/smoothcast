@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, field
 import guest_messages
+import volume_ceiling
 import hashlib
 import json
 import re
@@ -645,7 +646,12 @@ def run_mutation(controller: object, fence: CommandFence,
         if not action_state.can_volume(controller.device_state,
                                        controller._volume_control_available()):
             raise CommandError(409, "This TV or speaker's volume is unavailable", revision=revision)
-        controller.volume_scale.set_value(envelope.payload["value"])
+        value = envelope.payload["value"]
+        if envelope.payload.get("guest"):
+            value = volume_ceiling.guest_percent(value, round(controller.volume_scale.get_value()))
+            if value is None:
+                raise CommandError(409, guest_messages.GUEST_VOLUME_LIMITED, revision=revision)
+        controller.volume_scale.set_value(value)
         message = "Volume change requested; the dashboard will refresh with the TV or speaker's state."
     elif action == "mute":
         if not action_state.can_volume(controller.device_state,
