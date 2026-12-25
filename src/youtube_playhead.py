@@ -9,6 +9,7 @@ END_WINDOW = 10.0  # within this of its end, an idle or restarted video has fini
 # Another video this close to our end is the app's up-next; earlier it is a person's pick.
 PICK_WINDOW = 5.0
 SLACK = 3.0
+PLAYED_OUT = 1.0  # with no IDLE to say so, a short clip must be this close to its end
 RECAST_BACK = 30.0  # this far behind our last place is a fresh start
 # Without a catalogue length, a clip this short is taken for an advert: unskippable
 # ones run 30 s at most, and advancing on one would cut off the video behind it.
@@ -110,6 +111,14 @@ class Playhead:
         self.position = position
         self._at, self._playing = self.clock(), state == "PLAYING"
         self._paused = state == "PAUSED"
+
+    def played_out(self) -> bool:
+        """A short clip of unknown length has just run out. A mid-roll advert's
+        length is not ``length``, a clip left paused has not run out, and one seen
+        well past its end was not being followed."""
+        reached = self._now_at()
+        return bool(self.short_clip({}) and self.length == self.clip and not self._paused
+                    and reached is not None and -PLAYED_OUT <= reached - self.clip <= SLACK)
 
     def ran_out(self) -> bool:
         """Another video now can be the app's up-next: ours was all but over, and was
