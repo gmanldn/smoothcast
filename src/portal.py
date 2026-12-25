@@ -1948,6 +1948,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return portal_find_watch.read_key(self)
 
+    def _get_torznab_settings(self) -> None:
+        if not self._authorized("/api/settings/torznab", "GET") or self._throttle("read"):
+            return
+        import torznab_settings
+        return torznab_settings.read(self)
+
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
         import base64
@@ -1996,6 +2002,7 @@ class _Handler(BaseHTTPRequestHandler):
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
+        "torznab_settings": lambda self, path: self._get_torznab_settings(),
         "find_links": lambda self, path: self._get_find_links(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
@@ -2209,7 +2216,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update", "torznab_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return

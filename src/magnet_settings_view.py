@@ -2,18 +2,24 @@
 from __future__ import annotations
 
 import find_extras_view
+import magnet_settings_guide
 import magnet_tracker_box
 import torrent_search_links_view
+import torznab_settings_view
 
 
 def panel_html() -> str:
-    return _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
+    panel = _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
+    panel = panel.replace("<!--SC_MAGNET_GUIDE-->", magnet_settings_guide.map_html()
+                          + torznab_settings_view.section_html(), 1)
+    return magnet_settings_guide.decorate(panel)
 
 
 _PANEL = """
 <section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
 <h4 id="magnetSettingsHeading">Torrent sources &amp; trackers</h4>
-<p>Manage automatic catalogue searches, browser-only search links and peer discovery separately. Trackers locate peers for a known authorised torrent; they cannot search by title. These settings affect new requests on this computer. Save changes before leaving.</p>
+<p>Each part below does one job; press a name to go to it, or rest on it to read what it is for. Trackers locate peers for a known authorised torrent; they cannot search by title. These settings affect new requests on this computer. Save changes before leaving.</p>
+<!--SC_MAGNET_GUIDE-->
 <form id="magnetSettingsForm">
 <!--SC_SEARCH_LINKS-->
 <!--SC_FIND_EXTRAS-->
