@@ -4370,15 +4370,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     moreButton.hidden=!label;moreButton.disabled=!!busy;
     moreButton.textContent=label||"More YouTube results";
   }
+  // The end of the list is said under the last row too: the status line is far above by then.
+  function showEnd(text){const note=$("youtubeEnd");if(note){note.textContent=text||"";note.hidden=!text}}
   function invalidate(){
-    generation++;pending=null;paging=null;showMore("");panel.hidden=true;out.replaceChildren();
+    generation++;pending=null;paging=null;showMore("");showEnd("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();showMore("");
+    panel.hidden=false;out.replaceChildren();showMore("");showEnd("");
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
@@ -4400,7 +4402,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const page=pending,{q,session,current,offset,seen}=page;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
     status.textContent=offset?"Loading more YouTube results…":"Searching YouTube…";
-    if(!offset){paging=null;showMore("")}
+    if(!offset){paging=null;showMore("");showEnd("")}
     try{
       const response=await post("/api/search/youtube",offset?{q,offset}:{q});
       if(current!==generation||csrf!==session)return;
@@ -4458,8 +4460,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const further=response.more===true&&page.offset<=90;
       if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
       else if(!total){status.textContent="No YouTube videos found.";showMore("")}
-      else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
-      else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
+      else if(!further){
+        const end=page.offset>90?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
+        status.textContent=count+". "+end;showMore("");showEnd("End of results. "+end)}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
     }catch(err){if(current===generation&&csrf===session){
