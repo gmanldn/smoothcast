@@ -171,7 +171,7 @@ assert.deepEqual(queues,[[[{id:"new"}],8]]);
 assert.deepEqual(progress,[4]);
 assert.deepEqual(acquisitions,[4],"accepted raw acquisition state remains live during transport");
 assert.deepEqual(observed,[["links",[{kind:"youtube"},{kind:"magnet"}]],["room",{participants:[]}],["peers",[],true],["mesh",{nodes:[{name:"pnode"}]}],["streams",[{title:"Local video"}]]]);
-assert.equal(fields.queueCount.textContent,"1 waiting");
+assert.equal(fields.queueCount.textContent,"Nothing waiting");
 assert.equal(fields.clearQueue.disabled,false);
 assert.equal(queuePlayingId,"new");
 assert.equal(queueElement.dataset.playbackState,"PLAYING");

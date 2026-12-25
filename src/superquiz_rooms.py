@@ -14,6 +14,7 @@ from typing import Any
 
 ROOM_TTL_SECONDS = 3 * 60 * 60
 MAX_ROOMS = 100
+MAX_ROOMS_PER_OWNER = 8   # one device's next room replaces its own oldest
 MAX_PLAYERS = 12
 REVEAL_MIN_SECONDS = 3.0  # 1.4s guest polling + >=1s reading time.
 REVEAL_MAX_SECONDS = 10
@@ -86,6 +87,7 @@ class RoomStore:
         lan_address_available: bool = False, reveal_seconds: int = 3,
         settings: dict[str, Any] | None = None, listed: bool = True,
         seen_signatures: set[tuple[str, str, str]] | None = None, timer_seconds: int = 0,
+        owner: str = "",
     ) -> dict[str, Any]:
         if isinstance(timer_seconds, bool) or timer_seconds not in TIMER_CHOICES:
             raise ValueError("The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds")
@@ -96,6 +98,11 @@ class RoomStore:
         clean_host_name = " ".join(str(host_name or "Host").split())[:32] or "Host"
         with self._lock:
             self._prune_locked()
+            if owner:
+                mine = sorted((code for code, room in self._rooms.items() if room["owner"] == owner),
+                              key=lambda code: self._rooms[code]["updated_at"])
+                for old in mine[:max(0, len(mine) - MAX_ROOMS_PER_OWNER + 1)]:
+                    del self._rooms[old]
             for _ in range(20):
                 code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(6))
                 if code not in self._rooms:
@@ -106,6 +113,7 @@ class RoomStore:
             host_player_id = self._token_factory(12)
             now = self._clock()
             self._rooms[code] = {
+                "owner": owner,
                 "host_token": host_token,
                 "host_player_id": host_player_id,
                 "round": 1,

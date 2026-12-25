@@ -352,7 +352,8 @@ def _command(handler, screen_id: str) -> None:
     else:
         receipt = handler.server.screens.command(
             screen_id, action if isinstance(action, str) else "",
-            command_id=command_id, value=body.get("value"))
+            command_id=command_id, value=body.get("value"),
+            guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",
                                {"action": action, "screen": screen_id})
     handler._send(202, receipt)

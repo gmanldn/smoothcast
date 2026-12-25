@@ -340,6 +340,7 @@ button:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
 #queuePanel button.tiny{--entry-ring:var(--text)}
 #queuePanel button.tiny:focus-visible{outline-color:var(--entry-ring)}
 @media (forced-colors:active){#queuePanel button.tiny{--entry-ring:Highlight}}
+#subtitlesDialog :is(button,select):disabled{opacity:.5}
 button:not(.vote):not(.secondary):disabled,button.secondary:disabled{background:var(--button-disabled);color:var(--button-disabled-text);box-shadow:none;filter:none;opacity:1}
 @media(prefers-contrast:more),(forced-colors:active){
  button:not(.secondary):not(.vote){background:var(--entry-fill);box-shadow:none}

@@ -30,7 +30,8 @@ NO_SPACE = "There is not enough space on the SmoothCast computer. Free some spac
 UPLOAD_STORAGE_UNAVAILABLE = "The SmoothCast computer cannot save uploads right now. Try again in a moment."
 UPLOAD_TIMED_OUT = "The upload stopped responding. Select Resume to carry on from where it stopped."
 SEEK_OUT_OF_RANGE = "That point is outside the film or track. Choose an earlier point."
+GUEST_VOLUME_LIMITED = "Guests can set the volume up to 60%. The TV is louder than that, so you can only turn it down."
 
 ALL = (SESSION_ENDED, ACCESS_REMOVED, ACCESS_REMOVED_DURING_UPLOAD, WRONG_ORIGIN, YOUTUBE_OFF,
        LINK_DOWNLOADS_OFF, LINK_DOWNLOADS_UNAVAILABLE, DOWNLOAD_CANCELLED, NO_SPACE, UPLOAD_STORAGE_UNAVAILABLE, UPLOAD_TIMED_OUT,
-       SEEK_OUT_OF_RANGE)
+       SEEK_OUT_OF_RANGE, GUEST_VOLUME_LIMITED)

@@ -15,6 +15,7 @@ from typing import Any
 PRESENCE_TTL_SECONDS = 30.0
 INVITE_TTL_SECONDS = 120.0
 MAX_PRESENCE = 100
+MAX_PRESENCE_PER_OWNER = 8   # one device's next entry replaces its own oldest
 MAX_INVITES_PER_PLAYER = 5
 
 
@@ -36,7 +37,8 @@ class PresenceStore:
         for entry in self._entries.values():
             entry["invites"] = [i for i in entry["invites"] if now - i["at"] <= INVITE_TTL_SECONDS]
 
-    def heartbeat(self, secret: str, name: object, dismiss: object = None) -> dict[str, Any]:
+    def heartbeat(self, secret: str, name: object, dismiss: object = None,
+                  *, owner: str = "") -> dict[str, Any]:
         """Register or refresh a player; return their public id and pending invites.
 
         ``secret`` is empty on the first call: a new one is issued (and returned
@@ -50,10 +52,15 @@ class PresenceStore:
             created = False
             entry = self._entries.get(secret) if secret else None
             if entry is None:
+                if owner:
+                    mine = sorted((s for s, e in self._entries.items() if e["owner"] == owner),
+                                  key=lambda s: self._entries[s]["seen"])
+                    for old in mine[:max(0, len(mine) - MAX_PRESENCE_PER_OWNER + 1)]:
+                        del self._entries[old]
                 if len(self._entries) >= MAX_PRESENCE:
                     raise ValueError("Too many players are online right now")
                 secret = self._token(16)
-                entry = {"id": self._token(6), "name": clean, "seen": 0.0, "invites": []}
+                entry = {"id": self._token(6), "name": clean, "seen": 0.0, "invites": [], "owner": owner}
                 self._entries[secret] = entry
                 created = True
             entry["name"] = clean

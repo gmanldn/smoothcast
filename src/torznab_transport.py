@@ -8,18 +8,19 @@ import time
 from urllib.parse import urlencode
 
 import task_runtime
+from torznab_caps import MEDIA_CATEGORIES
 
 
 class RequestFailed(OSError):
     """Where a request stopped: ``connect``, ``request``, ``status`` or ``read``.
 
-    Fixed words and the HTTP status only. The request target holds the key, so
-    nothing from the underlying error or the peer's reply is ever carried.
+    Fixed words, the HTTP status and a numeric Retry-After only. The request target
+    holds the key, so no text from the underlying error or the reply is carried.
     """
 
-    def __init__(self, stage: str, status: int = 0):
+    def __init__(self, stage: str, status: int = 0, retry_after: int = 0):
         super().__init__("Local Torznab request failed")
-        self.stage, self.status = stage, status
+        self.stage, self.status, self.retry_after = stage, status, retry_after
 
 
 def _interrupt(wire):
@@ -51,6 +52,13 @@ def _watch(wire, finished, aborted, cancelled, deadline, clock):
             return
 
 
+def _media_list(value) -> bool:
+    """A comma list of distinct reviewed media categories, nothing else."""
+    parts = value.split(",") if isinstance(value, str) else []
+    allowed = {str(number) for number in MEDIA_CATEGORIES}
+    return bool(parts) and len(set(parts)) == len(parts) and set(parts) <= allowed
+
+
 @dataclass(frozen=True)
 class LocalEndpoint:
     service: str
@@ -74,7 +82,8 @@ class LocalEndpoint:
 
     def _target(self, params):
         if params != {"t": "caps"}:
-            if (not isinstance(params, dict) or set(params) != {"t", "q", "limit", "offset"}
+            if (not isinstance(params, dict) or set(params) - {"cat"} != {"t", "q", "limit", "offset"}
+                    or ("cat" in params and not _media_list(params["cat"]))
                     or params["t"] != "search" or not isinstance(params["q"], str)
                     or not 3 <= len(params["q"]) <= 200 or not params["q"].isprintable()
                     or params["limit"] != "50" or params["offset"] not in ("0", "50", "100")):
@@ -100,7 +109,7 @@ class LocalEndpoint:
 
         conn = connection("127.0.0.1", self.port, timeout=remaining())
         watcher = response = None
-        stage, status = "connect", 0
+        stage, status, retry_after = "connect", 0, 0
         try:
             conn.connect()
             stage = "request"
@@ -128,6 +137,9 @@ class LocalEndpoint:
             response = conn.getresponse()
             if response.status != 200:
                 stage, status = "status", response.status
+                wait = response.getheader("Retry-After") if status in (429, 503) else None
+                if wait and re.fullmatch(r"[0-9]{1,6}", wait):
+                    retry_after = int(wait)
                 raise OSError("Torznab response refused")
             stage = "read"
             declared = response.getheader("Content-Length")
@@ -151,7 +163,7 @@ class LocalEndpoint:
             return bytes(chunks)
         except (OSError, HTTPException, ValueError):
             # The request target contains credentials; never propagate underlying details.
-            raise RequestFailed(stage, status) from None
+            raise RequestFailed(stage, status, retry_after) from None
         finally:
             finished.set()
             if watcher is not None:

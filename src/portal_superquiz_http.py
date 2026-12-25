@@ -8,20 +8,25 @@ Boundaries:
 - LAN peers only (the request handler refuses anything else before routing) and a valid
   ``Host``; every mutation must be a same-origin JSON request, so a hostile web page in a
   guest's browser cannot drive a room.
+- One device cannot crowd out the others: rooms, nearby entries and daily-board names are
+  capped per peer address, and writes and deck building are rate limited per peer.
 - No SmoothCast session is needed and none is touched: quiz identity is a per-room bearer
   token in a request header. Nothing here can reach the queue, receivers, settings or media.
 - The internet is reached only by ``superquiz_fetch`` (fixed public hosts, HTTPS, bounded),
   only from the background top-up in ``superquiz_bank``, and never while a request waits.
-  The switch for it is ``/api/sources``. State on disk is the question bank, that switch
+  The switch for it is ``/api/sources``, which only this computer may set. State on disk is the question bank, that switch
   and the Daily 10 board, under the per-user state directory.
 """
 from __future__ import annotations
 
 import html
 import ipaddress
+import json
 import re
 import socket
 import threading
+import time
+from collections import OrderedDict
 from functools import lru_cache
 
 import superquiz_bank
@@ -36,6 +41,10 @@ PREFIX = "/superquiz"
 MAX_BODY = 16 * 1024
 MAX_QUESTIONS_BODY = 768 * 1024   # the page may send its bounded 4,000-entry seen list
 _ROOM = re.compile(r"/api/rooms/([A-Za-z0-9]{1,12})(?:/([a-z]+))?")
+BODY_SECONDS = 10.0               # total time a request body may take to arrive
+MAX_TRACKED_PEERS = 512
+# kind: (burst, tokens per second), per peer; far above what one device's page sends
+RATES = {"deck": (60, 0.5), "room": (20, 0.2), "presence": (120, 2.0), "daily": (30, 0.5)}
 _LOCK = threading.Lock()
 _STORES: dict[str, object] = {}
 _NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"}
@@ -61,6 +70,45 @@ def daily_board() -> superquiz_daily.Board:
                 directory = paths.state_dir() / "superquiz"
             board = _STORES["daily"] = superquiz_daily.Board(directory)
         return board  # type: ignore[return-value]
+
+
+class Limiter:
+    """Bounded per-peer token buckets."""
+
+    def __init__(self, *, clock=time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._buckets: OrderedDict[tuple[str, str], tuple[float, float]] = OrderedDict()
+
+    def allow(self, kind: str, peer: str) -> bool:
+        burst, rate = RATES[kind]
+        with self._lock:
+            now = self._clock()
+            tokens, then = self._buckets.pop((kind, peer), (float(burst), now))
+            tokens = min(float(burst), tokens + (now - then) * rate)
+            allowed = tokens >= 1
+            self._buckets[(kind, peer)] = (tokens - 1 if allowed else tokens, now)
+            while len(self._buckets) > MAX_TRACKED_PEERS * len(RATES):
+                self._buckets.popitem(last=False)
+            return allowed
+
+
+def limiter() -> Limiter:
+    with _LOCK:
+        return _STORES.setdefault("limiter", Limiter())  # type: ignore[return-value]
+
+
+def _peer(handler) -> str:
+    """The accepted TCP peer; no header is trusted."""
+    return str(handler.client_address[0]).split("%", 1)[0].removeprefix("::ffff:")
+
+
+def _throttled(handler, kind: str) -> bool:
+    """True after refusing a peer that is over its rate; its body is never read."""
+    if limiter().allow(kind, _peer(handler)):
+        return False
+    _fail(handler, "Too many requests from this device. Wait a moment and try again.", 429)
+    return True
 
 
 def reset_for_tests() -> None:
@@ -122,8 +170,9 @@ def _version() -> dict[str, object]:
             "cache_policy": "no-store", "cache_size": size, "cache_target_size": size}
 
 
-def _sources() -> dict[str, object]:
+def _sources(handler) -> dict[str, object]:
     status = superquiz_bank.shared().status()
+    status["can_switch"] = handler.server.is_host_client(handler.client_address[0])
     status.update(catalogue_size=questions.catalogue_size(), topics=questions.topic_names(), version=questions.VERSION)
     return status
 
@@ -143,12 +192,49 @@ def _body(handler, limit: int = MAX_BODY):
         _fail(handler, "Requests must be JSON", 415)
         return None
     try:
-        return handler._body(max_bytes=limit)
-    except Exception as exc:  # noqa: BLE001 - the portal's request error carries status and wording
-        status = getattr(exc, "status", 400)
-        _fail(handler, str(getattr(exc, "message", "") or "Request must be a JSON object"),
-              status if isinstance(status, int) else 400)
+        length = int(handler.headers.get("Content-Length") or "0")
+    except ValueError:
+        length = -1
+    if length < 0:
+        return _fail(handler, "Request could not be read. Retry the action.", 400)
+    if length > limit:
+        return _fail(handler, "Request is too large", 413)
+    raw = _read(handler, length)
+    if raw is None:
+        return _fail(handler, "The request took too long to arrive. Retry the action.", 408)
+    try:
+        value = json.loads(raw.decode("utf-8") if raw else "{}")
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return _fail(handler, "Request must be JSON", 400)
+    if not isinstance(value, dict):
+        return _fail(handler, "Request must be a JSON object", 400)
+    return value
+
+
+def _read(handler, length: int) -> bytes | None:
+    """``length`` body bytes, or None when they do not all arrive within ``BODY_SECONDS``.
+
+    The socket timeout alone restarts on every byte, so a trickled body would hold a
+    connection slot for hours.
+    """
+    deadline = time.monotonic() + BODY_SECONDS
+    previous = handler.connection.gettimeout()
+    data = bytearray()
+    try:
+        while len(data) < length:
+            budget = deadline - time.monotonic()
+            if budget <= 0:
+                return None
+            handler.connection.settimeout(budget if previous is None else min(budget, previous))
+            chunk = handler.rfile.read1(length - len(data))
+            if not chunk:
+                break   # a short body fails to parse
+            data += chunk
+    except OSError:
         return None
+    finally:
+        handler.connection.settimeout(previous)
+    return bytes(data)
 
 
 def _cookie(handler, name: str) -> str:
@@ -160,6 +246,8 @@ def _cookie(handler, name: str) -> str:
 
 
 def _questions(handler) -> None:
+    if _throttled(handler, "deck"):
+        return
     payload = _body(handler, MAX_QUESTIONS_BODY)
     if payload is None:
         return
@@ -217,6 +305,8 @@ def _questions(handler) -> None:
 
 
 def _create_room(handler) -> None:
+    if _throttled(handler, "room"):
+        return
     payload = _body(handler)
     if payload is None:
         return
@@ -246,7 +336,7 @@ def _create_room(handler) -> None:
         settings={"count": count,
                   "category": category_name.strip()[:80] if category_name and category_name.strip() else None,
                   "formats": questions._normalize_room_formats(payload.get("formats"))},
-        seen_signatures=questions._room_origin_signatures(gathered))
+        seen_signatures=questions._room_origin_signatures(gathered), owner=_peer(handler))
     _json(handler, room, 201)
 
 
@@ -329,6 +419,8 @@ def _room_post(handler, code: str, action: str) -> None:
     if action == "next":
         return _guarded(handler, lambda: store.advance(code, token, round_id=payload.get("round")))
     if action == "replay":
+        if _throttled(handler, "deck"):
+            return
         return _replay(handler, code, payload)
     _fail(handler, "Not found", 404)
 
@@ -347,7 +439,7 @@ def _get(handler, rest: str) -> None:
         return _json(handler, {"enabled": False, "servers": []})
     if rest == "/api/sources":
         superquiz_bank.shared().request_refill()
-        return _json(handler, _sources())
+        return _json(handler, _sources(handler))
     if rest == "/api/daily":
         board = daily_board()
         return _json(handler, {"day": board.day(), "questions": superquiz_daily.deck(board.day()),
@@ -373,15 +465,20 @@ def _post(handler, rest: str) -> None:
     if rest == "/api/rooms":
         return _create_room(handler)
     if rest == "/api/presence":
+        if _throttled(handler, "presence"):
+            return
         payload = _body(handler)
         if payload is None:
             return
         try:
             return _json(handler, presence_store().heartbeat(
-                handler.headers.get("X-SuperQuiz-Presence", ""), payload.get("name"), payload.get("dismiss")))
+                handler.headers.get("X-SuperQuiz-Presence", ""), payload.get("name"), payload.get("dismiss"),
+                owner=_peer(handler)))
         except ValueError as exc:
             return _fail(handler, str(exc), 400)
     if rest == "/api/sources":
+        if not handler.server.is_host_client(handler.client_address[0]):
+            return _fail(handler, "Only the computer running SmoothCast can change the question sources", 403)
         payload = _body(handler)
         if payload is None:
             return
@@ -390,14 +487,16 @@ def _post(handler, rest: str) -> None:
         bank = superquiz_bank.shared()
         bank.set_online(payload["online"])
         bank.request_refill()
-        return _json(handler, _sources())
+        return _json(handler, _sources(handler))
     if rest == "/api/daily":
+        if _throttled(handler, "daily"):
+            return
         payload = _body(handler)
         if payload is None:
             return
         try:
             return _json(handler, {"scores": daily_board().submit(
-                payload.get("name"), payload.get("score"), payload.get("correct"))})
+                payload.get("name"), payload.get("score"), payload.get("correct"), owner=_peer(handler))})
         except ValueError as exc:
             return _fail(handler, str(exc), 400)
     if rest == "/api/presence/leave":

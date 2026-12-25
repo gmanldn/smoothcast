@@ -265,6 +265,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if youtube.get("duration"):
             self.owner.note_length(item, youtube["duration"])
         confirmed = self.owner.playback_duration(item) if active else 0.0
+        if confirmed > 0:  # the queue row shows the length Now Playing shows
+            self.queue_durations[item] = confirmed
         queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
@@ -345,7 +347,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
-        if active and external is None and not starting:
+        if active and external is None:
             doc.update(self._subtitle_status(item))
         self._publish_preview(doc, room["item"] if active else None)
         return doc
@@ -552,7 +554,8 @@ class HostedPortal:
         flush_config()
 
 
-def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
+def serve(owner: HeadlessOwner, env: Mapping[str, str],
+          names: Mapping[str, str] | None = None) -> HostedPortal | None:
     """Host the portal over *owner* when the env asks for it (else touch nothing)."""
     address = bind_address(env)
     if address is None:
@@ -563,6 +566,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
+    host._portal_queue_display_names = dict(names or {})  # before the first publish (#9687)
     if not hermetic:
         from media_knowledge import MediaKnowledge
         subtitle_engine.sweep_captions()

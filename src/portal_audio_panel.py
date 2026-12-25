@@ -790,6 +790,7 @@ SCRIPT = r"""<script>
   function sync(){
     const real={volume:get("volume"),mute:get("toggleMute"),track:get("audioTrackJump")};
     if(real.volume){
+      if(volume.max!==real.volume.max)volume.max=real.volume.max;
       if(document.activeElement!==volume&&volume.value!==real.volume.value)volume.value=real.volume.value;
       flag(volume,"disabled",real.volume.disabled);
       text(volumeText,(get("volumeText")?.textContent||"").trim()||"Volume unavailable");
