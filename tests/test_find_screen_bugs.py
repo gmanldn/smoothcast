@@ -29,3 +29,15 @@ def test_magnet_results_and_manual_sites_are_separate_and_status_visible():
     assert "#magnetResultsPanel #magnetLiveSummary{" in portal_page_css.CSS
     assert "function updateProgressRows(payload,current)" in JS
     assert "if(progressRows.size>=magnetResultLimit)continue;" in JS
+
+
+def test_magnet_section_owns_only_torrent_rows_and_metadata_is_a_sibling():
+    import portal
+    html = portal._HTML.split('id="magnetResultsPanel"', 1)[1].split("</section>", 1)[0]
+    assert 'id="magnetResults"' in html and 'id="magnetLiveSummary"' in html
+    for ident in ("magnetManualSearches", "magnetSearchLinks", "findOnlineOffers", "findOnlineWatch"):
+        assert f'id="{ident}"' not in html
+    assert 'workBox.setAttribute("aria-label","Recognised media (not magnet results)");panel.after(workBox)' in JS
+    assert "out.before(workBox)" not in JS and "out.after(workBox)" not in JS
+    assert 'kindBox.append(kindChip,kindMenu);panel.before(kindBox)' in JS
+    assert 'summary.textContent=workSummary(response?.work)' in JS
