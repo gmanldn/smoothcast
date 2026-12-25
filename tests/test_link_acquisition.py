@@ -1410,7 +1410,9 @@ def test_archive_request_searches_metadata_and_keeps_licence_filter(monkeypatch)
     monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
     assert acquisition._archive_search_command(
         "launcher", "curl", "Open Orchestra", lambda: False) == []
-    query = parse_qs(urlsplit(calls[0]).query)["q"][0]
+    assert '~1' not in parse_qs(urlsplit(calls[0]).query)["q"][0]  # exact words first
+    query = next(q for q in (parse_qs(urlsplit(c).query)["q"][0] for c in calls)  # exact found nothing
+                 if "~1" in q and "mediatype:texts" not in q)
     assert 'creator:orchestra~1' in query
     assert 'subject:orchestra~1' in query
     assert 'description:orchestra~1' in query
