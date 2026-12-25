@@ -116,19 +116,30 @@ def test_no_read_starts_when_the_deadline_would_cut_it_short(archive):
 def test_a_slow_source_keeps_its_rows_and_resumes_without_a_cooldown(archive, monkeypatch):
     archive.items = Archive(media=12).items
     quick = archive.fetch
+    late = [0.0]  # simulated seconds each read costs, seen only by the pass
 
     def slow(*args, **kwargs):
-        time.sleep(0.2)
+        late[0] += 4.0
         return quick(*args, **kwargs)
 
     monkeypatch.setattr(links, "_archive_fetch", slow)
-    monkeypatch.setattr(links, "SEARCH_SECONDS", 3)
-    monkeypatch.setattr(magnet_harvest, "RESERVE", 2.0)
+
+    class Clock:
+        time = staticmethod(time.time)
+
+        @staticmethod
+        def monotonic():
+            return time.monotonic() + late[0]
+
+    monkeypatch.setattr(magnet_harvest, "time", Clock)
 
     first = keep_searching(archive, passes=1)
     assert 0 < len(first) < 12 and first.harvest["sources"]["archive"] == "more"
     assert archive.registry.ready("archive")
-    assert len(keep_searching(archive)) == 12
+    for _ in range(12):
+        late[0] = 0.0  # each new pass starts with its full budget
+        found = keep_searching(archive, passes=1)
+    assert len(found) == 12
     torrents = [url for url in archive.reads if "/download/" in url]
     assert len(torrents) == len(set(torrents))
 
