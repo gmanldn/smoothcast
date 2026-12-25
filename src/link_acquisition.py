@@ -22,6 +22,7 @@ import json
 import math
 import os
 from pathlib import Path
+import paths
 import re
 import secrets
 import shutil
@@ -41,6 +42,8 @@ import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
 import magnet_harvest
+import torznab_enrollment
+import torznab_search
 from torrent_arrival import ArrivingFile
 import torrent_bandwidth
 import torrent_frontier
@@ -98,6 +101,7 @@ class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
     cursor: object = None          # where a "keep searching" pass stopped (magnet_harvest)
     harvest: dict | None = None    # per-source state of an accumulated answer
+    indexer_coverage: str | None = None  # optional private enrolment aggregate, no endpoint details
 
     def __init__(self, rows, unavailable_sources=(), partial_sources=()):
         super().__init__(rows)
@@ -175,6 +179,8 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             payload["unavailable_sources"] = list(results.unavailable_sources)
         if results.partial_sources:
             payload["partial_sources"] = list(results.partial_sources)
+        if results.indexer_coverage is not None:
+            payload["indexer_coverage"] = results.indexer_coverage
     return payload
 
 
@@ -1151,7 +1157,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None, *, observe=None, cached=None,
-                            on_source=None, adapters=None, result_cap=None) -> list[dict]:
+                            on_source=None, adapters=None, result_cap=None,
+                            indexer_registry=None) -> list[dict]:
     """Search concurrently, optionally reporting bounded rows on the request thread."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
@@ -1201,6 +1208,41 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             else:
                 futures[provider] = future
 
+        indexer_snapshot = ()
+        indexer_coverage = None
+        indexer_rows = ()
+        if indexer_registry is not None:
+            try:
+                indexer_snapshot = indexer_registry.active()
+            except (OSError, ValueError):
+                indexer_coverage = "unavailable"
+
+        def indexers_current():
+            try:
+                return (indexer_registry.active() == indexer_snapshot
+                        and magnet_sources.Policy().read() == policy)
+            except (OSError, ValueError):
+                return False
+
+        if indexer_snapshot:
+            indexer_coverage = "unavailable"
+
+            def indexer_work(worker_scope):
+                def stopped():
+                    return worker_scope.cancelled or cancelled() or not indexers_current()
+
+                if stopped():
+                    return torznab_search.ReviewedResult((), False, False)
+                catalogue = magnet_catalogue.Catalogue(
+                    paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
+                return torznab_search.search_enrolled_catalogues(
+                    text, indexer_registry, indexer_snapshot, catalogue,
+                    magnet_sources.Policy().read, stopped, deadline)
+
+            future = runtime.submit("catalogue", scope, indexer_work)
+            if future is not None:
+                futures["torznab"] = future
+
         retained_rows = cached(text, policy) if cached is not None else []
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1218,6 +1260,18 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                     continue
                 if cancelled() or scope.revoked:
                     raise LinkError(403, guest_messages.ACCESS_REMOVED)
+                if provider == "torznab":
+                    try:
+                        outcome = None if future.cancelled() else future.result()
+                    except (OSError, ValueError):
+                        outcome = None
+                    if isinstance(outcome, torznab_search.ReviewedResult) and indexers_current():
+                        indexer_rows = outcome.rows
+                        indexer_coverage = ("complete" if outcome.complete else
+                                            "incomplete" if outcome.attempted else "not_checked")
+                        if on_source is not None and indexer_rows:
+                            on_source("torznab", [row.copy() for row in indexer_rows[:cap]])
+                    continue
                 outcome = None if future.cancelled() else future.result()
                 if outcome is None:  # runtime declined expired work before entry
                     failures[provider] = LinkError(504, "Magnet search timed out.")
@@ -1239,7 +1293,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         for provider, future in futures.items():
-            if future in pending:
+            if future in pending and provider != "torznab":
                 failures[provider] = LinkError(504, "Magnet search timed out.")
         unique = {}
         partial_sources = set()
@@ -1261,16 +1315,22 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                     registry.record(provider, success=False)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if indexer_snapshot and not indexers_current():
+            indexer_rows, indexer_coverage = (), "not_checked"
+        for row in indexer_rows:
+            unique.setdefault(row["id"], row)
         for row in retained_rows:
             unique.setdefault(row["id"], row)
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if not unique and failure is not None:
             raise failure
-        return MagnetSearchResults(
+        answer = MagnetSearchResults(
             sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:cap],
             unavailable_sources=failures, partial_sources=partial_sources,
         )
+        answer.indexer_coverage = indexer_coverage
+        return answer
     finally:
         if scope is not None:
             scope.cancel()
@@ -1711,7 +1771,8 @@ class CommandProvider:
             found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                             registry=magnet_sources.Registry(), policy=policy,
                                             observe=magnet_catalogue.commit_observations,
-                                            cached=magnet_catalogue.cached_results, on_source=on_source)
+                                            cached=magnet_catalogue.cached_results, on_source=on_source,
+                                            indexer_registry=torznab_enrollment.Registry())
         except LinkError as exc:
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
@@ -1734,7 +1795,8 @@ class CommandProvider:
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
-        if not found.unavailable_sources and not found.partial_sources:
+        if (not found.unavailable_sources and not found.partial_sources
+                and found.indexer_coverage in (None, "complete")):
             _MAGNET_CACHE.put(key, found)
         self._warm_public_catalogue(policy)
         return found
