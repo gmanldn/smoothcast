@@ -145,6 +145,9 @@ class ReceiverStatusMixin:
                 port = None  # a waiting cast owns the stream now: nothing to retire
                 if event.kind == receiver_watch.FAILED:
                     _record_failure()
+            elif event.kind == receiver_watch.FINISHED and self._ab_replay_finished(
+                    port, event.item, event.stopped_at_receiver):
+                port = None  # the replay from A owns the stream now
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
                 youtube = native_youtube.video_id(event.item) is not None
