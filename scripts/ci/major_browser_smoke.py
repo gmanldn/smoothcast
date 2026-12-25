@@ -73,6 +73,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_update_restart_now_9048.py",
     "tests/test_resume_timeline_marker.py",
     "tests/test_youtube_more_results_browser.py",
+    "tests/test_find_movies_first_browser.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"

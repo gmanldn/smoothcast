@@ -37,6 +37,13 @@ def _show_custom_compressor(page):
     _frames(page)
 
 
+def _show_precision_tone(page):
+    """Master tone mirrors sit in the closed precision disclosure (#9494)."""
+    page.locator("#audioPanel details.audio-legacy-tone > summary").click()
+    page.locator("#audioSetting-strip_mode").wait_for(state="visible")
+    _frames(page)
+
+
 def _eventually(page, check, what, seconds=5.0):
     """Poll `check` so a loaded host's late echo is not read as a wiring failure."""
     waited = 0.0
@@ -66,6 +73,7 @@ def _saved(page, key, value):
 def test_every_choice_and_boolean_routes_exactly_once(tab):  # noqa: F811
     page = tab()
     open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
+    _show_precision_tone(page)
     for key, item in _controls().items():
         control = _mirror(page, key)
         if item["kind"] == "choice":
@@ -88,6 +96,7 @@ def test_every_choice_and_boolean_routes_exactly_once(tab):  # noqa: F811
 def test_every_numeric_slider_has_preview_bounds_step_and_single_commit(tab):  # noqa: F811
     page = tab()
     open_advanced(page)  # artisan controls sit behind Advanced… (#8362)
+    _show_precision_tone(page)
     _show_custom_compressor(page)
     for key, item in _controls().items():
         if item["kind"] != "number":

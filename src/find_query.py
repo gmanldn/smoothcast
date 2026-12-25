@@ -61,6 +61,17 @@ def archive_clause(field: str, term: str) -> str:
     return f'{field}:"{term}"'
 
 
+def title_order(query: str, title: object) -> int:
+    """Sort key: same title, then every word in the title, then a near title, then the rest."""
+    wanted = set(re.findall(r"[^\W_]+", query.casefold()))
+    identity = title_identity_rank(query, title)
+    if identity == 2:
+        return 0
+    if wanted and isinstance(title, str) and wanted <= set(re.findall(r"[^\W_]+", title.casefold())):
+        return 1
+    return 2 if identity else 3
+
+
 def title_identity_rank(query: object, title: object) -> int:
     """2: same normalised title; 1: possible edition/typo; 0: related only.
 

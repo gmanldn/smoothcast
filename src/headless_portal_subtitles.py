@@ -1,7 +1,6 @@
 """The room page's subtitle controls for a film on the headless cast (#8526)."""
 from __future__ import annotations
 
-from cast_receiver_subtitles import OFF
 from portal_errors import PortalRequestError
 import subtitle_delay
 import track_choices
@@ -33,6 +32,7 @@ class HeadlessSubtitlesMixin:
         selected = track_choices.track_id(item, generation, "subtitle", view["selected"])
         published = track_choices.describe(item, generation, rows,
                                            selected={"subtitle": selected})["subtitle"]
+        from cast_receiver_subtitles import OFF  # first use: it loads the whole streamer
         showing = view["selected"] != OFF
         return {"subtitle_tracks": published, "selected_subtitle_track": selected,
                 "subtitle_explicit_off": True, "can_select_subtitle_track": True,

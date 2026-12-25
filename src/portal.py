@@ -87,6 +87,7 @@ import portal_flows
 import portal_survey
 import portal_survey_panel
 import portal_audio_panel
+import portal_audio_scope
 import portal_page_template
 import portal_pane_builds
 import portal_video_panel
@@ -291,7 +292,7 @@ def page_build() -> str:
     return version.__version__ + "-" + hashlib.sha256(
         (_page_template() + portal_screen_page.panel_html() + portal_mesh_panel.panel_html()
          + portal_network_panel.panel_html() + portal_pool_panel.panel_html()
-         + portal_audio_panel.panel_html() + portal_video_panel.panel_html()
+         + portal_audio_panel.panel_html() + portal_audio_scope.panel_html() + portal_video_panel.panel_html()
          + portal_survey_panel.panel_html() + shortcut_map.browser_json()
          + portal_pwa.REGISTER_HEAD + portal_accents.literal()
          + sender_companion_files.OFFER_SCRIPT).encode("utf-8")
@@ -328,7 +329,7 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
     markup = markup.replace("<!--SC_SCREENS_PANEL-->", portal_screen_page.panel_html(), 1)
     markup = markup.replace(dashboard_close, portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
-                            + portal_video_panel.panel_html() + portal_survey_panel.panel_html()
+                            + portal_audio_scope.panel_html() + portal_video_panel.panel_html() + portal_survey_panel.panel_html()
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
