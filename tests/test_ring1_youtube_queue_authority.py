@@ -1,10 +1,13 @@
 """Only the SmoothCast queue decides what follows a YouTube video (#9372)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import cast_receiver_port
 import headless_owner
+import headless_portal
 import native_youtube as yt
 import receiver_watch as rw
 from test_ring1_native_youtube import ITEM, OTHER, NativeReceiver, Status, status
@@ -31,22 +34,30 @@ UP_NEXT = {
     "idle without reason": [at(600, state="IDLE")],
     "interrupted by up-next": [at(600, state="IDLE", idle_reason="INTERRUPTED")],
     "replayed by the app": [at(0, media=2)],
+    "clock reset while buffering": [at(0, state="BUFFERING"), pick()],
     "finished then autoplay, redelivered": [status("IDLE", idle_reason="FINISHED"), pick(),
                                             status("IDLE", idle_reason="FINISHED")],
 }
 
 
+class NotingStatus(Status):
+    def note_length(self, item, seconds):
+        self.watch.note_length(item, seconds)
+
+
 class Room:
-    def __init__(self, items, autonext):
+    def __init__(self, items, autonext, length=FILM):
         self.receiver, self.statuses = NativeReceiver(), []
         self.ended = []
         self.receiver.end_youtube = lambda: self.ended.append(True)
         self.owner = headless_owner.HeadlessOwner(
             port=self.receiver, settings=lambda: {"autonext": autonext},
-            status=lambda cb: self.statuses.append(Status(cb)) or self.statuses[-1])
+            status=lambda cb: self.statuses.append(NotingStatus(cb)) or self.statuses[-1])
         for item in items:
             assert self.owner.handle("queue.add", {"media": item})["accepted"]
         assert self.owner.handle("play", {"media": items[0]})["accepted"]
+        if length:
+            self.owner.note_length(items[0], length)  # as the room status does
 
     def feed(self, *samples):
         for info in samples:
@@ -95,6 +106,10 @@ def test_a_new_app_session_after_the_end_is_left_alone():
 
 ADVERTS = {
     "pre-roll": [at(0, 6), at(5, 6), at(0), at(100)],
+    "pre-roll, then a new media session": [at(0, 6), at(5, 6), at(0, media=2)],
+    "pre-roll, idle without reason": [at(0, 6), at(6, 6, "IDLE"), at(0)],
+    "pre-roll finishing": [at(0, 6), at(6, 6, "IDLE", idle_reason="FINISHED"), at(0)],
+    "30s pre-roll, idle": [at(0, 30), at(25, 30, "IDLE"), at(0)],
     "previous video's length first": [at(0, 6174), at(1, 225), at(200, 225)],
     "mid-roll": [at(300), at(0, 15), at(14, 15), at(301)],
     "mid-roll finishing": [at(300), at(14, 15), at(15, 15, "IDLE", idle_reason="FINISHED"), at(301)],
@@ -106,8 +121,20 @@ ADVERTS = {
 @pytest.mark.parametrize("samples", ADVERTS.values(), ids=ADVERTS)
 def test_adverts_never_advance_or_lose_the_video(samples):
     room = Room([ITEM, SECOND], True)
+    # A changed media session is still a lost session mid-video (pinned): never an advance.
     room.feed(*samples)
-    assert room.loads == [ITEM] and room.playing == ITEM and not room.ended
+    changed = any(info["media_session_id"] != 1 for info in samples)
+    assert room.loads == [ITEM] and room.playing == (None if changed else ITEM) and not room.ended
+
+
+@pytest.mark.parametrize("ending, loads", [
+    ([at(600, state="IDLE", idle_reason="FINISHED")], [ITEM, SECOND]),
+    ([pick()], [ITEM]),
+], ids=["finished still advances", "a changed video stays unconfirmed"])
+def test_without_a_catalogue_length_only_a_finish_advances(ending, loads):
+    room = Room([ITEM, SECOND], False, length=None)
+    room.feed(*NEAR_END, *ending)
+    assert room.loads == loads
 
 
 def test_late_status_of_the_previous_video_does_not_disturb_the_next():
@@ -121,6 +148,7 @@ def test_late_status_of_the_previous_video_does_not_disturb_the_next():
 def test_playhead_projects_sparse_status_and_ignores_redelivery():
     now = [0.0]
     head = yt.Playhead(clock=lambda: now[0])
+    head.note(FILM)
     head.observe(at(0, status_stamp=1.0))
     now[0] = 595.0
     head.observe(at(0, status_stamp=1.0))  # a volume change republishes it
@@ -147,3 +175,30 @@ def test_cast_port_closes_only_our_youtube_app_session(monkeypatch, info, closed
     port._youtube_session = yt.session(status())
     monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: info)
     assert port.end_youtube() is closed and bool(quits) is closed
+
+
+def test_room_status_hands_the_catalogue_length_to_the_watch():
+    calls = []
+
+    def read(item):
+        calls.append(("read", item))
+        raise StopIteration
+
+    host = SimpleNamespace(
+        owner=SimpleNamespace(
+            room=SimpleNamespace(snapshot=lambda: {"playback": {
+                "owner": "core", "status": "playing", "item": ITEM, "position": 0.0}}),
+            note_length=lambda item, seconds: calls.append(("note", item, seconds)),
+            playback_duration=read),
+        queue=[], _youtube_metadata=SimpleNamespace(
+            sync=lambda _items: None, view=lambda _item: {"duration": FILM}))
+    with pytest.raises(StopIteration):
+        headless_portal.HeadlessPortalHost.status(host)
+    assert calls == [("note", ITEM, FILM), ("read", ITEM)]
+
+
+def test_the_daemon_status_feed_forwards_the_length():
+    status_feed = rw.ReceiverStatus(lambda event: None)
+    status_feed.watch.arm(ITEM)
+    status_feed.note_length(ITEM, FILM)
+    assert status_feed.watch._head.known == FILM

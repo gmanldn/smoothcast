@@ -153,6 +153,12 @@ class ReceiverWatch:
             self._require_content = require_content_identity
             self._reset()
 
+    def note_length(self, item: str, seconds: float) -> None:
+        """The catalogue length of the armed video: how its end is recognised."""
+        with self._lock:
+            if item == self._item:
+                self._head.note(seconds)
+
     def bind_content(self, content: str, *, generation: int) -> bool:
         """Bind the actual HLS URL before LOAD; a superseded worker cannot rebind."""
         with self._lock:
@@ -325,10 +331,11 @@ class ReceiverWatch:
             self._head.observe(info or {})
             return None
         reason = str((info or {}).get("idle_reason") or "").upper()
-        if reason in ("", "INTERRUPTED") and self._head.ended():
+        if reason in ("", "FINISHED", "INTERRUPTED") and not self._head.ended():
+            if self._head.advert(info or {}):
+                return None  # an advert finished, not our video
+        elif reason in ("", "INTERRUPTED"):
             return self._idle_event({"idle_reason": "FINISHED"})
-        if reason == "FINISHED" and self._head.advert(info or {}) and not self._head.ended():
-            return None  # an advert finished, not our video
         return self._idle_event(info)
 
     def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
@@ -375,12 +382,21 @@ class ReceiverStatus:
         self.watch.arm(item, generation=generation,
                        require_content_identity=require_content_identity)
 
+    def note_length(self, item: str, seconds: float) -> None:
+        """The catalogue length of the armed video: how its end is recognised."""
+        with self._lock:
+            if item == self._item:
+                self._head.note(seconds)
+
     def bind_content(self, content: str, *, generation: int) -> bool:
         return self.watch.bind_content(content, generation=generation)
 
     def observe_samples(self, on_sample: Callable[[dict | None, bool], None]) -> None:
         """Route our stream's status samples (``ReceiverWatch.on_sample``)."""
         self.watch.on_sample = on_sample
+
+    def note_length(self, item: str, seconds: float) -> None:
+        self.watch.note_length(item, seconds)
 
     def disarm(self) -> None:
         self.watch.disarm()

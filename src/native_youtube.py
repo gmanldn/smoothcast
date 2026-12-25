@@ -161,45 +161,49 @@ class Playhead:
     """Where our own video has got to, to tell the app's up-next from a person's pick.
 
     The app reports an advert under the video's own id with the advert's length,
-    and may first report the previous video's length."""
+    so only the catalogue length can say that the video has ended."""
 
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
-        self.length = self.position = self._seen = None
+        self.known = self.length = self.position = self._seen = None
         self._at, self._playing = 0.0, False
+
+    def note(self, seconds: float) -> None:
+        self.known = _seconds(seconds) or self.known
 
     def _now_at(self) -> float | None:
         if self.position is None or not self._playing:
             return self.position
         return self.position + max(0.0, self.clock() - self._at)
 
-    def observe(self, info: dict) -> None:
+    def advert(self, info: dict) -> bool:
+        """This status's length is not the video's."""
         length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
-        state = info.get("player_state")
+        if length is None or (position is not None and position > length + SLACK):
+            return False  # no length, or one that playback has already passed
+        if self.known:
+            return abs(length - self.known) > SLACK
+        reached = self._now_at()  # without a catalogue length only a mid-roll is certain
+        return bool(self.length and length < self.length - SLACK
+                    and reached is not None and reached > length + SLACK)
+
+    def observe(self, info: dict) -> None:
+        position, state = _seconds(info.get("current_time")), info.get("player_state")
         stamp = info.get("status_stamp")
         if stamp is not None:  # a redelivered status says nothing new
             if (stamp, position, state) == self._seen:
                 return
             self._seen = (stamp, position, state)
-        if position is not None:
-            if length is not None and position > length + SLACK:
-                length = None
-            if self.length is not None and position > self.length + SLACK and length is None:
-                self.length = None
         reached = self._now_at()
-        if (length is not None and self.length is not None and length < self.length - SLACK
-                and reached is not None and reached > length + SLACK):
-            self.position, self._playing = reached, False  # mid-roll: the video is waiting
+        if self.advert(info):
+            self.position, self._playing = reached, False  # the video is waiting
             return
-        self.length = length or self.length
-        self.position = reached if position is None else position
+        self.length = _seconds(info.get("duration")) or self.length
+        if position is None or (state == "BUFFERING" and reached is not None and position < reached):
+            position = reached  # a buffering app briefly reports zero
+        self.position = position
         self._at, self._playing = self.clock(), state == "PLAYING"
-
-    def advert(self, info: dict) -> bool:
-        """This status's length is not the video's."""
-        length = _seconds(info.get("duration"))
-        return bool(length and self.length and length < self.length - SLACK)
 
     def ended(self) -> bool:
         reached = self._now_at()
-        return bool(self.length and reached is not None and reached >= self.length - END_WINDOW)
+        return bool(self.known and reached is not None and reached >= self.known - END_WINDOW)

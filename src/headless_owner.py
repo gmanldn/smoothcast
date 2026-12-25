@@ -259,6 +259,13 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         """True while a LOAD is still preparing (probe, encoder, receiver handshake)."""
         return not self._load_idle.is_set()
 
+    def note_length(self, media: str, seconds: float) -> None:
+        """A catalogue length, so an advert's cannot stand in for the video's."""
+        for target in (self._port, self._status):
+            note = getattr(target, "note_length", None)
+            if note is not None and seconds:
+                note(media, seconds)
+
     def playback_duration(self, media: str) -> float:
         """Read the current LOAD's duration without waiting on the receiver."""
         generation = self._load_generation
