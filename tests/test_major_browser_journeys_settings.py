@@ -682,3 +682,37 @@ def test_list_search_rows_drive_find_one_title_at_a_time(tmp_path, monkeypatch):
             host.assert_clean()
     finally:
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_torrent_subscreen_is_separate_and_keeps_unsaved_draft(width):
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            assert page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#hostSettingsControls").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            limit = page.locator("#magnetSettingLimit")
+            limit.wait_for(state="visible")
+            page.wait_for_function("() => !document.getElementById('magnetSettingsSave').disabled")
+            previous = limit.input_value()
+            draft = "13" if previous != "13" else "14"
+            limit.fill(draft)
+            _select_group(page, "tmdbPanel")
+            assert page.locator("#tmdbPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert limit.input_value() == draft
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            limit.fill(previous)
+            host.assert_clean()
+    finally:
+        room.close()
