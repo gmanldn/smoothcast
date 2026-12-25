@@ -686,7 +686,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room.expire_inactive(self.clock())
 
     def host_allowed(self, host: str) -> bool:
-        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host))
+        import superquiz_name  # first use: keep it off the start-up import path
+        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host)
+                               or superquiz_name.is_superquiz_host(host))
 
     def origin_allowed(self, origin: str, host: str) -> bool:
         try:
@@ -1193,7 +1195,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not lan_guard.is_lan_address(self.client_address[0]):
             self.send_error(403)
             return False
-        return True
+        import superquiz_name
+        return superquiz_name.admit(self)
 
     def handle_one_request(self) -> None:
         import portal_route_label
