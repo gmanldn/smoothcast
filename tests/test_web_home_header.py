@@ -264,7 +264,8 @@ def test_bold_room_masthead_preserves_visible_controls_at_phone_and_desktop_widt
                         assert abs(result["home"]["top"] - result["mark"]["top"]) <= 8, case
                         assert result["now"]["top"] >= result["home"]["bottom"] - 1, case
                     # Independent, owner-approved geometry, not derived from CSS.
-                    expected_height = (112 if (width <= 960 and (update or transfer))
+                    expected_height = (100 if width <= 560 and (update or transfer or playing)  # #9626
+                                       else 112 if (width <= 960 and (update or transfer))
                                        or (width <= 760 and playing)
                                        else 76 if width <= 560 else 92)
                     assert abs(result["bar"]["height"] - expected_height) <= 1, (case, result["bar"])

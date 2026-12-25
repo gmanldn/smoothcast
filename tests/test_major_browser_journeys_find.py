@@ -89,7 +89,8 @@ def _group(page, name: str):
 def _search(ann: Guest) -> None:
     ann.page.locator("#magnetSearch").click()
     ann.page.locator("#magnetSearchStatus").filter(has_text="catalogue results").wait_for(timeout=8000)
-    assert "Search limited to reviewed Internet Archive and curated WebTorrent catalogues" in ann.page.locator("#magnetSearchStatus").inner_text()
+    status = ann.page.locator("#magnetSearchStatus").inner_text()
+    assert "Copy a magnet; no qualified download worker available." in status, status
 
 
 def test_find_torrent_groups_work_by_keyboard_on_a_320px_phone():
