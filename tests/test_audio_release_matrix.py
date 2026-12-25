@@ -29,7 +29,7 @@ def _render(source: str, chain: list[str], seconds: float = 2.0) -> "np.ndarray"
     af = ["-af", ",".join(chain)] if chain else []
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", source, "-t", str(seconds),
            *af, "-f", "f32le", "-ac", "1", "-ar", str(RATE), "-"]
-    return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, dtype="<f4")
+    return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout, dtype="<f4")
 
 
 def _gain_db(freq: float, chain: list[str], level_db: float = -30.0) -> float:
@@ -95,12 +95,12 @@ def test_a_single_active_stage_never_leaves_the_limiter_off():
 
 # ---- per-stage measured response ---------------------------------------------------------
 @needs_ffmpeg
-def test_parametric_peak_boost_is_measured_relative_to_the_headroom_preamp():
+def test_parametric_peak_boost_reaches_the_output_without_a_preamp():
     chain = parametric_eq.filter_args("custom", [parametric_eq.band("peak", 1000, 6, 1.0)]
                                       + [parametric_eq.band("peak", 3000, 0)] * 5)
     at_centre, away = _gain_db(1000, chain), _gain_db(100, chain)
     assert at_centre - away == pytest.approx(6.0, abs=0.7)
-    assert away == pytest.approx(-6.0, abs=0.7)            # preamp offsets the boost
+    assert away == pytest.approx(0.0, abs=0.7)             # no preamp since #9382
 
 
 @needs_ffmpeg
