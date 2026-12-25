@@ -12,6 +12,8 @@ so the command seam stays small.
 """
 from __future__ import annotations
 
+import time
+
 import error_log
 import headless_recovery
 import native_youtube
@@ -28,6 +30,8 @@ def _record_failure() -> None:
     the owner: that module imports this one."""
     import install_store  # deferred: keeps the owner importable without the store
     install_store.record_event("cast_failed")
+
+ADVANCE_GRACE = 3.0  # seconds: a page's status poll plus a person's reaction
 
 
 class ReceiverStatusMixin(YouTubeReattachMixin):
@@ -51,6 +55,7 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         self._recovery_evidence = None  # private; never part of room status
         self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
         self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
+        self._advanced_at = float("-inf")  # when the queue last moved on by itself
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -158,6 +163,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                     event.item, items, {**self.settings(), "autonext": True} if youtube else self.settings(),
                     successor=self.room.successors.after(event.item, items))
                 if following:
+                    if youtube and native_youtube.video_id(following) is None:
+                        getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays meanwhile
                     self._advance_locked(port, following, 0)
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
@@ -191,7 +198,13 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
 
     def _advance_locked(self, port, media: str, failures: int) -> None:
         self._auto_load = (self._load_generation + 1, failures)
+        if media != self.room.snapshot()["playback"]["item"]:  # repeat-one moves nowhere
+            self._advanced_at = time.monotonic()  # before the room names the new item
         self._play(port, media)
+
+    def just_advanced(self) -> bool:
+        """A Next now was aimed at the item the queue has only just left."""
+        return time.monotonic() - self._advanced_at < ADVANCE_GRACE
 
     def _skip_failed_locked(self, port, media: str) -> bool:
         """A LOAD the queue chose was refused: play what follows it, bounded. True when

@@ -237,6 +237,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
             "The receiver did not accept this media. Check the TV and try again.")
 
     def _step(self, offset: int) -> None:
+        if offset > 0 and self.owner.just_advanced():
+            return  # this Next meant the item the queue just left
         queue, current = self.queue, self.now_playing
         if current in queue:
             index = queue.index(current) + offset

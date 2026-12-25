@@ -79,6 +79,8 @@ class StatusFeed:
                     self._watch.feed(self._read(device), feed_token=token)
                 continue
             if not self._suspect.wait(0.5):
+                if self._watch.short_end_held and not scope.wait(self._confirm_interval):
+                    self._watch.feed(self._read(device), feed_token=token)
                 continue
             self._suspect.clear()
             while not scope.wait(self._confirm_interval) and self._watch.item is not None:
