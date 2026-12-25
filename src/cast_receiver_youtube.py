@@ -157,6 +157,7 @@ class CastReceiverYouTubeMixin:
             def read():
                 return self._own_backend("info")(device, timeout=2)
 
+            self._late.cancel()  # about to be sent: no late STOP may follow into it
             info = native_youtube.launch(self._cast, video, read, cancel)
             if info is None or (cancel is not None and cancel.is_set()):
                 return False
