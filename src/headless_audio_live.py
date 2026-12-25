@@ -153,6 +153,14 @@ class AudioLiveMixin:
             return None
         return port, state["item"], self._load_generation
 
+    def _playhead(self, port, item: str) -> float | None:
+        """Where the TV is now; the last reported position may be seconds old, or the start."""
+        shown = getattr(port, "playback_display", None)
+        display = shown(item) if shown is not None else None
+        if display is not None and display[0] is not None and display[2] == "PLAYING":
+            return display[0]
+        return port.position()
+
     def _apply_audio(self, attempts: int) -> None:
         with self._lock:
             due = self._audio_due_locked(attempts)
@@ -164,7 +172,7 @@ class AudioLiveMixin:
             if self._audio_due_locked(attempts) != due or live == "":
                 return  # something newer happened, or the TV is no longer on our stream
             port, item, _generation = due
-            position = port.position() if live == "PLAYING" else None
+            position = self._playhead(port, item) if live == "PLAYING" else None
             if position is None:  # paused or unreadable TV; never restart at 0
                 self._arm_audio_locked(attempts - 1)
             else:
