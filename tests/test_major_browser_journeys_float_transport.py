@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+import peer_discovery
 import room_policy
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 
@@ -124,5 +125,66 @@ def test_view_only_guest_gets_no_bar(tmp_path):
             ann = _join(browser, room, (390, 800))
             ann.page.wait_for_function("() => document.getElementById('state').textContent.trim() === 'Playing'")
             assert ann.page.locator("#floatBar").is_hidden()
+    finally:
+        room.close()
+
+
+class _Peers:
+    """Stands in for LAN discovery: real validation and public rows, no network."""
+
+    def __init__(self):
+        self.rows = []
+
+    def add(self, letter, name, *, playing, version="1", host=20):
+        peer = peer_discovery.parse_peer(letter * 32, "den", version, "room", [f"192.168.1.{host}"], 8080,
+                                         now=0.0, playing="1" if playing else "0")
+        row = peer.public()
+        row["name"] = name  # a name discovery would refuse must still render inert
+        self.rows = [r for r in self.rows if r["id"] != row["id"]] + [row]
+
+    def snapshot(self):
+        return [dict(row) for row in self.rows]
+
+
+@VIEWPORTS
+def test_idle_room_links_to_a_playing_room_and_offers_no_control(viewport):
+    room = Room(FILES)
+    hostile = "<img src=x onerror=window.__pwned=1>"
+    try:
+        peers = room.server.peer_directory = _Peers()
+        peers.add("a", "quiet-room", playing=False)
+        peers.add("b", "old-room", playing=True, version="2")
+        with chromium() as browser:
+            ann = _join(browser, room, viewport)
+            page, app = ann.page, room.app
+            bar, remote = page.locator("#floatBar"), page.locator("#floatBar [data-float-peer]")
+            page.wait_for_function("() => document.querySelectorAll('#peers li a').length === 1")
+            assert bar.is_hidden(), "a quiet or incompatible room is not offered"
+
+            peers.add("c", hostile, playing=True, host=30)
+            app._changed()
+            remote.wait_for(state="visible")
+            link = remote.locator("a")
+            assert remote.locator("span").text_content() == "Playing in " + hostile
+            assert link.text_content() == "Open " + hostile
+            assert link.get_attribute("href") == "http://192.168.1.30:8080/"
+            assert link.get_attribute("rel") == "noopener noreferrer"
+            assert page.locator("#floatBar img").count() == 0
+            assert page.evaluate("() => window.__pwned") is None
+            assert page.locator("#floatBar button:visible").count() == 0, "no control of another room"
+            box = remote.bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= viewport[0]
+            assert link.bounding_box()["height"] >= 44
+
+            app._cast_path(FILES[0], 0.0)  # this room's own session takes the bar back
+            page.locator('#floatBar [data-float="stop"]:enabled').wait_for()
+            assert remote.is_hidden()
+            page.locator('#floatBar [data-float="stop"]').click()
+            remote.wait_for(state="visible")
+
+            peers.add("c", "den", playing=False, host=30)
+            app._changed()
+            bar.wait_for(state="hidden")
+            ann.assert_clean()
     finally:
         room.close()
