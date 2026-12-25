@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 import guest_messages
 from headless_mesh_cast import HeadlessMeshCastMixin
+from headless_portal_subtitles import SUBTITLE_OPERATIONS, HeadlessSubtitlesMixin
 from headless_portal_youtube import HeadlessYouTubeMixin
 from headless_takeover import Caster
 import portal_cast_upload
@@ -23,7 +24,7 @@ from settings import RoomSettings
 TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
-class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
+class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYouTubeMixin):
     """Operation dispatch, host settings and upload casting."""
 
     def dispatch(self, scheduler) -> Callable[[str, dict], object]:
@@ -152,6 +153,8 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):
             return self._cast_upload(payload)
         if operation == "status":
             return self.status()
+        if operation in SUBTITLE_OPERATIONS:
+            return self._subtitle_command(operation, payload)
         if operation in TRANSPORT_OPERATIONS:
             return self._transport(operation, payload)
         if operation == "recover":  # the room page's one-click recovery (#3579, #3062)

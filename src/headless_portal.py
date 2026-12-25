@@ -255,13 +255,15 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
     def status(self) -> dict:
         room = self.owner.room.snapshot()["playback"]
         active = room["owner"] == "core" and room["status"] != "idle"
-        confirmed = self.owner.playback_duration(room["item"]) if active else 0.0
         item = room["item"]
         self._youtube_metadata.sync(([item] if active and item not in self.queue else []) + self.queue)
+        youtube = self._youtube_metadata.view(item) if active else {}
+        if youtube.get("duration"):
+            self.owner.note_length(item, youtube["duration"])
+        confirmed = self.owner.playback_duration(item) if active else 0.0
         queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
-        youtube = self._youtube_metadata.view(item) if active else {}
         title = youtube.get("title") or (up_next_title(item, loaded[1] if loaded else None, name) if item else "")
         display = self.owner.playback_display(item) if active else None
         position, rate, observed = display if display is not None else (room["position"], 1.0, None)
@@ -335,6 +337,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
+        if active and external is None and not starting:
+            doc.update(self._subtitle_status(item))
         self._publish_preview(doc, room["item"] if active else None)
         return doc
 

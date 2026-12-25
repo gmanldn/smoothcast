@@ -849,15 +849,22 @@ _WEBTORRENT_FILMS = (
 )
 
 
-def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
-                        deadline: float) -> list[dict]:
+def _publisher_title_matches(text: str, title: str) -> bool:
+    """Match only reviewed titles; spelling relevance never establishes availability."""
     terms = set(re.findall(r"[^\W_]+", text.casefold()))
     if not terms:
-        return []
+        return False
+    return (terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
+            or find_query.title_relevance_rank(text, title) > 0
+            or find_query.title_identity_rank(text, title) > 0)
+
+
+def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
+                        deadline: float) -> list[dict]:
     results = []
     failure = None
     for title, slug, digest in _WEBTORRENT_FILMS:
-        if not terms.issubset(set(re.findall(r"[^\W_]+", title.casefold()))):
+        if not _publisher_title_matches(text, title):
             continue
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -948,6 +955,17 @@ def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
     return True
 
 
+def _archive_candidate_deadline(deadline: float, remaining: int) -> float:
+    """Give up to three remaining candidates a fair share of source time.
+
+    A slow metadata fetch must not spend all the time reserved for later
+    candidates. Recalculate after each response; fast candidates leave their
+    unused time for the rest. Never extend the original deadline.
+    """
+    now = time.monotonic()
+    return min(deadline, now + max(1.0, (deadline - now) / min(3, remaining)))
+
+
 def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
@@ -992,7 +1010,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         partial = True
     results = []
     seen = set()
-    for candidate in _rank_archive_candidates(rows, text):
+    candidates = _rank_archive_candidates(rows, text)
+    for index, candidate in enumerate(candidates):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -1001,7 +1020,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
         try:
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
@@ -1077,7 +1097,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         partial = True
     results = []
     seen = set()
-    for candidate in _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]:
+    candidates = _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]
+    for index, candidate in enumerate(candidates):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -1086,7 +1107,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
         try:
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
@@ -1131,11 +1153,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
         for provider, budget in plan:
             search = adapters[provider]
-            if provider == "webtorrent":
-                terms = set(re.findall(r"[^\W_]+", text.casefold()))
-                if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
-                                        for title, _, _ in _WEBTORRENT_FILMS):
-                    continue
+            if provider == "webtorrent" and not any(
+                    _publisher_title_matches(text, title) for title, _, _ in _WEBTORRENT_FILMS):
+                continue
             if registry is not None and not registry.ready(provider):
                 failures[provider] = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
                 continue
@@ -1653,15 +1673,41 @@ class CommandProvider:
         self._refresh_trackers()
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if cached is not None:
+            if on_source is None:
+                self._warm_public_catalogue(policy)
+                return MagnetSearchResults(cached)
+            # An explicit streamed Find is a refresh, not a ten-minute
+            # suppression of live discovery. The cache remains advisory:
+            # the final response is built from the canonical live/retained lane.
+            on_source("retained", cached[:policy["result_limit"]])
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            self._warm_public_catalogue(policy)
-            return MagnetSearchResults(cached)
-        found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                        registry=magnet_sources.Registry(), policy=policy,
-                                        observe=magnet_catalogue.commit_observations,
-                                        cached=magnet_catalogue.cached_results, on_source=on_source)
+        try:
+            found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
+                                            registry=magnet_sources.Registry(), policy=policy,
+                                            observe=magnet_catalogue.commit_observations,
+                                            cached=magnet_catalogue.cached_results, on_source=on_source)
+        except LinkError as exc:
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+            if (on_source is None or not cached or exc.status not in (429, 502, 503, 504)
+                    or magnet_sources.Policy().read() != policy):
+                raise
+            # The streamed retained event was advisory. If the refresh could
+            # not complete, keep that same policy's still-valid observations
+            # even when the durable catalogue has not caught up. Do not renew
+            # the cache TTL or claim a fresh swarm observation.
+            retained = _MAGNET_CACHE.get(key)
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+            if not retained:
+                raise
+            return MagnetSearchResults(retained[:policy["result_limit"]],
+                                       unavailable_sources=tuple(name for name in magnet_sources.ORIGINS
+                                                                 if policy.get(name) is True))
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)

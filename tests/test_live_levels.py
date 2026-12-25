@@ -79,7 +79,7 @@ class _FakeMonitor:
         self.sample = None
         self.stopped = False
 
-    def start(self, path, chain, *, offset=0.0, audio_track_index=0):
+    def start(self, path, chain, *, offset=0.0, audio_track_index=0, reference=None):
         self.started.append((str(path), tuple(chain), offset, audio_track_index))
 
     def sample_at(self, position):

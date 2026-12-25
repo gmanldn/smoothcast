@@ -2,8 +2,19 @@
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
 import re
+import socket
+import threading
 import time
 from urllib.parse import urlencode
+
+
+def _interrupt(wire):
+    # HTTPConnection may relinquish its socket when Connection: close is
+    # received. The response file still owns that wire until it is closed.
+    try:
+        wire.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
 
 
 @dataclass(frozen=True)
@@ -47,10 +58,17 @@ class LocalEndpoint:
             return min(2.0, seconds)
 
         conn = connection("127.0.0.1", self.port, timeout=remaining())
+        timer = response = None
         try:
             conn.connect()
-            if conn.sock is not None:
-                conn.sock.settimeout(remaining())
+            wire = conn.sock
+            if wire is not None:
+                wire.settimeout(remaining())
+                # Socket timeouts are idle timeouts, not absolute request
+                # deadlines. Interrupt buffered HTTP header/chunk reads too.
+                timer = threading.Timer(max(0.0, deadline - clock()), _interrupt, (wire,))
+                timer.daemon = True
+                timer.start()
             conn.request("GET", target, headers={"Accept": "application/xml", "Connection": "close"})
             if conn.sock is not None:
                 conn.sock.settimeout(remaining())
@@ -80,4 +98,11 @@ class LocalEndpoint:
             # The request target contains credentials; never propagate underlying details.
             raise OSError("Local Torznab request failed") from None
         finally:
-            conn.close()
+            if timer is not None:
+                timer.cancel()
+                timer.join()
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                conn.close()

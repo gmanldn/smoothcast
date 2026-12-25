@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover - optional browser dependency
 
 QUICK = "#dashboard #homePanel #playback #quickCastCard"
 OFFER = "#dashboard #homePanel #companionOffer"
-ACTIONS = ("uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle", "identifyExternal")
+ACTIONS = ("uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal")
 
 
 def _player() -> str:
@@ -85,7 +85,7 @@ def test_phone_keeps_the_row_under_the_transport_and_pairs_the_actions():
     assert phone, "phone layout for Cast & add"
     rules = phone.group(1) + "}"
     assert QUICK + ",#dashboard #homePanel #playback>#homeActions{order:1}" in rules
-    assert "#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}" in rules
+    assert "#dashboard #homePanel #playback>#livePlaybackExtras{order:2}" in rules
     assert QUICK + " .actions{grid-template-columns:repeat(2,minmax(0,1fr))}" in rules
     assert "border-top:var(--hair)" in rules and "border-bottom:0" in rules
     assert "#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}" in rules
@@ -153,7 +153,7 @@ BOXES = """() => {
   const box = (sel) => { const e = document.querySelector(sel); if (!e) return null;
     const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width}; };
   const all = (sel) => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect();
-    return {top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
+    return {id: e.id, top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
   return {card: box('#quickCastCard'), heading: box('#playbackHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
           transport: box('#playback .np-transport'), fine: box('#npFine'), actions: all('#quickCastCard .actions>*'),
           offer: box('#companionOffer'), offerHeading: box('#companionOffer h2'), offerCopy: box('#companionOffer p'),
@@ -184,6 +184,7 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     assert card["top"] < m["title"]["top"] < m["transport"]["top"]
     assert card["top"] - m["player"]["top"] < 70  # directly under the Now Playing heading
     assert len(actions) == 5 and len({round(a["top"]) for a in actions}) == 1  # one row
+    assert tuple(a["id"] for a in sorted(actions, key=lambda a: (round(a["top"]), a["left"]))) == ACTIONS
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1
     assert abs(card["left"] - actions[0]["left"]) <= 1 and abs(card["right"] - actions[-1]["right"]) <= 1
     # The wide nav is a rail whose items are taller than a button: the five actions only
@@ -205,6 +206,7 @@ def test_phone_live_pane_keeps_transport_first_and_pairs_the_actions(browser, mo
     actions = m["actions"]
     assert m["title"]["top"] < m["transport"]["top"] < m["card"]["top"]  # play/pause stays on the first screen
     assert m["card"]["bottom"] <= m["fine"]["top"] + 1  # options and diagnostics still close the card
+    assert tuple(a["id"] for a in sorted(actions, key=lambda a: (round(a["top"]), a["left"]))) == ACTIONS
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1  # label above the grid
     assert round(actions[0]["top"]) == round(actions[1]["top"]) < round(actions[2]["top"]) == round(actions[3]["top"])
     assert round(actions[0]["left"]) == round(actions[2]["left"]) < round(actions[1]["left"]) == round(actions[3]["left"])
@@ -237,3 +239,63 @@ def test_phone_companion_offer_stacks_copy_over_two_equal_answers(browser, monke
     assert round(answers[0]["top"]) == round(answers[1]["top"]) and abs(answers[0]["w"] - answers[1]["w"]) <= 3
     assert all(a["h"] >= 44 for a in answers) and answers[1]["right"] <= offer["right"]
     assert m["scrollWidth"] <= m["clientWidth"]
+
+
+def test_lower_live_disclosures_have_compact_and_expanded_layout_contract():
+    assert "display:flex;flex-wrap:wrap;align-items:flex-start" in _rule(
+        "#dashboard #homePanel #playback>#livePlaybackExtras")
+    assert "display:none" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details[hidden]")
+    assert "flex:1 0 100%" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details[open]")
+    assert "min-height:44px" in _rule("#dashboard #homePanel #playback #livePlaybackExtras>details>summary")
+
+
+@pytest.mark.parametrize("width", [1280, 390, 320])
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_lower_live_uses_width_and_only_expands_open_disclosure(browser, width, scheme):
+    page = browser.new_page(viewport={"width": width, "height": 900}, color_scheme=scheme)
+    try:
+        page.route("**/*", lambda route: route.abort())
+        page.set_content(portal._page(host_client=True).decode(), wait_until="domcontentloaded")
+        page.evaluate(REVEAL)
+        page.evaluate("""() => {
+          const local=document.getElementById('localPreview');
+          local.hidden=false;local.open=false;
+        }""")
+        measure = """() => {
+          const box=e=>{const r=e.getBoundingClientRect();return {
+              x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom};};
+          const extras=document.getElementById('livePlaybackExtras'),footer=document.getElementById('homeFooter');
+          const rows=el=>[...el.querySelectorAll(':scope > details:not([hidden])')].map(d=>({
+            ...box(d),summary:box(d.querySelector('summary')),open:d.open}));
+          return {extras:box(extras),footer:box(footer),items:rows(extras),room:rows(footer),
+              scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth};
+        }"""
+        m = page.evaluate(measure)
+        assert len(m["items"]) == len(m["room"]) == 3
+        for panel, items in ((m["extras"], m["items"]), (m["footer"], m["room"])):
+            assert all(i["summary"]["h"] >= 44 for i in items)
+            assert all(i["x"] >= panel["x"] - 1 and i["right"] <= panel["right"] + 1 for i in items)
+            assert not any(i["open"] for i in items)
+        assert m["scroll"] <= m["client"] + 1
+        if width == 1280:
+            assert len({round(i["y"]) for i in m["items"]}) == 1
+            assert len({round(i["y"]) for i in m["room"]}) == 1
+            assert m["extras"]["h"] <= 80 and m["footer"]["h"] <= 80
+        elif m["extras"]["w"] >= 264:
+            assert len({round(i["y"]) for i in m["items"]}) == 2
+            # layout-limit: two 44px disclosure rows plus spacing; 125px allows 37px of padding, gap and font slack
+            assert m["extras"]["h"] <= 125
+        page.locator("#npFine > summary").click()
+        expanded = page.evaluate(measure)
+        assert expanded["items"][1]["open"]
+        assert abs(expanded["items"][1]["w"] - expanded["extras"]["w"]) <= 1
+        assert expanded["scroll"] <= expanded["client"] + 1
+        page.locator("#npFine > summary").click()
+        page.evaluate("document.getElementById('localPreview').hidden=true")
+        hidden = page.evaluate(measure)
+        assert len(hidden["items"]) == 2
+        if width == 1280:
+            assert hidden["extras"]["h"] <= 80
+            assert hidden["items"][0]["w"] > m["items"][1]["w"]
+    finally:
+        page.close()

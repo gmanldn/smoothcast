@@ -155,13 +155,17 @@ def test_every_mirror_has_detailed_help_and_matching_slider_help(tab):  # noqa: 
         help_node = page.locator("#" + hint)
         text = help_node.text_content()
         assert text and item["description"] in text and "Default:" in text and "Applies" in text, key
-        assert control.get_attribute("title") == text, key
+        expected = text + " Unavailable now: the host setting is currently unavailable or being saved." if control.is_disabled() else text
+        assert control.get_attribute("data-tip") == text, key
+        assert control.get_attribute("title") == expected, key
         # The per-row Help disclosure is gone (#8362): the same text is the row tooltip, with the why-sentence.
         assert help_node.locator("..").get_attribute("title") == text and "Why use it:" in text, key
         if item["kind"] == "number":
             slider = page.locator('[data-audio-range="audioSetting-' + key + '"]')
             assert slider.get_attribute("aria-describedby") == hint, key
-            assert slider.get_attribute("title") == text, key
+            expected_slider = text + " Unavailable now: the host setting is currently unavailable or being saved." if slider.is_disabled() else text
+            assert slider.get_attribute("data-tip") == text, key
+            assert slider.get_attribute("title") == expected_slider, key
 
 
 def test_every_mirror_refuses_disabled_or_guest_host_even_on_synthetic_change(tab):  # noqa: F811
