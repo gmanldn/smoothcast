@@ -147,7 +147,9 @@ def test_connect_change_key_switch_and_remove_never_touch_the_network(registry, 
     assert ts.snapshot(registry) == {"available": True, "endpoints": [], "limit": MAX_ENDPOINTS,
                                      "ports": {"prowlarr": 9696, "jackett": 9117}}
     saved = ts.apply(body(port=port, api_key=f"  {KEY}\n"), registry)          # pasted with stray spaces
-    assert saved["endpoints"] == [{"service": "prowlarr", "indexer": "3", "port": port, "enabled": True}]
+    assert saved["endpoints"] == [{"service": "prowlarr", "indexer": "3", "port": port, "enabled": False}]
+    assert registry.active() == ()                                           # off until a test passes
+    assert ts.apply(body("enable", port=port), registry)["endpoints"][0]["enabled"] is True
     assert registry.active()[0].api_key == KEY
     assert ts.apply(body("disable", port=port), registry)["endpoints"][0]["enabled"] is False
     assert registry.read()[0].endpoint.api_key == KEY                           # a switch never touches the key
@@ -157,7 +159,7 @@ def test_connect_change_key_switch_and_remove_never_touch_the_network(registry, 
     ts.apply(body(service="jackett", indexer="internetarchive", port=9117, api_key=KEY), registry)
     assert [row["service"] for row in ts.snapshot(registry)["endpoints"]] == ["prowlarr", "jackett"]
     assert ts.apply(body("remove", port=port), registry)["endpoints"] == [
-        {"service": "jackett", "indexer": "internetarchive", "port": 9117, "enabled": True}]
+        {"service": "jackett", "indexer": "internetarchive", "port": 9117, "enabled": False}]
     assert indexer["paths"] == []
 
 
@@ -285,7 +287,7 @@ def test_the_routes_are_for_the_owner_only_and_never_return_a_key(rig, indexer, 
     saved = rig.request("POST", path, connect, cookie=host, csrf=host_csrf, origin=origin)
     replies.append(saved)
     assert saved[0] == 200 and decode(saved[1])["endpoints"] == [
-        {"service": "prowlarr", "indexer": "3", "port": port, "enabled": True}]
+        {"service": "prowlarr", "indexer": "3", "port": port, "enabled": False}]
     assert indexer["paths"] == []                                                              # saving asked nothing
     tested = rig.request("POST", path, body("test", port=port), cookie=host, csrf=host_csrf, origin=origin)
     replies.append(tested)
@@ -459,7 +461,7 @@ def test_a_keyless_app_survives_a_restart_in_the_private_list(registry):
     again = Registry(registry.path).read()
     assert [(e.endpoint.service, e.endpoint.indexer, e.endpoint.port, e.endpoint.api_key) for e in again] == [
         ("torznab", "torznab", 3333, ""), ("torznab", "hydra", 5076, KEY)]
-    assert ts.snapshot(registry)["endpoints"][0] == {"service": "torznab", "indexer": "torznab", "port": 3333, "enabled": True}
+    assert ts.snapshot(registry)["endpoints"][0] == {"service": "torznab", "indexer": "torznab", "port": 3333, "enabled": False}
     ts.apply(body("rotate", service="torznab", indexer="hydra", port=5076, api_key=""), registry)   # the app dropped its key
     assert Registry(registry.path).read()[1].endpoint.api_key == ""
 
@@ -542,7 +544,8 @@ ADDRESSES = [
     ("localhost:3333/torznab", {"service": "torznab", "port": 3333, "indexer": "torznab"}),
     ("https://localhost:5076/torznab/api?apikey=" + KEY, {"service": "torznab", "port": 5076, "indexer": "torznab", "key": KEY}),
     ("localhost:9696/3/api?apikey=short", {"service": "prowlarr", "port": 9696, "indexer": "3", "note": "not usable"}),
-    ("http://192.168.1.9:3333/torznab", {"service": "torznab", "port": 3333, "indexer": "torznab", "note": "names 192.168.1.9"}),
+    ("http://192.168.1.9:3333/torznab?apikey=" + KEY, {"problem": "names 192.168.1.9, which is not this computer"}),
+    ("localhost:9117/api/v2.0/indexers/%E0%A4%A/results/torznab?apikey=" + KEY, {"problem": "name cannot be used"}),
     ("localhost:9117", {"service": "jackett", "port": 9117, "indexer": "", "note": "not one indexer's"}),
     ("localhost:4000", {"service": "", "port": 4000, "indexer": "", "note": "not one indexer's"}),
     ("http://localhost:9117/api/v2.0/indexers/all/results/torznab/", {"problem": "Jackett's combined feed"}),
@@ -574,3 +577,14 @@ def test_the_address_reader_fills_the_boxes_or_says_what_is_wrong():
         assert ("note" in want) == bool(got["notes"]) and want.get("note", "") in " ".join(got["notes"]), address
         if got["indexer"]:                                             # what the page fills in, the server accepts
             LocalEndpoint(got["service"], got["indexer"], got["port"], got.get("key") or KEY)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_paste_box_is_emptied_before_anything_can_fail():
+    script = re.search(r'<script type="text/javascript">(.*?)</script>', SECTION, re.S).group(1)
+    use = script[script.index("function usePasted"):script.index("function testWords")]
+    harness = ('const paste={value:"x?apikey=secret"},pasteNote={dataset:{}};'
+               'function readTorznabAddress(){throw new Error("boom")}' + use +
+               'try{usePasted()}catch(e){}console.log(JSON.stringify(paste.value))')
+    out = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == '""' and out.stderr == ""
