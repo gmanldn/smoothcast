@@ -186,24 +186,31 @@ unverified.addEventListener("change",async()=>{
 });
 let unverifiedSeq=0,unverifiedBox=null;
 function clearUnverified(){unverifiedSeq++;if(unverifiedBox)unverifiedBox.hidden=true}
-function showUnverified(found,complete){
+function showUnverified(found,complete,searching){
   const anchor=el("magnetResultsPanel");
   if(!anchor)return;
   if(!unverifiedBox){unverifiedBox=make("section");unverifiedBox.id="torznabUnverifiedPanel";unverifiedBox.setAttribute("aria-label","Unverified results from your indexer");anchor.after(unverifiedBox)}
   const list=make("ul",null,"find-list"),note=make("p",null,"field-hint");
   note.setAttribute("role","status");
-  note.textContent=(found.length?"From your indexer, rights not checked. ":"No unverified results to show. ")+(complete?"":"An indexer did not answer in full.");
+  note.textContent=searching?"Searching your indexer…":(found.length?"From your indexer, rights not checked. ":"No unverified results to show. ")+(complete?"":"An indexer did not answer in full. SmoothCast leaves a failing indexer alone for a while (30 seconds to 15 minutes), so try again later.");
   for(const row of found){
     const li=make("li"),magnet="magnet:?xt=urn:btih:"+row.id+"&dn="+encodeURIComponent(row.title);
     const facts=["UNVERIFIED: from your indexer, rights not checked"];
     if(row.size)facts.push((row.size/1048576).toFixed(row.size<10485760?1:0)+" MB");
     if(row.seeders!=null)facts.push(row.seeders+" seeders reported");
     const actions=make("div",null,"tracker-row-actions");
-    const use=()=>{const box=el("linkInput");if(!box)return;box.value=magnet;box.dispatchEvent(new Event("input",{bubbles:true}));box.scrollIntoView({block:"center"});box.focus();box.select()};
+    // The box stays hidden until the page's own hash handler has opened it: fill after that.
+    const fill=()=>{const box=el("linkInput");if(!box)return;box.value=magnet;box.dispatchEvent(new Event("input",{bubbles:true}));box.scrollIntoView({block:"center"});box.focus();box.select()};
+    const use=()=>{
+      if(location.hash==="#linkInput"){openLinkAcquisition();fill();return}
+      addEventListener("hashchange",fill,{once:true});location.hash="linkInput";
+    };
     actions.append(
       button("Put in link box","place this magnet in the paste-a-link box. Nothing is downloaded until you submit it there.",use),
       button("Copy magnet","copy this magnet link to use elsewhere.",async()=>{try{await navigator.clipboard.writeText(magnet);note.textContent="Magnet copied."}catch(e){use()}}));
-    li.append(make("strong",row.title),make("span",facts.join(" · "),"field-hint"),actions);
+    const name=make("strong",row.title),meta=make("span",facts.join(" · "),"field-hint");
+    name.style.display=meta.style.display="block";name.style.overflowWrap="anywhere";
+    li.append(name,meta,actions);
     list.append(li);
   }
   unverifiedBox.replaceChildren(make("h3","Unverified results from your indexer"),note,list);
@@ -217,6 +224,7 @@ async function findUnverified(){
   try{
     const state=await fetch("/api/settings/torznab",{credentials:"same-origin"});
     if(!state.ok||!(await state.json()).show_unverified||mine!==unverifiedSeq)return;
+    showUnverified([],true,true);
     const data=await post("/api/settings/torznab",{action:"search",q});
     if(mine===unverifiedSeq&&data.enabled)showUnverified(data.unverified,data.complete);
   }catch(e){if(mine===unverifiedSeq)showUnverified([],false)}
