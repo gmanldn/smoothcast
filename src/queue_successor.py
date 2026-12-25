@@ -16,6 +16,7 @@ class SuccessorMemory:
     def __init__(self, limit: int = LIMIT) -> None:
         self._limit = limit
         self._successor: dict[str, str | None] = {}
+        self._predecessor: dict[str, str] = {}  # only for items that left from the end
 
     def note(self, before: Sequence[str], after: Sequence[str]) -> None:
         """Record, for each item that left the queue, the next surviving item that followed it."""
@@ -24,10 +25,20 @@ class SuccessorMemory:
             if item in survivors:
                 continue
             following = next((other for other in before[index + 1:] if other in survivors), None)
-            self._successor.pop(item, None)
+            self.forget(item)
             self._successor[item] = following
+            earlier = next((other for other in reversed(before[:index]) if other in survivors), None)
+            if following is None and earlier is not None:
+                self._predecessor[item] = earlier
             while len(self._successor) > self._limit:
-                self._successor.pop(next(iter(self._successor)))
+                self.forget(next(iter(self._successor)))
+
+    def forget(self, item: str) -> None:
+        self._successor.pop(item, None)
+        self._predecessor.pop(item, None)
+
+    def removed(self, item: str | None) -> bool:
+        return item in self._successor
 
     def after(self, item: str | None, queue: Sequence[str]) -> str | None:
         """The remembered successor of a removed *item* that is still queued (else None)."""
@@ -37,7 +48,11 @@ class SuccessorMemory:
         hops = 0
         while hops <= self._limit:
             following = self._successor.get(current)
-            if following is None or following in queue:
+            if following is None:  # it was last: whatever now follows the one before it
+                earlier = self._predecessor.get(current)
+                later = queue[list(queue).index(earlier) + 1:] if earlier in queue else []
+                return later[0] if later else None
+            if following in queue:
                 return following
             current = following
             hops += 1

@@ -288,13 +288,7 @@ class ReceiverWatch(HeldEndMixin):
             # replacement. Explicit receiver identity loss is not merely a
             # sparse media update, but only after our exact LOAD was confirmed.
             if self._require_content and self._ours and isinstance(info, dict):
-                app, session = info.get("app_id"), info.get("receiver_session_id")
-                app_changed = (self._confirmed_receiver_app is not None
-                               and isinstance(app, str) and app != self._confirmed_receiver_app)
-                session_changed = (self._confirmed_receiver_session is not None
-                                   and isinstance(session, str) and 0 < len(session) <= 128
-                                   and session != self._confirmed_receiver_session)
-                if app_changed or session_changed:
+                if self._other_app(info):
                     return WatchEvent(LOST, item, "The receiver app or session changed.", allow_recovery=False)
             return None  # an otherwise partial payload proves neither life nor an outcome
         self._misses = 0
@@ -308,6 +302,8 @@ class ReceiverWatch(HeldEndMixin):
             elif self._idle_since_arm or content != self._baseline[1]:
                 self._ours = content  # legacy receiver without a generated content identity
             return None
+        if self._require_content and self._ours and not content and self._other_app(info):
+            return WatchEvent(LOST, item, "Another app took over the receiver.", allow_recovery=False)
         if content and self._ours and content != self._ours:
             if self._require_content and state == "IDLE":
                 return None  # completion of a different URL cannot retire our stream
@@ -372,6 +368,15 @@ class ReceiverWatch(HeldEndMixin):
                     and (self._youtube_advert or self._head.advert(info or {})
                          or self._head.short_clip({}))  # the clip before this session
                     and not self._head.ended())
+
+    def _other_app(self, info: dict) -> bool:
+        """The receiver app or app session is no longer the one that played our stream."""
+        app, session = info.get("app_id"), info.get("receiver_session_id")
+        return ((self._confirmed_receiver_app is not None
+                 and isinstance(app, str) and app != self._confirmed_receiver_app)
+                or (self._confirmed_receiver_session is not None
+                    and isinstance(session, str) and 0 < len(session) <= 128
+                    and session != self._confirmed_receiver_session))
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
         item = self._item
