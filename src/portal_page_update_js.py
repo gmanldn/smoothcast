@@ -290,7 +290,7 @@ JS = r"""(function(){
     if(t?.matches?.('#advancedPanel input,#advancedPanel select,#advancedPanel textarea')&&
         !["settingsFilter","settingsGroupSelect","linkInput","hostAccessPin"].includes(t.id))window.scMarkDraft(t);
   });
-  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim();
+  window.scHasDrafts=()=>dirty.size>0||!!$("linkInput")?.value?.trim()||!!$("liveLinkInput")?.value?.trim();
   window.scSaveDrafts=()=>{
     try{sessionStorage.setItem(key,JSON.stringify({find:(find?.value||"").slice(0,512),
       hash:location.hash,scroll:Math.max(0,window.scrollY||0)}))}catch(_){}
