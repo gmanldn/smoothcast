@@ -12,6 +12,7 @@ import threading
 import time
 
 import error_log
+import task_runtime
 
 APP = "233637DE"
 VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
@@ -153,12 +154,16 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
         finally:
             _captions_in_flight.release()
 
-    worker = threading.Thread(target=work, name="youtube-captions", daemon=True)
     try:
-        worker.start()
+        runtime = task_runtime.shared()
+        worker = runtime.spawn_daemon("youtube-captions", runtime.scope(), lambda _scope: work(),
+                                      thread_name="youtube-captions")
     except RuntimeError:
         _captions_in_flight.release()
         raise
+    if worker is None:  # the runtime is shutting down; nothing was sent
+        _captions_in_flight.release()
+        return CAPTIONS_FAILED
     worker.join(timeout)
     if worker.is_alive():
         return CAPTIONS_UNCONFIRMED

@@ -448,3 +448,14 @@ def test_the_room_page_can_switch_youtube_captions_on_and_off(monkeypatch):
         portal_commands.parse_envelope({"action": "subtitle_toggle", "payload": {"value": "on"},
                                         "client_id": "c", "command_id": "e",
                                         "expected_session_id": "a" * 32, "expected_revision": 0})
+
+
+def test_captions_refused_runtime_sends_nothing_and_frees_the_slot(monkeypatch):
+    import task_runtime
+
+    monkeypatch.setattr(task_runtime.shared(), "spawn_daemon", lambda *a, **k: None)
+    sent = []
+    assert yt.set_captions("tv", VIDEO, "en", send=lambda *args: sent.append(args)) == yt.CAPTIONS_FAILED
+    assert not sent
+    assert yt._captions_in_flight.acquire(blocking=False)
+    yt._captions_in_flight.release()
