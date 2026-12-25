@@ -17,6 +17,7 @@ import tempfile
 import threading
 
 import error_log
+import native_youtube
 import paths
 import subtitle_asr
 import task_runtime
@@ -84,6 +85,9 @@ class SpeechEngine:
         self._finished = False
         self._covered = 0.0  # film time the child has transcribed up to
         self._whole = False  # the TV needs more than the page's short look-ahead
+        self._fetching: object | None = None  # YouTube captions on their way (#9753)
+        self._label = ""  # where loaded captions came from; "" for speech
+        self._fetch_error = ("", "")  # (item, why its YouTube captions failed)
         import transcript_tv  # with the engine, not at daemon start (import budget)
         self.tv = transcript_tv.TvCaptions()
 
@@ -229,11 +233,38 @@ class SpeechEngine:
         with self._lock:
             child, self._child, self._cues, self._item = self._child, None, None, ""
             temp, self._temp = self._temp, ""
+            self._fetching, self._label, self._fetch_error = None, "", ("", "")
             self.tv.reset(discard=discard)
         if child is not None:
             child.kill()
         if temp:  # now, not only in the reader thread, which a closing daemon may not run
             shutil.rmtree(temp, ignore_errors=True)
+
+    def begin_captions(self, item: str) -> object | None:
+        """Expect finished captions for ``item``; None while they are already on their way."""
+        with self._lock:
+            if self._closed or (self._fetching is not None and self._item == item):
+                return None
+            self.stop()
+            self._item, self._finished, self._error = item, False, ""
+            self._fetching = object()
+            return self._fetching
+
+    def captions_current(self, token: object) -> bool:
+        return self._fetching is token
+
+    def finish_captions(self, token: object, cues: list, label: str, error: str) -> None:
+        """Keep fetched captions in memory only; a stop or another item drops a late result."""
+        with self._lock:
+            if self._fetching is not token:
+                return
+            self._fetching = None
+            if error:
+                self._fetch_error, self._item = (self._item, error), ""
+                return
+            session = subtitle_asr.CueSession(self._item)
+            session.cues = list(cues)
+            self._cues, self._finished, self._label = session, True, label
 
     @property
     def item(self) -> str:
@@ -268,7 +299,7 @@ class SpeechEngine:
             except (OSError, ValueError):
                 pass  # the child has just exited; the reader records why
 
-    def view(self, item: str | None, position: float | None) -> dict:
+    def view(self, item: str | None, position: float | None, showing: bool = True) -> dict:
         """State for the page; also tells the child how far playback has got."""
         with self._lock:
             if self._item and self._item != item:
@@ -277,7 +308,7 @@ class SpeechEngine:
             line, last = "", 0.0
             if cues is not None and cues.cues:
                 last = cues.cues[-1].end + SHOW_AFTER_END
-            if cues is not None and position is not None:
+            if cues is not None and position is not None and showing:
                 line = next((c.text for c in reversed(cues.cues)
                              if c.start <= position < c.end + SHOW_AFTER_END), "")
             ready = self.ready()
@@ -296,4 +327,12 @@ class SpeechEngine:
                 child.stdin.flush()
             except (OSError, ValueError):
                 pass  # the child has just exited; the reader records why
-        return {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
+        result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
+        if native_youtube.video_id(item):
+            with self._lock:
+                fetching = self._fetching is not None
+                failed, why = self._fetch_error
+                result.update(youtube=True, label=self._label, error=why if failed == item else "",
+                              follow=fetching or follow,
+                              state="fetching" if fetching else "finished" if cues is not None else "ready")
+        return result

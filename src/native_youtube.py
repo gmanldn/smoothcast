@@ -1,6 +1,7 @@
 """Canonical queued YouTube identity and exact native-app playback evidence (#7789).
 
-No extraction, download, custom receiver, credentials or ad manipulation.
+No extraction, download, custom receiver, credentials or ad manipulation here: caption text
+for the live transcript is the separate, opt-in ``youtube_transcript`` (#9753).
 PyChromecast controls the installed YouTube app using its MDX integration;
 not every Cast receiver exposes enough media status to confirm ownership.
 """

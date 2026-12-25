@@ -715,7 +715,8 @@ def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[in
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
-                            exact_video: bool = False, depth: int = SEARCH_LIMIT + SEARCH_SURPLUS) -> list[dict]:
+                            exact_video: bool = False, depth: int = SEARCH_LIMIT + SEARCH_SURPLUS,
+                            record=None) -> list[dict]:
     """Metadata only, bounded by a global slot, time and output budget."""
     if exact_video and not VIDEO_ID.fullmatch(text):
         return []
@@ -758,7 +759,10 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                         return rows
                     rows = youtube_results(found, limit=budget)
                     if len(rows) == 1 and rows[0]["id"] == text:
-                        youtube_captions.remember_captions(text, json.loads(found))
+                        info = json.loads(found)
+                        youtube_captions.remember_captions(text, info)
+                        if record is not None:
+                            record(info)  # the caller's own use of the full record
                     return rows
                 finally:
                     if process.poll() is None:
@@ -937,13 +941,13 @@ def _curl_reason(code: int) -> str:
 
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                    deadline: float, *, user_agent: str | None = None, etag: str | None = None,
-                   max_seconds: int = 6) -> bytes:
+                   max_seconds: int = 6, redirects: int = 2) -> bytes:
     """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
             seconds = max(1, min(max_seconds, int(deadline - time.monotonic())))
             command = [launcher, curl, "--disable", "--silent", "--show-error",
-                       "--fail", "--location", "--max-redirs", "2", "--proto", "=https",
+                       "--fail", "--location", "--max-redirs", str(redirects), "--proto", "=https",
                        "--proto-redir", "=https", "--max-time", str(seconds),
                        "--max-filesize", str(limit), "--", url]
             if user_agent is not None:
