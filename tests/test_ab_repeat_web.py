@@ -128,3 +128,9 @@ def test_page_script_offers_three_buttons_wired_to_the_action():
                    'box.append(markA,markB,clear)', 'act("ab_repeat"',
                    'send("mark_a")', 'send("mark_b")', 'send("clear")'):
         assert needle in page, needle
+
+
+def test_page_offers_no_marks_to_a_host_without_loop_state():
+    """The headless room publishes no ab_repeat and refuses the command (#9600)."""
+    import portal_host_maintenance
+    assert "ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy" in portal_host_maintenance.panel_html()

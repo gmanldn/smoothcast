@@ -5204,7 +5204,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
-      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete");
+      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

@@ -96,7 +96,9 @@ def apply(body: dict, registry: Registry | None = None) -> dict:
             raise ValueError(f"You can connect up to {MAX_ENDPOINTS} indexers. Remove one first.")
         if action != "enrol" and not known:
             raise ValueError("That indexer is no longer in the list. Reload the page.")
-        return torznab_admin.change(current, action, target)
+        changed = torznab_admin.change(current, action, target)
+        # Off until a test passes: the page then turns it on, or the owner does.
+        return torznab_admin.change(changed, "disable", target) if action == "enrol" else changed
 
     registry.edit(change)
     return snapshot(registry)
