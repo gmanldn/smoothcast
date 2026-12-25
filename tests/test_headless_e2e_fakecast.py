@@ -238,19 +238,35 @@ class Service:
         self.sandbox.close()
 
 
-def own_processes(root: Path, name: str) -> list[str]:
-    """Inspect real sandbox encoder processes on Linux, macOS and Windows."""
-    found = []
+def _own(root: Path, name: str):
+    """(process, argv) of sandbox encoder processes on Linux, macOS and Windows."""
     marker = os.path.normcase(str(root))
     for process in psutil.process_iter(["cmdline"]):
         try:
             argv = process.info["cmdline"] or []
             if (argv and Path(argv[0]).name.casefold().removesuffix(".exe") == name.casefold()
                     and any(marker in os.path.normcase(arg) for arg in argv)):
-                found.append(" ".join(argv))
+                yield process, argv
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-    return found
+
+
+def own_processes(root: Path, name: str) -> list[str]:
+    return [" ".join(argv) for _process, argv in _own(root, name)]
+
+
+def process_facts(process: psutil.Process) -> str:
+    """Who a leftover is: a shim's child, an orphan and a slow exit look different here."""
+    def fact(read):
+        try:
+            return read()
+        except (psutil.Error, OSError):
+            return "?"
+
+    parent = fact(process.parent)
+    owner = "gone" if parent is None else parent if parent == "?" else f"{parent.pid} {fact(parent.name)}"
+    return (f"pid={process.pid} parent=[{owner}] status={fact(process.status)} "
+            f"age={fact(lambda: round(time.time() - process.create_time(), 1))}s exe={fact(process.exe)}")
 
 
 # How long a daemon's ffmpeg children may outlive its stop. Slack covers slow process
@@ -262,9 +278,10 @@ def assert_no_ffmpeg(root: Path, wait: float = FFMPEG_EXIT_WAIT) -> None:
     began = time.monotonic()
     if until(lambda: not own_processes(root, "ffmpeg"), wait):
         return
-    alive = own_processes(root, "ffmpeg")
+    alive = [f"{process_facts(process)} argv={' '.join(argv)[:300]}"
+             for process, argv in _own(root, "ffmpeg")]
     raise AssertionError(f"ffmpeg leaked: waited {time.monotonic() - began:.1f}s of {wait}s; "
-                         f"{len(alive)} still alive: {[a[:300] for a in alive]}")
+                         f"{len(alive)} still alive: {alive}")
 
 
 @pytest.fixture(scope="module")
@@ -1034,3 +1051,18 @@ def test_failure_report_names_daemon_state_and_live_sandbox_processes(tmp_path):
     assert "--- daemon ---\nexited with 3" in report
     assert "sandbox processes:\n(none)" in report
     assert e2e.live_processes(tmp_path) == []
+
+
+def test_leftover_ffmpeg_report_names_pid_parent_age_and_executable(tmp_path):
+    fake = tmp_path / "ffmpeg"
+    code = "import sys; sys.stdin.read()"
+    child = subprocess.Popen([str(fake), "-c", code, str(tmp_path)], executable=sys.executable,
+                             stdin=subprocess.PIPE)
+    try:
+        assert until(lambda: own_processes(tmp_path, "ffmpeg")), "stand-in never appeared"
+        with pytest.raises(AssertionError) as red:
+            assert_no_ffmpeg(tmp_path, wait=0.0)
+        for fact in (f"pid={child.pid} ", f"parent=[{os.getpid()} ", "age=", "exe=", "argv="):
+            assert fact in str(red.value)
+    finally:
+        child.communicate(timeout=30)
