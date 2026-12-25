@@ -239,6 +239,7 @@ py-modules = [
     "find_extras",
     "find_extras_view",
     "find_film_tmdb",
+    "youtube_order",
     "find_film_wikidata",
     "find_lookup",
     "find_query",

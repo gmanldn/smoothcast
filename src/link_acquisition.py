@@ -70,6 +70,7 @@ TERMINAL = frozenset({"ready", "failed", "cancelled", "delivery_uncertain"})
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 SEARCH_LIMIT = 10
+SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SECONDS
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
@@ -535,6 +536,15 @@ def _search_text(value: object) -> str:
     return value.strip()
 
 
+def _search_offset(value: object) -> int:
+    """A later page starts on a whole-page boundary within the depth bound."""
+    if value is None:
+        return 0
+    if type(value) is not int or not 0 <= value <= SEARCH_MAX_OFFSET or value % SEARCH_LIMIT:
+        raise LinkError(400, "That page of YouTube results is not available.")
+    return value
+
+
 def _search_label(value: object, limit: int) -> str:
     if not isinstance(value, str):
         return ""
@@ -575,7 +585,7 @@ def youtube_results(raw: bytes) -> list[dict]:
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
-                            exact_video: bool = False) -> list[dict]:
+                            exact_video: bool = False, offset: int = 0) -> list[dict]:
     """Metadata only, bounded by a global slot, time and output budget."""
     if exact_video and not VIDEO_ID.fullmatch(text):
         return []
@@ -592,8 +602,10 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                            "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
+                           # A later page re-walks the ranking but emits only its own rows.
+                           *(("--playlist-items", f"{offset + 1}:{offset + SEARCH_LIMIT}") if offset else ()),
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
-                                  else f"ytsearch{SEARCH_LIMIT}:{text}")]
+                                  else f"ytsearch{offset + SEARCH_LIMIT}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
                 process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                            stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -1576,11 +1588,12 @@ class CommandProvider:
     def search_available(self) -> bool:
         return self._search_verified("youtube", "yt-dlp", self.tools["youtube"])
 
-    def search_youtube(self, value: object, cancelled) -> list[dict]:
-        text = _search_text(value)
+    def search_youtube(self, value: object, cancelled, offset: int = 0) -> list[dict]:
+        text, offset = _search_text(value), _search_offset(offset)
         if not self.search_available():
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
-        return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled)
+        return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled,
+                                       offset=offset)
 
     def youtube_metadata(self, video_id: str, cancelled) -> dict | None:
         """Exact public video display facts; no download or browser credentials."""
@@ -2269,8 +2282,8 @@ class LinkJobs:
         return bool(available()) if callable(available) else bool(
             self.capabilities().get("youtube") and callable(getattr(self.provider, "search_youtube", None)))
 
-    def search_youtube(self, owner: str, value: object) -> list[dict]:
-        text = _search_text(value)
+    def search_youtube(self, owner: str, value: object, offset: object = 0) -> list[dict]:
+        text, offset = _search_text(value), _search_offset(offset)
         search = getattr(self.provider, "search_youtube", None)
         if not self.search_available() or not callable(search):
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
@@ -2280,7 +2293,7 @@ class LinkJobs:
 
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        results = search(text, cancelled)
+        results = search(text, cancelled, offset=offset) if offset else search(text, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         return results

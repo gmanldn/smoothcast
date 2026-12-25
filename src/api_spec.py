@@ -488,7 +488,8 @@ SCHEMAS = {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"},
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
         "required": ["archive", "webtorrent", "archive_texts", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},

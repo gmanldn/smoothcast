@@ -154,6 +154,15 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #magnetResultsPanel .find-watch,#findPanel .find-work-details .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-watch:empty,#findPanel .find-work-details .find-watch:empty{display:none}#magnetResultsPanel .find-watch-chip,#findPanel .find-work-details .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
+/* One compact line per video at every width: thumbnail, two-line title, channel and time, action (#9363). */
+#findPanel #youtubeResults .queue-item{flex-wrap:nowrap;gap:var(--sc-space-sm);padding:var(--sc-space-xs) var(--sc-space-sm)}
+#findPanel #youtubeResults .yt-thumb{flex:0 0 96px;width:96px;height:54px;object-fit:cover;background:var(--line);border-radius:var(--sc-radius-sm)}
+#findPanel #youtubeResults .yt-info{flex:1 1 0;min-width:0}
+#findPanel #youtubeResults .queue-item strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.9rem;line-height:1.25}
+#findPanel #youtubeResults .yt-info .muted{font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findPanel #youtubeResults .queue-actions{width:auto}
+#findPanel #youtubeMore{width:100%;margin-top:var(--sc-space-sm)}
+@media(max-width:520px){#findPanel #youtubeResults .yt-thumb{flex-basis:64px;width:64px;height:36px}#findPanel #youtubeResults .queue-actions button{white-space:normal;max-width:6.5em;line-height:1.2}}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
 #findPanel #findEmpty p{margin:5px 0}
