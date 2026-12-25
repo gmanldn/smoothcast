@@ -5,16 +5,16 @@ SETTINGS_HTML = """<div class="tracker-manager">
 <div class="tracker-heading"><h5>Torrent search links</h5><span id="magnetLinkCount" class="field-hint"></span></div>
 <p class="field-hint">Ticked links appear in Find, under Magnet search results, as “Search …” links that open in your browser. SmoothCast never fetches them. Guests see a link you add only after you tick Show to guests. The starting list is open and lawful catalogues.</p>
 <ul id="magnetLinkRows" class="magnet-ticks" aria-label="Torrent search links"></ul>
-<label class="host-setting magnet-link-field" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" type="text" maxlength="60" autocomplete="off"></label>
-<label class="host-setting magnet-link-field" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
-<div class="queue-actions"><button id="magnetLinkAdd" type="button" class="secondary">Add link</button><button id="magnetLinkAll" type="button" class="secondary">Tick all links</button><button type="submit">Save links</button></div>
+<label class="host-setting magnet-link-field" for="magnetLinkName"><strong>Link name</strong><input id="magnetLinkName" title="Why use it: give an authorised catalogue a recognisable name in Find." type="text" maxlength="60" autocomplete="off"></label>
+<label class="host-setting magnet-link-field" for="magnetLinkUrl"><strong>Search address, with {query}</strong><input id="magnetLinkUrl" title="Why use it: open a catalogue search in your browser with the current query; SmoothCast does not fetch this address." type="text" inputmode="url" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Site search address containing {query}"></label>
+<div class="queue-actions"><button id="magnetLinkAdd" title="Why use it: add or edit a browser-only search shortcut in your draft." type="button" class="secondary">Add link</button><button id="magnetLinkAll" title="Why use it: enable every listed browser search shortcut for Find." type="button" class="secondary">Tick all links</button><button type="submit" title="Why use it: persist the current search shortcut selections.">Save links</button></div>
 <p id="magnetLinkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>
 <div class="tracker-manager">
 <div class="tracker-heading"><h5>Trackers</h5><span id="magnetTickCount" class="field-hint"></span></div>
 <p class="field-hint">Public announce endpoints from SmoothCast’s bundled and published lists. Ticked trackers are tried first. Each one learns your IP and the selected infohash.</p>
 <ul id="magnetTrackerTicks" class="magnet-ticks magnet-ticks-grid" aria-label="Public trackers"></ul>
-<div class="queue-actions"><button id="magnetTrackerAll" type="button" class="secondary">Tick all trackers</button><button type="submit">Save trackers</button></div>
+<div class="queue-actions"><button id="magnetTrackerAll" title="Why use it: select the listed public announce endpoints, subject to the configured limits." type="button" class="secondary">Tick all trackers</button><button type="submit" title="Why use it: apply the selected trackers to future authorised downloads.">Save trackers</button></div>
 <p id="magnetTickFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>
 """
@@ -39,15 +39,15 @@ function paintMagnetLinks(){
   const list=$("magnetLinkRows");list.replaceChildren();
   magnetLinkDraft.forEach((link,i)=>{
     const {row,box}=magnetTickRow(link.name,link.url),actions=document.createElement("div");
-    box.checked=link.on;box.addEventListener("change",()=>{link.on=box.checked;countMagnetLinks();$("magnetLinkFeedback").textContent="Unsaved changes."});
+    box.title="Why use it: show this browser-only shortcut in Find.";box.checked=link.on;box.addEventListener("change",()=>{link.on=box.checked;countMagnetLinks();$("magnetLinkFeedback").textContent="Unsaved changes."});
     actions.className="tracker-row-actions";
     const share=document.createElement("label"),shown=document.createElement("input");
-    shown.type="checkbox";shown.checked=link.guests===true;shown.setAttribute("aria-label","Show to guests: "+link.name);
+    shown.type="checkbox";shown.title="Why use it: let room guests see this shortcut; leave off to keep it local.";shown.checked=link.guests===true;shown.setAttribute("aria-label","Show to guests: "+link.name);
     shown.addEventListener("change",()=>{link.guests=shown.checked;$("magnetLinkFeedback").textContent="Unsaved changes."});
     share.append(shown,"Show to guests");actions.append(share);
     for(const verb of ["Edit","Remove"]){
       const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=verb;
-      button.setAttribute("aria-label",verb+" "+link.name);
+      button.setAttribute("aria-label",verb+" "+link.name);button.title=verb==="Edit"?"Why use it: change the shortcut name or address.":"Why use it: remove the shortcut from your draft.";
       button.addEventListener("click",()=>{
         if(verb==="Edit"){magnetLinkEditing=i;$("magnetLinkName").value=link.name;$("magnetLinkUrl").value=link.url;$("magnetLinkAdd").textContent="Update link";$("magnetLinkName").focus();return}
         magnetLinkDraft.splice(i,1);resetMagnetLinkEditor();paintMagnetLinks();$("magnetLinkFeedback").textContent="Removed. Save links to apply.";
