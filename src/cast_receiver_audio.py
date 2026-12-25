@@ -47,7 +47,8 @@ class CastReceiverAudioMixin:
         """One bounded receiver read, then the cache (a toggle must not guess)."""
         if self._device and self._loaded.wait(self._settle_timeout()):
             try:
-                self._note_audio(castctl.info(self._device, timeout=2))
+                read = castctl.info if self._routing_bound else self._own_backend("info")  # #9539
+                self._note_audio(read(self._device, timeout=2))
             except Exception:  # noqa: BLE001 - an audio probe must not raise into the portal
                 pass
         return self.audio()

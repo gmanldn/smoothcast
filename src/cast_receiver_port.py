@@ -516,6 +516,13 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             info = self._own_backend("info")(self._device, timeout=2)
             if native_youtube.session(info) != self._youtube_session:
                 return False  # never control a replacement video or unrelated app
+        if not self._routing_bound and args[0] in {"volume", "volumemute"}:
+            # #9539: before the first cast the process-wide route does not know this
+            # receiver. Level and mute go to our own connection, taking no routing.
+            try:
+                return bool(self._own_backend("command")(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
+            except Exception:  # noqa: BLE001 - a refused command, never a daemon crash
+                return False
         return bool(castctl.command(self._device, *args, timeout=TRANSPORT_TIMEOUT)[0])
 
     def control_external(self, command: str, value: object = None) -> bool:

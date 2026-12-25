@@ -2808,6 +2808,8 @@ function showShortcutHelp(){
 $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
 function shortcutCommand(action,state,seek,volume,steps={back:10,forward:10}){
+  // #9539: the TV's level and mute need no media playing.
+  if(state&&(action==="mute"||action==="volume_up"||action==="volume_down"))state={...state,active:true};
   if(!state||state.busy||!state.active)return null;
   // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
   if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
