@@ -345,7 +345,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
-        if active and external is None and not starting:
+        if active and external is None:
             doc.update(self._subtitle_status(item))
         self._publish_preview(doc, room["item"] if active else None)
         return doc
