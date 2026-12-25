@@ -342,13 +342,16 @@ def test_a_captions_request_still_running_is_unconfirmed_and_blocks_a_second_one
 
     try:
         assert captions.set_captions("tv", VIDEO, "en", send=slow, timeout=0.01) == captions.CAPTIONS_UNCONFIRMED
-        assert captions.set_captions("tv", VIDEO, "", send=lambda *args: sent.append(args)) == captions.CAPTIONS_BUSY
+        # Another video is refused; the same video's press waits its turn instead of being dropped.
+        assert captions.set_captions("tv", OTHER, "", send=lambda *args: sent.append(args)) == captions.CAPTIONS_BUSY
+        assert captions.set_captions("tv", VIDEO, "", send=lambda *args: sent.append(args)) == captions.CAPTIONS_UNCONFIRMED
         assert not sent
     finally:
         release.set()
     assert finished.wait(5)
     assert captions._captions_in_flight.acquire(timeout=5)
     captions._captions_in_flight.release()
+    assert sent == [("tv", VIDEO, "")]
 
 
 def test_no_screen_id_is_a_failure_and_posts_nothing():
@@ -398,8 +401,13 @@ def test_caption_command_wire_format_leaves_the_playing_queue_alone():
 def test_receiver_toggles_captions_only_on_its_own_playing_video(monkeypatch):
     # Name kept for test retention; captions are now set explicitly (#9530).
     requests, live, outcome = [], [status()], [captions.CAPTIONS_SENT]
-    monkeypatch.setattr(captions, "set_captions", lambda cast, video, language: requests.append(
-        (video, language)) or outcome[0])
+    def fake(cast, video, language, on_sent):
+        requests.append((video, language))
+        if outcome[0] == captions.CAPTIONS_SENT:
+            on_sent()
+        return outcome[0]
+
+    monkeypatch.setattr(captions, "set_captions", fake)
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
     port._own_backend = lambda name: lambda *args, **kw: live[0]
     assert port.youtube_captions() is None and port.set_youtube_captions(True) is None
@@ -475,20 +483,58 @@ def test_caption_track_choice_and_missing_captions(monkeypatch):
     captions.remember_captions(VIDEO, {"language": "ja", "subtitles": {"ja": [], "de-DE": [], "live_chat": []},
                                  "automatic_captions": {"ja-orig": [], "fr": [], "de": []}})
     assert captions.choose_captions(VIDEO, ["de"]) == "de-DE"  # creator beats automatic
-    assert captions.choose_captions(VIDEO, ["fre"]) == "fr"
     assert captions.choose_captions(VIDEO, ["pt", "de"]) == "de-DE"
     assert captions.choose_captions(VIDEO, ["pt"]) == "ja"  # original
-    captions.remember_captions(VIDEO, {"subtitles": {}, "automatic_captions": {}})
-    assert captions.choose_captions(VIDEO, ["en"]) == ""
+    assert captions.choose_captions(VIDEO, ["fre"]) != "fr"  # a translation of the Japanese original
 
     requests = []
-    monkeypatch.setattr(captions, "set_captions", lambda cast, video, language: requests.append(language)
-                        or captions.CAPTIONS_SENT)
+    monkeypatch.setattr(captions, "set_captions", lambda cast, video, language, on_sent: requests.append(language)
+                        or on_sent() or captions.CAPTIONS_SENT)
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
     port._own_backend = lambda name: lambda *args, **kw: status()
     port._youtube_session = yt.session(status())
-    assert port.set_youtube_captions(True) == captions.CAPTIONS_NONE and not requests
-    assert port.set_youtube_captions(False) == captions.CAPTIONS_SENT and requests == [""]
+    monkeypatch.setattr(captions, "_tracks", {})
+    for empty in ({}, {"live_chat": []}):  # unknown, never "no captions": On is still sent
+        captions.remember_captions(VIDEO, {"subtitles": empty, "automatic_captions": {}})
+        assert not captions.known(VIDEO)
+        assert port.set_youtube_captions(True) == captions.CAPTIONS_SENT
+    assert requests == ["en", "en"] and port.youtube_captions() is True
+    assert port.set_youtube_captions(False) == captions.CAPTIONS_SENT and requests[-1] == ""
+    assert port.youtube_captions() is False
+
+
+def test_named_creator_track_beats_translation_and_is_sent_without_its_id(monkeypatch):
+    monkeypatch.setattr(captions, "_tracks", {})
+    captions.remember_captions(VIDEO, {"language": "en", "subtitles": {"en-eEY6OEpapPo": []},
+                                       "automatic_captions": {"en-orig": [], "de": []}})
+    assert captions.choose_captions(VIDEO, ["de"]) == "en"
+    captions.remember_captions(VIDEO, {"subtitles": {}, "automatic_captions": {"de": [], "fr": []}})
+    assert captions.choose_captions(VIDEO, ["de"]) is None  # original unknown: could all be translated
+
+
+def test_off_pressed_while_on_is_in_flight_is_sent_after_it():
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+    sent, taken = [], []
+
+    def send(cast, video, language):
+        sent.append(language)
+        if language == "en":
+            started.set()
+            assert release.wait(10)
+
+    assert captions.set_captions("tv", VIDEO, "en", send=send, timeout=0.01,
+                                 on_sent=lambda: taken.append(True)) == captions.CAPTIONS_UNCONFIRMED
+    assert started.wait(5)
+    assert captions.set_captions("tv", OTHER, "", send=send) == captions.CAPTIONS_BUSY
+    for language in ("de", ""):  # newest only
+        assert captions.set_captions("tv", VIDEO, language, send=send,
+                                     on_sent=lambda: (taken.append(False), finished.set())
+                                     ) == captions.CAPTIONS_UNCONFIRMED
+    release.set()
+    assert finished.wait(5)
+    assert sent == ["en", ""] and taken == [True, False]
+    assert captions._captions_in_flight.acquire(timeout=5)
+    captions._captions_in_flight.release()
 
 
 def test_exact_lookup_keeps_caption_tags_from_a_large_record(monkeypatch):

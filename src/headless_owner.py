@@ -509,8 +509,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             if outcome in ("sent", "unconfirmed"):
                 return {"accepted": True, "command": command, "captions": args["on"],
                         "confirmed": outcome == "sent"}
-            return _refuse({"busy": "captions_busy", "none": "captions_none"}.get(
-                outcome, "captions_unavailable"), command)
+            return _refuse("captions_busy" if outcome == "busy" else "captions_unavailable", command)
         if command == "subtitles":
             choose = getattr(port, "choose_subtitle", None)
             position = getattr(port, "position", lambda: None)()

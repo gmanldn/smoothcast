@@ -9,6 +9,7 @@ import time
 
 import native_youtube
 import portal_cover
+import youtube_captions
 from queue_metadata import portal_queue_id
 
 LIMIT = 64
@@ -133,15 +134,16 @@ class QueueYouTubeMetadata:
                 return (not self.enabled() or epoch != self.epoch
                         or video not in self.current.values() or self.pending != marker)
 
-        facts, art = {}, None
+        facts, art, failed = {}, None, False
         try:
-            if not cancelled() and not self._seed_is_fresh(video):
+            # A Find seed carries no caption tracks, so it still needs the exact-video lookup.
+            if not cancelled() and not (self._seed_is_fresh(video) and youtube_captions.known(video)):
                 resolver = getattr(provider, "youtube_metadata", None)
                 if callable(resolver):
                     try:
                         facts = clean(video, resolver(video, cancelled))
                     except Exception:  # noqa: BLE001 - optional display lookup never prevents artwork
-                        facts = {}
+                        facts, failed = {}, True
                 self._publish_facts(video, facts, cancelled)
             if not cancelled():
                 with self.lock:
@@ -159,7 +161,7 @@ class QueueYouTubeMetadata:
                     row = self.rows.setdefault(video, {})
                     if art is not None and row.get("art") != art:
                         row["art"], row["thumbnail"] = art, secrets.token_hex(8)
-                    row["retry"] = self.clock() + (TTL if row.get("facts", {}).get("duration")
+                    row["retry"] = self.clock() + (TTL if not failed and row.get("facts", {}).get("duration")
                                                     and row.get("art") else RETRY)
                     self.rows.move_to_end(video)
                     self._trim()

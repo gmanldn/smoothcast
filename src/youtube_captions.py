@@ -14,10 +14,13 @@ CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
 # the lounge took the request.
 CAPTIONS_SENT, CAPTIONS_UNCONFIRMED = "sent", "unconfirmed"
 CAPTIONS_FAILED, CAPTIONS_BUSY = "failed", "busy"
-CAPTIONS_NONE = "none"  # the exact-video lookup listed no caption track
 _captions_in_flight = threading.Lock()  # a late older request must not undo a newer one
+_request_lock = threading.Lock()  # guards the two below
+_sending: str | None = None  # video of the request being sent
+_queued: tuple | None = None  # the newest request made for that video meanwhile
 TRACK_VIDEOS = 64
-_TRACK = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8}){0,3}\Z")
+_TRACK = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9_-]{1,32})?\Z")
+_TRACK_ID = re.compile(r"-[A-Za-z0-9_-]{11}\Z")  # yt-dlp's suffix for a named creator track
 _tracks: dict[str, tuple[str, tuple, tuple]] = {}  # video -> original, creator, auto
 _tracks_lock = threading.Lock()
 
@@ -36,6 +39,16 @@ def _short(code: str) -> str:
             "zho": "zh", "kor": "ko", "rus": "ru"}.get(code, code)
 
 
+def _language(tag: str) -> str:
+    return _short(tag.split("-")[0].lower())
+
+
+def known(video: str) -> bool:
+    """Whether an exact-video lookup listed any caption track for this video."""
+    with _tracks_lock:
+        return video in _tracks
+
+
 def remember_captions(video: str, info: dict) -> None:
     """Keep the track tags (never URLs) from an exact-video yt-dlp record."""
     creator, auto = info.get("subtitles"), info.get("automatic_captions")
@@ -45,20 +58,25 @@ def remember_captions(video: str, info: dict) -> None:
     def tags(tracks):
         return tuple(t for t in tracks if isinstance(t, str) and _TRACK.match(t))[:400]
 
+    creator, auto = tags(creator), tags(auto)
+    if not creator and not auto:
+        return  # an empty or unmatched list is unknown, never proof of no captions
     language = info.get("language")
     language = language if isinstance(language, str) and _TRACK.match(language) else ""
-    original = language or next((t[:-5] for t in tags(auto) if t.endswith("-orig")), "")
+    original = language or next((t[:-5] for t in auto if t.endswith("-orig")), "")
+    # Every other automatic track is a machine translation of the original.
+    auto = tuple(t for t in auto if original and _language(t.removesuffix("-orig")) == _language(original))
     with _tracks_lock:
         _tracks.pop(video, None)
-        _tracks[video] = (original, tags(creator), tags(auto))
+        _tracks[video] = (original, creator, auto)
         while len(_tracks) > TRACK_VIDEOS:
             del _tracks[next(iter(_tracks))]
 
 
 def choose_captions(video: str, preferred: object) -> str | None:
-    """Track to ask for: creator then automatic in a preferred language, else the original.
+    """Track to ask for: the creator's in a preferred language, else the original.
 
-    "" means the video lists no captions; None means its tracks were never looked up.
+    Machine translations are never chosen. None means no track is known.
     """
     with _tracks_lock:
         found = _tracks.get(video)
@@ -68,20 +86,21 @@ def choose_captions(video: str, preferred: object) -> str | None:
 
     def match(tracks, wanted):
         wanted = wanted.strip().lower()
-        code = _short(wanted.split("-")[0])
         for tag in tracks:
             if tag.lower() == wanted:
                 return tag
-        return next((t for t in tracks if not t.endswith("-orig")
-                     and _short(t.split("-")[0].lower()) == code), None)
+        return next((t for t in tracks if _language(t) == _language(wanted)), None)
 
     wishes = preferred if isinstance(preferred, (list, tuple)) else [preferred]
     wishes = [w for w in wishes if isinstance(w, str) and w.strip()] or ["en"]
+    plain = tuple(t.removesuffix("-orig") for t in auto)
     for wish in (*wishes, *([original] if original else [])):
-        track = match(creator, wish) or match(auto, wish)
+        track = match(creator, wish) or match(plain, wish)
         if track:
-            return track
-    return next(iter((*creator, *auto)), "").removesuffix("-orig")
+            break
+    else:
+        track = next(iter((*creator, *plain)), None)
+    return None if track is None else _TRACK_ID.sub("", track)
 
 
 def _send_captions(cast, video: str, language: str) -> None:
@@ -107,40 +126,73 @@ def _send_captions(cast, video: str, language: str) -> None:
         cast.unregister_handler(controller)
 
 
-def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> str:
+def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT,
+                 on_sent=None) -> str:
     """Send one captions request and say what is known about it after ``timeout``.
 
     The request runs off the caller so a slow lounge cannot hold the room. One still
-    running is "unconfirmed" (it may yet arrive or fail), and until it ends a further
-    request is "busy" and not sent.
+    running is "unconfirmed" (it may yet arrive or fail). A further request for the same
+    video is sent after it, newest only, and is also "unconfirmed"; one for another video
+    is "busy" and not sent. ``on_sent`` runs, in send order, once the lounge takes it.
     """
+    global _sending, _queued
     native_youtube.item(video)
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return CAPTIONS_FAILED  # tests must inject a fake sender
-    if not _captions_in_flight.acquire(blocking=False):
-        return CAPTIONS_BUSY
+    with _request_lock:
+        if not _captions_in_flight.acquire(blocking=False):
+            if video != _sending:
+                return CAPTIONS_BUSY
+            _queued = (cast, language, send, on_sent)
+            return CAPTIONS_UNCONFIRMED
+        _sending = video
     failed: list[Exception] = []
+    answered = threading.Event()  # the caller's own request, not any queued after it
+
+    def release() -> None:
+        global _sending, _queued
+        _sending = _queued = None
+        _captions_in_flight.release()
 
     def work() -> None:
+        global _queued
+        job = (cast, language, send, on_sent)
         try:
-            (send or _send_captions)(cast, video, language)
-        except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
-            failed.append(exc)
-            error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+            while job:
+                target, wanted, sender, taken = job
+                try:
+                    (sender or _send_captions)(target, video, wanted)
+                    if taken:
+                        taken()
+                except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
+                    if not answered.is_set():
+                        failed.append(exc)
+                    error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+                answered.set()
+                with _request_lock:
+                    job, _queued = _queued, None
+                    if job is None:
+                        release()
         finally:
-            _captions_in_flight.release()
+            if not answered.is_set() or job is not None:  # left early: never keep the slot
+                answered.set()
+                with _request_lock:
+                    release()
+
+    def refused() -> None:
+        with _request_lock:
+            release()
 
     try:
         runtime = task_runtime.shared()
         worker = runtime.spawn_daemon("youtube-captions", runtime.scope(), lambda _scope: work(),
                                       thread_name="youtube-captions")
     except RuntimeError:
-        _captions_in_flight.release()
+        refused()
         raise
     if worker is None:  # the runtime is shutting down; nothing was sent
-        _captions_in_flight.release()
+        refused()
         return CAPTIONS_FAILED
-    worker.join(timeout)
-    if worker.is_alive():
+    if not answered.wait(timeout):
         return CAPTIONS_UNCONFIRMED
     return CAPTIONS_FAILED if failed else CAPTIONS_SENT

@@ -133,10 +133,10 @@ class CastReceiverYouTubeMixin:
         if wanted:
             preferred = self._cfg.get("preferred_subtitle_languages")
             language = youtube_captions.choose_captions(session[0], preferred)
-            if language == "":
-                return youtube_captions.CAPTIONS_NONE
-            language = language or youtube_captions.caption_language(preferred)  # never looked up
-        outcome = youtube_captions.set_captions(self._cast, session[0], language)
-        if outcome == youtube_captions.CAPTIONS_SENT:
-            self._youtube_captions = wanted
-        return outcome
+            language = language or youtube_captions.caption_language(preferred)  # no track known
+
+        def taken() -> None:  # may run after this call returns
+            if self._youtube_session == session:
+                self._youtube_captions = wanted
+
+        return youtube_captions.set_captions(self._cast, session[0], language, on_sent=taken)

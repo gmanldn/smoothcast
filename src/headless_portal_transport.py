@@ -34,8 +34,7 @@ class HeadlessTransportMixin:
             raise PortalRequestError(
                 409, STILL_STARTING if reason == "loading"
                 else "The last captions request is still being sent. Try again in a moment."
-                if reason == "captions_busy" else "This video has no captions."
-                if reason == "captions_none" else "The TV did not accept the captions request.")
+                if reason == "captions_busy" else "The TV did not accept the captions request.")
         word = "on" if wanted else "off"
         if not reply.get("confirmed"):
             return (f"Captions {word} is not confirmed: the TV has not answered yet. "
