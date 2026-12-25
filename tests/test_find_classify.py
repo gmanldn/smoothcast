@@ -284,6 +284,13 @@ showWorks([{kind:"film",title:"Other film",match_rank:0}]);
 assert.ok(groups()[0].children[1].children[0].children[0].children[1].textContent.includes("Catalogue match"));
 showWorks([]);
 assert.ok(workBox.hidden&&groups().length===0);
+const coverage={film:"searched",show:"searched",music:"searched",book:"partial"};
+showWorks(entries,coverage);
+const untouchedFilm=groups()[0],changedBooks=groups()[3];
+showWorks(entries,{...coverage,book:"searched"});
+assert.equal(groups()[0],untouchedFilm,"a later books response must not detach the film group");
+assert.ok(groups()[3]!==changedBooks);
+
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
                    check=True, text=True, timeout=10)
