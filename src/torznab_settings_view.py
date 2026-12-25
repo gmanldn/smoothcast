@@ -226,7 +226,8 @@ async function findUnverified(){
     if(!state.ok||!(await state.json()).show_unverified||mine!==unverifiedSeq)return;
     showUnverified([],true,true);
     const data=await post("/api/settings/torznab",{action:"search",q});
-    if(mine===unverifiedSeq&&data.enabled)showUnverified(data.unverified,data.complete);
+    if(mine!==unverifiedSeq)return;
+    if(data.enabled)showUnverified(data.unverified,data.complete);else clearUnverified();  // switched off meanwhile
   }catch(e){if(mine===unverifiedSeq)showUnverified([],false)}
 }
 el("findForm")?.addEventListener("submit",()=>void findUnverified());

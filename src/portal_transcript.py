@@ -183,8 +183,8 @@ for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"
 setInterval(async()=>{
   if(asking||document.hidden||typeof csrf==="undefined"||!csrf)return;
   if(!(!probed||running||follow||get("subtitlesDialog").open)){
-    const p=typeof lastRoom!=="undefined"&&lastRoom?lastRoom.playback:null;
-    if(!(!get("transcriptLine").hidden||p&&p.owner==="core"&&p.status!=="idle")||++idle<5)return;
+    const s=typeof shortcutState==="undefined"?null:shortcutState;  // the page's last status
+    if(!(!get("transcriptLine").hidden||s&&s.active&&!s.external_view)||++idle<5)return;
   }
   idle=0;asking=true;try{await ask("status")}finally{asking=false;probed=true}
 },1000);

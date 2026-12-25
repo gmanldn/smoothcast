@@ -45,3 +45,25 @@ def test_unverified_results_open_the_link_box_and_say_what_is_happening():
     assert json.loads(done.stdout) == {
         "searching": "Searching your indexer…", "backoff": True, "early": "", "hash": "linkInput",
         "open": True, "filled": True, "block": "block"}
+
+
+_SWITCHED_OFF = r"""
+const note=[];let hidden=null;
+global.lastRoom={can_rename:true};
+global.fetch=async()=>({ok:true,json:async()=>({show_unverified:true})});
+global.post=async()=>({enabled:false,unverified:[],complete:true});   // switched off mid-search
+const make=(tag,text)=>({tag,textContent:text||"",style:{},append(){},replaceChildren(){},setAttribute(){},after(){}});
+let panel;
+const el=id=>id==="findInput"?{value:"sintel"}:id==="magnetResultsPanel"?{after(n){panel=n}}:null;
+eval(SCRIPT);
+findUnverified().then(()=>console.log(JSON.stringify({hidden:panel.hidden})));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_switching_off_mid_search_leaves_no_searching_note():
+    html = torznab_settings_view.section_html()
+    script = html[html.index("let unverifiedSeq="):html.index('el("findForm")?.addEventListener')]
+    source = f"const SCRIPT={json.dumps(script)};\n{_SWITCHED_OFF}"
+    done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
+    assert json.loads(done.stdout) == {"hidden": True}
