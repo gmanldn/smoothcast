@@ -46,7 +46,7 @@ def from_settings(*, downmix=None, delay_filters=None, night=None, eq_name="flat
         delay_filters = audio_delay.filters(int(audio_delay.normalize(delay_ms)
                                                 - round(noise_reduction.latency_ms(noise))))
     return compose(downmix=downmix, delay=delay_filters, night=night,
-                   eq=parametric_eq.filter_args(eq_name, eq_custom, eq_bypass),
+                   eq=parametric_eq.filter_args(eq_name, eq_custom, eq_bypass, limiter=False),
                    speech=noise_reduction.filter_args(noise, noise_floor_db)
                    + speech_enhance.filter_args(deess, normalise_peak, max_gain_db),
                    compressor=dialogue_compressor.filter_args(compressor, limiter=False),

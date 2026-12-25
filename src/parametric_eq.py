@@ -317,8 +317,11 @@ def response_db(freqs, name=DEFAULT, custom=None, bypass=False, rate=48000) -> l
     return out
 
 
-def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
-    """FFmpeg ``-af`` fragments; empty when bypassed or when nothing alters the signal."""
+def filter_args(name=DEFAULT, custom=None, bypass=False, *, limiter: bool = True) -> list[str]:
+    """FFmpeg ``-af`` fragments; neutral/bypassed is empty.
+
+    Composed chains own their final limiter and pass limiter=False.
+    """
     if bypass:
         return []
     bands = _emitted_bands(name, custom)
@@ -337,6 +340,6 @@ def filter_args(name=DEFAULT, custom=None, bypass=False) -> list[str]:
             chain.append(f"{b['type']}=f={f}:t=q:w=1.000")
         else:
             raise ValueError(f"unsupported EQ filter type: {b['type']}")
-    if _peak_boost_db(bands) + preamp > 0.051:  # boost let through: never clip silently
+    if limiter and _peak_boost_db(bands) + preamp > 0.051:  # boost let through: never clip silently
         chain.append(LIMITER)
     return chain

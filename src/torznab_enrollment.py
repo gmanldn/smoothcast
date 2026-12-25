@@ -112,9 +112,29 @@ class Registry:
     def replace(self, entries):
         """Explicit full replacement; no network requests or implicit enrolment."""
         entries = _validate(entries)
-        self.read()  # never overwrite an unreadable or future-schema record
+        self.edit(lambda _current: entries)
+
+    def edit(self, change):
+        """Serialize a validated read/modify/write against other local writers."""
+        from store import Store
+
+        self.read()  # refuse unsafe existing storage before creating a lock
         try:
             ensure_private_directory(self.path.parent)
+            transaction = Store(self.path.with_name(self.path.name + ".admin"))
+            lock = transaction.path.with_name(transaction.path.name + ".lock")
+            if lock.is_symlink():
+                raise OSError("Unsafe Torznab enrollment storage")
+            if lock.exists():
+                _check_file(lock.stat())
+            with transaction._lock, transaction._advisory_lock():
+                entries = _validate(change(self.read()))
+                self._write(entries)
+        except OSError:
+            raise OSError("Could not save Torznab enrollment") from None
+
+    def _write(self, entries):
+        try:
             lock = self.path.with_name(self.path.name + ".lock")
             if lock.is_symlink():
                 raise OSError("Unsafe Torznab enrollment storage")
