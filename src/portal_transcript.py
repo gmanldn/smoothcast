@@ -73,13 +73,13 @@ _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
-let running=false,asking=false;
+let running=false,asking=false,follow=false,probed=false;
 const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the host computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete."};
 function show(d){
-  running=d.state==="running";
+  running=d.state==="running";follow=!!d.follow;
   const line=get("transcriptLine");
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
   get("transcriptInstall").hidden=d.state!=="missing";
@@ -94,10 +94,10 @@ async function ask(op){
 }
 for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"]])
   get(id).addEventListener("click",()=>ask(op));
-// Poll only while someone is reading: the dialog is open or a transcript is running.
+// Ask once after a (re)load, then only while the dialog is open or text is still ahead of playback.
 setInterval(async()=>{
-  if(asking||document.hidden||typeof csrf==="undefined"||!csrf||!(running||get("subtitlesDialog").open))return;
-  asking=true;try{await ask("status")}finally{asking=false}
+  if(asking||document.hidden||typeof csrf==="undefined"||!csrf||!(!probed||running||follow||get("subtitlesDialog").open))return;
+  asking=true;try{await ask("status")}finally{asking=false;probed=true}
 },1000);
 })();
 </script></section>"""

@@ -11,6 +11,7 @@ import json
 import pathlib
 import subprocess
 import sys
+import tempfile
 import threading
 
 import error_log
@@ -22,6 +23,13 @@ PACKAGE = "faster-whisper>=1.0,<2"
 CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
 MIN_FREE_BYTES = 700 * 1024 * 1024
 SHOW_AFTER_END = 1.5
+LOG_TAIL = 2000
+
+
+def _tail(data: bytes | str | None) -> str:
+    if isinstance(data, bytes):
+        data = data.decode("utf-8", "replace")
+    return (data or "")[-LOG_TAIL:].strip()
 
 
 def model_dir() -> pathlib.Path:
@@ -84,9 +92,12 @@ class SpeechEngine:
             folder.mkdir(parents=True, exist_ok=True)
             self._run([sys.executable, CHILD, "--download", str(folder)],
                       check=True, capture_output=True, timeout=900)
+            self._run([sys.executable, CHILD, "--check", str(folder)],
+                      check=True, capture_output=True, timeout=300)
             (folder / "ready").write_text("tiny\n")
-        except Exception:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
-            error_log.log("Speech engine install failed", exc_info=True, code="cast.backend_failure")
+        except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
+                          exc_info=True, code="cast.backend_failure")
             self._error = "Installation failed. Check the internet connection and free disk space, then try again."
         finally:
             self._installing = False
@@ -102,17 +113,22 @@ class SpeechEngine:
             if self._free() < MIN_FREE_BYTES:
                 return "Not enough free memory to run speech recognition now."
             subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
-            child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
-                                 f"{max(0.0, position):.3f}", ffmpeg],
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, text=True)
+            errors = tempfile.TemporaryFile()  # a file, so a chatty child can never block
+            try:
+                child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
+                                     f"{max(0.0, position):.3f}", ffmpeg],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=errors, text=True)
+            except OSError:
+                errors.close()
+                raise
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._cues = subtitle_asr.CueSession(item, duration or None)
         cues = self._cues
-        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues))
+        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors))
         return ""
 
-    def _read(self, child, session: subtitle_asr.CueSession) -> None:
+    def _read(self, child, session: subtitle_asr.CueSession, errors) -> None:
         for line in child.stdout:
             try:
                 row = json.loads(line)
@@ -126,10 +142,16 @@ class SpeechEngine:
                 continue  # a library's stray print is not a cue
         status = child.wait()
         with self._lock:
+            failed = bool(status) and child is self._child
             if child is self._child:
                 self._child = None
-                if status:
+                if failed:
                     self._error = "Speech recognition stopped unexpectedly."
+        with errors:
+            if failed:  # a kill we asked for is not a failure
+                errors.seek(max(0, errors.seek(0, 2) - LOG_TAIL))
+                error_log.log(f"Speech recognition exited {status}: {_tail(errors.read())}",
+                              code="cast.backend_failure")
 
     def stop(self) -> None:
         with self._lock:
@@ -143,7 +165,9 @@ class SpeechEngine:
             if self._item and self._item != item:
                 self.stop()  # another film, or playback ended
             child, cues = self._child, self._cues
-            line = ""
+            line, last = "", 0.0
+            if cues is not None and cues.cues:
+                last = cues.cues[-1].end + SHOW_AFTER_END
             if cues is not None and position is not None:
                 line = next((c.text for c in reversed(cues.cues)
                              if c.start <= position < c.end + SHOW_AFTER_END), "")
@@ -155,10 +179,12 @@ class SpeechEngine:
                      "missing" if self._present() or self._can_install() else "unavailable")
             count = len(cues.cues) if cues is not None else 0
             error = self._error
+            # The page keeps asking while there is still text ahead of playback.
+            follow = child is not None or bool(last and (position is None or position < last))
         if child is not None and position is not None:
             try:
                 child.stdin.write(f"pos {position:.1f}\n")
                 child.stdin.flush()
             except (OSError, ValueError):
                 pass  # the child has just exited; the reader records why
-        return {"state": state, "line": line, "cues": count, "error": error}
+        return {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
