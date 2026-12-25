@@ -27,13 +27,17 @@ See [what makes SmoothCast different](docs/PRODUCT.md) for the roles and guarant
 - **Night mode** — stronger compression for late-night low-volume viewing
 - **Dialogue-first surround downmix** — with the Dialogue or Night profile, 5.0/5.1/6.1/7.1 and quad tracks are mixed to stereo with the centre channel lifted ~5 dB over FFmpeg's default matrix, surrounds lowered, the LFE dropped and no clipping. Original, stereo/mono and unrecognised layouts keep the plain `-ac 2` downmix
 - **Live position tracking** — seek bar stays on the original film timeline through pause/resume, seeks and 0.5×–2× playback; HLS time is converted to source time
-- **Shared room with optional House PIN** — everyone on the local network can join with their name, see who is present, add videos to the shared queue, vote, reorder/remove/play titles, and control play/pause, skip, seek and volume from a phone
+- **Shared room with optional House PIN** — everyone on the local network can join with their name, see who is present, add videos to the shared queue, vote, reorder/remove/play titles, and control play/pause, skip, seek and volume from a phone (guests can set the TV volume to at most 60%; if it is already louder they can only turn it down; the host has no limit)
 - **Responsive window** — sizes itself to the monitor, stacks cards as the window narrows, wraps playback buttons, and scrolls the full page vertically rather than clipping
 - **Refined media-console interface** — purpose-built Now Playing slate, primary Open video action, readable transport controls, compact queue and activity empty states, live device badges, grouped sound/video/subtitles settings and structured technical diagnostics
 - **Audio-only queue and casting** — MP3, AAC/M4A, FLAC, Ogg/Opus, WAV and AIFF files are probed and queued with duration and codec details; Google Cast uses an AAC-only HLS transcode path with no placeholder video
 - **HLS transcoding** — Linux VAAPI H.264 encoding with a bounded software fallback for video; macOS/Windows start with software libx264; audio-only sources skip video planning and encoding; selects the LAN source IP routed to the Chromecast
 - **Direct play** — untouched passthrough for compatible files; playback speed/rotation automatically switch to the transcode path
 - **Remote media and acquisition** — direct HTTP(S) media and explicitly supported YouTube/magnet workflows use separate validated routes; external acquisition requires applicable policy and worker qualification. See [LAN portal](docs/LAN_PORTAL.md#youtube-and-bittorrent-link-acquisition-587). Only acquire media you are entitled to.
+- **YouTube in Find and on the TV** — **More YouTube results** goes up to 600 ranked entries (YouTube usually runs out first). After a video loads, SmoothCast asks the TV's YouTube app to switch autoplay off; it never switches it back on, so it may stay off.
+- **Live transcript for YouTube casts** — the host presses **Start transcript** under Smart Subtitles and YouTube's own caption text appears on the web page. The fetch is unofficial and may stop working; it needs link isolation, yt-dlp and the external video lookup setting.
+- **Your own indexer, unverified results (opt-in)** — off by default and host only: Find can separately list what a Torznab indexer on this computer answers. Those results are marked unverified and their rights are not checked.
+- **SuperQuiz** — a quiz easter egg in Settings. It may fetch questions from public services; only a browser on the SmoothCast computer can switch that off or on.
 - **Subtitle support** — load an explicit .srt/.vtt/.ttml file, auto-match sidecars, choose an embedded MKV text track, or burn captions into H.264 video
 - **Loudness normalisation (optional)** — EBU R128 programme (-16 LUFS) or album (-18 LUFS) targets with true-peak limiting (-1.5 dBFS) for transcoded audio; off by default, configurable in the Playback settings card, and never changes system volume
 - **Searchable queue** — Ctrl+F filters filenames and folder paths. Drag a row by its handle or use the arrow buttons to change playback order. Save the queue as an M3U playlist to keep that order for later.
@@ -398,7 +402,8 @@ running. The main screen shows a friendly mDNS address such as
 `smoothcast-lounge.local` (with the numeric IP as a fallback). Joining is open
 by default on the trusted home LAN: enter a display name and you appear in the
 presence list, able to add videos to the shared queue, vote, reorder or remove
-titles, start a film, skip forward/back and use play/pause, seek and volume. An
+titles, start a film, skip forward/back and use play/pause, seek and volume (guest volume
+is limited to 60%). An
 optional **House PIN** can be enabled in Preferences when people you do not
 trust use the Wi-Fi. The queue belongs to the running desktop queue; web
 actions are marshalled onto the GTK thread. The portal uses the Python standard
@@ -416,6 +421,8 @@ Opening a previously watched video can resume from its saved position. An intent
 When one film finishes, the UI holds incoming cast commands until the old server and HLS files have been cleaned up, avoiding overlap between sessions. Once the TV reports that a movie ended, cleanup does not send an unnecessary second Stop command that might interrupt other playback.
 
 **Bookmarks** save named positions in the current local film. They survive restarts and file moves because each marker is tied to a SHA-256 content fingerprint rather than the path; opening a bookmark on different media is refused. Use the **Bookmarks** menu to add a marker at the current position, jump to a saved marker, or clear all markers. Bookmark names and positions are bounded and validated when configuration is loaded.
+
+**After a restart** the web room's queue comes back. After a short restart (under 10 minutes), a queued YouTube video still on the same TV is followed again without reloading it. A file added through the web room that was playing resumes only within 30 minutes and only when the TV is shown to be free; when unsure, SmoothCast sends the TV nothing.
 
 ## Responsive sizing
 
