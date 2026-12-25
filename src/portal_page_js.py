@@ -4308,10 +4308,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false;
+  let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof out.after==="function")out.after(workBox);else if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4331,7 +4331,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
     if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks(q);
-    if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";input.focus();return}
+    if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
     panel.hidden=false;
@@ -4375,6 +4375,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
     pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
+  function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function applyKind(){
     applyWorkKind();
     let shown=0;
@@ -4386,10 +4387,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(searchNote){
       const previous=total?" Showing "+shown+" of "+total+" previous "+(total===1?"result.":"results."):"";
       status.textContent=searchNote+previous+(staleNote?" "+staleNote:"");
+      paintMagnetSummary(searchNote+previous);
       return;
     }
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
+    const partial=progressBox&&!progressBox.hidden?progressRows.size:0;
+    const count=total?shown:partial;
+    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total?"No magnets match this filter":"No magnets found in automatic catalogues")+(magnetIncomplete?" · Search incomplete":""));
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
   // #8747: age measurements on the host clock, then use a local monotonic deadline.
@@ -4551,7 +4556,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media");out.before(workBox);
+      workBox.setAttribute("aria-label","Recognised media");if(typeof out.after==="function")out.after(workBox);else out.before(workBox);
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
@@ -4835,6 +4840,46 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }finally{restore()}
     });
   }
+  function updateProgressRows(payload,current){
+    if(!current()||!Array.isArray(payload.results))return;
+    if(!progressBox){
+      progressBox=document.createElement("ul");
+      progressBox.className="find-list find-progress-results";
+      progressBox.setAttribute("aria-label","New magnet results");
+      out.before(progressBox);
+    }
+    progressBox.hidden=false;
+    for(const result of payload.results.slice(0,magnetResultLimit)){
+      if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+      const id=result.id;
+      if(rows.has(id))continue;
+      let row=progressRows.get(id);
+      if(!row){
+        if(progressRows.size>=magnetResultLimit)continue;
+        row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
+        const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
+        link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+id;
+        link.setAttribute("aria-label","Canonical magnet link");
+        copy.type="button";copy.className="tiny secondary";copy.textContent="Copy magnet";
+        const alive=()=>current()&&!progressBox.hidden&&progressRows.get(id)===row;
+        copy.addEventListener("click",async()=>{
+          if(!alive())return;
+          const copied=await copyField(link);
+          if(!alive())return;
+          copy.textContent=copied?"Copied":"Copy magnet";
+          status.textContent=copied?"Magnet copied.":"Select and copy the magnet link.";
+        });
+        meta.className="muted";actions.className="queue-actions";actions.append(copy);
+        info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
+        progressRows.set(id,row);progressBox.append(row);
+      }
+      const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
+      if(row._title.textContent!==title)row._title.textContent=title;
+      if(row._meta.textContent!==meta)row._meta.textContent=meta;
+    }
+    progressBox.hidden=!progressRows.size;
+  }
   async function drain(){
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
@@ -4848,34 +4893,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||!payload)return;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
-        // #9237: preserve the query identity, disclosure state and visible anchor.
+        // #9237: preserve query identity, disclosure state and visible anchor.
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
-        if(!progressBox){
-          progressBox=document.createElement("ul");
-          progressBox.className="find-list find-progress-results";
-          progressBox.setAttribute("aria-label","New magnet results");
-          out.before(progressBox);
-        }
-        progressBox.hidden=false;
-        for(const result of payload.results.slice(0,magnetResultLimit)){
-          if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
-          // Keep existing actionable rows visible during refresh instead of duplicating them.
-          if(rows.has(result.id))continue;
-          let row=progressRows.get(result.id);
-          if(!row){
-            if(progressRows.size>=magnetResultLimit)continue;
-            row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+result.id;
-            const title=document.createElement("strong"),meta=document.createElement("div");
-            meta.className="muted";row.append(title,meta);row._title=title;row._meta=meta;
-            progressRows.set(result.id,row);progressBox.append(row);
-          }
-          const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
-          if(row._title.textContent!==title)row._title.textContent=title;
-          if(row._meta.textContent!==meta)row._meta.textContent=meta;
-        }
+        updateProgressRows(payload,current);
         searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
-        progressBox.hidden=!progressRows.size;
         applyKind();
         }finally{restore()}
       };
@@ -4948,6 +4970,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
+      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length));
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
@@ -4960,16 +4983,19 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }catch(err){
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
-        status.textContent="SmoothCast restarted. Rejoining and searching again…";
+        status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
         if(await rejoinForSearch(job.session)&&job.generation===generation&&input.value.trim()===job.q){request();return}
       }
       if(!current())return;
-      searchNote="";
-      if(progressBox&&progressRows.size){progressBox.hidden=false;status.textContent="Some results arrived before search stopped. "+(err.message||"Magnet search unavailable.")}
+      searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
+      const haveProgress=Boolean(progressBox&&progressRows.size);
+      if(haveProgress)progressBox.hidden=false;
       // Kept rows from the last good search must not pass for fresh counts (#2070).
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
-      else status.textContent=message;
+      else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
+      const kept=out.querySelectorAll(".queue-item").length||progressRows.size;
+      paintMagnetSummary((kept?kept+" magnet "+(kept===1?"result":"results")+" retained":"No magnets returned")+" · Search incomplete");
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

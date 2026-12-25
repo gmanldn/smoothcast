@@ -172,6 +172,8 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
     assert '<p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite">' in html
+    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"') < html.index('id="magnetManualSearches"')
+    assert "Manual website searches" in html
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html
     assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
@@ -270,6 +272,7 @@ async function postMagnetStream(body,signal,onSource){
           ...(mode==="error"?{unavailable_sources:["archive"]}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
+const copiedMagnets=[];async function copyField(field){copiedMagnets.push(field.value);return true}
 const event=type=>input.dispatchEvent(new Event(type));
 """
     checks = r"""
@@ -322,10 +325,22 @@ const event=type=>input.dispatchEvent(new Event(type));
   const progressiveList=created.find(element=>element.className.includes("find-progress-results"));
   assert.equal(progressiveList.children.length,1);
   const sameRow=progressiveList.children[0];
-  staleSource({results:[{id:"c".repeat(40),title:"First streamed result"},{id:"a".repeat(40),title:"Already visible"}]});
-  assert.equal(progressiveList.children.length,1,"do not duplicate retained or already-visible rows");
+  staleSource({results:[{id:"c".repeat(40),title:"First streamed result"}]});
+  assert.equal(progressiveList.children.length,1,"repeated source event must not duplicate a row");
   assert.equal(progressiveList.children[0],sameRow,"do not replace a streamed row");
+  const firstCopy=progressiveList.children[0].children[1].children[0];
+  assert.equal(firstCopy.textContent,"Copy magnet");
+  firstCopy.dispatchEvent(new Event("click"));await tick();
+  assert.deepEqual(copiedMagnets,["magnet:?xt=urn:btih:"+"c".repeat(40)]);
+  assert.equal(firstCopy.textContent,"Copied");
+  staleSource({results:Array.from({length:50},(_,i)=>({id:i.toString(16).padStart(40,"0"),title:"Fixture "+i}))});
+  assert.equal(progressiveList.children.length,50,"all source events share one cap");
+  staleSource({results:[{id:"c".repeat(40),title:"Updated existing row"},{id:"not-a-hash",title:"Invalid"}]});
+  assert.equal(progressiveList.children.length,50);
+  assert.equal(progressiveList.children[0]._title.textContent,"Updated existing row");
   input.value="Replacement query";event("input");
+  firstCopy.dispatchEvent(new Event("click"));await tick();
+  assert.equal(copiedMagnets.length,1,"superseded rows cannot copy");
   assert.equal(streamSignal.aborted,true,"superseded stream is cancelled");
   staleSource({results:[{id:"c".repeat(40),title:"Stale result"}]});
   assert.equal(progressiveList.children.length,0,"supersession clears partial results and the old stream cannot repaint them");

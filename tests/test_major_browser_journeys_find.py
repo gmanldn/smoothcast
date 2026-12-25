@@ -691,3 +691,36 @@ def test_progressive_find_keeps_the_visible_result_anchored(viewport):
         provider.more.set()
         provider.finish.set()
         room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_magnet_result_count_is_visible_and_manual_searches_are_not_results(width):
+    from playwright.sync_api import expect
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Find result truth", (width, 844))
+            guest.open("findPanel")
+            page = guest.page
+            page.route("**/api/search/magnets/stream",
+                       lambda route: _final_event(route, {"results": [FIXTURE[0]]}))
+            page.locator("#findInput").fill("Open film")
+            page.locator("#magnetSearch").click()
+            expect(page.locator("#magnetLiveSummary")).to_have_text("1 magnet result")
+            expect(page.locator("#magnetLiveSummary")).to_be_visible()
+            expect(page.locator("#magnetResults .queue-item")).to_have_count(1)
+            assert page.locator("#magnetResults").evaluate(
+                "el => !!(el.compareDocumentPosition(document.getElementById('magnetManualSearches')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+            expect(page.locator("#magnetResults button").filter(has_text="Copy magnet")).to_be_visible()
+            page.unroute("**/api/search/magnets/stream")
+            page.route("**/api/search/magnets/stream", lambda route: _final_event(route, {"results": []}))
+            page.locator("#findInput").fill("No fixture match")
+            page.locator("#magnetSearch").click()
+            expect(page.locator("#magnetLiveSummary")).to_have_text("No magnets found in automatic catalogues")
+            expect(page.locator("#magnetResults .queue-item")).to_have_count(0)
+            guest.assert_clean()
+    finally:
+        room.close()
