@@ -611,7 +611,7 @@ def _assert_masthead_height_authority(css):
     assert clean.count(MASTHEAD_HEIGHT_CSS) == 1, "canonical height block"
     assert not re.search(r"--bar-h\s*:", clean.replace(MASTHEAD_HEIGHT_CSS, "")), "competing height declaration"
     assert re.findall(r"--bar-h\s*:\s*(\d+px)", MASTHEAD_HEIGHT_CSS) == [
-        "92px", "92px", "76px", "112px", "112px"], "owner height inventory"
+        "92px", "92px", "76px", "112px", "112px", "100px"], "owner height inventory"
     assert "@media(max-width:960px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:760px)" in MASTHEAD_HEIGHT_CSS
     assert "@media(max-width:560px)" in MASTHEAD_HEIGHT_CSS

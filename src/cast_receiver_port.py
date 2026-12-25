@@ -151,6 +151,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._load_cancel = threading.Event()
         self._cancelled_load_stopped = False
         self._offered: list[tuple[Any, str]] = []  # LOADs sent or about to be, not yet confirmed
+        self._late = withdrawn_stop.LateWatch()
+        self.stop_cutoff: Callable[[], float | None] = lambda: None  # the owner's, for withdrawn_stop
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
@@ -267,6 +269,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         return self._load_entry(media, start, guarded=True, guard=guard)
 
     def _load_entry(self, media, start, *, guarded=False, guard=None) -> bool:
+        self._late.cancel()  # no late STOP may follow into a newer LOAD
         source = None
         attempt = None
         accepted = self.load_unreachable = self._load_superseded = False
@@ -734,7 +737,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             accepted = self._cancelled_load_stopped
             self._cancelled_load_stopped = False
             offered, self._offered = self._offered, []
-            return accepted or withdrawn_stop.stop(self._device, self._retired, offered)
+            return accepted or withdrawn_stop.stop(self._device, self._retired, offered, self.stop_cutoff,
+                                                  self._late, self._require_reserved_target)
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
@@ -783,6 +787,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def close_idle(self) -> None:
         """Release an idle target without STOPping another sender's media."""
+        self._late.cancel()
         self.retire()
         backend, self._backend = self._backend, None
         if backend is not None:

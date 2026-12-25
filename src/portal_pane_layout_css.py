@@ -3,6 +3,7 @@
 # One owner of the vertical room-shell contract. All consumers (sticky
 # header, navigation, notices and scroll offsets) share --bar-h. Desktop
 # does not grow to accommodate a branding or status-control change.
+# Below 560px the two header rows need 46 + 4 + 48 px, not 112 (#9626).
 MASTHEAD_HEIGHT_CSS = r"""
 :root:has(#appBar){--bar-h:92px}
 @media(max-width:760px){:root:has(#appBar){--bar-h:92px}}
@@ -12,6 +13,9 @@ MASTHEAD_HEIGHT_CSS = r"""
 }
 @media(max-width:760px){
  :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
+}
+@media(max-width:560px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])),:root:has(#appBar #barNow:not([hidden])){--bar-h:100px}
 }
 """
 
