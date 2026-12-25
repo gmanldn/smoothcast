@@ -4355,7 +4355,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof out.after==="function")out.after(workBox);else if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks("");const manual=$("magnetManualSearches");if(manual)manual.open=false}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4598,9 +4598,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
     if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
-      if(typeof out.before!=="function")return;
-      workBox=document.createElement("div");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media");if(typeof out.after==="function")out.after(workBox);else out.before(workBox);
+      if(typeof panel.after!=="function")return;
+      workBox=document.createElement("section");workBox.className="find-work-catalogue";
+      workBox.setAttribute("aria-label","Recognised media (not magnet results)");panel.after(workBox);
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
@@ -4818,9 +4818,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(at<0)return;event.preventDefault();items[(at+(event.key==="ArrowDown"?1:items.length-1))%items.length].focus();
     }
   });
-  kindBox.append(kindChip,kindMenu);status.after(kindBox);
+  kindBox.append(kindChip,kindMenu);panel.before(kindBox);
   }
-  if(typeof document!=="undefined"&&status&&typeof status.after==="function")mountKindChip();
+  if(typeof document!=="undefined"&&panel&&typeof panel.before==="function")mountKindChip();
   function showKind(classification){
     if(!kindBox)return;
     const c=classification&&typeof classification==="object"?classification:null;
@@ -4832,22 +4832,24 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     kindBox.hidden=false;
   }
   // Where to watch (#7708): chips only when the host configured a TMDB key (response.watch_available).
-  let watchBox=null,watchSeq=0;
+  let watchSeq=0;
+  function clearOnlineOffers(){
+    watchSeq++;
+    $("findOnlineWatch")?.replaceChildren();
+    const summary=$("findOnlineSummary");if(summary)summary.textContent="";
+  }
   const watchOffer={subscription:"Stream",free:"Free",rent:"Rent",buy:"Buy"};
   async function showWatch(response,job,current){
     const mine=++watchSeq,c=response&&response.classification;
-    if(watchBox)watchBox.replaceChildren();
+    const watchBox=$("findOnlineWatch"),summary=$("findOnlineSummary");
+    if(!watchBox||!summary)return;
+    watchBox.replaceChildren();summary.textContent=workSummary(response?.work);
     if(!response||response.watch_available!==true||!c||(c.kind!=="film"&&c.kind!=="show"))return;
     let data;
     try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
     if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{
-    if(!watchBox){
-      watchBox=document.createElement("div");watchBox.className="find-watch";
-      watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
-      (kindBox||status).after(watchBox);
-    }
     watchLinks(watchBox,data.providers,false);
     }finally{restore()}
   }
@@ -5020,7 +5022,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
       }finally{restore()}
