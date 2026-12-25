@@ -1,6 +1,8 @@
 """Scope split of the mixed /api/settings route (#7615): admin keys stay host-only."""
 from __future__ import annotations
 
+import inspect
+import re
 import sys
 from pathlib import Path
 
@@ -33,6 +35,10 @@ def test_shared_read_returns_only_shared_media_keys():
 
 def test_shared_route_is_guest_readable_and_admin_route_stays_host_only():
     import api_spec
+    import portal
     assert api_spec.ROUTE_CAPABILITIES[("/api/settings/shared", "get")] == "room:read"
     assert api_spec.ROUTE_CAPABILITIES[("/api/settings", "get")] == "room:host"
-    assert api_spec.ROUTE_CAPABILITIES[("/api/settings", "post")] == "room:host"
+    # #9361: guests may write audio keys only; the handler refuses them every other key.
+    assert api_spec.ROUTE_CAPABILITIES[("/api/settings", "post")] == "room:write"
+    assert re.search(r"name in settings_catalog\.AUDIO_KEYS\s+or self\.server\.session_is_host",
+                     inspect.getsource(portal._Handler))

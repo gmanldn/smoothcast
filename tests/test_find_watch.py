@@ -154,14 +154,15 @@ def test_portal_requests_providers_only_when_the_server_advertises_a_key():
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_watch_chips_render_https_only_and_no_request_without_a_key():
     html = portal._page().decode("utf-8")
-    start = html.index("  let watchBox=null")
-    end = html.index("  async function drain", start)
+    start = html.index("  let watchSeq=0")
+    end = html.index("  // #9100:", start)
     harness = r"""
 const assert=require("node:assert/strict");
 class El{constructor(){this.children=[];this.attrs={};this.after_=null}
  setAttribute(k,v){this.attrs[k]=v} append(...c){this.children.push(...c)} replaceChildren(...c){this.children=[...c]}
  after(n){this.after_=n}}
-const document={createElement:()=>new El()},status=new El(),kindBox=null;
+const document={createElement:()=>new El()},watchBox=new El(),summary=new El();
+const $=id=>({findOnlineWatch:watchBox,findOnlineSummary:summary}[id]||null),workSummary=()=>"";
 let calls=[],reply={providers:[]};
 async function post(url,body){calls.push({url,body});return reply}
 """
