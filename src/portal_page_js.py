@@ -4465,11 +4465,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
       // Every row in this batch can be a live or upcoming stream while later ones are not.
-      const further=response.more===true&&page.offset<=90;
+      const further=response.more===true&&page.offset<=590;
       if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
       else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(!further){
-        const end=page.offset>90?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
+        const end=page.offset>590?"That is the most SmoothCast fetches for one search; refine the words to see others.":"No further results from YouTube.";
         status.textContent=count+". "+end;showMore("");showEnd("End of results. "+end)}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
