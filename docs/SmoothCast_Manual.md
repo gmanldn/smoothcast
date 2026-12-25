@@ -95,12 +95,12 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 
 #### What plays next
 
-- When a YouTube video from the queue ends, the next queued item follows even if auto-next is off. Other films and music follow only with auto-next on. With nothing left, the YouTube app is closed so that it does not pick its own.
+- When a YouTube video from the queue ends, the next queued item follows even if **Play next film automatically** is off. Other films and music follow only when it is on. With nothing left, the YouTube app is closed so that it does not pick its own.
 - Items added to play next keep the order in which they were added.
 - If the queue's own next item is refused, it is skipped and the one after is tried, giving up after three failures in a row. Something you played yourself is reported, not skipped.
 - Removing the playing item does not strand **Next**: it goes to whatever followed it.
 
-Limits: following relies on what the TV reports. If another app or video takes over the TV, the queue does not advance. A video whose length SmoothCast does not know and which lasts 60 seconds or less could be an advert, so the queue will not move on from it by itself. Following a YouTube video that was already playing when SmoothCast restarted is not assured.
+Limits: following relies on what the TV reports. If another app or video takes over the TV, the queue does not advance. A video whose length SmoothCast does not know and which lasts 60 seconds or less could be an advert, so the queue will not move on from it by itself.
 
 #### Stay in step
 
@@ -124,7 +124,7 @@ The room is one responsive page served by the host with local interface assets. 
 | --- | --- |
 | **Live** | Now Playing, the selected target, transport, ±10 s, mute, subtitles, picture and volume, plus one place to cast or add media |
 | **Queue** | The shared Up Next: vote, play now, play next, move, remove, and add files or links |
-| **Find** | Search shared libraries first, then optional YouTube and openly licensed torrent sources |
+| **Find** | SmartFind searches shared libraries, YouTube and openly licensed torrent sources together |
 | **Media** | One pool of everything this room knows about: shared libraries, earlier uploads and unfinished shares |
 | **Mesh** | A live map of this room, nearby SmoothCast computers, receivers, transfers and network health |
 | **Screens** | Turn any browser into a screen or speaker and control it |
@@ -189,7 +189,7 @@ Sources: docs/WEB_TRANSFER_JOURNEY.md; docs/UPLOAD_ARCHITECTURE.md; src/portal_u
 
 ### Find & Play
 
-*Your own shared collection comes first. One explicit search can fall back to external catalogues.*
+*Your own shared collection comes first. One explicit search also asks external catalogues.*
 
 #### The house library
 
@@ -201,7 +201,7 @@ Type a title and press **SmartFind** or Enter. It searches the shared libraries,
 
 **More YouTube results** adds further videos, up to 100 ranked entries; live and upcoming streams are left out.
 
-A magnet search keeps checking the reviewed sources after its first answer: up to 20 further passes, paused between each, stopping sooner when a source has nothing left or passes stop adding anything. The page shows at most 50 results (or your lower limit), says when a source is resting after errors, and counts torrents left out for exceeding the 2 GiB download limit. It is a bounded walk, not a search of every torrent in existence.
+A magnet search keeps checking the reviewed sources after its first answer: up to 20 further passes, paused between each, stopping sooner when a source has nothing left or passes stop adding anything. The page shows at most 50 results, says when a source is resting after errors, and counts torrents left out for exceeding the 2 GiB download limit. It is a bounded walk, not a search of every torrent in existence.
 
 #### Openly licensed films and music
 
