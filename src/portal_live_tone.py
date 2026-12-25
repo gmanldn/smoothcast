@@ -39,7 +39,7 @@ def panel_html(why) -> str:
         '<select id="liveToneMode" disabled title="Manual applies the three saved gains on the next filtered cast. Autogain bypasses manual tone; loudness normalisation is separate.">'
         '<option value="autogain">Autogain</option><option value="manual">Manual</option></select>'
         '<button id="liveToneAdvanced" class="secondary" type="button" title="Open Audio for parametric EQ, trim, compression and precise controls.">Audio…</button></div>'
-        '<small id="liveToneStatus" role="status" aria-live="polite">Waiting for host audio settings.</small></section>')
+        '<small id="liveToneStatus" role="status" aria-live="polite">Waiting for the SmoothCast computer\'s audio settings.</small></section>')
 
 
 LIVE_TONE_STYLE = r"""<style>
@@ -118,7 +118,7 @@ LIVE_TONE_SCRIPT = r"""<script>
       if(!b.drag&&finite(value)&&b.input.value!==value)b.input.value=value;
       paint(b,b.drag?b.input.value:value);
     }
-    const message=mode.disabled?"Waiting for host audio settings.":mode.value!=="manual"?
+    const message=mode.disabled?"Waiting for the SmoothCast computer's audio settings.":mode.value!=="manual"?
       "Autogain: manual EQ bypassed. Select Manual to edit.":"Drag knobs or use arrow keys · double-click resets.";
     const saved=(get("hostSettingsStatus")?.textContent||"").trim();
     const next=message+(saved&&!saved.startsWith("Saved on this computer")?" · "+saved:"");

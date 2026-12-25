@@ -540,11 +540,17 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
       const h = document.querySelector('header.app-bar').getBoundingClientRect();
       const m = document.getElementById('audioNowHeading').closest('section');
       const r = m.getBoundingClientRect();
+      const f = document.querySelector('#floatBar:not([hidden])')?.getBoundingClientRect();
       return {top:r.top, bottom:r.bottom, right:r.right, header:h.bottom,
+        floatTop:f?.top, floatBottom:f?.bottom,
         position:getComputedStyle(m).position, scroll:window.scrollY};
     }""")
     assert pos["position"] == "sticky" and pos["scroll"] > 0, pos
-    assert pos["header"] - 1 <= pos["top"] <= pos["header"] + 32, pos
+    # The fixture is playing, so the floating transport (#9360) owns a row under the masthead
+    # and the master pins under that row, never behind it.
+    assert pos["floatTop"] is not None, pos
+    assert abs(pos["floatTop"] - pos["header"]) <= 1, pos
+    assert pos["floatBottom"] - 1 <= pos["top"] <= pos["floatBottom"] + 32, pos
     assert pos["bottom"] <= height + 1, pos
     assert master.is_visible() and meter.is_visible()
     page.evaluate("renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,floor:-60,clip:false})")

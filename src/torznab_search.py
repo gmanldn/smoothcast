@@ -8,8 +8,6 @@ import re
 import time
 from xml.etree import ElementTree
 
-import torznab_caps
-
 NS = "{http://torznab.com/schemas/2015/feed}"
 MAX_BYTES = 256 * 1024
 MAX_ELEMENTS = 4096
@@ -82,6 +80,7 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
 
     if stopped():
         return SearchResult((), False)
+    import torznab_caps
     try:
         caps = torznab_caps.parse(fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, deadline))
     except (OSError, ValueError):

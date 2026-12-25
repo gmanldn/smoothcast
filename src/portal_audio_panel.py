@@ -280,7 +280,7 @@ ADVANCED = (
      "Manage overall gain and programme-to-programme loudness; leave headroom for peaks and EQ boosts.",
      ("audio_gain", "audio_loudness", "music_autogain")),
     ("audioAdvTimingHeading", "Dialogue and timing",
-     "Set default music ducking, dialogue boost with subtitles and audio delay. These are host defaults, not the current film controls.",
+     "Set default music ducking, dialogue boost with subtitles and audio delay. These are the SmoothCast computer's defaults, not the current film controls.",
      ("ducking_db", "subtitle_boost_db", "audio_sync_ms")),
 )
 TONE_FADERS = ("strip_bass", "strip_mid", "strip_top", "strip_trim")

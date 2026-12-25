@@ -138,11 +138,14 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                     self._save(self.cfg)
                 return renamed
             values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
             return values if guest_keys is None else {k: v for k, v in values.items() if k in guest_keys}
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)
         if operation == "music_autogain":
-            return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            message = portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
+            return message
         if operation == "upload_target":
             return self._portal_upload_target()
         if operation in portal_external_identify.OPERATIONS:

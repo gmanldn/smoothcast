@@ -2,7 +2,10 @@
 
 A first Find answer verifies only the best few candidates. Each further pass walks
 the same reviewed catalogue pages, in order, from where the last one stopped, so
-every listed item is eventually checked. Passes keep the normal deadline, single
+every listed item is eventually checked. Words
+are searched exactly, title matches first, with fuzzy words only when exact finds
+nothing. A page over the byte limit is asked for again in smaller pieces and is
+never an outage. Passes keep the normal deadline, single
 search slot, provider cooldown, licence filter and torrent validation. State is
 per normalised query and policy, short-lived and bounded; no search is persisted.
 """
@@ -32,11 +35,18 @@ MAX_FAILED_IN_A_ROW = 3  # stop a pass rather than hammer a failing source
 ATTEMPTS = 2             # reads of one torrent before it is counted as unreadable
 RESERVE = 7.0            # never start a read which the pass deadline would cut short
 ARCHIVES = ("archive", "archive_texts")
+PAGE_SIZES = (30, 15, 5, 1)  # each divides the one before, so an offset stays on a page boundary
+STAGES = (("title", ("title",), False), ("all", None, False), ("fuzzy", None, True))
 
 
 @dataclass
 class Cursor:
-    page: int = 1
+    offset: int = 0                              # listed items already read in this stage
+    rows: int = PAGE_SIZES[0]                    # current page size
+    lean: bool = False                           # page asked for without descriptions
+    stage: int = 0                               # index into STAGES
+    matched: bool = False                        # an exact search has listed something usable
+    held: bool = False                           # exact stages done; waiting one pass before fuzzy
     pending: list = field(default_factory=list)  # listed, not yet verified
     total: int | None = None
     seen: set = field(default_factory=set)       # archive identifiers already dealt with
@@ -76,6 +86,90 @@ def session_for(key: tuple, create, *, clock=time.monotonic) -> Session:
         return session
 
 
+class _OutOfTime(Exception):
+    """No time left to ask for a smaller page; the cursor remembers the size."""
+
+
+def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
+    """Read the listing page at ``at.offset``, shrinking it until it fits the byte limit.
+
+    Returns (rows, total, items consumed). rows is None when even one item without
+    its description is too big: that item is skipped so the walk still advances.
+    """
+    while True:
+        size = at.rows
+        query = [(key, str(size) if key == "rows" else value) for key, value in params
+                 if not (at.lean and (key, value) == ("fl[]", "description"))]
+        if at.offset:
+            query.append(("page", str(at.offset // size + 1)))
+        try:
+            listed, total = links._archive_page(links._archive_fetch(
+                launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(query),
+                links.SEARCH_OUTPUT_LIMIT, cancelled, limit))
+            return listed, total, size
+        except links.OversizedResponse:
+            smaller = next((step for step in PAGE_SIZES if step < size), None)
+            if smaller:
+                at.rows = smaller
+            elif not at.lean:
+                at.lean = True
+            else:
+                return None, None, size
+            if limit - time.monotonic() < 1:
+                raise _OutOfTime from None
+
+
+def _advance(at: Cursor, size: int) -> None:
+    at.offset += size
+    # Past the heavy item: the biggest page which starts here, descriptions again.
+    at.rows, at.lean = next(step for step in PAGE_SIZES if not at.offset % step), False
+
+
+def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, pages, texts=False):
+    """A first answer's catalogue rows: exact words, then fuzzy only if exact lists nothing usable.
+
+    Returns (rows, partial, failure). Only an outage is a failure.
+    """
+    exact = links._archive_query_params(text, texts=texts)
+    fuzzy = links._archive_query_params(text, texts=texts, fuzzy=True)
+    for params in (exact, fuzzy) if fuzzy != exact else (exact,):
+        at, rows, total, partial, failure = Cursor(), [], None, False, None
+        while at.offset < pages * PAGE_SIZES[0]:
+            if at.offset:
+                if total is None or total <= at.offset:
+                    break
+                if deadline - time.monotonic() < reserve:
+                    partial = True
+                    break
+            if cancelled():
+                raise links.LinkError(403, guest_messages.ACCESS_REMOVED)
+            try:
+                listed, count, size = read_page(links, launcher, curl, params, at, cancelled,
+                                                deadline - reserve if at.offset else deadline)
+            except _OutOfTime:
+                partial = True
+                break
+            except links.LinkError as exc:
+                if not at.offset or exc.status not in (502, 503, 504):
+                    raise
+                partial, failure = True, exc
+                break
+            total = count if total is None else total
+            if listed is None:
+                partial = True
+            elif not listed:
+                partial = partial or bool(at.offset)
+                break
+            else:
+                rows.extend(listed)
+            _advance(at, size)
+        if total is not None:  # books report only the pages they set out to read
+            partial = partial or len(rows) < (min(total, pages * PAGE_SIZES[0]) if texts else total)
+        if partial or links._rank_archive_candidates(rows, text):
+            break
+    return rows, partial, failure
+
+
 def archive_pass(links, session: Session, provider: str, launcher: str, curl: str, text: str,
                  cancelled, limit: float):
     """Verify as many further candidates of one Archive catalogue as fit before ``limit``.
@@ -88,56 +182,103 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
     size = links.ARCHIVE_PAGE_SIZE
     texts = provider == "archive_texts"
     verify = links.archive_text_result if texts else links.archive_torrent_result
-    params = links._archive_query_params(text, texts=texts)
     rows: list[dict] = []
     failure = None
-    pages = failed_in_a_row = 0
+    listed_now = failed_in_a_row = 0
     progressed = False
+    was_held = cursor.held
+
+    def params():
+        _, fields, fuzzy = STAGES[cursor.stage]
+        return links._archive_query_params(text, texts=texts, fuzzy=fuzzy,
+                                           **({"fields": fields} if fields else {}))
 
     def listed_all():
-        return cursor.total is not None and (cursor.page - 1) * size >= cursor.total
+        return cursor.total is not None and cursor.offset >= cursor.total
 
-    while params and cursor.state == "more" and failed_in_a_row < MAX_FAILED_IN_A_ROW:
+    def next_stage() -> bool | None:
+        """Title words, then every field; fuzzy words only if no source found them exactly.
+
+        None holds fuzzy back one pass, so sources read alongside this one have committed.
+        """
+        following = cursor.stage + 1
+        if following == len(STAGES):
+            return False
+        if STAGES[following][2]:
+            words = set(re.findall(r"[^\W_]+", text.casefold()))
+            with _LOCK:  # another source may already have it exactly
+                found_exact = any(c.matched for c in session.cursors.values()) or any(
+                    words <= set(re.findall(r"[^\W_]+", str(row.get("title") or "").casefold()))
+                    for row in session.rows.values())
+            previous = params()
+            cursor.stage = following
+            same = params() == previous
+            if cursor.matched or found_exact or same:
+                cursor.stage -= 1
+                return False
+            if not was_held:
+                cursor.stage -= 1
+                cursor.held = True
+                return None
+        else:
+            cursor.stage = following
+        cursor.offset, cursor.total, cursor.empty = 0, None, 0
+        cursor.rows, cursor.lean = PAGE_SIZES[0], False
+        return True
+
+    while (links._archive_query_params(text) and cursor.state == "more"
+           and failed_in_a_row < MAX_FAILED_IN_A_ROW):
         if cancelled():
             raise links.LinkError(403, guest_messages.ACCESS_REMOVED)
         if not cursor.pending:
             if listed_all():
+                if next_stage():
+                    continue
                 break
-            if cursor.page > MAX_PAGES:
+            if cursor.offset >= MAX_PAGES * size:
                 cursor.state = "capped"
                 break
         if limit - time.monotonic() < RESERVE:
             break
         if not cursor.pending:
-            if pages >= PASS_PAGES:
+            if listed_now >= PASS_PAGES * size:
                 break
-            url = "https://archive.org/advancedsearch.php?" + urlencode(
-                [*params, ("sort[]", "identifier asc"), ("page", str(cursor.page))])
             try:
-                listed, total = links._archive_page(links._archive_fetch(
-                    launcher, curl, url, links.SEARCH_OUTPUT_LIMIT, cancelled, limit))
+                listed, total, took = read_page(
+                    links, launcher, curl, [*params(), ("sort[]", "identifier asc")],
+                    cursor, cancelled, limit)
+            except _OutOfTime:
+                progressed = True  # the smaller size is worth keeping
+                break
             except links.LinkError as exc:
                 if exc.status not in (502, 503, 504):
                     raise
                 failure = exc
                 break
-            pages += 1
+            listed_now += took
             cursor.total = total if total is not None else cursor.total
+            if listed is None:  # one item too big to list: count it and move on
+                cursor.failed += 1
+                progressed = True
+                _advance(cursor, took)
+                continue
             if not listed:
-                if listed_all():
-                    break
+                if listed_all() or cursor.total == 0:
+                    cursor.total = cursor.offset
+                    continue
                 cursor.empty += 1
                 failure = links.LinkError(502, "Archive search returned an empty page.")
                 if cursor.empty >= ATTEMPTS:
                     cursor.state = "incomplete"
                 break
             cursor.empty = 0
-            cursor.page += 1
+            _advance(cursor, took)
             progressed = True
-            cursor.pending = [c for c in links._rank_archive_candidates(listed, text, limit=size)
-                              if c["archive_id"] not in cursor.seen]
+            ranked = links._rank_archive_candidates(listed, text, limit=size)
+            cursor.matched = cursor.matched or bool(ranked)
+            cursor.pending = [c for c in ranked if c["archive_id"] not in cursor.seen]
             if cursor.total is None:  # no count: never guess that there are further pages
-                cursor.total = (cursor.page - 1) * size
+                cursor.total = cursor.offset
                 cursor.failed += 1
             continue
         candidate = cursor.pending.pop(0)
@@ -151,7 +292,7 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
                 2 * 1024**2, cancelled, limit)
             row = verify(candidate, data)
         except links.LinkError as exc:
-            if exc.status in (413, 422):  # reviewed validator refused it for good
+            if exc.status in (413, 422) or isinstance(exc, links.OversizedResponse):  # refused for good
                 cursor.seen.add(ident)
                 progressed = True
                 continue
@@ -170,7 +311,7 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
         progressed = True
         cursor.seen.add(ident)
         rows.append(row)
-    if cursor.state == "more" and not cursor.pending and listed_all():
+    if cursor.state == "more" and not cursor.pending and listed_all() and next_stage() is False:
         cursor.state = "incomplete" if cursor.failed else "exhausted"
     if failure is not None and not progressed:
         with _LOCK:  # nothing to lose: keep the retry counts, then report the outage
@@ -199,7 +340,8 @@ def commit(session: Session, provider: str, found) -> None:
 
 def _position(session: Session) -> tuple:
     return (len(session.rows), session.films_done, *(
-        (c.page, len(c.pending), len(c.seen), c.state) for c in session.cursors.values()))
+        (c.stage, c.offset, c.rows, c.lean, c.held, len(c.pending), len(c.seen), c.state)
+        for c in session.cursors.values()))
 
 
 def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, registry,
@@ -263,7 +405,7 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
             else:
                 states[name] = "more" if name in partial_sources else "exhausted"
         progress = _position(session) != before
-    rows.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
+    rows.sort(key=lambda row: find_query.title_order(text, row.get("title")))
     result = links.MagnetSearchResults(rows, unavailable, partial_sources)
     result.harvest = {"sources": states, "progress": progress,
                       "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
