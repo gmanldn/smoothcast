@@ -18,7 +18,7 @@ def test_the_card_key_survives_a_redraw(work):
                       portal_page_js.JS, re.S)
     assert block
     script = f"""
-const draw=(previousWorks)=>{{const work={json.dumps(work)},kind="film",year=" (2003)",details={{dataset:{{}}}};
+const draw=(previousWorks)=>{{const work={json.dumps(work)},kind="film",year=" (2003)",details={{dataset:{{}}}},item={{dataset:{{}}}};
 {block.group(0)}
 return details}};
 const first=draw(new Map());
