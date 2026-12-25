@@ -820,3 +820,27 @@ def test_the_cast_session_survives_restarts_and_ends_with_the_cast():
     assert owner.cast_session == first + 2 and port.forgotten == forgot + 2
     owner.detach()
     assert owner.cast_session == first + 3
+
+
+def test_a_subtitle_change_restarts_where_the_film_is_not_at_the_last_report():
+    class Port(FakeReceiver):
+        starts = []
+
+        def load(self, media, start=0.0):
+            self.starts.append(start)
+            return True
+
+        def position(self):
+            return 40.0  # the only report so far: the LOAD's
+
+        def playback_display(self, _media):
+            return 81.0, 1.0, "PLAYING"
+
+        def choose_subtitle(self, _media, **_kw):
+            return True
+
+    port = Port()
+    owner = ho.HeadlessOwner(port=port)
+    owner.handle("play", {"media": "a"})
+    assert owner.handle("subtitles", {"index": 0})["accepted"]
+    assert port.starts[-1] == 81.0
