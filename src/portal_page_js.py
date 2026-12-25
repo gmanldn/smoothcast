@@ -3934,6 +3934,38 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   });
 })();
 
+// Preserve a visible result's viewport coordinate across a synchronous Find update.
+// Capture at delivery time, never when a request starts: the reader may have scrolled.
+function captureFindViewport(){
+  const pane=$("findPanel"),dash=$("dashboard"),scroll=document.scrollingElement;
+  if(!pane||!dash||!scroll||dash.dataset.roomBlade!=="findPanel"||scroll.scrollTop<=1)return ()=>{};
+  const top=Math.max(0,$("appBar")?.getBoundingClientRect().bottom||0);
+  const selector="[data-find-anchor],h2,h3,.find-group-head,.find-season-head";
+  const visible=el=>{
+    if(!el.getClientRects().length)return false;
+    const r=el.getBoundingClientRect();
+    return r.bottom>top&&r.top<window.innerHeight;
+  };
+  const before=[...pane.querySelectorAll(selector)].filter(visible).map(el=>({
+    el,key:el.dataset.findAnchor,top:el.getBoundingClientRect().top
+  })).sort((a,b)=>Math.abs(a.top-top)-Math.abs(b.top-top)).slice(0,12);
+  const oldTop=scroll.scrollTop;
+  return ()=>{
+    if(dash.dataset.roomBlade!=="findPanel")return;
+    const live=[...pane.querySelectorAll("[data-find-anchor]")];
+    for(const a of before){
+      const same=a.el.isConnected&&a.el.getClientRects().length?a.el:
+        a.key?live.find(el=>el.dataset.findAnchor===a.key&&el.getClientRects().length):null;
+      if(!same)continue;
+      const delta=same.getBoundingClientRect().top-a.top;
+      if(Math.abs(delta)>0.5)scroll.scrollTop+=delta;
+      return;
+    }
+    // The anchor was withdrawn: retain the previous absolute position, clamped by the browser.
+    if(Math.abs(scroll.scrollTop-oldTop)>0.5)scroll.scrollTop=oldTop;
+  };
+}
+globalThis.scCaptureFindViewport=captureFindViewport;
 (()=>{
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
@@ -4017,17 +4049,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
   function render(d,settled=false){
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++}
+        const row=item(it,g.type);row.dataset.findAnchor="library:"+g.type+":"+String(it.id??it.name??it.title??"");ul.append(row);n++}
       if(ul.children.length)out.append(h,ul);
     }
     renderedCount=n;renderedPending=(d.pending_origins||[]).length;
     renderMeshStatus(d,n,settled);
+    }finally{restore()}
   }
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
@@ -4214,10 +4249,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     try{
       const response=await post("/api/search/youtube",{q});
       if(current!==generation||csrf!==session)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       const results=Array.isArray(response.results)?response.results.slice(0,10):[];
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
+        row.dataset.findAnchor="youtube:"+result.id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"YouTube video";meta.className="muted";
         meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
@@ -4248,6 +4286,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         actions.append(add);row.append(info,actions);out.append(row);
       }
       status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
+      }finally{restore()}
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4269,10 +4308,10 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false;
+  let workBox=null,worksHeld=false,workSignature=null;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;workSignature=null;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4414,7 +4453,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
-    const row=document.createElement("li");row.className="queue-item";
+    const row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+result.id;
     const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
     title.textContent=result.title||"Open media";meta.className="muted";
     meta.textContent=metaText(result);
@@ -4506,6 +4545,9 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
     const records=Array.isArray(works)?works:[];
+    const signature=JSON.stringify([records,coverage]);
+    if(signature===workSignature)return;
+    workSignature=signature;
     if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
@@ -4548,7 +4590,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         details.className="find-work-details";
         // #9109: every card keeps its open state across redraws, with or without a catalogue id.
         const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
-        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
+        details.dataset.workId=key;item.dataset.findAnchor="work:"+kind+":"+key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
@@ -4788,6 +4830,8 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
+        const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+        try{
         // #9237: these cards are this query's, so the final answer redraws them and keeps open state.
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
@@ -4800,23 +4844,31 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         progressBox.hidden=false;
         for(const result of payload.results.slice(0,magnetResultLimit)){
           if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
+          // Keep existing actionable rows visible during refresh instead of duplicating them.
+          if(rows.has(result.id))continue;
           let row=progressRows.get(result.id);
           if(!row){
-            row=document.createElement("li");row.className="queue-item";
+            if(progressRows.size>=magnetResultLimit)continue;
+            row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+result.id;
             const title=document.createElement("strong"),meta=document.createElement("div");
             meta.className="muted";row.append(title,meta);row._title=title;row._meta=meta;
             progressRows.set(result.id,row);progressBox.append(row);
           }
-          row._title.textContent=result.title||"Open media";
-          row._meta.textContent=metaText({...result,seed_clock:payload.seed_clock});
+          const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
+          if(row._title.textContent!==title)row._title.textContent=title;
+          if(row._meta.textContent!==meta)row._meta.textContent=meta;
         }
         searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
+        progressBox.hidden=!progressRows.size;
         applyKind();
+        }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
         activeMagnetController.signal,showProgress);
       rejoinedFor="";
       if(!current())return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       if(progressBox)progressBox.hidden=true;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
@@ -4835,7 +4887,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
-      worksHeld=false;  // the pointer may have left since progress; placeWorks checks again
+      // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
@@ -4888,6 +4940,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
+      }finally{restore()}
     }catch(err){
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
