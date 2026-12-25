@@ -283,7 +283,7 @@ Keeps the film's own sound profile when you want no dynamic processing. The deli
 
 #### Dialogue
 
-Automatic input trim, compression and limiting keep speech audible over action. On 5.0, 5.1, 6.1, 7.1 and quad soundtracks the centre channel is lifted about 5 dB over the standard mix, the surrounds are lowered and the LFE is dropped, with no clipping.
+Compression and limiting keep speech audible over action. There is no automatic loudness boost; if a film is still too quiet, raise the **Dialogue loudness boost** setting. On 5.0, 5.1, 6.1, 7.1 and quad soundtracks the centre channel is lifted about 5 dB over the standard mix, the surrounds are lowered and the LFE is dropped, with no clipping.
 
 #### Night
 
@@ -545,7 +545,7 @@ Sources: README.md; docs/PLAYBACK_MATRIX.md; docs/LOW_END.md; docs/PLATFORM_STAT
 
 #### Audio chain
 
-Dialogue and Night use automatic input trim, `acompressor` and `alimiter`. Recognised 5.0, 5.1, 6.1, 7.1 and quad layouts use a centre-weighted stereo downmix (about +5 dB centre over FFmpeg's default matrix, lowered surrounds, no LFE); the auto-trim level is measured on that same mix. Original, stereo, mono and unrecognised layouts use the plain stereo downmix. The trim measurement is cached per file and audio track.
+By default Dialogue and Night use a three-band `mcompand` compressor and `alimiter`, after your **Dialogue loudness boost** setting; choosing a Dialog Compressor preset or Custom values replaces Dialogue's `mcompand` with `acompressor`. There is no automatic input trim. Recognised 5.0, 5.1, 6.1, 7.1 and quad layouts use a centre-weighted stereo downmix (about +5 dB centre over FFmpeg's default matrix, lowered surrounds, no LFE). Original, stereo, mono and unrecognised layouts use the plain stereo downmix.
 
 #### Metering
 
