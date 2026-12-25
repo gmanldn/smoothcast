@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
 
 PANELS = ("@#roomNameForm",  # Shared room: the section holding the rename form
           "#hostSettingsControls", "#hostFolders", "#hostMaintenance", "#hostTransfer",
-          "#magnetSettingsPanel", "#roomAccessPanel", "#roomLockPanel", "#hostReceiversPanel")
+          "#magnetSettingsPanel", "#roomAccessPanel", "#roomLockPanel", "#hostReceiversPanel", "#tmdbPanel")
 
 # Accessible name per WAI-ARIA order (labelledby, label, <label>, content, title);
 # a placeholder alone is not a name.
@@ -411,7 +411,7 @@ def test_host_settings_that_cannot_load_say_so_instead_of_vanishing(path, status
             page.locator("#playbackHeading").wait_for(state="attached")
             page.locator('nav a[href="#advancedPanel"]').first.click()
             status = page.locator(f"#{status_id}")
-            _select_group(page, "settings-playback" if save_id is None else "roomAccessPanel")
+            _select_group(page, "settings-playback" if save_id is None else "magnetSettingsPanel")
             status.wait_for(state="visible", timeout=8000)
             page.wait_for_function("id => /Unavailable here \\(test\\)/.test(document.getElementById(id).textContent)",
                                    arg=status_id, timeout=8000)
@@ -559,7 +559,7 @@ def test_search_links_and_trackers_render_full_and_ticks_persist(width, tmp_path
         with chromium() as browser:
             host = _settled_host(browser, room, (width, 900))
             page = host.page
-            _select_group(page, "roomAccessPanel")
+            _select_group(page, "magnetSettingsPanel")
             links, trackers = page.locator("#magnetLinkRows li>label input"), page.locator("#magnetTrackerTicks input")
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerTicks input').length >= 20")
             assert links.count() == 8 and all(box.is_checked() for box in links.all())
@@ -642,7 +642,7 @@ def test_my_tracker_rows_hold_their_text_and_buttons_at_320px(tmp_path, monkeypa
         with chromium() as browser:
             host = _settled_host(browser, room, (320, 900))
             page = host.page
-            _select_group(page, "roomAccessPanel")
+            _select_group(page, "magnetSettingsPanel")
             page.wait_for_function("() => document.querySelectorAll('#magnetTrackerRows .tracker-row').length >= 8")
             spills = page.evaluate(
                 "() => [...document.querySelectorAll('#magnetTrackerRows .tracker-row')].flatMap((row, i) => {"
@@ -666,7 +666,7 @@ def test_list_search_rows_drive_find_one_title_at_a_time(tmp_path, monkeypatch):
         with chromium() as browser:
             host = _settled_host(browser, room, (320, 900))
             page = host.page
-            _select_group(page, "roomAccessPanel")
+            _select_group(page, "magnetSettingsPanel")
             boxes = page.locator("input[data-find-feature]")
             page.wait_for_function("() => [...document.querySelectorAll('input[data-find-feature]')].every(b => b.checked)")
             assert boxes.count() == 7
@@ -679,6 +679,40 @@ def test_list_search_rows_drive_find_one_title_at_a_time(tmp_path, monkeypatch):
             assert provider.queries == ["Nosferatu", "Metropolis"]
             assert page.locator("#findListRows .queue-item").count() == 2
             assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_torrent_subscreen_is_separate_and_keeps_unsaved_draft(width):
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            assert page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#hostSettingsControls").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            limit = page.locator("#magnetSettingLimit")
+            limit.wait_for(state="visible")
+            page.wait_for_function("() => !document.getElementById('magnetSettingsSave').disabled")
+            previous = limit.input_value()
+            draft = "13" if previous != "13" else "14"
+            limit.fill(draft)
+            _select_group(page, "tmdbPanel")
+            assert page.locator("#tmdbPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert limit.input_value() == draft
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            limit.fill(previous)
             host.assert_clean()
     finally:
         room.close()

@@ -132,3 +132,36 @@ def test_phone_settings_rows_and_tracker_buttons_keep_44px_tap_targets():
             + prefix + '.queue-actions>input:not([type="checkbox"],[type="radio"])'
             + "{min-height:44px;min-width:44px}")
     assert rule in phone
+
+
+def test_compact_setting_rows_preserve_phone_touch_height_and_header_offset():
+    from portal_page_finish_css import CSS
+
+    selector = "#advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting"
+    assert selector + "{min-height:36px;padding:3px 0}" in CSS
+    assert selector + "{min-height:44px}" in CSS
+    assert "#advancedPanel .settings-jump{top:calc(var(--bar-h) + var(--sc-space-sm))}" in CSS
+
+
+def test_torrent_editor_actions_explain_why_to_use_them():
+    from html.parser import HTMLParser
+    import magnet_settings_view
+
+    class Controls(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.fields = {}
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("input", "textarea", "button"):
+                attrs = dict(attrs)
+                if "id" in attrs:
+                    self.fields[attrs["id"]] = attrs
+
+    controls = Controls()
+    controls.feed(magnet_settings_view.panel_html())
+    for ident in ("magnetLinkName", "magnetLinkUrl", "magnetLinkAdd", "magnetLinkAll",
+                  "magnetTrackerAll", "magnetTrackerImport", "magnetTrackerAdd",
+                  "magnetTrackerBundled", "magnetSettingTrackers", "magnetSettingsSave",
+                  "magnetSettingsDefaults", "magnetSettingsRefresh"):
+        assert controls.fields[ident]["title"].startswith("Why use it:"), ident

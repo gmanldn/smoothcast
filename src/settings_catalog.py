@@ -57,7 +57,7 @@ PREFERENCES = (
     )),
     ("Appearance", (
         ("Theme", "Choose the appearance that makes the player most comfortable to read."),
-        ("Updates", "Nothing is downloaded or installed automatically. These options apply on the next app launch, not during playback."),
+        ("Updates", "Choose update checks, channel and optional automatic staging. Installed updates activate only when the runtime safety checks allow it."),
     )),
     ("Library", (
         ("Library folders", "Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house."),
@@ -961,7 +961,9 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Sound and subtitles", ("settings-sound-subtitles",)),
     ("Appearance and updates", ("settings-appearance",)),
     ("Library and folders", ("hostFolders",)),
-    ("Room, network and torrents", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel", "magnetSettingsPanel")),
+    ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
+    ("Torrent sources and trackers", ("magnetSettingsPanel",)),
+    ("Online film discovery", ("tmdbPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )
