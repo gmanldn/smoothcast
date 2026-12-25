@@ -25,7 +25,7 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_CUES = 20000
 MAX_CUE_CHARS = 500
 LABELS = {"creator": "YouTube captions (creator)", "auto": "YouTube captions (auto)"}
-OFF = "Turn on online video lookup in Settings to fetch YouTube captions."
+OFF = "Turn on \"Look up external video duration\" in Settings to fetch YouTube captions."
 NONE = "YouTube lists no untranslated captions for this video."
 FAILED = "YouTube captions could not be fetched. Press Start to try again."
 _SUFFIX = re.compile(r"-[A-Za-z0-9_-]{11}\Z")  # yt-dlp's suffix for a named creator track
@@ -171,5 +171,9 @@ def start(w, engine, item: str) -> str:
             elif engine.captions_current(token):
                 engine.stop(discard=True)  # lookup was switched off meanwhile
 
-    engine._spawn("youtube-transcript", "sc-youtube-transcript", work)
+    try:
+        engine._spawn("youtube-transcript", "sc-youtube-transcript", work)
+    except RuntimeError:  # closing down: never leave the panel fetching
+        engine.finish_captions(token, [], "", FAILED)
+        return FAILED
     return ""

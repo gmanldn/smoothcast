@@ -104,7 +104,7 @@ def test_a_late_result_is_discarded(change):
 
 def test_the_online_lookup_setting_gates_it():
     w, _engine, jobs, _ = room(Fetcher(), lookup=False)
-    with pytest.raises(PortalRequestError, match="online video lookup"):
+    with pytest.raises(PortalRequestError, match="Look up external video duration"):
         ask(w, "start")
     assert not jobs and not w.caption_fetcher.asked
 

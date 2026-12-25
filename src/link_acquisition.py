@@ -717,7 +717,7 @@ def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[in
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
                             exact_video: bool = False, depth: int = SEARCH_LIMIT + SEARCH_SURPLUS,
                             record=None) -> list[dict]:
-    """Metadata only, bounded by a global slot, time and output budget."""
+    """Metadata only (no media), bounded by a global slot, time and output budget."""
     if exact_video and not VIDEO_ID.fullmatch(text):
         return []
     if exact_video and cancelled():
@@ -942,7 +942,7 @@ def _curl_reason(code: int) -> str:
 def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                    deadline: float, *, user_agent: str | None = None, etag: str | None = None,
                    max_seconds: int = 6, redirects: int = 2) -> bytes:
-    """Fixed public HTTPS URLs only, executed through the qualified egress sandbox."""
+    """Public HTTPS only (fixed or validated by the caller), through the qualified egress sandbox."""
     with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
             seconds = max(1, min(max_seconds, int(deadline - time.monotonic())))
