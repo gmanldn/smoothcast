@@ -130,7 +130,7 @@ def panel_html() -> str:
 
 def line_html() -> str:
     """The live line under Now Playing, outside the modal dialog."""
-    return '<p id="transcriptLine" class="transcript-line" aria-live="polite" hidden></p>'
+    return '<p id="transcriptLine" class="transcript-line" aria-live="polite" style="grid-column:1/-1;text-align:center;overflow-wrap:anywhere;margin:0" hidden></p>'
 
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
@@ -146,13 +146,15 @@ _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
-let running=false,asking=false,follow=false,probed=false;
+let running=false,asking=false,follow=false,probed=false,refusal="",state="",idle=0;
 const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete."};
 function show(d){
   running=d.state==="running";follow=!!d.follow;
+  if(d.state!==state)refusal="";  // a refusal holds until the state moves or another press
+  state=d.state;
   const line=get("transcriptLine");
   const yt=!!d.youtube;
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
@@ -161,21 +163,30 @@ function show(d){
   get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
-  get("transcriptStatus").textContent=d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||words[d.state]||"";
+  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||words[d.state]||"";
   get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";
 }
 async function ask(op){
   try{show(await post("/api/transcript",{op}))}
-  catch(error){get("transcriptStatus").textContent=error.message||"The transcript request failed."}
+  catch(error){
+    const text=error.message||"The transcript request failed.";
+    if(op!=="status")refusal=text;
+    get("transcriptStatus").textContent=text;
+  }
 }
 for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"],["transcriptTvOn","tv_on"],["transcriptTvOff","tv_off"]])
-  get(id).addEventListener("click",()=>ask(op));
-// Ask once after a (re)load, then only while the dialog is open or text is still ahead of playback.
+  get(id).addEventListener("click",()=>{refusal="";return ask(op)});
+// Every second while the dialog is open or text is ahead of playback. Otherwise every fifth
+// while the room casts or a line is up, so someone already here sees a transcript start and end.
 setInterval(async()=>{
-  if(asking||document.hidden||typeof csrf==="undefined"||!csrf||!(!probed||running||follow||get("subtitlesDialog").open))return;
-  asking=true;try{await ask("status")}finally{asking=false;probed=true}
+  if(asking||document.hidden||typeof csrf==="undefined"||!csrf)return;
+  if(!(!probed||running||follow||get("subtitlesDialog").open)){
+    const p=typeof lastRoom!=="undefined"&&lastRoom?lastRoom.playback:null;
+    if(!(!get("transcriptLine").hidden||p&&p.owner==="core"&&p.status!=="idle")||++idle<5)return;
+  }
+  idle=0;asking=true;try{await ask("status")}finally{asking=false;probed=true}
 },1000);
 })();
 </script></section>"""
