@@ -22,31 +22,46 @@ MAX_RETRY_AFTER_SECONDS = 3600
 # row is a failure, if each share was long enough to judge the indexer by.
 OVERRUN_LIMIT, MIN_OVERRUN_SECONDS = 2, 1.5
 # Per enrolled endpoint: (failures in a row, monotonic time before which it is left
-# alone, overruns since it last answered).
+# alone, overruns since it last answered, (query, path, time) last counted).
 # Memory only; a changed key or port is a new endpoint and starts clean.
 _cooling: dict = {}
 _cooling_lock = threading.Lock()
 
 
-def _note(endpoint, fault, now):
+def _twin(mark, query, path, now):
+    """Whether one Find submit's other search path already counted this query."""
+    return bool(mark and query and mark[0] == " ".join(query.split()).casefold()
+                and mark[1] != path and now - mark[2] < BACKOFF_SECONDS)
+
+
+def _mark(query, path, now):
+    return (" ".join(query.split()).casefold(), path, now) if query else None
+
+
+def _note(endpoint, fault, now, query=None, path=None):
     """Record one answered (``fault`` None) or failed (the peer's Retry-After) request."""
     with _cooling_lock:
         if fault is None:
             _cooling.pop(endpoint, None)
             return
-        failures, _, overruns = _cooling.get(endpoint, (0, 0, 0))
-        failures = min(8, failures + 1)
+        failures, _, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
+        twin = _twin(mark, query, path, now)
+        failures = max(1, failures) if twin else min(8, failures + 1)
         delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
                     min(MAX_RETRY_AFTER_SECONDS, fault))
-        _cooling[endpoint] = failures, now + delay, overruns
+        _cooling[endpoint] = failures, now + delay, overruns, None if twin else (
+            _mark(query, path, now) or mark)
 
 
-def _note_overrun(endpoint, now):
+def _note_overrun(endpoint, now, query=None, path=None):
     """Record a request still unanswered when our own time share for it ran out."""
     with _cooling_lock:
-        failures, until, overruns = _cooling.get(endpoint, (0, 0, 0))
+        failures, until, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
+        if _twin(mark, query, path, now):
+            _cooling[endpoint] = failures, until, overruns, None
+            return
         overruns = min(OVERRUN_LIMIT, overruns + 1)
-        _cooling[endpoint] = failures, until, overruns
+        _cooling[endpoint] = failures, until, overruns, _mark(query, path, now)
     if overruns >= OVERRUN_LIMIT:
         _note(endpoint, 0, now)
 
@@ -56,7 +71,7 @@ def _rested(endpoints, now):
     with _cooling_lock:
         for stale in set(_cooling) - set(endpoints):
             del _cooling[stale]
-        return tuple(e for e in endpoints if now >= _cooling.get(e, (0, 0, 0))[1])
+        return tuple(e for e in endpoints if now >= _cooling.get(e, (0, 0))[1])
 
 
 @dataclass(frozen=True)
@@ -295,9 +310,9 @@ def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_polic
             lambda: cancelled() or not unchanged(), budget, clock=clock)
         if result.attempted and not cancelled() and unchanged():
             if result.overran is None:
-                _note(endpoint, result.fault, clock())
+                _note(endpoint, result.fault, clock(), query, "verified")
             elif result.overran >= MIN_OVERRUN_SECONDS:
-                _note_overrun(endpoint, clock())
+                _note_overrun(endpoint, clock(), query, "verified")
         attempted |= result.attempted
         complete &= result.complete
         for row in result.rows:
@@ -411,9 +426,9 @@ def _ask_unverified(text, endpoints, cancelled, deadline, clock):
         except (OSError, ValueError) as exc:
             complete = False
             if not stopped():
-                _note(endpoint, getattr(exc, "retry_after", 0), clock())
+                _note(endpoint, getattr(exc, "retry_after", 0), clock(), text, "unverified")
             elif not cancelled() and budget - now >= MIN_OVERRUN_SECONDS:
-                _note_overrun(endpoint, clock())
+                _note_overrun(endpoint, clock(), text, "unverified")
             continue
         _note(endpoint, None, clock())
         for row in found:
