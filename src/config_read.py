@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import errno
 import json
 from pathlib import Path
+import random
 import sys
 import threading
 import time
@@ -19,6 +20,32 @@ MAX_CONFIG_BYTES = 4 * 1024 * 1024
 SETTLE_TIMEOUT_S = 5.0
 _FILE_LOCKS: dict[str, threading.RLock] = {}
 _LOCKS_GUARD = threading.Lock()
+#: Windows byte-range locks have no wait queue, so they are polled and handed off by hand.
+_WINDOWS_LOCKS = sys.platform == "win32"
+_LOCK_BYTE, _QUEUE_BYTE = 0, 1
+
+
+def _lock_byte(lock_file: Any, offset: int, deadline: float) -> None:
+    import msvcrt
+
+    while True:
+        lock_file.seek(offset)
+        try:
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError as exc:
+            if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError("timed out locking SmoothCast settings") from exc
+            time.sleep(random.uniform(0.002, 0.01))
+
+
+def _unlock_byte(lock_file: Any, offset: int) -> None:
+    import msvcrt
+
+    lock_file.seek(offset)
+    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 @contextmanager
@@ -37,31 +64,22 @@ def advisory_lock(path: Path, timeout: float | None = None) -> Iterator[None]:
         lock_path = path.with_name(path.name + ".lock")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with lock_path.open("a+b") as lock_file:
-            if sys.platform == "win32":
-                import msvcrt
-
+            if _WINDOWS_LOCKS:
+                # No data is ever read or written in the lock file, so bytes are locked even
+                # while it is empty (Windows allows locking past EOF). Writing a seed byte
+                # raced: the loser's write landed on the winner's mandatory lock (#2142).
                 deadline = started + (30 if timeout is None else timeout)
-                while True:
-                    # No data is ever read or written in the lock file, so lock byte 0 even
-                    # while the file is empty (Windows allows locking past EOF). Writing a
-                    # seed byte raced: two first-time writers both appended, and the loser's
-                    # write landed on the byte the winner had locked, a mandatory-lock
-                    # PermissionError that save_file reported as a refused save (#2142).
-                    lock_file.seek(0)
-                    try:
-                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError as exc:
-                        if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                            raise
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("timed out locking SmoothCast settings") from exc
-                        time.sleep(0.01)
+                # Queue first, keeping that byte while waiting: a holder that saves again at
+                # once must queue behind the waiter, so it cannot starve it (#9784).
+                _lock_byte(lock_file, _QUEUE_BYTE, deadline)
+                try:
+                    _lock_byte(lock_file, _LOCK_BYTE, deadline)
+                finally:
+                    _unlock_byte(lock_file, _QUEUE_BYTE)
                 try:
                     yield
                 finally:
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+                    _unlock_byte(lock_file, _LOCK_BYTE)
             else:
                 import fcntl
 
