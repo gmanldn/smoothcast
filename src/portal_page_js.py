@@ -1986,7 +1986,7 @@ function applyStatus(d){
     renderRoomTransfers(s);renderSharedQueue(raw);renderLibraryCopies(raw);renderLinkJobs(raw);
     // Mesh and room observations are read-only and must remain live during a
     // pending local playback command, just like the shared contribution queue.
-    renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);
+    renderRoom(s.room);renderPeers(s.peers,s.peer_discovery_available);window.scFloatBar?.(s);
     window.scRenderMeshRoom&&window.scRenderMeshRoom(raw);window.scRenderNetwork&&window.scRenderNetwork(raw);renderNetworkActivity(raw.network_activity);
     if(busy)return true;
     clearLiveSnapshotMarker();
