@@ -128,17 +128,18 @@ flush();
 """
 
 
-def _node(scenario: str) -> None:
+def _node(scenario: str) -> str:
+    """Run one scenario against the tools script; the script's error output, empty when every check held."""
     if not shutil.which("node"):
         pytest.skip("Node.js is required for the isolated tools test")
     js = tools.SCRIPT.removeprefix("<script>").removesuffix("</script>")
     result = subprocess.run(["node", "-"], input=HARNESS.replace("SCRIPT", js) + "(async()=>{" + scenario + "})().catch(e=>{console.error(e);process.exit(1)});",
                             capture_output=True, text=True, timeout=20)
-    assert result.returncode == 0, result.stderr
+    return result.stderr if result.returncode else ""
 
 
 def test_tools_wake_only_with_a_local_picture_and_never_while_the_tab_is_hidden():
-    _node(r"""
+    assert _node(r"""
 assert.equal(nodes.videoMirror.disabled,false);assert.equal(nodes.videoZoom.disabled,false);
 assert.equal(nodes.videoPanX.disabled,true);            // nothing to move until zoomed
 assert.equal(nodes.videoLoopB.disabled,true);
@@ -148,11 +149,11 @@ assert.equal(video.style.transform,undefined);assert.equal(status.textContent,""
 castLooks[1].click();await tick();assert.equal(saved.length,0);
 dash.attrs["data-room-blade"]="videoPanel";video.videoWidth=0;
 nodes.videoMirror.click();assert.equal(video.style.transform,undefined);   // no picture yet
-""")
+""") == ""
 
 
 def test_zoom_pan_mirror_turn_and_reset_change_only_the_local_picture():
-    _node(r"""
+    assert _node(r"""
 nodes.videoZoom.value="2";nodes.videoZoom.fire("input");
 assert.equal(video.style.transform,"scale(2,2) translate(0.000%,0.000%)");
 assert.equal(video.style.clipPath,"inset(25.000% 25.000% 25.000% 25.000%)");   // stays inside its own frame
@@ -169,22 +170,22 @@ assert.equal(video.style.transform,"");assert.equal(video.style.clipPath,"");
 assert.equal(nodes.videoZoom.value,"1");assert.equal(nodes.videoMirror.attrs["aria-pressed"],"false");
 nodes.videoZoom.value="99";nodes.videoZoom.fire("input");assert.equal(video.style.transform,"");   // out of range is ignored
 assert.equal(saved.length,0);
-""")
+""") == ""
 
 
 def test_hold_to_compare_restores_exactly_what_was_there():
-    _node(r"""
+    assert _node(r"""
 video.style.filter="saturate(0)";nodes.videoZoom.value="2";nodes.videoZoom.fire("input");
 const before={...video.style};
 nodes.videoCompare.fire("pointerdown");
 assert.equal(video.style.filter,"");assert.equal(video.style.transform,"");assert.equal(status.textContent,"Showing the original picture.");
 nodes.videoCompare.fire("pointerup");
 assert.deepEqual({...video.style},before);assert.equal(status.textContent,"");
-""")
+""") == ""
 
 
 def test_a_to_b_loop_repeats_until_cleared_and_forgets_itself_when_the_film_changes():
-    _node(r"""
+    assert _node(r"""
 video.currentTime=10;nodes.videoLoopA.click();flush();
 assert.equal(nodes.videoLoopB.disabled,false);
 video.currentTime=10.1;nodes.videoLoopB.click();
@@ -198,11 +199,11 @@ video.currentTime=1;nodes.videoLoopA.click();video.currentTime=3;nodes.videoLoop
 video.fire("emptied");video.currentTime=5;video.fire("timeupdate");assert.equal(video.currentTime,5);
 nodes.videoCopyTime.click();await tick();assert.equal(navigator.copied,"0:05.0");
 video.currentTime=3725.4;nodes.videoCopyTime.click();await tick();assert.equal(navigator.copied,"1:02:05.4");
-""")
+""") == ""
 
 
 def test_cast_looks_are_for_the_owner_only_and_go_through_the_validated_save_path():
-    _node(r"""
+    assert _node(r"""
 assert.equal(castLooks[1].disabled,true);                 // a guest: the settings box is hidden
 castLooks[1].click();nodes.videoCastFromScreen.click();await tick();assert.equal(saved.length,0);
 host.hidden=false;host.fire("change");flush();
@@ -219,4 +220,4 @@ const count=saved.length;castLooks[1].click();await tick();assert.equal(saved.le
 nodes.videoScreenFromCast.click();
 assert.equal(nodes.localPictureContrast.value,"1");       // previewing the Cast look writes only local controls
 assert.equal(saved.length,count);
-""")
+""") == ""
