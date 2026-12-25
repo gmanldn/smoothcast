@@ -101,6 +101,18 @@ class CastReceiverAudioMixin:
         """Cached volume (whole percent) and mute; no receiver I/O."""
         return dict(self._audio)
 
+    def fresh_volume(self) -> int | None:
+        """Whole percent read from the receiver now, or None; never the cache."""
+        if not (self._device and self._loaded.wait(self._settle_timeout())):
+            return None
+        try:
+            read = castctl.info if self._routing_bound else self._own_backend("info")  # #9539
+            info = read(self._device, timeout=2)
+            self._note_audio(info)
+            return castctl.volume_percent(info)
+        except Exception:  # noqa: BLE001 - unreadable is unknown
+            return None
+
     def refresh_audio(self) -> dict:
         """One bounded receiver read, then the cache (a toggle must not guess)."""
         if self._device and self._loaded.wait(self._settle_timeout()):
