@@ -335,3 +335,30 @@ def test_a_superseded_wait_for_budget_leaves_without_spending():
         lookups.search("s", find_suggest.wikidata_url(f"alien {number}"), lambda _: catalogue)
     assert lookups.search("s", find_suggest.wikidata_url("alien 9"), lambda _: catalogue) == []
     assert newer[0] and len(catalogue.urls) == 6
+
+
+@pytest.mark.parametrize("index", [None, "2", {}])
+def test_a_film_with_a_non_numeric_provider_index_ranks_last(index):
+    def page(position, label):
+        return {"index": position, "entityterms": {"label": [label], "description": ["1979 film"]}}
+
+    pages = {"1": page(index, "Alien"), "2": page(40, "Aliens")}  # sparse ranks exceed the page count
+    rows = find_suggest.film_prefix_rows("alie", pages)
+    assert [row["title"] for row in rows] == ["Aliens", "Alien"]
+
+
+def test_the_film_only_pair_waits_for_two_free_slots():
+    lookups, sent = find_suggest.Lookups(), []
+
+    def fetch(url):
+        sent.append(url)
+        return {"search": []}
+
+    assert lookups._slots.acquire(blocking=False)  # another lookup is in flight
+    try:
+        assert lookups.search("s", find_suggest.wikidata_url("alie"), lambda _: fetch, "alie") == []
+        assert len(sent) == 1
+        assert lookups._slots.acquire(blocking=False)  # nothing was left held
+        lookups._slots.release()
+    finally:
+        lookups._slots.release()
