@@ -143,6 +143,13 @@ def test_signature_sweep_entry_actions_across_room_panes(width, scheme):
                               compact:matchMedia('(max-width:480px)').matches ||
                                       !!e.closest('#quickCastCard .actions')};
                     }""")
+                    if control.get_attribute("id") == "liveLinkGo":
+                        # Owner design (#9362): Go is a quiet box matching the link input beside it.
+                        paint = """e => { const c = getComputedStyle(e);
+                          return [c.backgroundColor, c.backgroundImage, c.color, c.borderTopWidth,
+                                  c.borderTopColor, c.borderTopLeftRadius, c.boxShadow]; }"""
+                        assert control.evaluate(paint) == page.locator("#liveLinkInput").evaluate(paint)
+                        continue
                     assert state["radius"] == "12px", (pane, state)
                     assert state["weight"] == "800", (pane, state)
                     assert state["family"] == state["inherited"], (pane, state)

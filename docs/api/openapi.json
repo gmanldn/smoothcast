@@ -4276,7 +4276,7 @@
             "csrf": []
           }
         ],
-        "summary": "Read the local speech transcript; starting, stopping, TV captions and installing are host only",
+        "summary": "Read the live transcript (local speech or YouTube captions); start, stop, TV captions and install are host only",
         "tags": [
           "room"
         ]

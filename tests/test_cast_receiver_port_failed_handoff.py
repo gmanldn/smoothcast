@@ -285,3 +285,22 @@ def test_the_live_read_requires_our_exact_stream(rig):
                  {"content_id": OLD, "player_state": "IDLE"}):
         rig.tv.update(seen)
         assert rig.port.live_state("old.mp4") == ""
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_a_superseded_load_is_logged_as_a_cancel_not_a_backend_failure(rig, monkeypatch, cancelled):
+    logged = []
+    monkeypatch.setattr(cast_receiver_port.error_log, "log",
+                        lambda message, **kw: logged.append((message, kw)))
+
+    def raise_while_waiting():
+        if cancelled:
+            rig.port._load_cancel.set()
+        raise streamer.StreamError("Cast cancelled while waiting for receiver readiness")
+
+    rig.during.append(raise_while_waiting)
+    assert rig.load("new.mp4") is False
+    expected = (("Headless receiver load cancelled", {}) if cancelled else
+                ("Headless receiver load failed",
+                 {"exc_info": True, "code": "cast.backend_failure"}))
+    assert logged == [expected]

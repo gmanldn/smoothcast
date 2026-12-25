@@ -532,3 +532,40 @@ def test_a_pass_stopped_on_refused_reads_cools_the_source():
         adapters={"webtorrent": lambda *_: [], "archive": refused, "archive_texts": lambda *_: []})
 
     assert ("archive", False) in recorded and ("archive", True) not in recorded
+
+
+def test_a_walked_session_is_never_dropped_for_a_newcomer():
+    magnet_harvest.clear()
+    now = [0.0]
+
+    def ask(key):
+        return magnet_harvest.session_for((key,), magnet_harvest.Session, clock=lambda: now[0])
+
+    walked = [ask(n) for n in range(magnet_harvest.MAX_SESSIONS)]
+    assert ask("ninth") is None
+    assert [ask(n) for n in range(magnet_harvest.MAX_SESSIONS)] == walked
+
+    walked[3].finished = True  # nothing more to ask: its place is free at once
+    assert ask("ninth") is not None and ask("tenth") is None
+
+    now[0] = magnet_harvest.ACTIVE_SECONDS  # everyone else went quiet
+    assert ask("tenth") is not None
+    magnet_harvest.clear()
+
+
+def test_a_ninth_search_is_told_busy_and_the_eight_keep_their_place(archive, monkeypatch):
+    archive.items = Archive(media=215).items
+    monkeypatch.setattr(magnet_harvest, "MAX_SESSIONS", 1)
+
+    def ask(text):
+        return magnet_harvest.run(links, "launcher", "curl", text, lambda: False,
+                                  magnet_sources.DEFAULT_POLICY, registry=archive.registry)
+
+    assert ask("night").harvest["more"]
+    listed = [url for url in archive.reads if "advancedsearch" in url]
+    with pytest.raises(links.LinkError) as refused:
+        ask("night film")
+    assert refused.value.status == 429
+    ask("night")
+    again = [url for url in archive.reads if "advancedsearch" in url]
+    assert len(set(again)) == len(again) and again[:len(listed)] == listed

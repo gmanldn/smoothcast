@@ -15,6 +15,7 @@ CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
 CAPTIONS_SENT, CAPTIONS_UNCONFIRMED = "sent", "unconfirmed"
 CAPTIONS_FAILED, CAPTIONS_BUSY = "failed", "busy"
 _captions_in_flight = threading.Lock()  # a late older request must not undo a newer one
+_lounge_lock = threading.Lock()  # one lounge request on the wire at a time
 _request_lock = threading.Lock()  # guards the two below
 _sending: str | None = None  # video of the request being sent
 _queued: tuple | None = None  # the newest request made for that video meanwhile
@@ -105,6 +106,36 @@ def choose_captions(video: str, preferred: object) -> str | None:
 
 def _send_captions(cast, video: str, language: str) -> None:
     """The player's own remote-control command; an empty language turns captions off."""
+    _post(cast, {"__sc": "setSubtitlesTrack", "_videoId": video, "_languageCode": language})
+
+
+def _send_autoplay(cast) -> None:
+    _post(cast, {"__sc": "setAutoplayMode", "_autoplayMode": "DISABLED"})
+
+
+def disable_autoplay(cast, *, send=None) -> None:
+    """Ask the TV's YouTube app not to autoplay: off the caller, best-effort, no receipt."""
+    if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+        return  # tests must inject a fake sender
+
+    def work(_scope) -> None:
+        try:
+            with _lounge_lock:
+                (send or _send_autoplay)(cast)
+        except Exception:  # noqa: BLE001 - the video plays; the queue still takes over at its end
+            error_log.log("YouTube autoplay could not be switched off", exc_info=True,
+                          code="cast.backend_failure")
+
+    try:
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon("youtube-autoplay", runtime.scope(), work, thread_name="youtube-autoplay")
+    except Exception:  # noqa: BLE001 - nothing is sent, and the load stands
+        error_log.log("YouTube autoplay request was not started", exc_info=True,
+                      code="cast.backend_failure")
+
+
+def _post(cast, command: dict) -> None:
+    """One command to the playing app's lounge session."""
     from pychromecast.controllers.youtube import YouTubeController
 
     controller = YouTubeController(timeout=CAPTION_WAIT)
@@ -115,8 +146,7 @@ def _send_captions(cast, video: str, language: str) -> None:
             raise TimeoutError("The YouTube app did not give a screen ID")
         session = controller._session
         session._start_session()  # joins the playing session; never replaces its queue
-        data = session._format_session_params(
-            {"__sc": "setSubtitlesTrack", "_videoId": video, "_languageCode": language})
+        data = session._format_session_params(command)
         session._do_post(
             "https://www.youtube.com/api/lounge/bc/bind", data={**data, "count": 1},
             headers={"X-YouTube-LoungeId-Token": session._lounge_token}, session_request=True,
@@ -161,7 +191,8 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
             while job:
                 target, wanted, sender, taken = job
                 try:
-                    (sender or _send_captions)(target, video, wanted)
+                    with _lounge_lock:
+                        (sender or _send_captions)(target, video, wanted)
                     if taken:
                         taken()
                 except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal

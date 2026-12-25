@@ -1,6 +1,7 @@
 """Canonical queued YouTube identity and exact native-app playback evidence (#7789).
 
-No extraction, download, custom receiver, credentials or ad manipulation.
+No extraction, download, custom receiver, credentials or ad manipulation here: caption text
+for the live transcript is the separate, opt-in ``youtube_transcript`` (#9753).
 PyChromecast controls the installed YouTube app using its MDX integration;
 not every Cast receiver exposes enough media status to confirm ownership.
 """
@@ -17,7 +18,8 @@ VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
-BUFFERING_SECONDS = 60.0  # the whole wait while the TV is still loading our video
+BUFFERING_SECONDS = 600.0  # the whole wait while the TV is still loading our video (#9727)
+SILENCE_SECONDS = 60.0  # ...and how long of it may pass without the TV answering
 
 
 def item(video: str) -> str:
@@ -70,6 +72,25 @@ def loading(video: str, info: dict | None) -> bool:
     return bool(current and current[0] == video and (info or {}).get("player_state") == "BUFFERING")
 
 
+def started_since(video: str, info: dict | None, baseline: dict | None) -> bool:
+    """Our video on its way or playing, and not what was already there before the send."""
+    current = session(info)
+    busy = PLAYING | {"BUFFERING"}
+    return bool(current and current[0] == video and (info or {}).get("player_state") in busy
+                and (current != session(baseline) or (baseline or {}).get("player_state") not in busy))
+
+
+def ours_to_close(info: dict, video: str, baseline: dict | None, seen) -> bool | None:
+    """For a Stop after the send: True close the app, False someone else's, None not yet."""
+    shown = shown_video(info) if info.get("app_id") == APP else ""
+    if shown and shown not in (video, shown_video(baseline or {})):
+        return False  # someone else's video
+    if not started_since(video, info, baseline):
+        return None
+    # Seen loading: only that app session.
+    return seen is None or session(info)[:2] == seen[:2]
+
+
 def _send(cast, video: str) -> None:
     from pychromecast.quick_play import quick_play
 
@@ -89,8 +110,10 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
     baseline = dict(initial) if initial is not None else None
     if event.is_set():
         return None
+    # Told before the send: one that raises may still have arrived.
+    getattr(read, "sending", lambda _baseline: None)(baseline)
     (send or _send)(cast, video)
-    started = clock()
+    started = heard = clock()
     wait = wait or event.wait
     buffering = False
     while not event.is_set():
@@ -105,9 +128,12 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
         # A TV still buffering our video is not a refusal: giving up loads over it (#9699).
         # A dropped status read is not one either: keep what the TV last said.
         if (info or {}).get("app_id") is not None:
+            heard = clock()
             buffering = loading(video, info)
         limit = BUFFERING_SECONDS if buffering else CONFIRM_SECONDS
         left = started + limit - clock()
+        if buffering:
+            left = min(left, heard + SILENCE_SECONDS - clock())
         if left <= 0 or wait(min(0.25, left)):
             break
     return None

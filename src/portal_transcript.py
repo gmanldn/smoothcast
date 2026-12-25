@@ -4,12 +4,14 @@ from __future__ import annotations
 import contextlib
 
 import error_log
+import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:write", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
+NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
 
 
@@ -67,6 +69,7 @@ def apply(w, payload: dict) -> dict:
         item = _current_item(w, engine) if settled else engine.item or None
     display = w.owner.playback_display(item) if item else None
     position = display[0] if display else None
+    youtube = native_youtube.video_id(item) is not None
     if op == "install":
         engine.install()
     elif op == "stop":
@@ -74,16 +77,22 @@ def apply(w, payload: dict) -> dict:
     elif op == "start":
         if item is None or position is None:
             raise PortalRequestError(409, "Start a film on the TV or speaker first.")
-        reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
+        if youtube:
+            import youtube_transcript  # first use: not at daemon import (import budget)
+            reason = youtube_transcript.start(w, engine, item)
+        else:
+            reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
         if reason:
             raise PortalRequestError(409, reason)
     elif op == "tv_on":
-        reason = engine.tv.request(w, engine, item, position)
+        reason = NO_TV if youtube else engine.tv.request(w, engine, item, position)
         if reason:
             raise PortalRequestError(409, reason)
     elif op == "tv_off":
         engine.tv.cancel()
-    view = engine.view(item, position)
+    # A YouTube advert or buffering reads as BUFFERING: the video's captions would not match.
+    showing = not (youtube and display and display[2] == "BUFFERING")
+    view = engine.view(item, position, showing)
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
@@ -126,7 +135,7 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">Speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
+<p class="field-hint">For a film file, speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen. For a YouTube video, Start fetches YouTube's own caption text instead (no audio or video download) when external video lookup is on in Settings; it is shown on this page only, is unofficial and may stop working.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptStart" hidden disabled>Start transcript</button>
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
@@ -145,14 +154,15 @@ const words={missing:"The speech engine is not installed. Installing downloads i
 function show(d){
   running=d.state==="running";follow=!!d.follow;
   const line=get("transcriptLine");
+  const yt=!!d.youtube;
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
   const host=!!d.can_control;
   get("transcriptInstall").hidden=!host||d.state!=="missing";
   get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
-  get("transcriptStop").hidden=!host||!running;
-  get("transcriptStatus").textContent=d.error||words[d.state]||"";
-  get("transcriptTvOn").hidden=!host||!!d.tv_wanted||!(running||d.state==="finished");
+  get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
+  get("transcriptStatus").textContent=d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||words[d.state]||"";
+  get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";
 }

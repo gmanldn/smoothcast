@@ -882,6 +882,7 @@ py-modules = [
     "youtube_order",
     "youtube_playhead",
     "youtube_queue_metadata",
+    "youtube_transcript",
     "zoom_pan",
 ]
 

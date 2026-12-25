@@ -70,6 +70,88 @@ def test_a_stop_after_a_held_short_clip_is_not_an_advance():
     assert room.loads == [ITEM] and room.playing is None
 
 
+def pinned_clip_room(items):
+    room = Room(items, True, length=None)
+    clock = [0.0]
+    room.statuses[0].watch._head.clock = lambda: clock[0]
+    return room, clock
+
+
+@pytest.mark.parametrize("reason", [None, "INTERRUPTED"], ids=["no reason", "interrupted"])
+@pytest.mark.parametrize("length_on_end", [True, False], ids=["same status", "app reset"])
+def test_a_short_clip_that_ran_out_without_finished_hands_on(reason, length_on_end):
+    room, clock = pinned_clip_room([ITEM, SECOND])
+    end = clip(30, "IDLE", **({"idle_reason": reason} if reason else {}))
+    if not length_on_end:
+        end.update(current_time=0.0, duration=None)
+    room.feed(clip(1), clip(29), end)
+    assert room.loads == [ITEM]  # still possibly an advert
+    clock[0] += 60.0
+    room.feed(end)
+    assert room.loads == [ITEM, SECOND] and room.playing == SECOND
+
+
+def test_a_short_clip_that_ran_out_unreported_hands_on():
+    room, clock = pinned_clip_room([ITEM, SECOND])
+    room.feed(clip(1))
+    clock[0] += 29.0  # nothing pushed while it played out
+    end = clip(0, "IDLE")
+    room.feed(end)
+    clock[0] += 60.0
+    room.feed(end)
+    assert room.loads == [ITEM, SECOND]
+
+
+@pytest.mark.parametrize("last, reason", [
+    (clip(10), "INTERRUPTED"), (clip(10), None), (clip(25, "PAUSED"), "INTERRUPTED"),
+    (clip(29), "CANCELLED"),
+], ids=["another sender mid-clip", "idle mid-clip", "paused short of the end", "user stop"])
+def test_a_short_clip_that_did_not_run_out_is_never_advanced(last, reason):
+    room, clock = pinned_clip_room([ITEM, SECOND])
+    end = clip(0, "IDLE", **({"idle_reason": reason} if reason else {}))
+    room.feed(clip(1), last, end)
+    clock[0] += 60.0
+    room.feed(end, pick())
+    assert room.loads == [ITEM]
+
+
+@pytest.mark.parametrize("finished_first", [True, False], ids=["auto-advance", "next refused"])
+def test_a_refused_youtube_load_closes_the_app_before_the_queue_loads_a_file(finished_first):
+    room = Room([ITEM, SECOND, "local.mkv"], True)
+    load = room.receiver.load
+    order = []
+
+    def refusing(media, *args, **kwargs):
+        order.append(media)
+        ok = load(media, *args, **kwargs)
+        return False if media == SECOND else ok
+
+    room.receiver.load = refusing
+    room.receiver.end_youtube = lambda *_: order.append("close")
+    if finished_first:
+        room.feed(*NEAR_END, status("IDLE", idle_reason="FINISHED"))
+    else:
+        room.owner.step(1)
+        order.clear()
+        room.owner._advance_locked(room.receiver, SECOND, 0)  # the queue's own choice
+    assert order == [SECOND, "close", "local.mkv"]
+
+
+def test_a_refused_youtube_load_leaves_an_app_the_port_can_still_close(monkeypatch):
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    port._device = "tv"
+    monkeypatch.setattr(port, "_connect", lambda: "tv")
+    monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: status())
+    monkeypatch.setattr(yt, "launch", lambda cast, video, read, cancel: read())
+    assert port.load(ITEM)
+    monkeypatch.setattr(yt, "launch", lambda cast, video, read, cancel: None)
+    quits = []
+    port._cast = SimpleNamespace(quit_app=lambda: quits.append(True))
+    assert not port.load(SECOND)
+    assert not port.taken_over()
+    assert port.end_youtube(False) and quits == [True]
+
+
 def test_a_refused_file_load_still_knows_which_youtube_session_it_left(monkeypatch):
     port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
     port._device = "tv"
