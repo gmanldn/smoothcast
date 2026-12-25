@@ -220,6 +220,25 @@ def test_a_video_picked_right_after_the_restart_is_not_taken_over(tmp_path, monk
     assert state(owner)[0] == "idle" and tv.commands == []
 
 
+def test_autoplay_after_a_held_end_hands_on_to_the_queue(tmp_path, monkeypatch):
+    """#9575 reversed the takeover this name describes: an end seen only after a restart
+    has no known time, so up-next is left alone and the queued video waits."""
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    assert watch.feed(ENDED) is None and watch.feed({"app_id": yt.APP}) is None
+    assert watch.feed({"app_id": yt.APP, "player_state": "BUFFERING"}) is None
+    event = watch.feed(PICK)
+    assert event.kind == rw.LOST and not event.allow_recovery
+    assert tv.commands == [] and SECOND in [e["item"] for e in owner.room.snapshot()["queue"]["items"]]
+
+
+def test_a_video_picked_long_after_a_held_end_is_not_taken_over(tmp_path, monkeypatch):
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    later = time.monotonic() + 60.0
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    watch.feed(PICK)
+    assert state(owner)[0] == "idle" and tv.commands == []
+
+
 def test_a_pick_after_the_last_held_video_does_not_close_the_app(tmp_path, monkeypatch):
     tv = playing_before_restart(tmp_path, monkeypatch)
     owner, checkpoint, _ = daemon(tmp_path)
