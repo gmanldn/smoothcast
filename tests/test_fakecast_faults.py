@@ -102,7 +102,8 @@ def test_stream_volume_on_the_media_namespace_sets_the_reported_volume():
         {"type": "SET_VOLUME", "mediaSessionId": receiver._media_session_id,
          "volume": {"level": 0.25}},
     )
-    assert receiver._volume == 0.25
+    assert receiver._stream_volume == 0.25
+    assert receiver._volume == 0.5  # the TV's own volume does not move
     assert responses(client)[-1]["status"][0]["volume"]["level"] == 0.25
 
 

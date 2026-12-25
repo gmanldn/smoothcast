@@ -3174,3 +3174,19 @@ def test_guest_audio_write_needs_a_live_session(rig):
     with pytest.raises(portal_host_ops.PortalRequestError) as refused:
         portal_host_ops.authorise_settings(rig.server, "a" * 64, "settings_update", payload)
     assert refused.value.status == 403
+
+
+@pytest.mark.parametrize("requested", [100, 0])
+def test_guest_volume_reaches_the_owner_exactly_as_requested(rig, monkeypatch, requested):
+    """Owner 2026-12-25 (#9361): guests have full audio control, with no volume ceiling."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "status_peek", lambda: (1, {"volume": 20}))
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
+    seen = []
+    execute = rig.server.commands.execute
+    monkeypatch.setattr(rig.server.commands, "execute",
+                        lambda envelope, **kw: seen.append(envelope.payload) or execute(envelope, **kw))
+    rig.request("POST", "/api/action", {"action": "volume", "value": requested},
+                cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert seen == [{"value": requested}]
