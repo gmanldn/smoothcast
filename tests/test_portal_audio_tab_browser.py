@@ -116,6 +116,7 @@ def test_tab_fits_every_width_with_real_touch_targets_and_a_home_route(tab, widt
 def test_slider_keyboard_typing_and_reset_save_once_through_the_settings_inputs(tab):
     page = tab()
     open_advanced(page)
+    page.locator(".audio-legacy-tone summary").click()
     slider = page.locator('[data-audio-range="audioSetting-strip_bass"]')
     assert slider.input_value() == "3" and slider.get_attribute("aria-label") == "Bass (dB) slider"
     slider.focus()
@@ -614,3 +615,73 @@ def test_advanced_is_under_mute_and_help_editors_close_without_saving(tab,width,
     expect(toggle).to_be_focused()
     expect(toggle).to_have_attribute("aria-expanded","false")
     assert page.evaluate("window.audioSaved") == []
+
+
+@pytest.mark.parametrize("width,scheme", [(320, "dark"), (390, "light"), (1180, "dark")])
+def test_live_master_eq_is_compact_and_uses_existing_settings(tab, width, scheme):
+    from playwright.sync_api import expect
+
+    page = tab(width, 900, scheme)
+    page.locator('nav a[href="#homePanel"]').click()
+    strip = page.locator("#liveToneStrip")
+    expect(strip).to_be_visible()
+    expect(page.locator("#liveToneMode")).to_have_value("manual")
+    bass = page.locator("#liveTone-strip_bass")
+    expect(bass).to_have_value("3")
+    assert strip.locator('[data-tone-value="strip_bass"]').text_content() == "+3.0 dB"
+    assert strip.locator("svg.live-tone-knob").count() == 3
+    geometry = strip.evaluate("""el => {
+        const box=el.getBoundingClientRect();
+        return [...el.querySelectorAll('svg.live-tone-knob, select, button')].every(n=>{
+            const r=n.getBoundingClientRect();return r.width>=43.5&&r.height>=43.5&&r.left>=box.left-1&&r.right<=box.right+1
+        });
+    }""")
+    assert geometry and page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    bass.focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("window.audioSaved") == [["strip_bass", "3.5"]]
+    knob = strip.locator('[data-tone-knob="strip_bass"]')
+    knob.scroll_into_view_if_needed()
+    rect = knob.bounding_box()
+    x,y = rect["x"] + rect["width"]/2,rect["y"] + rect["height"]/2
+    page.mouse.move(x,y)
+    page.mouse.down()
+    page.mouse.move(x,y-45)
+    assert page.evaluate("window.audioSaved") == [["strip_bass", "3.5"]]
+    page.mouse.up()
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_bass", "9.5"]
+    knob.dblclick()
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_bass", "0"]
+    page.locator("#liveToneMode").select_option("autogain")
+    expect(bass).to_be_disabled()
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_mode", "autogain"]
+    page.locator("#liveToneAdvanced").click()
+    expect(page.locator("#audioHeading")).to_be_visible()
+    open_advanced(page)
+    page.locator(".audio-legacy-tone summary").click()
+    expect(page.locator("#audioSetting-strip_bass")).to_have_value("0")
+
+
+def test_live_master_eq_cancels_drag_on_revocation_and_changed_saved_value(tab):
+    from playwright.sync_api import expect
+
+    page = tab()
+    page.locator('nav a[href="#homePanel"]').click()
+    knob = page.locator('[data-tone-knob="strip_bass"]')
+    expect(knob).to_be_visible()
+    for revoke in (False, True):
+        knob.scroll_into_view_if_needed()
+        rect = knob.bounding_box()
+        x,y = rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+        page.mouse.move(x,y)
+        page.mouse.down()
+        page.mouse.move(x,y-30)
+        if revoke:
+            page.evaluate("document.getElementById('hostSettingsControls').hidden=true;window.scAudioTabSync()")
+        else:
+            page.evaluate("document.getElementById('hostSetting-strip_bass').value='-2';window.scAudioTabSync()")
+        page.mouse.up()
+        assert page.evaluate("window.audioSaved") == []
+        if not revoke:
+            expect(page.locator("#liveTone-strip_bass")).to_have_value("-2")
+    expect(page.locator("#liveToneStrip")).to_be_hidden()

@@ -396,7 +396,8 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
         assert description in doc.ancestors(doc.one(id=identity)), identity
     for identity in ("livePoster", "nowArt"):
         assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
-    # #9405: queued local playback is its own disclosure below the control deck.
+    # The queued-playback disclosure lives in the strip below the controls (#9392).
+    assert doc.nodes[doc.one(id="localPreview")]["parent"] == doc.one(id="livePlaybackExtras")
     assert surface not in doc.ancestors(doc.one(id="localPreview"))
     assert doc.one(**{"class": "np-control-deck"}) < doc.one(id="localPreview") < doc.one(id="npFine")
     assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
@@ -410,6 +411,7 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # Independent owner-approved inventory: never discover membership by asking
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
+    # Owner order: Add to Up Next precedes the TV destination (#9406).
     ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
                              "homeChooseScreen", "identifyExternal", "liveLinkGo")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
