@@ -140,10 +140,12 @@ def test_owner_routes_a_guest_scrub_by_the_window(target, expected):
         external=SimpleNamespace(active=lambda _name: False),
         _play=lambda port_, item, start=0.0: (played.append((item, start))
                                               or {"accepted": True, "command": "play"}))
+    owner._keep_paused = lambda port_, playback: headless_owner.HeadlessOwner._keep_paused(owner, port_, playback)
     reply = headless_owner.HeadlessOwner._receiver_command(owner, port, "seek", {"position": target})
     assert reply == {"accepted": True, "command": "seek"}
     if expected == "reload":
         assert played == [("/m/film.mkv", target)] and port.calls == []
+        assert owner._stay_paused is False  # a playing film restarts playing
     else:
         assert played == [] and port.calls == [("seek", target)]
 

@@ -13,13 +13,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import api_spec
 
 # (path, method): why a guest may not call it.
+# POST /api/settings left this list in #9361: guests may write the Audio keys, so the
+# route needs room:write and the handler refuses every other key to non-hosts
+# (covered by test_settings_host_dispatch and test_portal).
 HOST_ONLY = {
     ("/api/export", "get"): "exports the host's private queue, history and preferences files",
     ("/api/import", "post"): "writes host state files",
     ("/api/room/access", "post"): "moderation: kick, sign out, revoke, lock, PIN rotation",
     ("/api/room/rename", "post"): "room policy: rename is a host-session control",
     ("/api/settings", "get"): "machine settings mix shared media controls and administration (#7615 split pending)",
-    ("/api/settings", "post"): "machine settings mix shared media controls and administration (#7615 split pending)",
     ("/api/settings/magnets", "get"): "host tracker policy; split from shared media controls pending (#7615)",
     ("/api/settings/magnets", "post"): "host tracker policy; split from shared media controls pending (#7615)",
     ("/api/settings/tmdb", "get"): "optional TMDB key: write-only credential, only its yes/no state is readable",
