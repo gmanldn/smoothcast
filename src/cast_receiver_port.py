@@ -443,6 +443,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
+            self._remember_sound(media, info, cfg)
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 **self._subtitle_args(media, info, cfg),
