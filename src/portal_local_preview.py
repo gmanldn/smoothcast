@@ -7,8 +7,9 @@ CSS = """
 #localPreview{grid-column:1/-1;min-width:0;display:grid;gap:8px}
 #localPreview[hidden],#localPreviewVideo[hidden],#localPreviewStop[hidden],#localPreviewPlay[hidden]{display:none}
 #localPreview:not([open])>.local-preview-bar,#localPreview:not([open])>#localPreviewControls,#localPreview:not([open])>#localPreviewVideo{display:none}
-#dashboard #localPreview>summary{display:none;cursor:pointer;font-weight:650;padding:6px 0;min-height:36px;list-style:revert}
-#dashboard #localPreview[data-external="true"]>summary{display:flex}
+#localPreview>summary{display:list-item;cursor:pointer;font-weight:650;padding:var(--sc-space-xs) 0;min-height:44px;align-content:center;list-style:revert}
+#localPreview:not([open]){gap:0}
+#localPreview>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #localPreview .local-preview-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #localPreview .local-preview-bar button{min-height:44px}
 #localPreview .local-preview-bar select{flex:1 1 12rem;max-width:100%;min-width:0;min-height:44px}
@@ -54,7 +55,7 @@ CSS = """
 #localPreviewPath{flex:0 0 auto;padding:2px var(--sc-space-sm);border:1px solid var(--border);border-radius:var(--sc-radius-pill);font-size:.8rem;font-weight:650;white-space:nowrap}
 #localPreviewPath[hidden]{display:none}
 #localPreviewVideo{display:block;width:100%;max-height:min(55vh,480px);aspect-ratio:16/9;background:var(--media-surface);border-radius:var(--sc-radius-sm);object-fit:contain}
-#dashboard #homePanel #playback .np-overview:has(#localPreviewVideo:not([hidden])){grid-template-columns:minmax(0,1fr)}
+#dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview #livePoster{display:none}
 #dashboard #homePanel #playback #localPreview{margin:var(--sc-space-xs) 0 var(--sc-space-sm)}
 #dashboard #homePanel #playback #localPreview .local-preview-bar{gap:var(--sc-space-xs);align-items:center}
@@ -81,7 +82,7 @@ CSS = """
 """
 
 HTML = """
-<details id="localPreview" open hidden aria-label="Independent queued media playback">
+<details id="localPreview" hidden aria-label="Independent queued media playback">
 <summary id="localPreviewDisclosure">Play queued media locally or on device</summary>
 <video id="localPreviewVideo" controls playsinline disableremoteplayback preload="none" tabindex="0" aria-label="Local media player, not the television" hidden></video>
 <div class="local-preview-bar">
@@ -754,23 +755,18 @@ device?.addEventListener("click",()=>{
   if(session&&source&&playlist.some(row=>row.id===source.id))
     window.dispatchEvent(new CustomEvent("sc-play-to-device",{detail:{id:source.id}}));
 });
-stop.addEventListener("click",()=>{clear();removed=false;ready();play.focus()});
+stop.addEventListener("click",()=>{clear();removed=false;ready();root.open=false;document.getElementById("localPreviewDisclosure")?.focus()});
+root.addEventListener("toggle",()=>{if(running&&!root.open)root.open=true});
 window.addEventListener("pagehide",()=>clear());
 window.scLocalPreview={
   update(s,credential){
-    // Separate the independent queue player from the active external stream.
+    // Placement is static below the room transport. Receiver status never
+    // opens the independent queued-media disclosure or moves its video.
     const external=!!(s&&(s.external_view||s.external||s.state==="EXTERNAL"));
-    const previousExternal=root.dataset.external==="true";
     root.dataset.external=String(external);
-    const timeline=document.querySelector?.("#playback .np-timeline");
-    const deck=document.querySelector?.("#playback .np-control-deck");
-    const anchor=external&&deck?deck:timeline;
-    // Do not reparent an active media element: that can interrupt playback.
-    if(anchor&&!running&&root.previousElementSibling!==anchor)anchor.after(root);
-    if(external!==previousExternal&&!running)root.open=!external;
     roomBusy=!!(s&&(s.active||s.preparing));
     const changedSession=session!==credential;
-    if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;picture.open=false;resetPicture()}
+    if(changedSession){clear();source=null;session=credential;removed=false;chosenLocal=null;root.open=false;picture.open=false;resetPicture()}
     updatePlaylist(credential?s:null);
     syncRoomTimeline();
     if(running){
@@ -782,10 +778,11 @@ window.scLocalPreview={
     if(source?.key!==next?.key){source=next;if(!removed)ready()}
     else source=next;
     root.hidden=!source&&!removed;
+    if(root.hidden)root.open=false;
     play.disabled=!source;if(device)device.disabled=!source;syncControls();
     if(removed){root.open=true;note("Local playback stopped: the current item was removed from the room queue.")}
   },
-  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;root.open=true;delete root.dataset.external;note("")},
+  reset(){roomBusy=false;clear();source=session=null;removed=false;chosenLocal=null;picture.open=false;resetPicture();updatePlaylist(null);root.hidden=true;root.open=false;delete root.dataset.external;note("")},
   active(){return running}
 };
 })();

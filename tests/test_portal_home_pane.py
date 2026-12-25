@@ -195,7 +195,8 @@ check(elements.glanceTitle.textContent==="Media title unavailable","unknown titl
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
     page = _page()
-    assert page.parent["castEntry"] == "homePanel"
+    assert page.parent["castEntry"] == "homeFooter"
+    assert page.parent["homeFooter"] == "homePanel"
     assert 'class="welcome"' not in portal._HTML
 
 

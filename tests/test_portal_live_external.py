@@ -39,7 +39,7 @@ def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
     # Cast & add leads the card (#5490); the title, preview and transport follow it.
     order = ['id="playback"', 'id="quickCastCard"', 'id="homeActions"', 'id="title"', 'id="nowApp"', 'id="receiver"',
              '<figure id="livePoster"', '<img id="nowArt"', 'class="np-timeline"', 'class="actions np-transport"',
-             'class="np-audio"', 'id="npFine"', 'id="nowMore"', 'id="streamHealth"', 'id="glance"', 'class="home-grid"']
+             'class="np-audio"', 'id="npFine"', 'id="nowMore"', 'id="glance"', 'class="home-grid"']
     positions = [home.index(n) for n in order]
     assert positions == sorted(positions), list(zip(order, positions))
     transport = home[home.index('class="actions np-transport"'):home.index("</div>", home.index("np-transport"))]
@@ -49,13 +49,15 @@ def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
         [transport.index(f'data-action="{a}"') for a in actions]
     player = home[home.index('id="playback"'):home.index("</section>", home.index('id="playback"'))]
     for ident in ("quickCastCard", "homeActions", "uploadCastNow", "homeChooseScreen",
-                  "homeAddToggle", "identifyExternal", "volume", "streamHealth"):
+                  "homeAddToggle", "identifyExternal", "volume"):
         assert player.count(f'id="{ident}"') == 1
     assert '<section id="quickCastCard"' not in home  # no second casting card
-    # Diagnostics stay available but collapsed behind one disclosure.
+    # Diagnostics now belong to Mesh; Live retains the guidance and route.
     more = home[home.index('id="nowMore"'):home.index("</section>", home.index('id="nowMore"'))]
-    for diag in ('id="streamHealth"', 'id="activityLog"', "Explain playback controls"):
-        assert diag in more
+    assert 'href="#meshStreamDiagnostics"' in more and "Explain playback controls" in more
+    mesh = HTML[HTML.index('<section id="meshPanel"'):]
+    for diag in ('id="streamHealth"', 'id="activityLog"'):
+        assert diag not in home and mesh.count(diag) == 1
     assert '<details id="nowMore" class="help np-diagnostics np-more">' in home  # closed by default
 
 
