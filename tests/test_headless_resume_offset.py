@@ -14,10 +14,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import cast_receiver_port  # noqa: E402
-import headless_owner as ho  # noqa: E402
-import receiver_watch as rw  # noqa: E402
-import streamer  # noqa: E402
+import cast_receiver_port
+import headless_owner as ho
+import receiver_watch as rw
+import streamer
 
 
 def session_state(info, offset, speed):
