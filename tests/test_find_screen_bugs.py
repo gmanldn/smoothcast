@@ -17,3 +17,15 @@ def test_single_counts_read_as_singular():
     for plural in (' results found; checking', ' previous results.":""',
                    '+" catalogue results. "', '+" YouTube results. Choose'):
         assert plural not in JS
+
+
+def test_magnet_results_and_manual_sites_are_separate_and_status_visible():
+    import portal
+    import portal_page_css
+    html = portal._HTML
+    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"')
+    assert html.index('id="magnetResults"') < html.index('id="magnetManualSearches"')
+    assert "Manual website searches" in html
+    assert "#magnetResultsPanel #magnetLiveSummary{" in portal_page_css.CSS
+    assert "function updateProgressRows(payload,current)" in JS
+    assert "if(progressRows.size>=magnetResultLimit)continue;" in JS
