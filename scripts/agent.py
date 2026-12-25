@@ -4686,6 +4686,69 @@ def snapshot_run(sha: str, run_id: int) -> str | None:
     return None
 
 
+def all_green_run(sha: str) -> int | None:
+    """Id of the finished, entirely green qualification the plain sweep may review.
+
+    The newest run at *sha* that ran a suite decides (#9313). The sweep then
+    reviews it exactly as the workflow's ``--run-id`` form does, so the advisory
+    macOS job name alone proves nothing: its receipt and JUnit still must.
+    Attempt 1 only, as in the workflow. Any red job refuses the run, which is
+    why no new failing test can be left to hold a ticket back.
+    """
+    payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                 f"?head_sha={sha}&status=completed&per_page=20")
+    runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+    for run in sorted((r for r in runs or [] if isinstance(r, dict) and type(r.get("id")) is int),
+                      key=lambda r: r["id"], reverse=True):
+        if (run.get("head_sha") != sha
+                or not closure_evidence.qualification_branch(run.get("head_branch"), sha)
+                or run.get("event") not in ("push", "schedule", "workflow_dispatch")):
+            continue
+        jobs = gh(f"repos/{REPO}/actions/runs/{run['id']}/jobs?per_page=100")
+        rows = jobs.get("jobs") if isinstance(jobs, dict) else None
+        if not isinstance(rows, list) or len(rows) >= 100:
+            return None
+        results = {str(j.get("name")): j.get("conclusion") for j in rows if isinstance(j, dict)}
+        linux, native, windows = (results.get(f"Regressions / Regression suite ({runner})")
+                                  for runner in closure_evidence.PLATFORMS.values())
+        advisory = results.get("Regressions / Native macOS advisory (2.7.0)")
+        if all(state in (None, "skipped") for state in (linux, native, windows, advisory)):
+            continue  # plan-only run: it says nothing about this commit
+        macos = advisory if native is None else native if advisory is None else None
+        green = (run.get("conclusion") == "success" and run.get("run_attempt") == 1
+                 and (linux, macos, windows) == ("success",) * 3
+                 and results.get(QUALIFY_PROMOTE_JOB) == "success"
+                 and not any(result in ("failure", "cancelled", "timed_out")
+                             for name, result in results.items()
+                             if name != "Close verified tickets (advisory)"))
+        return run["id"] if green else None
+    return None
+
+
+def plain_sweep_run(tip: str, *, pinned: bool) -> tuple[str, int] | None:
+    """(sha, run id) for ``--close-tested`` without ``--run-id``; *pinned* keeps *tip*."""
+    def candidates():
+        yield tip
+        if pinned:
+            return
+        git("fetch", "-q", "origin", "test", check=False)
+        yield git("rev-parse", "--verify", "-q", "origin/test", check=False).strip()
+        payload = gh(f"repos/{REPO}/actions/workflows/{QUALIFY_WORKFLOW}/runs"
+                     "?status=success&per_page=20")
+        for row in (payload.get("workflow_runs") if isinstance(payload, dict) else None) or []:
+            if isinstance(row, dict):
+                yield str(row.get("head_sha") or "")
+
+    seen: set[str] = set()
+    for sha in candidates():
+        if sha in seen or not _SHA40.fullmatch(sha) or not _ancestor(sha, "origin/develop"):
+            continue
+        seen.add(sha)
+        if run_id := all_green_run(sha):
+            return sha, run_id
+    return None
+
+
 def snapshot_attempt_matches(sha: str, run_id: int, attempt: int) -> bool:
     """A run URL survives reruns; recheck the attempt before recording closure."""
     if type(attempt) is not int or attempt <= 0:
@@ -4800,7 +4863,10 @@ SNAPSHOT_SCAN_LIMIT = 300
 
 
 def deferred_queue(*, snapshot: bool = False) -> list[int]:
-    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling."""
+    """Page the labelled queue before mutation; avoid an invisible 100-ticket ceiling.
+
+    *snapshot* is set by every closing sweep; other reviews read one page.
+    """
     numbers: list[int] = []
     endpoint = (f"repos/{ISSUE_REPO}/issues?state=open&labels=awaiting-verification"
                 "&per_page=100&sort=updated&direction=asc")
@@ -4856,12 +4922,18 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     if not _SHA40.fullmatch(tested) or not _ancestor(tested, "origin/develop"):
         print("tested SHA must be a full integrated develop commit")
         return 2
+    # The plain sweep borrows the workflow form's reader, receipt and rechecks
+    # whenever a finished all-green qualification exists (#9313).
+    plain = (plain_sweep_run(tested, pinned=bool(a.tested_sha))
+             if close_tested and not run_id else None)
+    if plain:
+        tested, run_id = plain
 
     def evidence_run() -> str | None:
         return snapshot_run(tested, run_id) if run_id else regression_run(tested)
     numbers = list(dict.fromkeys(a.numbers))
     if not numbers:
-        numbers = deferred_queue(snapshot=bool(run_id and close_tested))
+        numbers = deferred_queue(snapshot=close_tested)
     if not numbers:
         print("No deferred closure requests found; specify issue numbers for older unlabelled receipts.")
         return 0
@@ -4870,7 +4942,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     # identity-only success on a busy develop.
     run = (snapshot_run(tested, run_id) if run_id else
            qualification_run(tested) if close_tested and not a.tested_sha else regression_run(tested))
-    if not run and not a.tested_sha:
+    if not run and not a.tested_sha and not plain:
         # A busy trunk advances faster than CI. A green ancestor is valid
         # for closure only if it includes the latest implementation of that
         # ticket. Never use this as a deployment verdict for a newer head.
@@ -4880,7 +4952,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if (_SHA40.fullmatch(promoted) and _ancestor(promoted, "origin/develop")
                 and (url := qualification_run(promoted))):
             tested, run = promoted, url
-    if not run and not a.tested_sha:
+    if not run and not a.tested_sha and not plain:
         payload = gh(f"repos/{REPO}/actions/workflows/develop-regressions.yml/runs"
                      "?branch=develop&event=push&status=success&per_page=10")
         recent = payload.get("workflow_runs") if isinstance(payload, dict) else None
@@ -4898,8 +4970,10 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
     # entire closure allowance on held/stale/claimed candidates at the queue head.
     # Keep an independent hard scan bound and retain the normal interactive limit.
     snapshot_sweep = bool(run_id and close_tested and run)
+    # Every closing sweep scans the whole queue; the limit counts closures, not rows.
+    sweep = bool(close_tested and run)
     limit = max(1, min(a.limit, SNAPSHOT_CLOSURE_LIMIT if snapshot_sweep else 30))
-    batch = numbers[:SNAPSHOT_SCAN_LIMIT if snapshot_sweep else limit]
+    batch = numbers[:SNAPSHOT_SCAN_LIMIT if sweep else limit]
     latest_refs = None
     eligible = [number for number in batch if number not in held]
     if run and not a.close and len(eligible) > 1:
@@ -4907,7 +4981,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         latest_refs = latest_ticket_commits(eligible, snapshot)
     scanned = 0
     for number in batch:
-        if snapshot_sweep and len(closed) >= limit:
+        if sweep and len(closed) >= limit:
             break
         scanned += 1
         if number in held:
@@ -4938,6 +5012,10 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
                         reader = (closure_evidence.fetch_snapshot_reports if snapshot_sweep
                                   else closure_evidence.fetch_reports)
                         reports = reader(REPO, tested, int(run.rsplit("/", 1)[-1]))
+                        if plain and (lost := sorted(set(closure_evidence.PLATFORMS) - set(reports))):
+                            reports = None
+                            raise closure_evidence.EvidenceError(
+                                "run is not provably all-green: no passing evidence for " + ", ".join(lost))
                     except closure_evidence.EvidenceError as exc:
                         report_error = str(exc)
                         raise
@@ -4997,7 +5075,7 @@ def cmd_reconcile(a: argparse.Namespace) -> int:
         if a.close:
             return 0
     if close_tested:
-        if snapshot_sweep:
+        if sweep:
             print(f"qualification closure: scanned {scanned}/{len(numbers)} candidates; "
                   f"closed {len(closed)}/{limit} (scan cap {SNAPSHOT_SCAN_LIMIT})")
         print(f"closed {len(closed)} finished and tested ticket(s)"
