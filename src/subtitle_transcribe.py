@@ -4,7 +4,10 @@ A separate process keeps the model's memory out of the daemon and makes
 cancelling a kill. ``--download DIR`` fetches the model and ``--check DIR``
 proves it can transcribe (only ever run by the host's install control); ``--run DIR SOURCE START FFMPEG`` prints one JSON
 object per cue. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
-seconds in front of playback and exits when the lines stop.
+seconds in front of playback and exits when the lines stop; an ``all`` line lifts
+that limit so the rest of the film is read (``limit``
+puts it back), until
+the lines have stopped for ``WHOLE_IDLE_EXIT``.
 """
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import queue
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 import wave
 
@@ -31,6 +35,7 @@ CUE_SECONDS = 7.0
 CUE_CHARS = 90
 AHEAD = 90.0
 IDLE_EXIT = 30.0
+WHOLE_IDLE_EXIT = 600.0  # whole-film reading ends this long after the page last asked
 
 
 def emit(**row) -> None:
@@ -107,19 +112,26 @@ def silence_cut(samples, window: float = CUT_WINDOW) -> int:
 
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]") -> None:
-    position, language = start, None
+    position, language, ahead = start, None, AHEAD
+    heard = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         at = start
         while True:
-            while at - position > AHEAD or not positions.empty():
+            while at - position > ahead or not positions.empty():
                 try:
                     latest = positions.get(timeout=IDLE_EXIT)
                 except queue.Empty:
                     return  # nobody is watching any more
                 if latest is None:
                     return
-                position = latest
+                if math.isinf(latest):
+                    ahead = math.inf if latest > 0 else AHEAD  # "all" or "limit"
+                else:
+                    position = latest
+                    heard = time.monotonic()
+            if ahead == math.inf and time.monotonic() - heard > WHOLE_IDLE_EXIT:
+                return  # the page has long gone
             at = max(at, position)  # what has already played, loading included, is not waited for
             # A full chunk takes long enough to transcribe that playback would overtake a small lead.
             wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW) if at == start or at - position < SHORT_CHUNK
@@ -151,11 +163,15 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
 def _read_positions(positions: "queue.Queue[float | None]") -> None:
     for line in sys.stdin:
         parts = line.split()
-        if len(parts) == 2 and parts[0] == "pos":
+        if parts in (["all"], ["limit"]):
+            positions.put(math.inf if parts == ["all"] else -math.inf)
+        elif len(parts) == 2 and parts[0] == "pos":
             try:
-                positions.put(float(parts[1]))
+                value = float(parts[1])
             except ValueError:
-                pass
+                continue
+            if math.isfinite(value):
+                positions.put(value)
     positions.put(None)
 
 

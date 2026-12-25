@@ -40,6 +40,14 @@ def model_dir() -> pathlib.Path:
     return paths.data_dir() / "speech-model-tiny"
 
 
+def sweep_captions() -> None:
+    """Off-thread at startup: caption files a killed run left behind."""
+    def work() -> None:
+        import transcript_tv  # first use: not at daemon import (import budget)
+        transcript_tv.sweep()
+    SpeechEngine._spawn("speech-sweep", "sc-speech-sweep", work)
+
+
 def _package_present() -> bool:
     return importlib.util.find_spec("faster_whisper") is not None
 
@@ -72,6 +80,10 @@ class SpeechEngine:
         self._item = ""
         self._cues: subtitle_asr.CueSession | None = None
         self._finished = False
+        self._covered = 0.0  # film time the child has transcribed up to
+        self._whole = False  # the TV needs more than the page's short look-ahead
+        import transcript_tv  # with the engine, not at daemon start (import budget)
+        self.tv = transcript_tv.TvCaptions()
 
     def ready(self) -> bool:
         return (self._folder() / "ready").is_file() and self._present()
@@ -112,7 +124,7 @@ class SpeechEngine:
             self._closed, process = True, self._installer
         if process is not None:
             process.kill()
-        self.stop()
+        self.stop(discard=True)
 
     def _install(self) -> None:
         folder = self._folder()
@@ -163,6 +175,7 @@ class SpeechEngine:
                 raise
             self._temp = temp
             self._child, self._item, self._finished, self._error = child, item, False, ""
+            self._covered, self._whole = max(0.0, position), False
             self._cues = subtitle_asr.CueSession(item, duration or None)
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
@@ -185,6 +198,8 @@ class SpeechEngine:
                     if "cue" in row:
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
                     self._finished = self._finished or bool(row.get("finished"))
+                    if "done" in row:
+                        self._covered = max(self._covered, float(row["done"]))
                     if "failed" in row:
                         self._error = FAILURES.get(row["failed"], FAILURES["extract"])
                         if row["failed"] != "no_audio":  # a silent film is not our fault
@@ -205,20 +220,54 @@ class SpeechEngine:
                 error_log.log(f"Speech recognition exited {status}: {_tail(errors.read())}",
                               code="cast.backend_failure")
 
-    def stop(self) -> None:
+    def stop(self, *, discard: bool = False) -> None:
         with self._lock:
             child, self._child, self._cues, self._item = self._child, None, None, ""
             temp, self._temp = self._temp, ""
+            self.tv.reset(discard=discard)
         if child is not None:
             child.kill()
         if temp:  # now, not only in the reader thread, which a closing daemon may not run
             shutil.rmtree(temp, ignore_errors=True)
 
+    @property
+    def item(self) -> str:
+        return self._item
+
+    def transcript(self) -> tuple[list[subtitle_asr.Cue], float, bool, bool]:
+        """Cues so far, the film time they reach, and whether it is complete or still running."""
+        with self._lock:
+            cues = list(self._cues.cues) if self._cues is not None else []
+            return cues, self._covered, self._finished, self._child is not None
+
+    def read_whole_film(self) -> None:
+        """Lift the child's look-ahead limit, so a restart of the TV is worth making."""
+        with self._lock:
+            child = None if self._whole else self._child
+            self._whole = self._whole or child is not None
+        if child is not None:
+            try:
+                child.stdin.write("all\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+
+    def read_ahead_only(self) -> None:
+        """Put the look-ahead limit back: the TV no longer wants the whole film."""
+        with self._lock:
+            child, self._whole = (self._child if self._whole else None), False
+        if child is not None:
+            try:
+                child.stdin.write("limit\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+
     def view(self, item: str | None, position: float | None) -> dict:
         """State for the page; also tells the child how far playback has got."""
         with self._lock:
             if self._item and self._item != item:
-                self.stop()  # another film, or playback ended
+                self.stop(discard=True)  # another film, or playback ended
             child, cues = self._child, self._cues
             line, last = "", 0.0
             if cues is not None and cues.cues:

@@ -473,7 +473,7 @@ SCHEMAS = {
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "start", "stop", "install"]}}},
+        "op": {"type": "string", "enum": ["status", "start", "stop", "install", "tv_on", "tv_off"]}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {

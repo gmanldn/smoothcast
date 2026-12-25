@@ -74,7 +74,7 @@ def test_occasional_features_are_not_loaded_at_daemon_import():
     deferred = ("activity_feed", "catalogue_maintenance", "delivery_path", "find_lookup", "library_replication",
                 "magnet_index_migration", "matroska_index", "mesh_files", "photo_slideshow", "playlist_formats",
                 "portal_browser_ranges", "portal_route_label", "portal_share_files", "torrent_intake", "upload_probe",
-                "cast_receiver_subtitles", "streamer",
+                "cast_receiver_subtitles", "streamer", "transcript_tv",
                 "magnet_settings_view", "torrent_search_links_view", "torznab_caps", "torznab_transport")
     script = ("import sys\nimport sc_core_daemon\n"
               f"print([m for m in {deferred!r} if m in sys.modules])\n")

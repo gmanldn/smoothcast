@@ -1,10 +1,55 @@
 """Live transcript of the casting film: route and panel (#8530). GTK-free."""
 from __future__ import annotations
 
+import contextlib
+
+import error_log
 from portal_errors import PortalRequestError
 
-OPS = {"status": "room:write", "start": "room:write", "stop": "room:write", "install": "room:host"}
+OPS = {"status": "room:write", "start": "room:write", "stop": "room:write", "install": "room:host",
+       "tv_on": "room:write", "tv_off": "room:write"}
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
+
+
+@contextlib.contextmanager
+def _owner_settled(owner, wait: float):
+    """Hold the owner's lock if it comes free: a restart releases and re-claims the room
+    inside it. The lock is not re-entrant and a publish may already hold it, so never block."""
+    lock = getattr(owner, "_lock", None)
+    held = lock is not None and lock.acquire(True, wait)
+    try:
+        yield lock is None or held
+    finally:
+        if held:
+            lock.release()
+
+
+def _current_item(w, engine) -> str | None:
+    room = w.owner.room.snapshot()["playback"]
+    item = room["item"] if room["owner"] == "core" and room["status"] != "idle" else None
+    if item is None and engine.item and w.owner.loading():
+        item = engine.item  # still preparing: keep the transcript
+    return item
+
+
+def watch(w) -> None:
+    """Every status publish: a Stop, another film or a new cast ends the work for the old one."""
+    engine = w._speech
+    if engine is None or not engine.item:
+        return
+    try:
+        with _owner_settled(w.owner, 0) as settled:
+            if not settled:
+                return  # the owner is mid-change: the next publish judges it
+            item = _current_item(w, engine)
+        if item != engine.item:
+            engine.stop(discard=True)
+            return
+        engine.tv.expire(w.owner.cast_session)
+        if not engine.tv.wanted:
+            engine.read_ahead_only()
+    except Exception:  # noqa: BLE001 - captions must never stop the status publish
+        error_log.log("Checking the live transcript failed", exc_info=True, code="cast.backend_failure")
 
 
 def apply(w, payload: dict) -> dict:
@@ -13,8 +58,9 @@ def apply(w, payload: dict) -> dict:
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
     op = payload.get("op")
-    room = w.owner.room.snapshot()["playback"]
-    item = room["item"] if room["owner"] == "core" and room["status"] != "idle" else None
+    with _owner_settled(w.owner, 1.0):
+        item = _current_item(w, engine)
+    who, host = payload.get("_portal_auth_key"), payload.get("_portal_host") is True
     display = w.owner.playback_display(item) if item else None
     position = display[0] if display else None
     if op == "install":
@@ -27,7 +73,15 @@ def apply(w, payload: dict) -> dict:
         reason = engine.start(item, position, w.owner.playback_duration(item), w.speech_ffmpeg())
         if reason:
             raise PortalRequestError(409, reason)
-    return engine.view(item, position)
+    elif op == "tv_on":
+        reason = engine.tv.request(w, engine, item, position, who)
+        if reason:
+            raise PortalRequestError(409, reason)
+    elif op == "tv_off":
+        engine.tv.cancel()
+    view = engine.view(item, position)
+    tv = engine.tv.tick(w, engine, item, position, who, host)
+    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"]}
 
 
 def respond(handler, body: dict) -> None:
@@ -46,7 +100,9 @@ def respond(handler, body: dict) -> None:
                        if capability == "room:host" else "This needs room control")
         return
     try:
-        result = server.dispatch("transcript", {"op": body["op"], "_portal_auth_key": key})
+        result = server.dispatch("transcript", {
+            "op": body["op"], "_portal_auth_key": key,
+            "_portal_host": bool(server.session_key_has_capability(key, "room:host"))})
     except PortalRequestError as exc:
         handler._error(exc.status, str(exc))
         return
@@ -65,11 +121,14 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">Speech recognition runs on the host computer and shows its text on this page only. It is not sent to the TV yet. Recognition can be wrong or late.</p>
+<p class="field-hint">Speech recognition runs on the host computer and shows its text on this page. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptStart" disabled>Start transcript</button>
-<button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button></div>
+<button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
+<button type="button" data-entry-action="true" id="transcriptTvOn" hidden>Show on TV</button>
+<button type="button" data-entry-action="true" id="transcriptTvOff" hidden>Stop updating TV captions</button></div>
 <p id="transcriptStatus" role="status"></p>
+<p id="transcriptTvStatus" role="status"></p>
 <script type="text/javascript">
 (()=>{
 const get=id=>document.getElementById(id);
@@ -87,12 +146,15 @@ function show(d){
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!running;
   get("transcriptStatus").textContent=d.error||words[d.state]||"";
+  get("transcriptTvOn").hidden=!!d.tv_wanted||!(running||d.state==="finished");
+  get("transcriptTvOff").hidden=!d.tv_wanted;
+  get("transcriptTvStatus").textContent=d.tv_note||"";
 }
 async function ask(op){
   try{show(await post("/api/transcript",{op}))}
   catch(error){get("transcriptStatus").textContent=error.message||"The transcript request failed."}
 }
-for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"]])
+for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"],["transcriptStop","stop"],["transcriptTvOn","tv_on"],["transcriptTvOff","tv_off"]])
   get(id).addEventListener("click",()=>ask(op));
 // Ask once after a (re)load, then only while the dialog is open or text is still ahead of playback.
 setInterval(async()=>{

@@ -820,6 +820,7 @@ py-modules = [
     "torznab_search",
     "torznab_transport",
     "track_choices",
+    "transcript_tv",
     "tracker_book",
     "tracker_probe",
     "transfer_gate",

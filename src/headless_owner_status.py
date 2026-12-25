@@ -91,6 +91,16 @@ class ReceiverStatusMixin:
             return
         self._status.start(device)
 
+    _restarting = False
+
+    def _restart_play(self, port, media: str, start: float) -> dict:
+        """LOAD the same cast again (seek, subtitles, lighter picture); hold ``_lock``."""
+        self._restarting = True
+        try:
+            return self._play(port, media, start=start)
+        finally:
+            self._restarting = False
+
     def _on_status_event(self, event) -> None:
         """Called on the status feed's thread: act on the owner's worker, never there."""
         generation = getattr(event, "generation", None)
@@ -195,7 +205,7 @@ class ReceiverStatusMixin:
                 return
             if not port.pace.step_down(media):
                 return
-            self._play(port, media, start=position)
+            self._restart_play(port, media, position)
         if self.on_change is not None:
             self.on_change()
 

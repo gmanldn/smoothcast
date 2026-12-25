@@ -46,11 +46,11 @@ class HeadlessSubtitlesMixin:
         selected = track_choices.track_id(item, generation, "subtitle", view["selected"])
         published = track_choices.describe(item, generation, rows,
                                            selected={"subtitle": selected})["subtitle"]
-        from cast_receiver_subtitles import OFF  # first use: it loads the whole streamer
+        from cast_receiver_subtitles import GENERATED, OFF  # first use: it loads the whole streamer
         showing = view["selected"] != OFF
         return {"subtitle_tracks": published, "selected_subtitle_track": selected,
                 "subtitle_explicit_off": True, "can_select_subtitle_track": True,
-                "can_delay_subtitles": showing, "can_toggle_subtitles": len(rows) > 1}
+                "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
 
     def _subtitle_command(self, operation: str, payload: dict) -> str:
         item = self.owner.room.snapshot()["playback"]["item"]

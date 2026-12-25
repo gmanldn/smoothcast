@@ -856,7 +856,9 @@
               "status",
               "start",
               "stop",
-              "install"
+              "install",
+              "tv_on",
+              "tv_off"
             ],
             "type": "string"
           }
