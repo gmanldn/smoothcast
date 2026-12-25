@@ -17,7 +17,7 @@ ATTEMPTS = 40   # one minute of waiting for a LOAD or a confirmed position
 
 class AudioLiveMixin:
     """Needs the owner's ``_lock``, ``_port``, ``_closing``, ``_load_idle``, ``_schedule``,
-    ``_play``, ``room`` and ``settings``."""
+    ``_restart_play``, ``room`` and ``settings``."""
 
     if TYPE_CHECKING:
         _lock: threading.Lock
@@ -26,7 +26,7 @@ class AudioLiveMixin:
         _load_generation: int
         _load_idle: threading.Event
         _schedule: Callable[..., Callable[[], None]]
-        _play: Callable[..., dict]
+        _restart_play: Callable[[Any, str, float], dict]
         room: Any
         settings: Any
         _owner_id: str
@@ -87,4 +87,4 @@ class AudioLiveMixin:
             if position is None:  # paused or unreadable TV; never restart at 0
                 self._arm_audio_locked(attempts - 1)
             else:
-                self._play(port, item, start=position)
+                self._restart_play(port, item, position)
