@@ -9,7 +9,7 @@ from portal_errors import PortalRequestError
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
 OPS = {"status": "room:write", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
-HOST_ONLY = "Only the host computer can control the live transcript"
+HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
 
 
@@ -100,7 +100,7 @@ def respond(handler, body: dict) -> None:
         handler._error(400, "Unknown transcript action.")
         return
     if not server.session_key_has_capability(key, capability):
-        handler._error(403, "Only the host computer can install speech recognition"
+        handler._error(403, "Only the SmoothCast computer can install speech recognition"
                        if body.get("op") == "install" else
                        HOST_ONLY if capability == "room:host" else "This needs room control")
         return
@@ -126,7 +126,7 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">Speech recognition runs on the host computer and shows its text on this page; only the host can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
+<p class="field-hint">Speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptStart" hidden disabled>Start transcript</button>
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
@@ -138,7 +138,7 @@ _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 (()=>{
 const get=id=>document.getElementById(id);
 let running=false,asking=false,follow=false,probed=false;
-const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the host computer (a few hundred MB).",
+const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
   running:"Transcribing from the current position.",finished:"Transcript complete."};
