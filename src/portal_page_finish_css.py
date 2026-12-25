@@ -69,7 +69,7 @@ html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}
 #dashboard nav a:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
 #dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),0 0 5px var(--nav-active),0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
-/* #5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
+/* issue 5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
 :root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
 #dashboard>section:not(#homePanel){background:linear-gradient(180deg,var(--pane-tint),var(--card) 9rem);border-color:var(--pane-edge);box-shadow:inset 0 2px var(--nav-outline)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--info)}
