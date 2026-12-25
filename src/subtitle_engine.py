@@ -77,6 +77,7 @@ class SpeechEngine:
         self._present, self._can_install = present, can_install
         self._folder, self._free = folder, free_bytes
         self._lock = threading.RLock()
+        self._position_lock = threading.Lock()
         self._installing = False
         self._error = ""
         self._child = None
@@ -299,11 +300,16 @@ class SpeechEngine:
             except (OSError, ValueError):
                 pass  # the child has just exited; the reader records why
 
-    def view(self, item: str | None, position: float | None, showing: bool = True) -> dict:
-        """State for the page; also tells the child how far playback has got."""
+    def view(self, item: str | None, position: float | None, showing: bool = True, *,
+             discard: bool = True) -> dict:
+        """State for the page; also tells the child how far playback has got.
+
+        ``discard=False`` is a reader off the owner thread: it never ends a transcript."""
         with self._lock:
-            if self._item and self._item != item:
+            if discard and self._item and self._item != item:
                 self.stop(discard=True)  # another film, or playback ended
+            elif not discard and (self._item or None) != item:
+                position = None  # changed under the reader: no line for the wrong film
             child, cues = self._child, self._cues
             line, last = "", 0.0
             if cues is not None and cues.cues:
@@ -321,12 +327,15 @@ class SpeechEngine:
             error = self._error
             # The page keeps asking while there is still text ahead of playback.
             follow = child is not None or bool(last and (position is None or position < last))
-        if child is not None and position is not None:
+        # Owner and guest polls may overlap; one position line at a time is enough.
+        if child is not None and position is not None and self._position_lock.acquire(blocking=False):
             try:
                 child.stdin.write(f"pos {position:.1f}\n")
                 child.stdin.flush()
             except (OSError, ValueError):
                 pass  # the child has just exited; the reader records why
+            finally:
+                self._position_lock.release()
         result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
         if native_youtube.video_id(item):
             with self._lock:
