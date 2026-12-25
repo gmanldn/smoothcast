@@ -783,6 +783,7 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #advancedPanel .advanced-grid .field-hint{font-size:.78rem;line-height:1.4}
 #advancedPanel .advanced-grid .toggle{margin:6px 0}
 #advancedPanel .preference-note{font-size:.8rem;color:var(--muted);margin:var(--sc-space-md) 0 6px}
+#advancedPanel #superQuizLink{color:var(--text)}
 #advancedPanel .preference-catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;align-items:start}
 #advancedPanel .preference-catalog>*{margin:0;min-width:0}
 #advancedPanel .preference-catalog>#hostSettingsControls,#advancedPanel .preference-catalog>#hostLocalSettings,#advancedPanel .preference-catalog>:not(.preference-map){grid-column:1/-1}
