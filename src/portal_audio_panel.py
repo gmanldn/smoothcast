@@ -1606,7 +1606,7 @@ def live_tone_html() -> str:
 
 LIVE_TONE_STYLE = r"""<style>
 #playback #liveToneStrip[hidden]{display:none!important}
-#playback #liveToneStrip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-md);align-items:center;padding:var(--sc-space-sm);margin:var(--sc-space-xs) 0;border:1px solid var(--line);border-radius:var(--sc-radius-md);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 8%,var(--card)),var(--card) 65%);min-width:0}
+#playback #liveToneStrip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-xs) var(--sc-space-md);align-items:center;padding:var(--sc-space-sm);margin:var(--sc-space-xs) 0;border:1px solid var(--line);border-radius:var(--sc-radius-md);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 8%,var(--card)),var(--card) 65%);min-width:0;grid-column:1/-1}
 #playback .live-tone-head{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:var(--sc-space-xs);font-size:.85rem}
 #playback .live-tone-timing,#playback #liveToneStatus{font-size:.74rem;color:var(--muted)}
 #playback .live-tone-bands{display:grid;grid-template-columns:repeat(3,minmax(44px,1fr));gap:var(--sc-space-xs);min-width:0}
@@ -1620,7 +1620,7 @@ LIVE_TONE_STYLE = r"""<style>
 #playback .live-tone-face{fill:var(--input);stroke:var(--border);stroke-width:1}
 #playback .live-tone-pointer{stroke:currentColor;stroke-width:4;stroke-linecap:round;transform-origin:32px 32px;transform:rotate(var(--tone-angle,0deg))}
 #playback .live-tone-knob[data-disabled=true]{opacity:.45;cursor:default}
-#playback .live-tone-band input{position:absolute;width:1px;height:1px;min-height:0;min-width:0;padding:0;margin:0;clip-path:inset(50%);pointer-events:none}
+#playback .live-tone-band input{position:absolute;left:50%;top:1.25rem;transform:translateX(-50%);width:44px;height:44px;min-height:44px;padding:0;margin:0;opacity:0;pointer-events:none}
 #playback .live-tone-band:focus-within .live-tone-knob{outline:2px solid var(--focus);outline-offset:2px;border-radius:50%}
 #playback .live-tone-mode{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-xs);min-width:0}
 #playback .live-tone-mode label{font-size:.75rem;color:var(--muted);margin:0}
@@ -1637,7 +1637,9 @@ LIVE_TONE_SCRIPT = r"""<script>
   if(!root||!dash)return;
   const gate=get("hostSettingsControls"),mode=get("liveToneMode"),status=get("liveToneStatus");
   const source=key=>get("hostSetting-"+key),shown=()=>dash.getAttribute("data-room-blade")==="homePanel"&&!dash.hidden;
-  const host=()=>!!gate&&!gate.hidden,ready=key=>shown()&&host()&&!!source(key)&&!source(key).disabled;
+  const host=()=>!!gate&&!gate.hidden;
+  const keys=["strip_mode","strip_bass","strip_mid","strip_top"];
+  const ready=key=>shown()&&host()&&keys.every(k=>source(k)&&!source(k).disabled)&&!!source(key);
   const bands=[...root.querySelectorAll("[data-tone-input]")].map(input=>{
     const key=input.dataset.toneInput;
     return {key,input,knob:root.querySelector('[data-tone-knob="'+key+'"]'),out:root.querySelector('[data-tone-value="'+key+'"]'),drag:null};
@@ -1658,7 +1660,7 @@ LIVE_TONE_SCRIPT = r"""<script>
   function sync(){
     if(!shown()) {for(const b of bands)b.drag=null;return}
     root.hidden=!host();
-    if(!host()) {for(const b of bands)b.drag=null;return}
+    if(!host()) {mode.disabled=true;for(const b of bands){b.drag=null;b.input.disabled=true;b.knob.dataset.disabled="true"}return}
     const realMode=source("strip_mode");
     mode.disabled=!ready("strip_mode");
     if(realMode&&mode.value!==realMode.value)mode.value=realMode.value;
@@ -1671,7 +1673,7 @@ LIVE_TONE_SCRIPT = r"""<script>
     const message=mode.disabled?"Waiting for host audio settings.":mode.value!=="manual"?
       "Autogain: manual EQ bypassed. Select Manual to edit.":"Drag knobs or use arrow keys · double-click resets.";
     const saved=(get("hostSettingsStatus")?.textContent||"").trim();
-    const next=message+(saved?" · "+saved:"");
+    const next=message+(saved&&!saved.startsWith("Saved on this computer")?" · "+saved:"");
     if(status.textContent!==next)status.textContent=next;
   }
   function write(key,value){
