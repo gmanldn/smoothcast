@@ -31,6 +31,7 @@ SHIP = textwrap.dedent("""
         return None, done.status
 
     agent._run_once = check
+    agent.pytest_workers = lambda files, *_: min(files, 2)  # not memory-dependent
     agent.exit_on_sigterm()
     files = [f"tests/test_fake_{n}.py" for n in range(int(sys.argv[3]))]
     agent.run_headless_check([sys.executable, "-m", "pytest", "-q", *files], 60)
@@ -70,12 +71,11 @@ def test_sigterm_ends_ship_and_every_child_group(tmp_path, files):
         return [p for p in tmp_path.glob("*.pids") if len(p.read_text().split()) == 2]
 
     try:
-        assert _wait_for(marks), "no check started"
-        time.sleep(0.5)  # let the second pool worker start its child
+        assert _wait_for(lambda: len(marks()) == min(files, 2)), "checks did not start"
         ship.send_signal(signal.SIGTERM)
         assert ship.wait(timeout=20) == 128 + signal.SIGTERM
         started = marks()
-        assert len(started) <= 2, "a queued check started after the signal"
+        assert len(started) == min(files, 2), "a queued check started after the signal"
         pids = [int(x) for p in started for x in p.read_text().split()]
         assert _wait_for(lambda: not any(map(_alive, pids))), "a child group survived"
     finally:
