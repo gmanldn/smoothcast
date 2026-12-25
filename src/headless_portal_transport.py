@@ -7,7 +7,7 @@ from __future__ import annotations
 from portal_errors import PortalRequestError
 
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
-# These commands run on the room owner thread and the page gives up after 4 s. Waiting
+# These commands run on the room owner thread and a request is answered busy after 4 s. Waiting
 # longer than that for a film that is still starting only freezes the room for everyone
 # else, so the command is refused in words while there is still time to say so (#5502).
 OWNER_LOAD_WAIT = 2.5
@@ -24,19 +24,28 @@ class HeadlessTransportMixin:
         if self.owner.own_playback() or self.owner.external.active():
             self.external_watch.poke()
 
-    def _toggle_captions(self) -> str:
-        reply = self.owner.handle("captions", {}, load_wait=OWNER_LOAD_WAIT)
+    def _set_captions(self, wanted: object) -> str:
+        if not isinstance(wanted, bool):  # captions on the TV are unknown: never guess a toggle
+            raise PortalRequestError(409, "Choose Captions on or Captions off.")
+        reply = self.owner.handle("captions", {"on": wanted}, load_wait=OWNER_LOAD_WAIT)
         self._publish_portal_status()
         if not reply.get("accepted"):
-            raise PortalRequestError(409, STILL_STARTING if reply.get("reason") == "loading"
-                                     else "The TV did not accept the captions request.")
-        return ("Asked the TV to show YouTube captions. If none appear, this video may have none."
-                if reply.get("captions") else "Asked the TV to hide YouTube captions.")
+            reason = reply.get("reason")
+            raise PortalRequestError(
+                409, STILL_STARTING if reason == "loading"
+                else "The last captions request is still being sent. Try again in a moment."
+                if reason == "captions_busy" else "The TV did not accept the captions request.")
+        word = "on" if wanted else "off"
+        if not reply.get("confirmed"):
+            return (f"Captions {word} is not confirmed: the TV has not answered yet. "
+                    "If nothing changes, try again in a moment.")
+        return (f"Asked the TV to turn YouTube captions {word}."
+                + (" If none appear, this video may have none." if wanted else ""))
 
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
         if operation == "subtitle_toggle":
-            return (self._toggle_captions() if self.owner.youtube_captions() is not None
+            return (self._set_captions(payload.get("value")) if self.owner.youtube_captions() is not None
                     else self._subtitle_command(operation, payload))
         status = self.owner.room.snapshot()["playback"]["status"]
         args: dict = {}

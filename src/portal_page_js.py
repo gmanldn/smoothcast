@@ -1998,6 +1998,9 @@ function applyStatus(d){
     applyAccentPreset(s.accent);shortcutState=s;window.scSyncGetStarted&&window.scSyncGetStarted();window.scSyncReceiverChip&&window.scSyncReceiverChip(s);renderExtraTransport(s);
     renderPlaybackToggle(s.state);
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
+    // #9530: the TV's caption state is unknown, so YouTube gets explicit on and off, never a toggle.
+    $("subtitlesToggle").hidden=Boolean(s.can_set_captions);
+    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=$(id).disabled=!s.can_set_captions}
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
@@ -3097,6 +3100,8 @@ async function changeSubtitles(action,payload){
   finally{subtitlePending=dialog.commandPending=false;}
 }
 $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
+$("captionsOn").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:true}));
+$("captionsOff").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{value:false}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
   button.addEventListener("click",()=>changeSubtitles("subtitle_delay",{value:Number(button.dataset.subtitleDelay)}));
 });
