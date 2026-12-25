@@ -201,3 +201,44 @@ def test_reviewed_bridge_rechecks_authority_and_reports_coverage(monkeypatch, ev
     else:
         assert result == ReviewedResult((), True, False)
         assert len(calls) == 2
+
+
+@pytest.mark.parametrize("case", ["complete", "partial", "revoked", "expired", "empty", "overcap"])
+def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatch):
+    import torznab_search as a
+
+    now = [0.0]
+    endpoints = ("one", "two") if case != "empty" else ()
+    active, calls = [endpoints], []
+
+    class Registry:
+        def active(self):
+            return active[0]
+
+    def search(query, endpoint, catalogue, read_policy, cancelled, deadline, *, clock):
+        calls.append((endpoint, deadline))
+        assert not cancelled()
+        now[0] += 1
+        if case == "revoked":
+            active[0] = ()
+            assert cancelled()
+        if case == "expired":
+            now[0] = 10
+        if case == "overcap":
+            rows = tuple({"id": str(i)} for i in (range(40) if endpoint == "one" else range(30, 70)))
+        else:
+            rows = ({"id": "a"}, {"id": endpoint})
+        return a.ReviewedResult(rows, True, case != "partial")
+
+    monkeypatch.setattr(a, "search_reviewed_catalogue", search)
+    result = a.search_enrolled_catalogues("Open film", Registry(), endpoints, None,
+                                          lambda: {}, lambda: False, 10, clock=lambda: now[0])
+    if case == "empty":
+        assert not result.attempted and not result.complete and not calls
+    elif case in ("revoked", "expired"):
+        assert result == a.ReviewedResult((), True, False) and len(calls) == 1
+    else:
+        assert calls == [("one", 5), ("two", 10)]
+        assert result.attempted and result.complete == (case == "complete")
+        assert len(result.rows) == (50 if case == "overcap" else 3)
+        assert len({row["id"] for row in result.rows}) == len(result.rows)
