@@ -118,3 +118,73 @@ def test_mute_is_authorized_and_rejected_when_receiver_offline():
         raise AssertionError("Offline receiver accepted mute")
     assert call == ["mute"]
     assert "mute" in portal_commands.ACTIONS
+
+
+def test_configurable_jump_intervals_preserve_bounds_and_fixed_long_jumps():
+    if not shutil.which("node"):
+        return
+    html = portal._HTML
+    start = html.index("function shortcutCommand(")
+    end = html.index("const extraTransportControls=", start)
+    checks = r"""
+const assert=require("node:assert/strict");
+const state={active:true,busy:false,can_seek:true,duration:100,session_id:"a".repeat(32),revision:4};
+const steps={back:5,forward:60};
+assert.equal(shortcutCommand("seek_back",state,50,0,steps).value,45);
+assert.equal(shortcutCommand("seek_forward",state,50,0,steps).value,100);
+assert.equal(shortcutCommand("seek_back30",state,50,0,steps).value,20);
+assert.equal(shortcutCommand("seek_forward30",state,50,0,steps).value,80);
+assert.equal(shortcutCommand("seek_back",state,50,0,{back:-8}).value,40);
+assert.equal(shortcutCommand("seek_forward",state,50,0,{forward:"60"}).value,60);
+assert.equal(shortcutCommand("seek_forward",{...state,can_seek:false},50,0,steps),null);
+const command=extraTransportEnvelope("seek_back",state,50,0,steps);
+assert.deepEqual(command.payload,{value:45});
+assert.equal(command.expected_revision,4);
+assert.equal(extraTransportEnvelope("seek_back",{...state,session_id:"bad"},50,0,steps),null);
+"""
+    subprocess.run(["node", "-e", html[start:end] + checks], check=True, timeout=30)
+
+
+def test_browser_jump_settings_are_compact_named_and_explained():
+    html = portal._HTML
+    for ident in ("browserJumpBack", "browserJumpForward"):
+        row = html.split(f'<label class="host-setting" for="{ident}">', 1)[1].split("</label>", 1)[0]
+        assert f'aria-describedby="{ident}Help"' in row
+        assert 'role="tooltip"' in row and "Why use it:" in row and "Default: 10 seconds" in row
+        for step in (5, 10, 15, 20, 30, 60):
+            assert f'<option value="{step}"' in row
+
+
+def test_jump_preference_editor_updates_buttons_and_handles_storage_errors():
+    if not shutil.which("node"):
+        return
+    html = portal._HTML
+    start = html.index("function browserJumpSeconds(")
+    helpers = html[start:html.index("const mediaActions=", start)]
+    start = html.index('(()=>{\n  const status=$("browserJumpStatus");')
+    editor = html[start:html.index('(()=>{\n  const box=$("lockControls");', start)]
+    harness = r"""
+const assert=require("node:assert/strict"),store={},nodes={},events={};
+let blocked=false;
+const $=id=>nodes[id]??=( {value:"",textContent:"",attrs:{},listeners:{},
+  setAttribute(k,v){this.attrs[k]=v},addEventListener(k,f){this.listeners[k]=f}} );
+const localStorage={getItem:k=>{if(blocked)throw Error("denied");return store[k]??null},
+  setItem:(k,v)=>{if(blocked)throw Error("denied");store[k]=v}};
+const window={addEventListener:(n,f)=>{events[n]=f}};
+"""
+    checks = r"""
+assert.equal($("browserJumpBack").value,"10");
+$("browserJumpBack").value="5";$("browserJumpBack").listeners.change();
+$("browserJumpForward").value="20";$("browserJumpForward").listeners.change();
+assert.equal(store.sc_jump_back,"5");
+assert.equal($("seekForwardTen").attrs["aria-label"],"Seek forward 20 seconds");
+store.sc_jump_back="15";events.storage({key:"sc_jump_back"});
+assert.equal($("browserJumpBack").value,"15");
+assert.equal($("seekBackTen").textContent,"\u221215 s");
+store.sc_jump_back="invalid";events.storage({key:null});
+assert.equal($("browserJumpBack").value,"10");
+blocked=true;$("browserJumpForward").value="60";$("browserJumpForward").listeners.change();
+assert.equal($("browserJumpForward").value,"10");
+assert.match($("browserJumpStatus").textContent,/could not be saved/);
+"""
+    subprocess.run(["node", "-e", harness + helpers + editor + checks], check=True, timeout=30)
