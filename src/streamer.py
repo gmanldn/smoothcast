@@ -252,7 +252,7 @@ def _rate_safe(filters: list[str], sample_rate: int) -> list[str]:
 
 # Lookahead limiter with auto-release: a slow, programme-dependent release avoids the
 # audible gain "pump" a fixed short release causes after a transient.
-_LIMITER = "alimiter=limit=0.95:attack=5:release=200:asc=1"
+_LIMITER = "alimiter=limit=0.89:level=disabled:attack=5:release=200:asc=1"
 
 
 AUDIO_FILTERS = {
