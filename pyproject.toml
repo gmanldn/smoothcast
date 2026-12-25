@@ -296,6 +296,7 @@ py-modules = [
     "headless_restart",
     "headless_state",
     "headless_takeover",
+    "headless_youtube_reattach",
     "hls_cache_migration",
     "hls_copy_plan",
     "hls_pause_recovery",
