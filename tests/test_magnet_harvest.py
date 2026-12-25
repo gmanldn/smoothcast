@@ -362,3 +362,37 @@ def test_a_busy_slot_asks_to_be_tried_again_without_blaming_a_source(archive):
 
     assert len(found) == len(first) and found.harvest["progress"] and found.harvest["more"]
     assert "unavailable" not in found.harvest["sources"].values()
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_further_passes_still_ask_the_indexers_after_a_source_runs_out(archive, monkeypatch, complete):
+    archive.items = Archive(media=40).items
+    asked = []
+
+    class Enrolled:
+        def active(self):
+            return ("endpoint",)
+
+    def check(text, registry, endpoints, catalogue, read_policy, cancelled, deadline):
+        asked.append(read_policy())
+        return links.torznab_search.ReviewedResult((), True, complete)
+
+    monkeypatch.setattr(links.torznab_enrollment, "Registry", Enrolled)
+    monkeypatch.setattr(links.torznab_search, "search_enrolled_catalogues", check)
+
+    first = keep_searching(archive)
+    again = keep_searching(archive, passes=1)  # every source is exhausted by now
+
+    want = "complete" if complete else "incomplete"
+    assert first.indexer_coverage == again.indexer_coverage == want
+    assert len(asked) >= 2 and all(policy == magnet_sources.Policy().read() for policy in asked)
+
+
+def test_an_unreadable_indexer_list_stays_visible_on_a_further_pass(archive, monkeypatch):
+    class Unreadable:
+        def active(self):
+            raise OSError("private")
+
+    monkeypatch.setattr(links.torznab_enrollment, "Registry", Unreadable)
+
+    assert keep_searching(archive, passes=1).indexer_coverage == "unavailable"

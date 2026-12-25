@@ -28,7 +28,7 @@ _HTML = r"""
 <label class="host-setting" for="torznabIndexer"><strong id="torznabIndexerName">3. Indexer number</strong><input id="torznabIndexer" type="text" maxlength="64" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabIndexerHelp"><span id="torznabIndexerHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: one indexer inside the app is connected at a time, so you choose exactly which. Prowlarr: open Indexers, click the indexer, and copy the number that comes just before /api in its Torznab Url, for example 3. Jackett: press Copy Torznab Feed on the indexer and take the short name that follows /indexers/, for example internetarchive. Jackett's combined feed called all is not accepted; add each indexer by name. Another Torznab app: the name that comes just before /api in its address, usually torznab.</span><small id="torznabIndexerHint" class="field-hint"></small></label>
 <label class="host-setting" for="torznabKey"><strong>4. API key</strong><input id="torznabKey" type="password" minlength="16" maxlength="128" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabKeyHelp"><span id="torznabKeyHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: the app only answers requests that carry its key. Prowlarr: Settings, General, Security, API Key. Jackett: the API Key box at the top right of its page. It is saved in a private file only your account on this computer can open. It is never shown again, never sent to guests or other computers, and never written to a log. To replace it later use Change key. Another Torznab app: leave it empty only if the app has no key, as bitmagnet does not; NZBHydra2 shows its key under Config, Main, API key.</span><small id="torznabKeyHint" class="field-hint"></small></label>
 </div>
-<div class="queue-actions"><button type="submit" id="torznabAdd" title="Why use it: save this indexer on this computer, then ask the app straight away whether it answers and accepts the key. The result appears under the indexer. If the test fails the indexer stays saved so you can correct the key or remove it.">Connect and test</button></div>
+<div class="queue-actions"><button type="submit" id="torznabAdd" title="Why use it: save this indexer on this computer, then ask the app straight away whether it answers and accepts the key. The result appears under the indexer. It is turned on only when the test passes; otherwise the indexer stays saved but off, so you can correct the key, remove it, or press Turn on to ask it anyway.">Connect and test</button></div>
 </form>
 <p id="torznabStatus" role="status" aria-live="polite"></p>
 <details class="help"><summary title="Why use it: read how the pieces fit before you connect anything.">How Torznab works here</summary>
@@ -74,13 +74,13 @@ function readTorznabAddress(text){
   if(!/^https?:$/.test(url.protocol))return {problem:"That is not a web address. Copy the Torznab address from the app."};
   const found={notes:[]};
   const name=url.hostname.replace(/^\[|\]$/g,"").toLowerCase();
-  if(!["localhost","127.0.0.1","::1"].includes(name))found.notes.push("The address names "+name+". SmoothCast will ask this computer on the same port; an app that is only on another machine will not be reached.");
   if(!url.port)return {problem:"That address has no port number after the name, so the app cannot be found. Copy it again from the app."};
   found.port=Number(url.port);
   if(found.port<1024||found.port>65535)return {problem:"Port "+found.port+" cannot be used. The app must listen on a port from 1024 to 65535."};
+  if(!["localhost","127.0.0.1","::1"].includes(name))return {problem:"That address names "+name+", which is not this computer, so nothing was filled in. SmoothCast only asks this computer. If the app is published on this computer, fill in the four boxes yourself."};
   const path=url.pathname.replace(/\/+$/,"");
   let match;
-  if((match=/^\/api\/v2\.0\/indexers\/([^/]+)\/results\/torznab(?:\/api)?$/.exec(path))){found.service="jackett";found.indexer=decodeURIComponent(match[1]).toLowerCase()}
+  if((match=/^\/api\/v2\.0\/indexers\/([^/]+)\/results\/torznab(?:\/api)?$/.exec(path))){found.service="jackett";try{found.indexer=decodeURIComponent(match[1]).toLowerCase()}catch(e){return {problem:"That Jackett indexer name cannot be used. Copy the Torznab Feed again."}}}
   else if((match=/^\/([1-9][0-9]{0,8})(?:\/api)?$/.exec(path))){found.service="prowlarr";found.indexer=match[1]}
   else if((match=/^\/([a-z0-9][a-z0-9_-]{0,63})\/api$/i.exec(path))||(match=/^\/([a-z0-9][a-z0-9_-]{0,63})$/i.exec(path))){found.service="torznab";found.indexer=match[1].toLowerCase()}
   else if(path===""){found.service=found.port===9117?"jackett":found.port===9696?"prowlarr":"";found.indexer="";found.notes.push("That is the app's own address, not one indexer's. The port is filled in; add the indexer yourself.")}
@@ -93,9 +93,11 @@ function readTorznabAddress(text){
   return found;
 }
 function usePasted(){
-  const found=readTorznabAddress(paste.value);
-  if(found.problem!==undefined){pasteNote.textContent=found.problem||"Or fill in the four boxes yourself.";pasteNote.dataset.ok=found.problem?"false":"";return}
-  paste.value="";
+  const text=paste.value;
+  if(!text.trim())return;
+  paste.value="";   // it may carry a key: cleared before anything can fail
+  const found=readTorznabAddress(text);
+  if(found.problem!==undefined){pasteNote.textContent=found.problem;pasteNote.dataset.ok="false";return}
   if(found.service)service.value=found.service;
   portTouched=true;port.value=found.port;fieldWords();
   indexer.value=found.indexer;
@@ -165,7 +167,7 @@ async function act(action,e,extra){
     if(action==="remove")delete tests[idOf(e)];
     if(action==="rotate")editing="";
     busy=false;render(data);
-    status.textContent={enrol:"Saved. Testing…",rotate:"New key saved. Press Test connection to check it.",enable:"Turned on.",disable:"Turned off. Its details are kept.",remove:"Removed, and its key deleted.",test:data.test?.ok?"Test passed.":"Test finished: see the line under the indexer."}[action];
+    status.textContent={enrol:"Saved, off until the test passes. Testing…",rotate:"New key saved. Press Test connection to check it.",enable:"Turned on.",disable:"Turned off. Its details are kept.",remove:"Removed, and its key deleted.",test:data.test?.ok?"Test passed.":"Test finished: see the line under the indexer."}[action];
     return true;
   }catch(error){busy=false;render({endpoints:current,limit,ports});status.textContent=error.message||"That did not work. Nothing was changed.";return false}
 }
@@ -181,8 +183,9 @@ form.addEventListener("submit",async event=>{
   const done=await act("enrol",target,{api_key:value});
   if(done){
     indexer.value="";portTouched=false;fieldWords();pasteNote.textContent="Or fill in the four boxes yourself.";pasteNote.dataset.ok="";
-    const passed=await act("test",target);
-    if(passed)status.textContent=tests[idOf(target)]?.ok?"Connected and answering.":"Connected, but the test did not pass: see the line under the indexer.";
+    if(!await act("test",target))return;
+    if(!tests[idOf(target)]?.ok)status.textContent="Saved but off, because the test did not pass: see the line under the indexer. Press Turn on to ask it anyway.";
+    else if(await act("enable",target))status.textContent="Connected, answering and on.";
   }
 });
 async function load(){
