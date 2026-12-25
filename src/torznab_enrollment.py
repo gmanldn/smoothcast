@@ -88,18 +88,25 @@ class Registry:
         try:
             if self.path.parent.is_symlink() or self.path.is_symlink():
                 raise OSError("Unsafe Torznab enrollment storage")
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            parent = self.path.parent.stat()
+            if not stat.S_ISDIR(parent.st_mode) or (os.name != "nt" and
+                    (parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode) != 0o700)):
+                raise OSError("Unsafe Torznab enrollment storage")
+            flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
             fd = os.open(self.path, flags)
         except FileNotFoundError:
             return ()
         except OSError:
             raise OSError("Torznab enrollment unavailable") from None
         try:
-            with os.fdopen(fd, "rb") as handle:
-                _check_file(os.fstat(handle.fileno()))
+            _check_file(os.fstat(fd))
+            with os.fdopen(fd, "rb", closefd=False) as handle:
                 raw = handle.read(MAX_BYTES + 1)
         except OSError:
             raise OSError("Torznab enrollment unavailable") from None
+        finally:
+            os.close(fd)
         return _decode(raw)
 
     def replace(self, entries):
