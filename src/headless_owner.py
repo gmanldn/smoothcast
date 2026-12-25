@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 import error_log
+from headless_audio_live import AudioLiveMixin
 import headless_external
 import native_youtube
 from headless_owner_status import ReceiverStatusMixin
@@ -88,9 +89,11 @@ def run_in_thread(work: Callable[[], None]) -> bool:
         "owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load") is not None
 
 
-class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
+class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
+
+    _owner_id = OWNER_ID
 
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
                  spawn: Callable[[Callable[[], None]], bool | None] | None = None, *,
@@ -231,6 +234,7 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
+            self._disarm_audio_locked()
             self._clear_takeover_locked()
             self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -521,6 +525,10 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return {"accepted": True, "command": command}
         if command == "resume" and state["status"] == "playing":
             return {"accepted": True, "command": command}
+        if command == "resume" and self._audio_stale(port, state["item"]):  # edited while paused
+            position = getattr(port, "position", lambda: None)()
+            if position is not None:
+                return {**self._play(port, state["item"], start=position), "command": command}
         if command == "stop":
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
