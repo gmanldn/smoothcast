@@ -24,6 +24,7 @@ from typing import cast
 import settings_catalog
 import dialogue_compressor
 import parametric_eq
+from portal_live_tone import LIVE_TONE_STYLE, LIVE_TONE_SCRIPT, panel_html as _live_tone_html
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -218,7 +219,10 @@ STYLE = r"""<style>
 #audioPanel .audio-advanced-header button{min-height:44px;margin:0}
 #audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:var(--sc-space-sm);align-items:start;margin-bottom:var(--sc-space-sm)}
 #audioPanel .audio-advanced .audio-card{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--sc-space-xs) var(--sc-space-sm)}
-#audioPanel .audio-advanced .audio-card:is([aria-labelledby=audioAdvToneHeading],[aria-labelledby=audioAdvVoiceHeading]){grid-column:1/-1}
+#audioPanel .audio-advanced .audio-card[aria-labelledby=audioAdvToneHeading]{grid-column:1/-1}
+#audioPanel .audio-advanced .audio-card{padding:var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-legacy-tone .audio-custom-grid{margin:var(--sc-space-xs) 0 0}
+#audioPanel .audio-advanced .audio-preset-summary dl{gap:var(--sc-space-xs);grid-template-columns:repeat(auto-fit,minmax(4.5rem,1fr))}
 #audioPanel .audio-advanced .audio-card>details,#audioPanel .audio-advanced .audio-card>.audio-preset-summary{grid-column:1/-1;min-width:0}
 #audioPanel .audio-advanced .audio-custom-compressor,#audioPanel .audio-advanced .audio-legacy-tone{border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:0 var(--sc-space-sm)}
 #audioPanel .audio-advanced :is(.audio-custom-compressor,.audio-legacy-tone)>summary{min-height:44px;cursor:pointer;font-weight:650}
@@ -267,7 +271,7 @@ CARDS = (
 # removed: each keeps its id and its mirror of the Settings input, so scripts and tests reach it.
 ADVANCED = (
     ("audioAdvToneHeading", "Equaliser and tone detail",
-     "Numeric band editing, A/B comparison and the simple three-band tone strip, for when the graph is too coarse.",
+     "Numeric band editing and A/B comparison; everyday three-band controls are on Live. Expand precision tone and trim for exact entry.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_bypass", "eq_bands")),
     ("audioAdvVoiceHeading", "Compressor detail",
      "Fine-tune dynamics with threshold, ratio, attack, release, knee, mix and gain. Compare saved A/B snapshots before the next cast.",
@@ -615,7 +619,11 @@ def _advanced_groups() -> str:
             tip = "Set bass, mid, top and trim back to 0 dB, so you can start the simple tone strip again from neutral."
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled data-audio-reset="{faders}" '
                      f'title="{tip}" data-tip="{tip}">Reset to 0</button>')
-            lead = '<details class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' + _tone_graph() + "</details>"
+            tone_keys = ("strip_mode", *TONE_FADERS)
+            precision = "".join(_mirror(key) for key in tone_keys if key in keys)
+            rows = "".join(_mirror(key) for key in wanted if key in keys and key not in tone_keys)
+            lead = ('<details class="audio-legacy-tone"><summary>Precision master tone &amp; trim (also on Live)</summary>'
+                    + _tone_graph() + '<div class="audio-custom-grid">' + precision + "</div></details>")
         elif heading == "audioAdvVoiceHeading":
             lead = _compressor_preset_readout()
             custom = "".join(_mirror(key) for key in COMPRESSOR_KEYS if key in keys)
@@ -683,7 +691,7 @@ def _tip(html: str) -> str:
 def panel_html() -> str:
     later = "".join(f"<li><strong>{escape(name)}</strong><span>{escape(why)}</span></li>"
                     for name, why in NOT_YET)
-    return _tip(STYLE + (
+    return _tip(STYLE + LIVE_TONE_STYLE + (
         '<section id="audioPanel" aria-labelledby="audioHeading">'
         '<div class="room-heading"><h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2></div>'
         '<div class="audio-workspace">'
@@ -739,7 +747,7 @@ def panel_html() -> str:
         '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are set on the SmoothCast computer. '
         'Open this page there to change them.</p>'
         '<small id="audioShapingStatus" class="audio-status" role="status" aria-live="polite"></small>'
-        '</section>') + SCRIPT)
+        '</section>') + SCRIPT + LIVE_TONE_SCRIPT)
 
 
 SCRIPT = r"""<script>
@@ -1567,3 +1575,7 @@ SCRIPT = r"""<script>
   request();
 })();
 </script>"""
+
+
+def live_tone_html() -> str:
+    return _live_tone_html(why)
