@@ -1,0 +1,168 @@
+"""Keep searching walks every page of every reviewed source (Refs #9183). Fake paged sources only."""
+import json
+import time
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+import link_acquisition as links
+import magnet_catalogue
+import magnet_harvest
+import magnet_sources
+
+LICENSE = "https://creativecommons.org/licenses/by/4.0/"
+
+
+class Archive:
+    """Two paged catalogues; torrent bytes are just the identifier."""
+
+    def __init__(self, media=0, texts=0, broken=(), rejected=()):
+        self.items = {"media": [f"film{n:04}" for n in range(media)],
+                      "texts": [f"book{n:04}" for n in range(texts)]}
+        self.broken, self.rejected = set(broken), set(rejected)
+        self.reads = []
+        self.down = False
+
+    def fetch(self, launcher, curl, url, limit, cancelled, deadline, **_):
+        self.reads.append(url)
+        if self.down:
+            raise links.LinkError(502, "down")
+        if "advancedsearch" in url:
+            query = parse_qs(urlsplit(url).query)
+            found = self.items["texts" if "mediatype:texts" in query["q"][0] else "media"]
+            start = (int(query.get("page", ["1"])[0]) - 1) * links.ARCHIVE_PAGE_SIZE
+            docs = [{"identifier": i, "title": f"night {i}", "licenseurl": LICENSE, "mediatype": "movies"}
+                    for i in found[start:start + links.ARCHIVE_PAGE_SIZE]]
+            return json.dumps({"response": {"docs": docs, "numFound": len(found)}}).encode()
+        ident = url.split("/download/")[1].split("/")[0]
+        if ident in self.broken:
+            raise links.LinkError(502, "no torrent")
+        return ident.encode()
+
+    def row(self, candidate, data):
+        ident = data.decode()
+        if ident in self.rejected:
+            raise links.LinkError(422, "refused")
+        # A film and its book share one infohash: it must be listed once.
+        return {**candidate, "id": f"{int(ident[4:]):040x}", "size": 5, "seeders": None,
+                "source": "Internet Archive", "seed_provenance": "unknown"}
+
+
+@pytest.fixture
+def archive(monkeypatch, tmp_path):
+    magnet_harvest.clear()
+    fake = Archive()
+    monkeypatch.setattr(links, "_archive_fetch", fake.fetch)
+    monkeypatch.setattr(links, "archive_torrent_result", fake.row)
+    monkeypatch.setattr(links, "archive_text_result", fake.row)
+    monkeypatch.setattr(magnet_catalogue, "cached_results", lambda text, policy: [])
+    fake.saved = []
+    monkeypatch.setattr(magnet_catalogue, "commit_observations",
+                        lambda provider, rows: fake.saved.extend(r["id"] for r in rows) or True)
+    fake.registry = magnet_sources.Registry(tmp_path / "health.json")
+    return fake
+
+
+def keep_searching(fake, passes=20, **kwargs):
+    for _ in range(passes):
+        found = magnet_harvest.run(links, "launcher", "curl", "night", lambda: False,
+                                   magnet_sources.DEFAULT_POLICY, registry=fake.registry, **kwargs)
+        if not found.harvest["more"]:
+            break
+    return found
+
+
+def test_every_item_on_every_page_of_every_source_is_collected_once(archive):
+    archive.items = Archive(media=215, texts=70).items
+
+    found = keep_searching(archive)
+
+    ids = [row["id"] for row in found]
+    assert len(ids) == len(set(ids)) == 215  # the 70 books share hashes with films
+    assert set(archive.saved) == set(ids)
+    assert found.harvest["sources"] == {"webtorrent": "exhausted", "archive": "exhausted",
+                                        "archive_texts": "exhausted"}
+    assert not found.harvest["more"]
+    reads = len(archive.reads)
+    assert len(keep_searching(archive)) == 215 and len(archive.reads) == reads  # nothing is read again
+
+
+def test_refused_and_unreadable_items_are_reported_not_looped(archive):
+    archive.items = Archive(media=40).items
+    archive.broken, archive.rejected = {"film0003"}, {"film0004"}
+
+    found = keep_searching(archive)
+
+    assert len(found) == 38 and found.harvest["sources"]["archive"] == "incomplete"
+    assert sum("film0003/" in url for url in archive.reads) == magnet_harvest.ATTEMPTS
+
+
+def test_answer_and_passes_are_bounded(archive, monkeypatch):
+    archive.items = Archive(media=200).items
+    monkeypatch.setattr(magnet_harvest, "MAX_ROWS", 50)
+
+    found = keep_searching(archive)
+
+    assert len(found) == 50 and found.harvest["sources"]["archive"] == "capped"
+
+
+def test_no_read_starts_when_the_deadline_would_cut_it_short(archive):
+    session = magnet_harvest.Session(0)
+    found = magnet_harvest.archive_pass(links, session, "archive", "l", "c", "night", lambda: False,
+                                        magnet_harvest.time.monotonic() + magnet_harvest.RESERVE - 1)
+    assert list(found) == [] and found.cursor.state == "more" and not archive.reads
+
+
+def test_a_slow_source_keeps_its_rows_and_resumes_without_a_cooldown(archive, monkeypatch):
+    archive.items = Archive(media=12).items
+    quick = archive.fetch
+
+    def slow(*args, **kwargs):
+        time.sleep(0.2)
+        return quick(*args, **kwargs)
+
+    monkeypatch.setattr(links, "_archive_fetch", slow)
+    monkeypatch.setattr(links, "SEARCH_SECONDS", 3)
+    monkeypatch.setattr(magnet_harvest, "RESERVE", 2.0)
+
+    first = keep_searching(archive, passes=1)
+    assert 0 < len(first) < 12 and first.harvest["sources"]["archive"] == "more"
+    assert archive.registry.ready("archive")
+    assert len(keep_searching(archive)) == 12
+    torrents = [url for url in archive.reads if "/download/" in url]
+    assert len(torrents) == len(set(torrents))
+
+
+def test_outage_cools_the_source_down_and_keeps_earlier_rows(archive):
+    archive.items = Archive(media=80).items
+    first = keep_searching(archive, passes=1)
+    magnet_harvest.clear()
+    archive.items = Archive(media=80).items
+    session_rows = len(first)
+    assert session_rows == 80  # one unhurried pass reads all three pages
+
+    archive.down = True
+    with pytest.raises(links.LinkError):
+        keep_searching(archive, passes=1)
+    reads = len(archive.reads)
+    with pytest.raises(links.LinkError, match="cooling down"):
+        keep_searching(archive, passes=1)
+    assert len(archive.reads) == reads  # cooldown respected: no further egress
+
+
+def test_portal_search_passes_more_through_link_jobs():
+    seen = {}
+
+    class Provider:
+        def magnet_search_available(self):
+            return True
+
+        def search_magnets(self, value, cancelled, **options):
+            seen.update(options)
+            return []
+
+    jobs = links.LinkJobs.__new__(links.LinkJobs)
+    jobs.provider, jobs._closed = Provider(), False
+    jobs.owner_active = lambda owner: True
+    jobs.search_magnets("o", "night", more=True)
+    assert seen == {"more": True}

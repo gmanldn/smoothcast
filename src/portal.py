@@ -2589,11 +2589,13 @@ class _Handler(BaseHTTPRequestHandler):
                         if not isinstance(query, str) or not 3 <= len(query.strip()) <= 200:
                             raise link_acquisition.LinkError(400, "Enter a search of 3 to 200 characters.")
                         raise link_acquisition.LinkError(503, unavailable)
+                    options = ({"more": True} if body.get("more") is True
+                               and handler_name != "search_youtube" else {})  # #9183 keep searching
+                    if progressive:
+                        options["on_source"] = on_source
                     if jobs is not None:
-                        return (search(owner, body.get("q"), on_source=on_source)
-                                if progressive else search(owner, body.get("q")))
-                    return (search(body.get("q"), cancelled, on_source=on_source)
-                            if progressive else search(body.get("q"), cancelled))
+                        return search(owner, body.get("q"), **options)
+                    return search(body.get("q"), cancelled, **options)
 
                 if handler_name in {"search_magnets", "search_magnets_stream"}:
                     lookup = getattr(self.server, "find_lookup", None)
@@ -2604,7 +2606,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if (portal_find_watch._title_lookup_allowed(self.server)
                             and portal_find_watch.available(self.server)):
                         tmdb_search = portal_find_watch.service(self.server).search_films
-                    if catalogue_ready or tmdb_search:
+                    if (catalogue_ready or tmdb_search) and body.get("more") is not True:  # already identified
                         def live_identity(name, stopped, deadline):
                             fetch = (portal_external_identify._fetcher(provider, stopped, deadline)
                                      if catalogue_ready else None)
