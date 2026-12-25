@@ -320,6 +320,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
+                "levels": self.owner.playback_levels(item) if active else None,
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
         external = self.receivers.relabel(self._external_status(active))
         doc["external_app_presence"] = (self.receivers.relabel(self.owner.external.app_presence())
