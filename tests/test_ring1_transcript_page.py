@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 import portal
+import portal_page_js
 import portal_transcript
 
 _HARNESS = r"""
@@ -16,7 +17,9 @@ const node=id=>nodes[id]||(nodes[id]={hidden:id==="transcriptLine",textContent:"
   addEventListener(_,fn){this.click=fn}});
 global.document={getElementById:node,hidden:false};
 global.csrf="token";
-global.lastRoom={playback:{owner:"core",status:"idle"}};
+// The real page: a room document with no playback, and the status document beside it.
+global.lastRoom={seq:1,name:"Home",me:"g",participants:[],activity:[],can_rename:false,can_manage_receivers:false};
+global.shortcutState={state:"IDLE",active:false};
 let reply={state:"ready",line:""},refuse="",asked=0,timer;
 global.post=async(_,{op})=>{asked++;if(op!=="status"&&refuse)throw new Error(refuse);return reply};
 global.setInterval=fn=>{timer=fn};
@@ -25,9 +28,14 @@ const ticks=async n=>{for(let i=0;i<n;i++)await timer()};
 (async()=>{
   const out={};
   await ticks(20);out.idle=asked;
-  lastRoom.playback.status="playing";reply={state:"running",line:"hello",cues:1};
+  shortcutState={state:"PLAYING",active:true};reply={state:"running",line:"hello",cues:1};
   await ticks(5);out.line=node("transcriptLine").textContent;
+  // Stop, then Start again, with the dialog closed and the same page.
+  reply={state:"ready",line:""};await ticks(5);out.stopped=node("transcriptLine").hidden;
+  reply={state:"running",line:"again",cues:1};await ticks(5);out.restarted=node("transcriptLine").textContent;
   reply={state:"ready",line:""};await ticks(1);
+  // Another app casting reads as active, but is not this room's film.
+  shortcutState={state:"PLAYING",active:true,external_view:true};const before=asked;await ticks(10);out.external=asked-before;
   refuse="Start a film first.";await node("transcriptStart").click();
   node("subtitlesDialog").open=true;await ticks(3);out.held=node("transcriptStatus").textContent;
   refuse="";await node("transcriptStop").click();out.cleared=node("transcriptStatus").textContent;
@@ -43,7 +51,13 @@ def test_late_guest_sees_the_line_and_a_refusal_stays():
     source = f"const SCRIPT={json.dumps(script)};\n{_HARNESS}"
     done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
     assert json.loads(done.stdout) == {
-        "idle": 1, "line": "hello", "held": "Start a film first.", "cleared": "Ready."}
+        "idle": 1, "line": "hello", "stopped": True, "restarted": "again", "external": 0,
+        "held": "Start a film first.", "cleared": "Ready."}
+
+
+def test_the_page_still_keeps_the_status_document_the_panel_reads():
+    with open(portal_page_js.__file__, encoding="utf-8") as handle:
+        assert "shortcutState=s;" in handle.read()
 
 
 def test_line_sits_under_the_title_and_preview():
