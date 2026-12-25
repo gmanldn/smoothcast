@@ -23,9 +23,9 @@ See [what makes SmoothCast different](docs/PRODUCT.md) for the roles and guarant
 - **Screens: any browser is a display or speaker** — a paired phone, tablet, laptop or smart-TV browser opens `/screen` and plays the shared queue on itself, with direct play when the browser supports the format and a bounded, nice'd FFmpeg conversion when it does not; the host can disable guest screens in Preferences > Playback > Shared room (see [Screens](docs/LAN_PORTAL.md#screens-browsers-as-playback-targets))
 
 - **Live compressor metering** — DJM-style segmented LED meters showing input/output levels and pump/gain reduction in real time, with smooth attack/release ballistics (no flicker); bounded metadata memory for long films and asynchronous FFmpeg shutdown
-- **Dialogue auto-fix** — automatic input trim that drives the compressor to always engage, plus acompressor + limiter chain that keeps dialogue audible over action scenes
+- **Dialogue auto-fix** — multiband compressor (mcompand) and limiter chain that keeps dialogue audible over action scenes; no automatic loudness boost, so set the manual gain for quiet films
 - **Night mode** — stronger compression for late-night low-volume viewing
-- **Dialogue-first surround downmix** — with the Dialogue or Night profile, 5.0/5.1/6.1/7.1 and quad tracks are mixed to stereo with the centre channel lifted ~5 dB over FFmpeg's default matrix, surrounds lowered, the LFE dropped and no clipping; the level used for auto-trim is measured on that same mix. Original, stereo/mono and unrecognised layouts keep the plain `-ac 2` downmix
+- **Dialogue-first surround downmix** — with the Dialogue or Night profile, 5.0/5.1/6.1/7.1 and quad tracks are mixed to stereo with the centre channel lifted ~5 dB over FFmpeg's default matrix, surrounds lowered, the LFE dropped and no clipping. Original, stereo/mono and unrecognised layouts keep the plain `-ac 2` downmix
 - **Live position tracking** — seek bar stays on the original film timeline through pause/resume, seeks and 0.5×–2× playback; HLS time is converted to source time
 - **Shared room with optional House PIN** — everyone on the local network can join with their name, see who is present, add videos to the shared queue, vote, reorder/remove/play titles, and control play/pause, skip, seek and volume from a phone
 - **Responsive window** — sizes itself to the monitor, stacks cards as the window narrows, wraps playback buttons, and scrolls the full page vertically rather than clipping
@@ -327,7 +327,7 @@ the stream; it validates the software decoding and selected subtitle path.
 
 ## Playback reliability
 
-If VAAPI stalls and the software retry then succeeds, SmoothCast records that in `~/.cache/cast-control/hw_encoder.json` (keyed by the ffmpeg binary, render device, DRM driver and kernel, expiring after 14 days) and skips the 15 s hardware wait on later casts; upgrading ffmpeg or the kernel re-probes automatically, and `smoothcast --reprobe-encoder` clears the record. The volume measurement used for dialogue auto-trim is cached per file (size/mtime) and audio track, so retries and seek restarts do not repeat it. Speed and rotation selections are preserved if the VAAPI encoder stalls and restarts with the software encoder. For faster/slower playback, FFmpeg reads input at the selected speed (`-readrate`) while rescaling video and audio presentation timestamps. The seekbar, saved position and live device/encoder feedback remain in source-video seconds. Changing speed during direct play transparently starts a transcode of the selected video.
+If VAAPI stalls and the software retry then succeeds, SmoothCast records that in `~/.cache/cast-control/hw_encoder.json` (keyed by the ffmpeg binary, render device, DRM driver and kernel, expiring after 14 days) and skips the 15 s hardware wait on later casts; upgrading ffmpeg or the kernel re-probes automatically, and `smoothcast --reprobe-encoder` clears the record. Speed and rotation selections are preserved if the VAAPI encoder stalls and restarts with the software encoder. For faster/slower playback, FFmpeg reads input at the selected speed (`-readrate`) while rescaling video and audio presentation timestamps. The seekbar, saved position and live device/encoder feedback remain in source-video seconds. Changing speed during direct play transparently starts a transcode of the selected video.
 
 Stop and Pause remain available while the TV consumes a completed HLS buffer. SmoothCast also rejects outdated device replies and avoids switching TV targets mid-cast. A saved direct cast is only reattached when the Chromecast still reports compatible playback.
 
@@ -602,7 +602,7 @@ smoothcast/
 │   └── install_desktop.py # user XDG launcher/icon installer
 ├── src/
 │   ├── cast_control.py # main GTK4/Adw app — UI, LevelMeter, MainWindow
-│   ├── streamer.py     # HLS transcode, direct play, ffmpeg chains, auto-trim
+│   ├── streamer.py     # HLS transcode, direct play, ffmpeg chains
 │   ├── audio_monitor.py# fast precompute + lookup-by-position level analysis
 │   ├── castctl.py      # catt CLI wrapper
 │   ├── server.py       # HLS static file server

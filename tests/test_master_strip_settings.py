@@ -244,6 +244,44 @@ def test_eq_boost_reaches_the_output_under_one_final_limiter():
     assert eq[-1] == tone_knobs.LIMITER and eq.count(tone_knobs.LIMITER) == 1
 
 
+def _boosted_strip_and_eq(strip_gain=6):
+    import dataclasses
+    return dataclasses.replace(_custom_eq_audio(), strip_mode="manual", strip_mid=strip_gain)
+
+
+def test_boosted_eq_and_boosted_strip_share_one_final_limiter():
+    import streamer
+    audio = _boosted_strip_and_eq()
+    chain = streamer.eq_filters(audio) + streamer.master_strip_filters(audio)
+    assert chain[-1] == tone_knobs.LIMITER and chain.count(tone_knobs.LIMITER) == 1
+
+
+def test_eq_keeps_its_limiter_when_the_strip_only_cuts():
+    import streamer
+    audio = _boosted_strip_and_eq(-6)
+    assert tone_knobs.LIMITER not in streamer.master_strip_filters(audio)
+    assert streamer.eq_filters(audio)[-1] == tone_knobs.LIMITER
+
+
+def test_both_boosts_stay_under_full_scale_in_real_ffmpeg():
+    import shutil
+    import struct
+    import subprocess
+    import streamer
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is required for the decoded peak check")
+    audio = _boosted_strip_and_eq(12)
+    frequency = audio.eq_curve()[3]["freq"]
+    chain = ["volume=7.6", "aformat=sample_fmts=s16",  # sine is -18 dBFS: about -0.4 dBFS here
+             *streamer.eq_filters(audio), *streamer.master_strip_filters(audio)]
+    data = subprocess.check_output(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000:duration=1",
+         "-af", ",".join(chain), "-f", "f32le", "-"], timeout=10)
+    assert max(abs(v[0]) for v in struct.iter_unpack("<f", data)) <= 1.0
+
+
 def test_custom_compressor_and_eq_survive_the_session_snapshot():
     import dataclasses
     import streamer
