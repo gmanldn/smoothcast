@@ -695,5 +695,26 @@ CSS += r"""
 #scBoot .recovery-strip{margin:var(--sc-space-md) auto 0;width:min(88vw,26rem)}
 """
 
+# Shared Settings density: consistent rows, compact group framing, accessible touch sizes.
+CSS += r"""
+#advancedPanel .preference-catalog{gap:var(--sc-space-sm)}
+#advancedPanel .preference-catalog>.preference-map{padding:var(--sc-space-sm) var(--sc-space-md)}
+#advancedPanel #hostSettingsControls>section{margin-top:var(--sc-space-xs);padding:var(--sc-space-sm);background:var(--card)}
+#advancedPanel #hostSettingsControls>section>section{padding:0 var(--sc-space-sm);margin:var(--sc-space-xs) 0;background:transparent}
+#advancedPanel #hostSettingsControls h5{margin:var(--sc-space-sm) 0 var(--sc-space-xs);color:var(--info)}
+#advancedPanel .settings-jump-links a{padding:6px var(--sc-space-sm);min-height:32px;display:flex;align-items:center;box-sizing:border-box}
+@media(min-width:481px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:36px;padding:3px 0}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:30px;padding:3px var(--sc-space-sm)}
+}
+#advancedPanel #magnetSettingsPanel .tracker-heading{margin:0;gap:var(--sc-space-xs)}
+#advancedPanel #magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
+#advancedPanel .settings-jump{top:calc(var(--bar-h) + var(--sc-space-sm))}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:44px}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:44px}
+}
+"""
+
 # The queue fragment stays last: tests pin that the finish CSS ends with it.
 CSS += QUEUE_FINISH_CSS

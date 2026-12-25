@@ -11,8 +11,8 @@ def panel_html() -> str:
 
 _PANEL = """
 <section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
-<h4 id="magnetSettingsHeading">Magnet search &amp; peer discovery</h4>
-<p>Choose reviewed open-media catalogues. Trackers help find peers for a selected authorised torrent, not titles. Settings apply on this computer to new requests.</p>
+<h4 id="magnetSettingsHeading">Torrent sources &amp; trackers</h4>
+<p>Manage automatic catalogue searches, browser-only search links and peer discovery separately. Trackers locate peers for a known authorised torrent; they cannot search by title. These settings affect new requests on this computer. Save changes before leaving.</p>
 <form id="magnetSettingsForm">
 <!--SC_SEARCH_LINKS-->
 <!--SC_FIND_EXTRAS-->
@@ -29,17 +29,17 @@ _PANEL = """
 <p class="field-hint">Your priority list. New authorised downloads try these before the managed list. Trackers are public announce endpoints, not title catalogues.</p>
 <ul id="magnetTrackerRows" aria-label="My trackers in priority order"></ul>
 <label class="host-setting" for="magnetTrackerImport"><strong>Add trackers</strong>
-<textarea id="magnetTrackerImport" rows="3" maxlength="8224" spellcheck="false" placeholder="Paste one public announce URL per line (HTTP, HTTPS or UDP)"></textarea></label>
-<div class="queue-actions"><button id="magnetTrackerAdd" type="button" class="secondary">Add to list</button><button id="magnetTrackerBundled" type="button" class="secondary">Add bundled defaults</button></div>
+<textarea id="magnetTrackerImport" title="Why use it: add public announce endpoints you trust to your priority list. Review and save before using them." rows="3" maxlength="8224" spellcheck="false" placeholder="Paste one public announce URL per line (HTTP, HTTPS or UDP)"></textarea></label>
+<div class="queue-actions"><button id="magnetTrackerAdd" title="Why use it: append validated entries to the unsaved priority list." type="button" class="secondary">Add to list</button><button id="magnetTrackerBundled" title="Why use it: restore missing bundled public trackers to your draft without deleting your own entries." type="button" class="secondary">Add bundled defaults</button></div>
 <p id="magnetTrackerFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <details><summary>Bulk edit entire priority list</summary><label for="magnetSettingTrackers" class="field-hint">One announce URL per line. Changes are saved only when you select Save magnet settings.</label>
-<textarea id="magnetSettingTrackers" rows="5" maxlength="8224" spellcheck="false"></textarea></details>
+<textarea id="magnetSettingTrackers" title="Why use it: edit or reorder the complete draft at once. Saving applies the changes." rows="5" maxlength="8224" spellcheck="false"></textarea></details>
 <p class="field-hint">HTTPS is preferred. UDP requires an explicit port. Each tracker learns your IP and selected infohash. Private addresses, credentials and URL parameters are rejected by the host.</p>
 <label class="host-setting" for="magnetSettingHarvested"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox" aria-describedby="magnetHarvestedHelp"><span id="magnetHarvestedHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds a refreshed list of well-performing public trackers after yours, so more peers are found. <span id="magnetBookStatus"></span></span></label>
 <fieldset class="host-setting"><legend><strong>Published tracker lists to harvest</strong></legend><div id="magnetListRows"></div><span class="field-hint">Lists are cached and refreshed daily. Keep at least one on.</span></fieldset>
 <details><summary id="magnetManagedSummary">Managed tracker directory</summary><ul id="magnetManagedRows" aria-label="Managed trackers by priority"></ul></details>
 </div>
-<div class="queue-actions"><button type="submit" id="magnetSettingsSave">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh">Refresh provider health</button></div>
+<div class="queue-actions"><button type="submit" id="magnetSettingsSave" title="Why use it: apply this draft to future searches and authorised downloads.">Save magnet settings</button><button type="button" class="secondary" id="magnetSettingsDefaults" title="Why use it: return discovery options to their starting values; review before saving.">Restore defaults</button><button type="button" class="secondary" id="magnetSettingsRefresh" title="Why use it: retry source health checks when search results are missing or stale.">Refresh provider health</button></div>
 <p id="magnetSettingsStatus" role="status" aria-live="polite"></p>
 </form></section>""".replace("<!--SC_SEARCH_LINKS-->\n", torrent_search_links_view.SETTINGS_HTML)
 
@@ -89,7 +89,7 @@ function paintMagnetTrackers(){
     const actions=document.createElement("div");actions.className="tracker-row-actions";
     for(const [label,verb,disabled] of [["↑","Move up",i===0],["↓","Move down",i===entries.length-1],["Remove","Remove",false]]){
       const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=label;
-      button.setAttribute("aria-label",verb+" "+url);button.disabled=disabled||$("magnetSettingsSave").disabled;
+      button.setAttribute("aria-label",verb+" "+url);button.title=verb==="Remove"?"Why use it: exclude this endpoint from the draft.":"Why use it: change the order in which your trackers are tried.";button.disabled=disabled||$("magnetSettingsSave").disabled;
       button.addEventListener("click",()=>{const next=trackerDraft();if(next[i]!==url)return;
         if(verb==="Remove")next.splice(i,1);else{const j=i+(verb==="Move up"?-1:1);if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]]}
         setTrackerDraft(next);$("magnetTrackerFeedback").textContent="Unsaved changes.";});
@@ -124,7 +124,7 @@ function renderTrackerLists(book){
   const box=$("magnetListRows");box.textContent="";
   for(const feed of book.lists||[]){
     const label=document.createElement("label");label.className="host-setting";
-    const input=document.createElement("input");input.type="checkbox";input.checked=feed.on===true;input.dataset.list=feed.name;
+    const input=document.createElement("input");input.type="checkbox";input.checked=feed.on===true;input.dataset.list=feed.name;input.title="Why use it: include this published list in the managed tracker directory.";
     const title=document.createElement("span");title.textContent=feed.name.replace(/-/g," ");
     const note=document.createElement("span");note.className="field-hint";
     note.textContent=feed.last_attempt?(feed.ok?"Fetched ":"Last try failed ")+new Date(feed.last_attempt*1000).toLocaleString():"Not fetched yet";
