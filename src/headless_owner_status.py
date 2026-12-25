@@ -93,6 +93,42 @@ class ReceiverStatusMixin:
             return
         self._status.start(device)
 
+    def reattach_youtube(self, marker: dict) -> bool:
+        """After a restart, follow the queued YouTube video still on the bound TV, with no
+        LOAD. False, and nothing changed, unless receiver, app, video and app session all
+        match and nobody has played anything since. A video that ended meanwhile is held
+        paused: nothing advances by itself, and Next works."""
+        item, port, generation = marker["item"], self._port, self._load_generation
+        read = getattr(port, "read_youtube", None)
+        if read is None or getattr(port, "name", None) != marker["receiver"] or not self._unclaimed():
+            return False
+        info = read(native_youtube.video_id(item), marker["app_session"])  # outside the lock
+        with self._lock:
+            known = marker.get("known")
+            known = known if type(known) in (int, float) and known > 0 else None
+            if (info is None or port is not self._port or generation != self._load_generation
+                    or not self._unclaimed() or not port.adopt_youtube(item, info, known)):
+                return False
+            if not self._send("claim", receiver=getattr(port, "name", ""))["ok"]:
+                port.retire()
+                return False
+            self._load_generation += 1
+            self._send("play", item=item)
+            self._arm(item, port)
+            if known:
+                self.note_length(item, known)
+            self._start_status(port)
+            getattr(self._status, "seed", _ignore)(info)
+            self._load_dispatched = self._on_tv = True
+            if info.get("player_state") not in ("PLAYING", "BUFFERING"):
+                self._send("pause")
+        return True
+
+    def _unclaimed(self) -> bool:
+        state = self.room.snapshot()["playback"]
+        return (not self._closing and not self._detaching and self._load_idle.is_set()
+                and state["status"] == "idle" and state["owner"] is None)
+
     def _on_status_event(self, event) -> None:
         """Called on the status feed's thread: act on the owner's worker, never there."""
         generation = getattr(event, "generation", None)

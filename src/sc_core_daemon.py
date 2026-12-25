@@ -48,6 +48,7 @@ def run(path: Path | None = None, stop: daemon_service.StopFlag | threading.Even
     publish = sc_core_steps.publisher(checkpoint, hosted)
     owner.on_change = publish  # receiver-status outcomes (#3369) reach the portal too
     owner.on_attached = checkpoint.resume_playback  # a restored guest cast resumes once
+    owner.on_tick = checkpoint.note_youtube
     path = path or socket_path()
     server = local_api_transport.LocalApiServer(
         path, make_handler(core, owner, publish, checkpoint))
