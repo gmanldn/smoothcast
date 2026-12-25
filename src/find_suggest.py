@@ -1,7 +1,7 @@
 """Find search completion (#8909): local titles first, then Wikidata film names.
 
 Pure apart from the ``fetch`` it is handed. Local rows come from the shared
-library and the cached catalogue. The one outbound request is Wikidata's
+library and the cached catalogue. The outbound requests are Wikidata's
 allowlisted ``wbsearchentities`` prefix search, bounded here for the whole room.
 That search mixes every kind of entity, so when it names few films a film-only
 prefix search, most-linked first, fills in (#8927).
@@ -150,7 +150,11 @@ def film_prefix_rows(query: str, pages: dict) -> list[dict]:
     """Film rows in the search's own order whose title completes ``query``."""
     typed = _folded(query).split()
     found = []
-    for page in sorted(pages.values(), key=lambda page: page.get("index", len(pages))):
+    def rank(page):  # provider data: anything but a number sorts last
+        index = page.get("index")
+        return (False, index) if type(index) is int else (True, 0)
+
+    for page in sorted(pages.values(), key=rank):
         terms = page["entityterms"]
         found.append({field: (terms.get(field) or [None])[0] for field in ("label", "description")})
     return [row for row in wikidata_rows({"search": found}) if _completes(typed, row["title"])]
@@ -159,7 +163,7 @@ def film_prefix_rows(query: str, pages: dict) -> list[dict]:
 class Lookups:
     """Room-wide bound on outbound suggestion lookups.
 
-    At most two in flight, about two main reads and one film-only read a second,
+    At most two requests in flight, about two main reads and one film-only read a second,
     a short reply cache, and a newer request from one session cancels that
     session's older one.
     """
@@ -230,16 +234,18 @@ class Lookups:
             if hit and self._clock() < hit[0]:
                 return list(hit[1])
         self._rate.wait("room", budget, cost, cancelled, self._sleep)  # outside the slot
-        if not self._slots.acquire(timeout=0.5):  # a superseded read frees its slot quickly
-            return None
+        held = 0  # one slot per request in flight; a superseded read frees its slot quickly
+        while held < cost and self._slots.acquire(timeout=0.5):
+            held += 1
         try:
-            if cancelled() or self._rate.retry_after("room", budget, cost) > 0:
+            if held < cost or cancelled() or self._rate.retry_after("room", budget, cost) > 0:
                 return None
             rows = read(fetch_for(cancelled))
         except (OSError, ValueError, RecursionError):  # includes timeouts and LinkError
             return None
         finally:
-            self._slots.release()
+            for _ in range(held):
+                self._slots.release()
         if rows is None:
             return None
         with self._lock:
