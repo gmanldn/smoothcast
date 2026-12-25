@@ -282,6 +282,13 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return None
         return display
 
+    def playback_levels(self, media: str) -> dict | None:
+        """Output levels of the settled current LOAD; None when nothing is measured."""
+        read = getattr(self._port, "playback_levels", None)
+        if read is None or not self._load_idle.is_set() or not self.own_playback():
+            return None
+        return read(media)
+
     def source_start(self, media: str) -> float | None:
         """Requested source anchor for the current LOAD, not receiver confirmation."""
         origin = self._load_origin
