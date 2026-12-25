@@ -502,7 +502,7 @@ def test_magnet_find_add_retries_the_same_up_next_request_without_consent():
                    text=True, check=True, timeout=30)
 
 
-def _run_find(script: str) -> None:
+def _check_find(script: str) -> None:
     html = page()
     start = html.index('(()=>{\n  const input=$("findInput"),button=$("magnetSearch")')
     end = html.index("\n})();", start) + len("\n})();")
@@ -512,7 +512,7 @@ def _run_find(script: str) -> None:
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_search_dropped_by_a_restart_rejoins_and_shows_results():
-    _run_find(r"""
+    _check_find(r"""
 let sent=0,rejoined=0;
 postMagnetStream=async()=>{if(++sent===1)throw Object.assign(Error("Session expired"),{status:401});
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
@@ -530,7 +530,7 @@ async function rejoinForSearch(){rejoined++;csrf="rejoined";return true}
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_automatic_further_passes_end_when_the_server_reports_no_harvest():
     """#9631: one submission must stop asking by itself, and keep its rows."""
-    _run_find(r"""
+    _check_find(r"""
 let sent=0;
 postMagnetStream=async()=>{sent++;
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
@@ -549,7 +549,7 @@ postMagnetStream=async()=>{sent++;
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_title_named_with_extra_words_is_searched_for_downloads():
-    _run_find(r"""
+    _check_find(r"""
 const sent=[];
 postMagnetStream=async body=>{sent.push(body.q);return sent.length===1
   ?{results:[],works:[{kind:"film",title:"Open film",year:2009,match_rank:0},
