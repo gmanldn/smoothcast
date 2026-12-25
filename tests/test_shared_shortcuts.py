@@ -118,3 +118,38 @@ def test_mute_is_authorized_and_rejected_when_receiver_offline():
         raise AssertionError("Offline receiver accepted mute")
     assert call == ["mute"]
     assert "mute" in portal_commands.ACTIONS
+
+
+def test_configurable_jump_intervals_preserve_bounds_and_fixed_long_jumps():
+    if not shutil.which("node"):
+        return
+    html = portal._HTML
+    start = html.index("function shortcutCommand(")
+    end = html.index("const extraTransportControls=", start)
+    checks = r"""
+const assert=require("node:assert/strict");
+const state={active:true,busy:false,can_seek:true,duration:100,session_id:"a".repeat(32),revision:4};
+const steps={back:5,forward:60};
+assert.equal(shortcutCommand("seek_back",state,50,0,steps).value,45);
+assert.equal(shortcutCommand("seek_forward",state,50,0,steps).value,100);
+assert.equal(shortcutCommand("seek_back30",state,50,0,steps).value,20);
+assert.equal(shortcutCommand("seek_forward30",state,50,0,steps).value,80);
+assert.equal(shortcutCommand("seek_back",state,50,0,{back:-8}).value,40);
+assert.equal(shortcutCommand("seek_forward",state,50,0,{forward:"60"}).value,60);
+assert.equal(shortcutCommand("seek_forward",{...state,can_seek:false},50,0,steps),null);
+const command=extraTransportEnvelope("seek_back",state,50,0,steps);
+assert.deepEqual(command.payload,{value:45});
+assert.equal(command.expected_revision,4);
+assert.equal(extraTransportEnvelope("seek_back",{...state,session_id:"bad"},50,0,steps),null);
+"""
+    subprocess.run(["node", "-e", html[start:end] + checks], check=True, timeout=30)
+
+
+def test_browser_jump_settings_are_compact_named_and_explained():
+    html = portal._HTML
+    for ident in ("browserJumpBack", "browserJumpForward"):
+        row = html.split(f'<label class="host-setting" for="{ident}">', 1)[1].split("</label>", 1)[0]
+        assert f'aria-describedby="{ident}Help"' in row
+        assert 'role="tooltip"' in row and "Why use it:" in row and "Default: 10 seconds" in row
+        for step in (5, 10, 15, 20, 30, 60):
+            assert f'<option value="{step}"' in row
