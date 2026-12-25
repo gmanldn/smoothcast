@@ -25,6 +25,9 @@ LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           # One admitted magnet query: three built-ins plus the enrolled indexer
           # aggregate must enter together; a slow source must not occupy another slot.
           "catalogue": 4,
+          # Torrent reads inside a magnet search: the two Archive sources, three each.
+          # Their own lane, because the catalogue workers wait for them.
+          "archive_reads": 6,
           # Optional tracker scrapes cannot occupy live title search workers.
           "magnet_seed_probe": 2,
           # Independent Find metadata lanes must not wait behind torrent probes.
