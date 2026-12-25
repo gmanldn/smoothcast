@@ -452,7 +452,7 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .magnet-guide ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--sc-space-xs) var(--sc-space-md)}
 #magnetSettingsPanel .magnet-guide li{display:grid;gap:2px;align-content:start;padding:var(--sc-space-xs) 0;border-top:1px solid var(--line);font-size:.84rem;line-height:1.35}
 #magnetSettingsPanel .magnet-guide li span{color:var(--muted)}
-#magnetSettingsPanel .magnet-guide button{justify-self:start;min-height:28px;padding:2px 10px;font-size:.84rem;font-weight:650}
+#magnetSettingsPanel .magnet-guide button{justify-self:start;min-height:44px;padding:2px 10px;font-size:.84rem;font-weight:650}
 #magnetSettingsPanel .torznab-manager{padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
 #magnetSettingsPanel .torznab-manager h5{margin:0}
 #magnetSettingsPanel .torznab-manager #torznabRows:empty{display:none}

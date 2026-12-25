@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
 import re
+import select
 import socket
 import threading
 import time
@@ -134,6 +135,11 @@ class LocalEndpoint:
                 # deadline; the watcher still enforces that deadline and revocation.
                 remaining()
                 conn.sock.settimeout(min(120.0, max(0.05, deadline - clock())))
+            # shutdown() does not wake a blocked recv on Windows, so poll for the
+            # first reply bytes and check cancellation here as well.
+            if isinstance(wire, socket.socket):
+                while not select.select([wire], [], [], 0.1)[0]:
+                    remaining()
             response = conn.getresponse()
             if response.status != 200:
                 stage, status = "status", response.status

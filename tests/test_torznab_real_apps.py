@@ -20,6 +20,7 @@ import torznab_caps
 import torznab_search
 import torznab_settings as ts
 from torznab_enrollment import Registry
+import torznab_transport
 from torznab_transport import LocalEndpoint, RequestFailed
 
 REAL = Path(__file__).parent / "fixtures" / "torznab_real"
@@ -175,6 +176,17 @@ def test_the_deadline_still_ends_a_wait_on_a_slow_app(app):
 
 
 def test_cancelling_still_ends_a_wait_on_a_slow_app_at_once(app):
+    app.delay, app.body = 4.0, real("prowlarr_caps.xml")
+    endpoint = LocalEndpoint("prowlarr", "1", app.port, KEY)
+    began = time.monotonic()
+    with pytest.raises(RequestFailed):
+        endpoint.fetch({"t": "caps"}, torznab_caps.MAX_BYTES, lambda: time.monotonic() - began > 0.5,
+                       time.monotonic() + 30)
+    assert time.monotonic() - began < 2.0
+
+
+def test_cancelling_ends_the_wait_where_shutdown_does_not_wake_a_read(app, monkeypatch):
+    monkeypatch.setattr(torznab_transport, "_interrupt", lambda _wire: None)   # as on Windows
     app.delay, app.body = 4.0, real("prowlarr_caps.xml")
     endpoint = LocalEndpoint("prowlarr", "1", app.port, KEY)
     began = time.monotonic()

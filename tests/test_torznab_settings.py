@@ -6,6 +6,7 @@ machine; no real indexer is contacted.
 from __future__ import annotations
 
 import http.server
+import os
 import re
 import shutil
 import subprocess
@@ -301,7 +302,8 @@ def test_the_routes_are_for_the_owner_only_and_never_return_a_key(rig, indexer, 
     for reply in replies:
         assert KEY.encode() not in reply[1] and OTHER.encode() not in reply[1] and b"api_key" not in reply[1]
     stored = tmp_path / "private-torznab" / "endpoints.json"
-    assert stored.stat().st_mode & 0o777 == 0o600 and stored.parent.stat().st_mode & 0o777 == 0o700
+    if os.name == "posix":  # Windows reports 666 whatever is asked; the profile ACL protects it
+        assert stored.stat().st_mode & 0o777 == 0o600 and stored.parent.stat().st_mode & 0o777 == 0o700
 
 
 def test_the_api_document_lists_the_routes_as_owner_only_with_a_write_only_key():
