@@ -340,9 +340,9 @@ assert.equal(coverageNote({unavailable_sources:["archive_texts"],partial_sources
   "Incomplete search: Internet Archive books unavailable. Other sources may have more results. Partial catalogue coverage: Internet Archive and WebTorrent. More candidates may exist.");
 assert.equal(coverageNote({unavailable_sources:"archive_texts",partial_sources:null}),"");
 assert.equal(coverageNote({indexer_coverage:"complete"}),"");
-assert.equal(coverageNote({indexer_coverage:"not_checked"}),"Enrolled local indexers not checked for this title.");
-assert.equal(coverageNote({indexer_coverage:"unavailable"}),"Enrolled local indexer checks unavailable.");
-assert.equal(coverageNote({indexer_coverage:"incomplete"}),"Enrolled local indexer checks incomplete.");
+assert.equal(coverageNote({indexer_coverage:"not_checked"}),"The connected indexer was not asked about this title.");
+assert.equal(coverageNote({indexer_coverage:"unavailable"}),"The connected indexer did not answer in time, so these results come from the catalogues alone.");
+assert.equal(coverageNote({indexer_coverage:"incomplete"}),"The connected indexer answered only in part; the catalogue results are complete without it.");
 assert.equal(coverageNote({indexer_coverage:"unknown"}),"");
 """
     subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,

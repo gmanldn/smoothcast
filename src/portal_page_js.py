@@ -4960,9 +4960,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       resting.length?"Incomplete search: "+resting.join(" and ")+" resting after errors. Other sources may have more results.":"",
       oversize?oversize+(oversize===1?" torrent":" torrents")+" over the 2 GiB download limit not listed.":"",
       limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
-      response.indexer_coverage==="unavailable"?"Enrolled local indexer checks unavailable.":
-        response.indexer_coverage==="incomplete"?"Enrolled local indexer checks incomplete.":
-        response.indexer_coverage==="not_checked"?"Enrolled local indexers not checked for this title.":""].filter(Boolean).join(" ");
+      response.indexer_coverage==="unavailable"?"The connected indexer did not answer in time, so these results come from the catalogues alone.":
+        response.indexer_coverage==="incomplete"?"The connected indexer answered only in part; the catalogue results are complete without it.":
+        response.indexer_coverage==="not_checked"?"The connected indexer was not asked about this title.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
