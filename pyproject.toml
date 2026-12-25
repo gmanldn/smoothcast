@@ -786,6 +786,7 @@ py-modules = [
     "torrent_search_links_view",
     "torrent_swarm_sim",
     "torznab_caps",
+    "torznab_search",
     "track_choices",
     "tracker_book",
     "tracker_probe",
