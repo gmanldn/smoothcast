@@ -571,6 +571,7 @@ CSS += r"""
 # Short labels stay on one line in the looper's three narrow columns (#9626).
 CSS += r"""
 #playback #abRepeatRow button{white-space:nowrap;padding-inline:var(--sc-space-xs)}
+#playback #abRepeatRow #abNote{grid-column:1/-1;margin:0}
 """
 
 # Final queue layer retains the exact owner-approved cascade order.

@@ -17,6 +17,7 @@ VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
+BUFFERING_SECONDS = 60.0  # the whole wait while the TV is still loading our video
 
 
 def item(video: str) -> str:
@@ -64,6 +65,11 @@ def fresh_playing(video: str, info: dict | None, baseline: dict | None) -> bool:
                 and (current != session(baseline) or (baseline or {}).get("player_state") not in PLAYING))
 
 
+def loading(video: str, info: dict | None) -> bool:
+    current = session(info)
+    return bool(current and current[0] == video and (info or {}).get("player_state") == "BUFFERING")
+
+
 def _send(cast, video: str) -> None:
     from pychromecast.quick_play import quick_play
 
@@ -84,12 +90,24 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
     if event.is_set():
         return None
     (send or _send)(cast, video)
-    deadline = clock() + CONFIRM_SECONDS
+    started = clock()
     wait = wait or event.wait
-    while not event.is_set() and clock() < deadline:
-        info = read()
+    buffering = False
+    while not event.is_set():
+        try:
+            info = read()
+        except Exception:  # noqa: BLE001 - a dropped read while buffering; re-raised otherwise
+            if not buffering:
+                raise
+            info = None
         if fresh_playing(video, info, baseline) and not event.is_set():
             return dict(info)
-        if wait(min(0.25, max(0.0, deadline - clock()))):
+        # A TV still buffering our video is not a refusal: giving up loads over it (#9699).
+        # A dropped status read is not one either: keep what the TV last said.
+        if (info or {}).get("app_id") is not None:
+            buffering = loading(video, info)
+        limit = BUFFERING_SECONDS if buffering else CONFIRM_SECONDS
+        left = started + limit - clock()
+        if left <= 0 or wait(min(0.25, left)):
             break
     return None

@@ -75,6 +75,59 @@ function enterRoom(seat) {
       h("button", {class: "btn primary wide", type: "button", text: "Home", onclick: home})));
   };
 
+  // ---- reactions, and putting the game on a TV ----
+  const REACTIONS = ["👏", "😂", "🔥", "😮", "😭", "🎉", "🤔", "💪"];
+  const reactBar = () => (seat.playerId ? h("div", {class: "reacts", role: "group", "aria-label": "Send a reaction to the TV"},
+    REACTIONS.map((emoji) => h("button", {class: "react", type: "button", "aria-label": "React " + emoji, text: emoji, onclick: (event) => {
+      const button = event.currentTarget; button.classList.remove("sent"); void button.offsetWidth; button.classList.add("sent");
+      post("react", {emoji}).catch(() => {}); }}))) : null);
+  const roomFetch = async (method, target, body, csrf) => {
+    const options = {method, cache: "no-store", credentials: "same-origin", headers: {}};
+    if (body !== undefined) { options.headers["Content-Type"] = "application/json"; options.body = JSON.stringify(body); }
+    if (csrf) options.headers["X-CSRF-Token"] = csrf;
+    const response = await fetch(target, options);
+    let data = null; try { data = await response.json(); } catch (_) { data = null; }
+    if (!response.ok) { const error = new Error((data && data.error) || "SmoothCast could not do that."); error.status = response.status; throw error; }
+    return data || {};
+  };
+  const tvSheet = () => {
+    const link = snap && snap.join_url ? new URL("tv?room=" + encodeURIComponent(seat.code), snap.join_url).href
+      : location.origin + "/superquiz/tv?room=" + encodeURIComponent(seat.code);
+    const status = h("p", {class: "muted small", text: "Looking for SmoothCast screens…"}), list = h("div", {class: "stack"});
+    const cast = async (screen, button) => {
+      button.disabled = true;
+      try {
+        const session = await roomFetch("GET", "/api/session");
+        await roomFetch("POST", "/api/screens/" + encodeURIComponent(screen.id) + "/command", {action: "board", value: seat.code}, session.csrf);
+        button.textContent = "On that screen"; toast("The quiz is on " + screen.name + ".");
+      } catch (error) { button.disabled = false; toast(error.message); }
+    };
+    const load = async () => {
+      try {
+        const screens = ((await roomFetch("GET", "/api/screens")).screens || []);
+        status.textContent = screens.length ? "Pick a screen. It switches to the quiz straight away."
+          : "No SmoothCast screen is open yet. On the TV, open SmoothCast's address followed by /screen, then come back here.";
+        list.replaceChildren(...screens.map((screen) => h("div", {class: "item"}, h("span", {class: "grow", text: screen.name}),
+          h("button", {class: "btn small primary", type: "button", text: "Cast the quiz here", disabled: !screen.ready,
+            title: screen.ready ? "Show this room on " + screen.name : "That screen is not answering just now", onclick: (event) => cast(screen, event.currentTarget)}))));
+      } catch (error) {
+        status.textContent = error.status === 401 || error.status === 403
+          ? "To cast to a SmoothCast screen, join the SmoothCast room on this phone first. The address below works on any TV meanwhile."
+          : "Could not reach SmoothCast's screens just now. The address below still works.";
+      }
+    };
+    const qr = qrSvg(link);
+    sheet("Show on the TV",
+      h("p", {class: "muted", text: "Everyone answers on their own phone. The TV shows the question, the clock, who has answered, the right answer and the scores."}),
+      h("span", {class: "eyebrow", text: "SmoothCast screens"}), status, list,
+      h("span", {class: "eyebrow", text: "Any TV or laptop browser"}),
+      h("div", {class: "share"}, qr ? h("div", {class: "qr"}, qr) : null, h("div", {class: "stack"},
+        h("p", {class: "muted small", text: "Open this address on the TV. It only watches; nobody can answer from it."}),
+        h("code", {class: "addr", translate: "no", text: link}),
+        h("button", {class: "btn small", type: "button", text: "Copy the TV address", onclick: () => copyText(link, "TV address copied.")}))));
+    load();
+  };
+
   const rosterChips = () => snap.players.slice().sort((a, b) => b.score - a.score).map((p) => h("div", {class: "score-chip" + (p.id === seat.playerId ? " me" : "")},
     avatar(p.name), h("span", {text: p.name}), h("b", {text: fmt(p.score)}),
     snap.revealed && p.gained ? h("span", {class: "plus", text: "+" + p.gained}) : snap.state === "playing" && !snap.revealed && p.answered ? h("span", {class: "tick", text: "✓"}) : null));
@@ -117,6 +170,7 @@ function enterRoom(seat) {
             h("p", {class: "muted small", text: link ? "Scan the code, or open SuperQuiz from SmoothCast's Settings and type it in. Same Wi-Fi only."
               : "Open SuperQuiz on another device on this Wi-Fi and type the code."}),
             link ? h("button", {class: "btn small", type: "button", text: "Copy the join link", onclick: () => copyText(link, "Join link copied.")}) : null,
+            h("button", {class: "btn small", type: "button", text: "📺 Show on the TV", onclick: tvSheet}),
             h("p", {class: "dim small", text: snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + "s each" : " · no clock")})))),
       h("section", {class: "card stack"}, h("div", {class: "row"}, h("h2", {class: "grow", text: "In the room"}), count), players, summary, nearby),
       h("div", {class: "actions"},
@@ -210,7 +264,7 @@ function enterRoom(seat) {
         h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),
           h("span", {class: "tag " + (q.difficulty || "medium"), text: q.difficulty || "medium"}), h("span", {class: "tag src", text: sourceLabel(q)})),
         h("h2", {class: "qtext", tabindex: "-1", text: q.question || ""})),
-      answers, status, snap.is_host ? hostBar : null);
+      answers, status, reactBar(), snap.is_host ? hostBar : null);
     paint();
     if (typed && !sent && !snap.revealed) input.focus({preventScroll: true});
     if (snap.revealed && celebrated !== index) {

@@ -640,9 +640,12 @@ function addAbRepeat(){
   // Literal ids, so the parity ratchet can see them in the served page.
   markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
   box.append(markA,markB,clear);
+  const note=document.createElement("p");note.id="abNote";note.className="field-hint";note.hidden=true;box.append(note);
+  // One rule for offering a button and for sending it: an offered mark is never dropped silently.
+  const canSend=state=>Boolean(!busy&&!stalePage&&csrf&&state&&state.active&&typeof state.session_id==="string"&&Number.isSafeInteger(state.revision));
   const send=op=>{
     const state=shortcutState;
-    if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(!canSend(state))return;
     void act("ab_repeat",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision,payload:{op}});
   };
@@ -652,7 +655,10 @@ function addAbRepeat(){
   const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy;
     box.hidden=!shortcutState||!shortcutState.active;box.title=ab?"":"A–B loop is not available for this room";
     markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
-    markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
+    // The room refuses both marks until the TV or speaker is playing or paused: say so.
+    const wait=ok&&(shortcutState.starting||shortcutState.state==="BUFFERING")?"Still buffering. Mark A and B once it is playing or paused.":"";
+    note.textContent=wait;note.hidden=!wait;
+    markA.disabled=markB.disabled=!ok||!canSend(shortcutState)||Boolean(wait);clear.disabled=!ok||!canSend(shortcutState)||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();

@@ -249,6 +249,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """The owner accepted a play whose LOAD runs on a worker: hold transport commands
         until it settles, so an immediate pause is ordered after the LOAD, not refused."""
         self._load_cancel.clear()
+        self._youtube_buffering = None
         self._cancelled_load_stopped = False
         self._loaded.clear()
 
@@ -441,6 +442,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 self._left_youtube, self._left_for_file = self._youtube_session, True
             self._youtube_item = self._youtube_session = None
             self._native_unconfirmed = False
+            self._youtube_buffering = None
             self.clock.clear()
         self._finish_metrics(replaced, "replaced")
         # Read before stop() clears it. A cancelled LOAD leaves it for the next one.

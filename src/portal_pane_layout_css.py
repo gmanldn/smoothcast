@@ -50,7 +50,8 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:761px){
  #appBar .brand{min-width:min-content}
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
- #appBar #barNow{flex:1 1 0;min-width:48px}
+ /* The brand also grows: an equal share left the chip reading "Now pla..." beside empty bar. */
+ #appBar #barNow{flex:99 1 0;min-width:48px}
  /* A wide font or enlarged text must not push the page sideways: Update ellipsizes first (issue 9073). */
  #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
  #appBar .brand,#appBar #projectHeaderControl,#appBar #receiverChip{flex-shrink:999}
@@ -103,6 +104,12 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
 @media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
+/* The narrowest phones wrap the update state and TV name onto two lines inside the same 48px controls. */
+@media(max-width:379px){
+ #appBar #updateBtn.update-btn{white-space:normal;line-height:12px}
+ #appBar #updateBtn.update-btn::after{display:none}
+ #appBar #receiverChip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:21px;font-size:.72rem;padding-block:0;padding-inline:var(--sc-space-xs)}
+}
 """
 
 import portal_receiver_chip

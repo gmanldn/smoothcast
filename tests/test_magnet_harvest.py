@@ -509,3 +509,26 @@ def test_a_dead_source_is_not_hammered_side_by_side(archive, monkeypatch):
                                         time.monotonic() + 20)
     assert not found and found.partial_sources == ("archive",)
     assert sum("/download/" in url for url in archive.reads) == magnet_harvest.MAX_FAILED_IN_A_ROW
+    assert found.refused
+
+
+def test_a_pass_stopped_on_refused_reads_cools_the_source():
+    recorded = []
+
+    class Recording:
+        def ready(self, _provider):
+            return True
+
+        def record(self, provider, *, success):
+            recorded.append((provider, success))
+
+    def refused(*_args):
+        found = links.MagnetSearchResults([], partial_sources=("archive",))
+        found.refused = True
+        return found
+
+    links._archive_search_command(
+        "l", "c", "night", lambda: False, registry=Recording(),
+        adapters={"webtorrent": lambda *_: [], "archive": refused, "archive_texts": lambda *_: []})
+
+    assert ("archive", False) in recorded and ("archive", True) not in recorded
