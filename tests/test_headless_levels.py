@@ -5,7 +5,11 @@ headless daemon showed "Metering unavailable" for every cast.
 """
 from __future__ import annotations
 
+import array
+import math
 import shutil
+import time
+import wave
 from types import SimpleNamespace
 
 import pytest
@@ -59,13 +63,27 @@ def test_a_meter_answers_only_for_its_session_and_stops_with_it():
     assert _Levels.made[1].stopped and meter.view(second, 1.0, paused=False) is None
 
 
+def _loud_and_quiet_wav(path, seconds: float, rate: int = 48000):
+    """A tone that switches between loud and quiet, so a live meter has something to follow."""
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        for block in range(int(seconds / 0.7)):
+            gain = (0.9, 0.02, 0.2)[block % 3]
+            out.writeframes(array.array("h", (
+                int(32767 * gain * math.sin(2 * math.pi * 440 * i / rate))
+                for i in range(int(rate * 0.7)))).tobytes())
+    return path
+
+
 @pytest.mark.integration
 @pytest.mark.xdist_group("headless_fakecast_journey")
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_daemon_status_carries_measured_levels_for_a_cast():
+def test_daemon_levels_and_compressor_move_while_a_cast_plays():
     service = daemon.Service()
     try:
-        media = daemon.e2e.tiny_wav(service.sandbox.media / "long.wav", 20.0)
+        media = _loud_and_quiet_wav(service.sandbox.media / "long.wav", 40.0)
         service.spawn()
         assert service.ready(), service.failure()
         daemon.confirmed_target(_logged_in(service))
@@ -75,8 +93,16 @@ def test_daemon_status_carries_measured_levels_for_a_cast():
             reply = service.client.request("GET", "/api/status")[1]
             return (reply.get("state") or {}).get("levels")
 
-        seen = daemon.until(levels, daemon.LOAD_WAIT, step=0.5)
-        assert seen and seen["frames"], service.failure()
+        assert daemon.until(levels, daemon.LOAD_WAIT, step=0.5), service.failure()
+        samples = []
+        for _ in range(12):
+            samples.append(levels())
+            time.sleep(0.45)
+        seen = [sample for sample in samples if sample]
+        assert len({sample["l"] for sample in seen}) > 2, samples and [s and s["l"] for s in samples]
+        assert any(sample["frames"] for sample in seen), service.failure()
+        reduction = [sample.get("dynamics", {}).get("gain_reduction_db") for sample in seen]
+        assert len({value for value in reduction if value is not None}) > 1, reduction
     finally:
         service.close()
 
