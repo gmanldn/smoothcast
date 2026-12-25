@@ -17,6 +17,7 @@ import portal_host_ops
 import portal_external_identify
 import portal_host_receivers
 import portal_sender_http
+import portal_transcript
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
@@ -152,6 +153,8 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             return self._cast_upload(payload)
         if operation == "status":
             return self.status()
+        if operation == "transcript":
+            return portal_transcript.apply(self, payload)
         if operation in SUBTITLE_OPERATIONS:
             return self._subtitle_command(operation, payload)
         if operation in TRANSPORT_OPERATIONS:

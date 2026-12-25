@@ -97,6 +97,12 @@ class CastReceiverSubtitlesMixin:
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
 
+    def _drop_failed_subtitles(self, media: str, cancel) -> None:
+        """The encoder refused a LOAD that had captions: the next try casts without them."""
+        loaded = self._subtitle_loaded
+        if (cancel is None or not cancel.is_set()) and loaded and loaded["selected"] != OFF:
+            self._subtitle_choice = (media, OFF, loaded["delay"])
+
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
         loaded = self._subtitle_loaded

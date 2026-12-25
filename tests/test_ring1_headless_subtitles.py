@@ -47,6 +47,14 @@ def test_embedded_track_is_opt_in_and_choice_survives_a_reload(tmp_path):
     assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is False
 
 
+def test_a_failed_encoder_start_does_not_repeat_the_captions(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is True
+    port._drop_failed_subtitles(media, None)
+    assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is False
+
+
 def test_bad_choices_change_nothing_and_audio_only_takes_none(tmp_path):
     info, port = film(tmp_path), Port()
     media = str(info.path)

@@ -54,6 +54,8 @@ PATHS: dict[str, dict] = {
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
+    "/api/transcript": {"post": _op("Read, start or stop the local speech transcript; installing is host only",
+                                    csrf=True, method_body="Transcript")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
     "/api/settings": {
@@ -336,6 +338,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:write",
+    ("/api/transcript", "post"): "room:write",
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:host",
     ("/api/import", "post"): "room:host",
@@ -469,6 +472,8 @@ SCHEMAS = {
         "op": {"type": "string", "enum": ["add", "scan", "check", "clear_activity", "check_film", "list", "select"]},
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
+    "Transcript": {"type": "object", "required": ["op"], "properties": {
+        "op": {"type": "string", "enum": ["status", "start", "stop", "install"]}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {

@@ -1,0 +1,158 @@
+"""The optional local speech engine: install on request, run one film at a time (#8530).
+
+``faster-whisper`` is never a dependency of SmoothCast. It is installed, and its
+model downloaded, only when the host presses the install control; audio stays on
+this computer.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+import threading
+
+import error_log
+import paths
+import subtitle_asr
+
+PACKAGE = "faster-whisper>=1.0,<2"
+CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
+MIN_FREE_BYTES = 700 * 1024 * 1024
+SHOW_AFTER_END = 1.5
+
+
+def model_dir() -> pathlib.Path:
+    return paths.data_dir() / "speech-model-tiny"
+
+
+def _package_present() -> bool:
+    return importlib.util.find_spec("faster_whisper") is not None
+
+
+def _can_install() -> bool:
+    # Only ever into SmoothCast's own environment, never the system Python.
+    return sys.prefix != sys.base_prefix and importlib.util.find_spec("pip") is not None
+
+
+def _free_bytes() -> int:
+    import psutil
+    return int(psutil.virtual_memory().available)
+
+
+class SpeechEngine:
+    """Thread-safe owner of the install and of the single transcription child."""
+
+    def __init__(self, *, run=subprocess.run, popen=subprocess.Popen, present=_package_present,
+                 can_install=_can_install, folder=model_dir, free_bytes=_free_bytes) -> None:
+        self._run, self._popen = run, popen
+        self._present, self._can_install = present, can_install
+        self._folder, self._free = folder, free_bytes
+        self._lock = threading.RLock()
+        self._installing = False
+        self._error = ""
+        self._child = None
+        self._item = ""
+        self._cues: subtitle_asr.CueSession | None = None
+        self._finished = False
+
+    def ready(self) -> bool:
+        return (self._folder() / "ready").is_file() and self._present()
+
+    def install(self) -> bool:
+        with self._lock:
+            if self._installing or self.ready() or not (self._present() or self._can_install()):
+                return False
+            self._installing, self._error = True, ""
+        threading.Thread(target=self._install, name="sc-speech-install", daemon=True).start()
+        return True
+
+    def _install(self) -> None:
+        folder = self._folder()
+        try:
+            if not self._present():
+                self._run([sys.executable, "-m", "pip", "install", "--only-binary=:all:", PACKAGE],
+                          check=True, capture_output=True, timeout=900)
+                importlib.invalidate_caches()
+            folder.mkdir(parents=True, exist_ok=True)
+            self._run([sys.executable, CHILD, "--download", str(folder)],
+                      check=True, capture_output=True, timeout=900)
+            (folder / "ready").write_text("tiny\n")
+        except Exception:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            error_log.log("Speech engine install failed", exc_info=True, code="cast.backend_failure")
+            self._error = "Installation failed. Check the internet connection and free disk space, then try again."
+        finally:
+            self._installing = False
+
+    def start(self, item: str, position: float, duration: float, ffmpeg: str) -> str:
+        """Transcribe ``item`` from ``position``; returns "" or why it cannot."""
+        with self._lock:
+            self.stop()
+            if not self.ready():
+                return "The speech engine is not installed."
+            if not pathlib.Path(item).is_file():
+                return "Only a film stored on this computer can be transcribed."
+            if self._free() < MIN_FREE_BYTES:
+                return "Not enough free memory to run speech recognition now."
+            subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
+            child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
+                                 f"{max(0.0, position):.3f}", ffmpeg],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True)
+            self._child, self._item, self._finished, self._error = child, item, False, ""
+            self._cues = subtitle_asr.CueSession(item, duration or None)
+        threading.Thread(target=self._read, args=(child, self._cues), name="sc-speech-cues",
+                         daemon=True).start()
+        return ""
+
+    def _read(self, child, session: subtitle_asr.CueSession) -> None:
+        for line in child.stdout:
+            try:
+                row = json.loads(line)
+                with self._lock:
+                    if child is not self._child:
+                        break
+                    if "cue" in row:
+                        session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
+                    self._finished = self._finished or bool(row.get("finished"))
+            except (ValueError, TypeError, AttributeError):
+                continue  # a library's stray print is not a cue
+        status = child.wait()
+        with self._lock:
+            if child is self._child:
+                self._child = None
+                if status:
+                    self._error = "Speech recognition stopped unexpectedly."
+
+    def stop(self) -> None:
+        with self._lock:
+            child, self._child, self._cues, self._item = self._child, None, None, ""
+        if child is not None:
+            child.kill()
+
+    def view(self, item: str | None, position: float | None) -> dict:
+        """State for the page; also tells the child how far playback has got."""
+        with self._lock:
+            if self._item and self._item != item:
+                self.stop()  # another film, or playback ended
+            child, cues = self._child, self._cues
+            line = ""
+            if cues is not None and position is not None:
+                line = next((c.text for c in reversed(cues.cues)
+                             if c.start <= position < c.end + SHOW_AFTER_END), "")
+            ready = self.ready()
+            state = ("installing" if self._installing else
+                     "running" if child is not None else
+                     "finished" if cues is not None and self._finished else
+                     "ready" if ready else
+                     "missing" if self._present() or self._can_install() else "unavailable")
+            count = len(cues.cues) if cues is not None else 0
+            error = self._error
+        if child is not None and position is not None:
+            try:
+                child.stdin.write(f"pos {position:.1f}\n")
+                child.stdin.flush()
+            except (OSError, ValueError):
+                pass  # the child has just exited; the reader records why
+        return {"state": state, "line": line, "cues": count, "error": error}

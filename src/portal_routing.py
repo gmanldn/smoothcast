@@ -93,6 +93,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/room/rename", "room_rename", throttle="mutation", body_schema="RoomName"),
     _post("/api/room/access", "room_access", throttle="mutation", body_schema="RoomAccess"),
     _post("/api/receivers", "host_receivers", throttle="mutation", body_schema="HostReceiver"),
+    _post("/api/transcript", "transcript", throttle="read", body_schema="Transcript"),
     _get("/api/link-jobs/watch", "link_jobs_watch", throttle="read"),
     _get("/api/link-jobs/thumbnail", "youtube_queue_image", throttle="read"),
     _post("/api/link-jobs", "link_jobs", throttle="mutation", body_schema="LinkStart"),

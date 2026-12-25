@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from cast_receiver_subtitles import OFF
+import media_tools
 from portal_errors import PortalRequestError
 import subtitle_delay
+import subtitle_engine
 import track_choices
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
@@ -13,6 +15,18 @@ UNAVAILABLE = "Subtitles cannot be changed on this stream right now."
 
 class HeadlessSubtitlesMixin:
     """Picker status and the commands that restart the cast with another choice."""
+
+    _speech: subtitle_engine.SpeechEngine | None = None
+
+    @property
+    def speech(self) -> subtitle_engine.SpeechEngine:
+        """The optional local speech engine; constructing it loads and installs nothing."""
+        if self._speech is None:
+            self._speech = subtitle_engine.SpeechEngine()
+        return self._speech
+
+    def speech_ffmpeg(self) -> str:
+        return str(media_tools.resolve_media_tool("ffmpeg"))
 
     def _subtitle_choices(self, item: str | None) -> tuple[dict, list[dict]] | None:
         """The port's cached view and its opaque picker rows, bound to this LOAD."""

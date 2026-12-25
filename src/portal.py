@@ -55,6 +55,7 @@ import portal_room
 import portal_find_suggest
 import portal_find_watch
 import portal_host_receivers
+import portal_transcript
 import portal_live_poster
 import portal_local_preview
 import portal_open_local
@@ -2194,7 +2195,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "cover":
             portal_cover.route(self, "POST", path)
             return
-        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
+        if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "settings_update", "state_import",
                              "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
@@ -2519,6 +2520,8 @@ class _Handler(BaseHTTPRequestHandler):
             return reply()
         if handler_name == "host_receivers":
             return portal_host_receivers.respond(self, body)
+        if handler_name == "transcript":
+            return portal_transcript.respond(self, body)
         if handler_name == "room_access":
             return portal_room_access.respond(self, body)
         if handler_name == "survey_prefs":
@@ -3252,11 +3255,12 @@ __SC_PROJECT_PANEL__
 <h2 id="subtitlesHeading">Smart Subtitles</h2>
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose subtitles for the current film"></select></div>
-<p class="field-hint">YouTube videos on the TV can turn captions on or off here. Live speech transcription is not available: this version has no speech-recognition engine. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
+<p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
 <div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
 <p id="subtitleFeedback" role="status"></p>
+__SC_TRANSCRIPT_PANEL__
 <form method="dialog"><button type="submit" class="secondary">Done</button></form>
 </dialog>
 <dialog id="pictureDialog" aria-labelledby="pictureHeading">
@@ -3305,6 +3309,7 @@ __SC_OPEN_LOCAL__
 <div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
 __SC_LOCAL_PREVIEW__
+__SC_TRANSCRIPT_LINE__
 <details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
 <details id="nowMore" class="help np-diagnostics np-more"><summary title="View media information, playback guidance and a link to Mesh diagnostics.">Media info &amp; help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <p class="quick-links"><a id="liveDiagnosticsLink" href="#meshStreamDiagnostics">Stream activity &amp; health in Mesh</a></p>
@@ -3497,6 +3502,8 @@ def _page_template() -> str:
                                   + portal_float_transport.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
+                         .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
+                         .replace("__SC_TRANSCRIPT_LINE__", portal_transcript.line_html())
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                                   + portal_room_access.panel_html() + portal_host_receivers.panel_html()

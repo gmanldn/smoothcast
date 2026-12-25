@@ -846,6 +846,23 @@
         ],
         "type": "object"
       },
+      "Transcript": {
+        "properties": {
+          "op": {
+            "enum": [
+              "status",
+              "start",
+              "stop",
+              "install"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
+        ],
+        "type": "object"
+      },
       "UploadAnnounce": {
         "properties": {
           "files": {
@@ -4088,6 +4105,50 @@
         "summary": "Turn the light local-network scan on or off (host only)",
         "tags": [
           "mesh"
+        ]
+      }
+    },
+    "/api/transcript": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transcript"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Read, start or stop the local speech transcript; installing is host only",
+        "tags": [
+          "room"
         ]
       }
     },
