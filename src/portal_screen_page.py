@@ -133,6 +133,13 @@ video{width:100%;height:100%;object-fit:contain;background:rgb(0,0,0)}
 @keyframes eq{50%{height:100%}}
 @media(prefers-reduced-motion:reduce){.bars i,.dot{animation:none}}
 html[__SC_MOTION_ATTR__] .bars i,html[__SC_MOTION_ATTR__] .dot{animation:none}
+#karaokeView{position:absolute;inset:auto 5% 24%;display:grid;justify-items:center;gap:var(--sc-space-sm);pointer-events:none;text-align:center}
+#karaokeView p{margin:0;max-width:100%;overflow-wrap:anywhere;background:var(--media-surface);color:var(--media-text);border-radius:var(--sc-radius-sm);padding:var(--sc-space-sm) var(--sc-space-lg)}
+#karaokeLine{font-size:clamp(1.4rem,5vw,3.6rem);font-weight:800;line-height:1.25}
+#karaokeNext{font-size:clamp(1rem,2.6vw,1.8rem);opacity:.85}
+#karaokeLine .sung{color:var(--accent);text-decoration:underline;text-underline-offset:.12em}
+#karaokeControls{display:flex;align-items:center;gap:var(--sc-space-xs);flex-wrap:wrap;justify-content:flex-end}
+#karaokeStatus{font-size:.85rem;background:var(--media-surface);color:var(--media-text);padding:var(--sc-space-xs)}
 #hud{position:absolute;left:0;right:0;bottom:0;padding:var(--sc-space-lg) max(var(--sc-space-xl),env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(var(--sc-space-xl),env(safe-area-inset-left));background:var(--media-surface);color:var(--media-text);transition:opacity .3s}
 #hud.hide{opacity:0;pointer-events:none}
 #hud .title{font-size:1.15rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -189,8 +196,10 @@ a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
 
 <div id="player" hidden><video id="video" playsinline preload="auto"></video>
 <div id="audioArt" hidden><div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><p class="big" id="audioTitle"></p></div>
+<div id="karaokeView" hidden aria-label="Karaoke lyrics"><p id="karaokeLine"></p><p id="karaokeNext"></p></div>
 <div id="banner" role="status" aria-live="polite" hidden></div>
-<div id="tools"><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
+<div id="tools"><button class="ghost" id="karaokeLoad" type="button" title="Load a timed LRC lyric file on this screen only">Karaoke…</button><input type="file" id="karaokeFile" accept=".lrc,text/plain" hidden>
+<div id="karaokeControls" hidden><button class="ghost" id="karaokeEarlier" type="button" title="Show lyrics 0.25 seconds earlier">−¼ s</button><button class="ghost" id="karaokeLater" type="button" title="Show lyrics 0.25 seconds later">+¼ s</button><button class="ghost" id="karaokeClear" type="button">Close lyrics</button></div><span id="karaokeStatus" role="status" hidden></span><button class="ghost" id="fsButton" type="button">Full screen</button><button class="ghost" id="pipButton" type="button" hidden>Picture in picture</button></div>
 <div id="hud"><div class="title" id="hudTitle"></div><div class="bar"><i id="hudBar"></i></div>
 <div class="meta"><span id="hudState"></span><span id="hudTime"></span></div></div></div>
 
@@ -257,7 +266,7 @@ async function begin(){
     return}
   finally{starting=false;button.disabled=false;button.textContent="Start screen"}
   started=true;stopped=false;show("slate");setSlate(READY,"ok");keepAwake();loop();heartbeat()}
-function relogin(){reportSlot=null;csrf="";screenId="";started=false;show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
+function relogin(){reportSlot=null;csrf="";screenId="";started=false;globalThis.scKaraokeSync?.();show("loginView");$("loginError").textContent="Your session ended. Join the room again."}
 function slateLayout(queueEmpty){$("slate").classList.toggle("corner",queueEmpty===false);$("slate").classList.toggle("empty",queueEmpty===true)}
 function setSlate(text,tone){$("slateText").textContent=text;$("dot").className="dot"+(tone==="bad"?" bad":tone==="warn"?" warn":"")}
 const DIM_HINT="Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.";
@@ -284,7 +293,7 @@ function apply(o){
   if(o.kind==="play"){playSeq=o.seq;current={...o,fell:false};fallbackTried=false;resetRecovery();load(o.url,o.start||0,o.route&&o.route.mode==="transcode");
     $("hudTitle").textContent=o.title;$("audioTitle").textContent=o.title;
     const audio=o.route&&o.route.kind==="audio";video.style.visibility=audio?"hidden":"visible";$("audioArt").hidden=!audio;
-    show("player");banner("");wake()}
+    show("player");globalThis.scKaraokeSync?.();banner("");wake()}
   else if(o.kind==="pause"){pauseRequested=true;cancelRecovery();video.pause()}
   else if(o.kind==="resume"){
     pauseRequested=false;
@@ -312,7 +321,7 @@ function load(url,start,convert){
 async function tryPlay(){if(pauseRequested||recoveryFailed)return;try{await video.play()}catch(err){if(err&&err.name==="NotAllowedError"){banner("Tap the screen to start playback")}}}
 function position(){return transcoded?baseStart+(video.currentTime||0):(video.currentTime||0)}
 function seekTo(t){if(recoveryFailed)return;t=Math.max(0,Number(t)||0);if(transcoded){load(activeUrl,t,true)}else{safe(()=>{video.currentTime=t})}}
-function stopPlayback(){current=null;activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
+function stopPlayback(){current=null;globalThis.scKaraokeSync?.();activeUrl=null;transcoded=false;baseStart=0;resetRecovery();video.pause();video.removeAttribute("src");video.load();show("slate");setSlate(READY,"ok")}
 document.addEventListener("click",()=>{if(current&&video.paused&&!$("banner").hidden)tryPlay();wake()});
 function state(){
   if(!current)return"idle";if(recoveryFailed)return"error";if(pauseRequested)return"paused";
@@ -468,6 +477,94 @@ $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});
 $("name").value=store.get("sc_screen_name");show("loginView");
+// #9594: screen-local timed lyrics. Never upload, fetch or guess vocal timing.
+function parseKaraokeLrc(text){
+  if(typeof text!=="string"||text.length>524288)return [];
+  const stamp=/^(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?$/;
+  const seconds=value=>{const m=stamp.exec(value);return m?60*Number(m[1])+Number(m[2])+Number("0."+(m[3]||"0")):null};
+  const rawLines=text.replace(/^\uFEFF/,"").split(/\r\n|\r|\n/),lines=[];
+  let offset=0;
+  for(const raw of rawLines){
+    const m=/^\[offset:([+-]?\d{1,6})\]$/i.exec(raw.trim());
+    if(m)offset=Math.max(-60,Math.min(60,Number(m[1])/1000));
+  }
+  for(const raw of rawLines){
+    let body=raw.trim(),times=[];
+    while(body.startsWith("[")){
+      const m=/^\[([^\]]+)\]/.exec(body);if(!m)break;
+      const t=seconds(m[1]);if(t===null)break;
+      times.push(t);body=body.slice(m[0].length);
+      if(times.length>=5000)break;
+    }
+    if(!times.length)continue;
+    body=body.trim().slice(0,500);
+    const parts=body.split(/<(\d{1,3}:[0-5]\d(?:[.:]\d{1,3})?)>/),words=[];
+    if(parts[0])words.push({t:times[0],text:parts[0]});
+    for(let i=1;i+1<parts.length;i+=2)words.push({t:seconds(parts[i]),text:parts[i+1]});
+    const timed=parts.length>1&&words.every((w,i)=>w.t>=times[0]&&(!i||w.t>=words[i-1].t));
+    const plain=parts.filter((_,i)=>i%2===0).join("");
+    for(const t of times){
+      if(lines.length>=5000)break;
+      lines.push({t:Math.max(0,t+offset),text:plain,words:timed?words.map(w=>({t:Math.max(0,w.t+t-times[0]+offset),text:w.text})):[]});
+    }
+    if(lines.length>=5000)break;
+  }
+  return lines.sort((a,b)=>a.t-b.t);
+}
+function karaokeAt(lines,pos,delay=0){
+  if(!Number.isFinite(pos)||!Number.isFinite(delay))return {line:-1,word:-1};
+  const t=pos-Math.max(-5,Math.min(5,delay));
+  function last(items){let lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>>1;if(items[mid].t<=t)lo=mid+1;else hi=mid}return lo-1}
+  const line=last(lines);return {line,word:line<0?-1:last(lines[line].words)};
+}
+(()=>{
+  const picker=$("karaokeFile"),load=$("karaokeLoad"),view=$("karaokeView"),controls=$("karaokeControls"),
+        line=$("karaokeLine"),next=$("karaokeNext"),note=$("karaokeStatus");
+  if(!picker||!load||!view||!controls||!line||!next||!note)return;
+  let owner=null,session="",lines=[],delay=0,revision=0,painted="";
+  function message(text){note.textContent=text;note.hidden=!text}
+  function clear(){
+    revision++;lines=[];delay=0;painted="";picker.value="";
+    controls.hidden=true;view.hidden=true;line.textContent="";next.textContent="";message("");
+  }
+  function sync(){
+    if(owner!==current||session!==csrf){clear();owner=current;session=csrf}
+    if(!owner||!session||!lines.length||video.ended){view.hidden=true;return}
+    const at=karaokeAt(lines,position(),delay),key=at.line+":"+at.word;
+    view.hidden=false;
+    if(key===painted)return;
+    painted=key;
+    const row=lines[at.line];
+    line.textContent=row?row.text:"";
+    if(row&&row.words.length){
+      line.textContent="";
+      row.words.forEach((w,i)=>{const span=document.createElement("span");span.textContent=w.text;
+        if(i<=at.word)span.className="sung";line.append(span)});
+    }
+    line.hidden=!row||!row.text;
+    next.textContent=lines[at.line+1]?.text||"";next.hidden=!next.textContent;
+  }
+  globalThis.scKaraokeSync=sync;
+  load.addEventListener("click",event=>{event.stopPropagation();sync();if(owner&&session)picker.click()});
+  picker.addEventListener("change",async()=>{
+    sync();const file=picker.files?.[0],ticket=++revision,track=owner,token=session;
+    picker.value="";
+    if(!file||!track||!token)return;
+    if(file.size>524288){message("Choose a timed LRC file under 512 KiB.");return}
+    try{
+      const parsed=parseKaraokeLrc(await file.text());
+      if(ticket!==revision||current!==track||csrf!==token)return;
+      if(!parsed.length){message("No timed lyrics found. Choose a timestamped LRC file.");return}
+      lines=parsed;delay=0;painted="";controls.hidden=false;message("Lyrics timing: 0.00 s");sync();
+    }catch(_){if(ticket===revision&&current===track&&csrf===token)message("Could not read the lyric file.")}
+  });
+  function nudge(delta){sync();if(!lines.length)return;delay=Math.max(-5,Math.min(5,delay+delta));message("Lyrics timing: "+(delay>0?"+":"")+delay.toFixed(2)+" s");sync()}
+  $("karaokeEarlier").addEventListener("click",e=>{e.stopPropagation();nudge(-0.25)});
+  $("karaokeLater").addEventListener("click",e=>{e.stopPropagation();nudge(0.25)});
+  $("karaokeClear").addEventListener("click",e=>{e.stopPropagation();clear()});
+  for(const event of ["timeupdate","seeking","seeked","loadedmetadata","playing","pause","ended","emptied"])video.addEventListener(event,sync);
+  sync();
+})();
 </script></body></html>
 """
 

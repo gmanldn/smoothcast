@@ -72,6 +72,15 @@ PROFILES: dict[str, ReceiverProfile] = {
         _limit("h265", "main10", (5, 1), 3840, 2160, 60),
         _limit("vp9", "2", None, 3840, 2160, 60),
     )),
+    # Google's documented smart-display limits differ even within the Hub family.
+    "nest-hub": ReceiverProfile("nest-hub", (
+        _limit("h264", "high", (4, 1), 1280, 720, 60),
+        _limit("vp9", "0", (4, 0), 1280, 720, 60),
+    )),
+    "nest-hub-max": ReceiverProfile("nest-hub-max", (
+        _limit("h264", "high", (4, 1), 1280, 720, 30),
+        _limit("vp9", "0", (4, 0), 1280, 720, 30),
+    )),
     "google-tv-streamer": ReceiverProfile("google-tv-streamer", (
         _limit("h264", "high", (5, 2), 3840, 2160, 60),
         _limit("h265", "main", (5, 1), 3840, 2160, 60),

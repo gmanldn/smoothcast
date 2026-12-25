@@ -518,7 +518,7 @@ SCHEMAS = {
     "TorznabSettings": {"type": "object", "additionalProperties": False,
                         "required": ["action", "service", "indexer", "port"], "properties": {
         "action": {"type": "string", "enum": ["enrol", "rotate", "enable", "disable", "remove", "test"]},
-        "service": {"type": "string", "enum": ["prowlarr", "jackett"]},
+        "service": {"type": "string", "enum": ["prowlarr", "jackett", "torznab"]},
         "indexer": {"type": "string", "maxLength": 64},
         "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
         "api_key": {"type": "string", "maxLength": 128}}},

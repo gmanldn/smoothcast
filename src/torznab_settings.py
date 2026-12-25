@@ -17,7 +17,7 @@ from torznab_enrollment import MAX_ENDPOINTS, Registry
 from torznab_transport import LocalEndpoint, RequestFailed
 
 ACTIONS = ("enrol", "rotate", "enable", "disable", "remove", "test")
-SERVICES = ("prowlarr", "jackett")
+SERVICES = ("prowlarr", "jackett", "torznab")   # "torznab": any other app at /<name>/api
 DEFAULT_PORTS = {"prowlarr": 9696, "jackett": 9117}
 TEST_SECONDS = 4.0
 _PLACEHOLDER_KEY = "0" * 16   # identity-only actions never read or change the stored key
@@ -46,7 +46,7 @@ def _identity(body: dict) -> tuple[str, str, int]:
         raise ValueError("That request has a field this setting does not take. Nothing was saved.")
     service, indexer, port = body.get("service"), body.get("indexer"), body.get("port")
     if service not in SERVICES:
-        raise ValueError("Choose Prowlarr or Jackett.")
+        raise ValueError("Choose Prowlarr, Jackett or another Torznab app.")
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("The port must be a whole number from 1024 to 65535. "
                          "Prowlarr normally uses 9696 and Jackett 9117.")
@@ -60,12 +60,17 @@ def _identity(body: dict) -> tuple[str, str, int]:
     if service == "jackett" and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", indexer):
         raise ValueError("For Jackett, give the indexer's short name in small letters, for example "
                          "internetarchive. It follows /indexers/ in that indexer's Torznab address.")
+    if service == "torznab" and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", indexer):
+        raise ValueError("For another Torznab app, give the name that comes just before /api in its "
+                         "Torznab address, in small letters, for example torznab.")
     return service, indexer, port
 
 
-def _key(body: dict) -> str:
+def _key(body: dict, optional: bool = False) -> str:
     key = body.get("api_key")
     key = key.strip() if isinstance(key, str) else ""
+    if key == "" and optional and body.get("api_key") in ("", None):
+        return ""   # some Torznab apps have no key at all
     if not re.fullmatch(r"[A-Za-z0-9]{16,128}", key):
         raise ValueError(_KEY_HELP)   # never echo what was typed
     return key
@@ -79,7 +84,8 @@ def apply(body: dict, registry: Registry | None = None) -> dict:
         raise ValueError("Choose what to do with this indexer.")
     service, indexer, port = _identity(body)
     needs_key = action in ("enrol", "rotate")
-    target = LocalEndpoint(service, indexer, port, _key(body) if needs_key else _PLACEHOLDER_KEY)
+    target = LocalEndpoint(service, indexer, port,
+                           _key(body, service == "torznab") if needs_key else _PLACEHOLDER_KEY)
 
     def change(current):
         known = any((e.endpoint.service, e.endpoint.indexer, e.endpoint.port) == (service, indexer, port)
@@ -90,7 +96,9 @@ def apply(body: dict, registry: Registry | None = None) -> dict:
             raise ValueError(f"You can connect up to {MAX_ENDPOINTS} indexers. Remove one first.")
         if action != "enrol" and not known:
             raise ValueError("That indexer is no longer in the list. Reload the page.")
-        return torznab_admin.change(current, action, target)
+        changed = torznab_admin.change(current, action, target)
+        # Off until a test passes: the page then turns it on, or the owner does.
+        return torznab_admin.change(changed, "disable", target) if action == "enrol" else changed
 
     registry.edit(change)
     return snapshot(registry)
@@ -131,11 +139,13 @@ def check(body: dict, registry: Registry | None = None, *, seconds: float = TEST
         detail = torznab_caps.describe(raw)
     except RequestFailed as error:
         state, message = _failure(error, port)
+        if state == "key_refused" and matches[0].api_key == "":
+            message = "The app asked for a key and none is saved. Use Change key and paste it."
         return {**result, "state": state, "message": message}
     except (OSError, ValueError):
         return {**result, "state": "not_torznab",
                 "message": "Something answered, but not with a Torznab capability reply. "
-                           "Check that the port belongs to Prowlarr or Jackett."}
+                           "Check the port and the name before /api."}
     if detail["kind"] == "error":
         refused = 100 <= detail["code"] <= 199
         return {**result, "state": "key_refused" if refused else "refused",
