@@ -3387,6 +3387,7 @@ __SC_ROOM_GLANCE__
 </section>
 <section id="linkAcquisition" aria-labelledby="linkHeading" hidden>
 <h3 id="linkHeading" tabindex="-1">Paste a link</h3>
+<button type="button" class="secondary" id="linkDismiss" aria-label="Close Paste a Link" title="Close this panel without discarding the link or changing the queue.">Close</button>
 <p id="linkAvailability" class="field-hint" role="status" aria-live="polite">Checking whether downloads are available…</p>
 <form id="linkForm">
 <label for="linkInput">YouTube video or magnet link</label>
