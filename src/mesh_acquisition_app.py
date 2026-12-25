@@ -170,7 +170,8 @@ class RemoteAcquisition:
                     if not isinstance(rows, list) or len(rows) > links.SEARCH_LIMIT:
                         raise links.LinkError(502, "Invalid YouTube search response.")
                     raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8") for row in rows)
-                    result = links.youtube_results(raw)
+                    result = links.SearchRows(links.youtube_results(raw))
+                    result.more = reply.get("more") is True
                     finished = True
                     return result
                 if verdict == "busy":

@@ -704,7 +704,7 @@ def test_youtube_search_uses_isolated_metadata_only_command(monkeypatch):
 
     def launch(command, **kwargs):
         assert command[:2] == [provider.launcher, provider.tools["youtube"]]
-        assert command[-2:] == ["--", "ytsearch10:--exec malicious"]
+        assert command[-2:] == ["--", "ytsearch30:--exec malicious"]
         assert {"--ignore-config", "--skip-download", "--flat-playlist", "--no-cookies"} <= set(command)
         kwargs["stdout"].write(b'{"id":"abcdefghijk","title":"Example"}\n')
         kwargs["stdout"].flush()
