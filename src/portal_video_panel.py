@@ -17,14 +17,15 @@ import settings_catalog
 
 ADJUSTMENT_KEYS = ("picture_brightness", "picture_contrast", "picture_saturation", "picture_hue")
 AUTO_KEYS = ("auto_crop", "auto_deinterlace")
-CLEAN_KEYS = ("picture_enhancement",)
-# Group id (see portal_video_guide.GROUPS) -> the Cast settings it holds.
+# Group id (see portal_video_guide.GROUPS) -> the Cast settings it holds besides the colour and automatic rows.
 VIDEO_GROUPS = (
+    ("videoGroupCast", ("picture_enhancement",)),
     ("videoGroupShape", ("rotation", "aspect_override")),
     ("videoGroupQuality", ("quality_auto", "quality", "direct", "keep_streaming")),
     ("videoGroupEngine", ("lower_ffmpeg_priority", "cache_cap_mb", "hls_port")),
 )
-VIDEO_KEYS = (*ADJUSTMENT_KEYS, *AUTO_KEYS, *CLEAN_KEYS, *(key for _, keys in VIDEO_GROUPS for key in keys))
+VIDEO_KEYS = (*ADJUSTMENT_KEYS, *AUTO_KEYS, *(key for _, keys in VIDEO_GROUPS for key in keys))
+CLEAN_KEYS = VIDEO_GROUPS[0][1]
 VIDEO_DESCRIPTIONS = {
     "picture_brightness": "Brightens or darkens the image. Zero keeps the source unchanged.",
     "picture_contrast": "Separates highlights from shadows. One keeps the source unchanged.",
@@ -262,7 +263,7 @@ def panel_html() -> str:
         + f'<div class="video-adjustment-grid">{"".join(_adjustment(key) for key in ADJUSTMENT_KEYS)}</div>'
         '<h4>Filters and automatic processing</h4>'
         f'<div class="video-auto-grid">{"".join(_row(key) for key in (*AUTO_KEYS, *CLEAN_KEYS))}</div></section></section>'
-        + "".join(_group(gid, keys) for gid, keys in VIDEO_GROUPS)
+        + "".join(_group(gid, keys) for gid, keys in VIDEO_GROUPS[1:])
         + '<small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
         'Open this page on the SmoothCast computer to change video settings.</small></section>'
     ) + SCRIPT + tools.SCRIPT
