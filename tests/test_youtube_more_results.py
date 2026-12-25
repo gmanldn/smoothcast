@@ -27,7 +27,7 @@ def test_every_page_walks_past_itself_and_never_beyond_the_depth_cap(monkeypatch
     provider.search_youtube("song", lambda: False)
     provider.search_youtube("song", lambda: False, offset=20)
     provider.search_youtube("song", lambda: False, offset=90)
-    assert [command[-1] for command in commands] == ["ytsearch20:song", "ytsearch40:song", "ytsearch100:song"]
+    assert [command[-1] for command in commands] == ["ytsearch30:song", "ytsearch50:song", "ytsearch100:song"]
     assert not any("--playlist-items" in command for command in commands)
 
 
@@ -39,7 +39,7 @@ def _walk(count: int, live: range) -> bytes:
 
 
 def _page(offset: int, live: range, total: int = 200):
-    page = acquisition.youtube_page(_walk(min(offset + 20, 100, total), live), offset)
+    page = acquisition.youtube_page(_walk(min(offset + 30, 100, total), live), offset)
     return [int(row["id"][5:]) for row in page], page.more
 
 
@@ -50,9 +50,9 @@ def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps():
 
 
 def test_batches_that_are_all_live_say_more_until_videos_appear():
-    live = range(1, 41)
+    live = range(1, 51)
     assert [_page(offset, live) for offset in (0, 10, 20)] == [([], True)] * 3
-    assert _page(30, live) == (list(range(41, 51)), True)
+    assert _page(30, live) == (list(range(51, 61)), True)
 
 
 def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap():
@@ -101,16 +101,18 @@ def test_mesh_worker_passes_a_valid_page_to_its_search():
 
     p = pair()
     asked = []
+    found = acquisition.SearchRows([{"id": URL, "title": "music"}])
+    found.more = True
     p.wb.search_provider = NS(
         capabilities=lambda: {"youtube": True},
-        search_youtube=lambda q, cancelled, offset=0: asked.append(offset) or [{"id": URL, "title": q}])
+        search_youtube=lambda q, cancelled, offset=0: asked.append(offset) or found)
     peer = p.wb.members()[0]
     p.hb.record(WORK).capabilities = (bridge_mod.HINT, bridge_mod.SEARCH_HINT)
     bad = {"t": "search_start", "id": "1" * 32, "q": "music", "offset": 7}
     assert p.wb._search_answer(peer, bad)["verdict"] == "invalid"
     assert p.wb._search_answer(peer, {**bad, "offset": 20})["verdict"] == "pending"
     assert p.wb._search_job["done"].wait(2)
-    assert asked == [20]
+    assert asked == [20] and p.wb._search_job["reply"]["more"] is True
 
 
 def test_order_is_words_matched_then_official_then_youtubes_rank_with_derived_last():

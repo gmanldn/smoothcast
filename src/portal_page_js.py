@@ -4372,7 +4372,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // Every row in this batch can be a live or upcoming stream while later ones are not.
       const further=response.more===true&&page.offset<=90;
       if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
-      else if(!total)status.textContent="No YouTube videos found.";
+      else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
       else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}

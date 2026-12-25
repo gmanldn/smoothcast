@@ -117,6 +117,14 @@ def test_an_all_live_batch_keeps_more_until_videos_appear():
             more.click()
             expect(page.locator("#youtubeResults li")).to_have_count(3)
             assert provider.asked == [0, 10, 20]
+            # An all-live batch followed by the end of the ranking leaves no stuck button.
+            provider.search_youtube = lambda value, cancelled, offset=0: [] if offset else empty
+            page.locator("#findInput").fill("ended")
+            page.locator("#youtubeSearch").click()
+            expect(more).to_be_visible()
+            more.click()
+            expect(status).to_have_text("No YouTube videos found.")
+            expect(more).to_be_hidden()
             ann.assert_clean()
     finally:
         room.close()
