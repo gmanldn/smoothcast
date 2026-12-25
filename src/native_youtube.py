@@ -96,7 +96,7 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
     while not event.is_set():
         try:
             info = read()
-        except Exception:
+        except Exception:  # noqa: BLE001 - a dropped read while buffering; re-raised otherwise
             if not buffering:
                 raise
             info = None

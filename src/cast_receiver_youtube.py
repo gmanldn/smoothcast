@@ -113,13 +113,10 @@ class CastReceiverYouTubeMixin:
         except Exception:  # noqa: BLE001 - an unreadable TV is not proof it is free
             return True
         app = info.get("app_id")
-        if app is None:
-            return False
-        if app != native_youtube.APP:
-            return True
-        if seen is None:
+        if app is None or app != native_youtube.APP:
+            return app is not None
+        if seen is None:  # otherwise our video was on its way, and another one since is not ours
             return info.get("receiver_session_id") != left[1]
-        # Our video was on its way: another video or app session since is someone else's.
         return (info.get("receiver_session_id") != seen[1]
                 or native_youtube.shown_video(info) not in ("", seen[0]))
 
