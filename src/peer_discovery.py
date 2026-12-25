@@ -33,6 +33,7 @@ MAX_PEERS = 64
 _PRIVATE_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _INSTANCE_ID = re.compile(r"^[a-f0-9]{32}$")
+_PLAYING = re.compile(r"^1(?:\.[0-9a-f]{8})?\Z")
 _DNS_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$")
 LOCAL_CAPABILITIES = ("room", "video-upload", "remote-cast", "screens")
 
@@ -46,6 +47,7 @@ class Peer:
     version: int
     capabilities: tuple[str, ...]
     last_seen: float
+    playing: bool = False  # #9360: the one bit a room says about its session
 
     @property
     def compatible(self) -> bool:
@@ -59,12 +61,13 @@ class Peer:
             "compatible": self.compatible,
             "capabilities": list(self.capabilities),
             "url": f"http://{self.address}:{self.port}/",
+            "playing": self.playing,
         }
 
 
 def parse_peer(instance_id: object, name: object, version: object,
                capabilities: object, addresses: object, port: object,
-               *, now: float, own_id: str = "") -> Peer | None:
+               *, now: float, own_id: str = "", playing: object = "") -> Peer | None:
     """Validate untrusted service data and choose one private IPv4 endpoint."""
     if not isinstance(instance_id, str) or not _INSTANCE_ID.fullmatch(instance_id):
         return None
@@ -95,7 +98,8 @@ def parse_peer(instance_id: object, name: object, version: object,
         if isinstance(address, ipaddress.IPv4Address) and any(
                 address in network for network in _PRIVATE_NETWORKS):
             return Peer(instance_id, name, str(address), port,
-                        parsed_version, caps, now)
+                        parsed_version, caps, now,
+                        isinstance(playing, str) and _PLAYING.match(playing) is not None)
     return None
 
 
@@ -122,6 +126,9 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
         self._lock = threading.RLock()
         self._peers: dict[str, Peer] = {}
         self._closed = False
+        self._announce = threading.Lock()  # orders re-announcements before the goodbye
+        self._playing = False
+        self._bind_ip, self._port = bind_ip, port
         self._owns_zeroconf = zeroconf is None
         self._zc: Any = zeroconf
         self._browser: Any = None
@@ -130,26 +137,50 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
         try:
             if self._zc is None:
                 self._zc = Zeroconf(interfaces=[bind_ip])
-            self._service = ServiceInfo(
-                SERVICE_TYPE,
-                f"{self.name}-{self.instance_id[:8]}.{SERVICE_TYPE}",
-                addresses=[socket.inet_aton(bind_ip)],
-                port=port,
-                host_ttl=PEER_TTL_SECONDS,
-                other_ttl=PEER_TTL_SECONDS,
-                properties={
-                    "id": self.instance_id,
-                    "name": self.name,
-                    "version": str(PROTOCOL_VERSION),
-                    "capabilities": ",".join(LOCAL_CAPABILITIES),
-                },
-                server=f"{self.name}.local.",
-            )
+            self._service = self._service_info()
             self._zc.register_service(self._service)
             self._browser = ServiceBrowser(self._zc, SERVICE_TYPE, listener=cast(Any, self))
         except Exception:  # noqa: BLE001 - cleanup then re-raise
             self.close()
             raise
+
+    def _service_info(self, *, changed: bool = False) -> Any:
+        # A re-announcement never repeats an earlier value: peers cache TXT records,
+        # and one that returns to a cached value is read as the one it replaced.
+        flag = "1" if self._playing else "0"
+        if changed:
+            flag = f"{flag}.{secrets.token_hex(4)}"
+        return ServiceInfo(
+            SERVICE_TYPE,
+            f"{self.name}-{self.instance_id[:8]}.{SERVICE_TYPE}",
+            addresses=[socket.inet_aton(self._bind_ip)],
+            port=self._port,
+            host_ttl=PEER_TTL_SECONDS,
+            other_ttl=PEER_TTL_SECONDS,
+            properties={
+                "id": self.instance_id,
+                "name": self.name,
+                "version": str(PROTOCOL_VERSION),
+                "capabilities": ",".join(LOCAL_CAPABILITIES),
+                "playing": flag,
+            },
+            server=f"{self.name}.local.",
+        )
+
+    def set_playing(self, playing: bool) -> None:
+        """Re-announce only when the flag changes. Blocks on the network: never call from a UI or HTTP thread."""
+        with self._announce:
+            if self._closed or bool(playing) == self._playing:
+                return
+            self._playing = bool(playing)
+            try:
+                service = self._service_info(changed=True)
+                self._zc.update_service(service)
+                self._service = service
+            except Exception:  # noqa: BLE001 - discovery is optional; the next change retries
+                self._playing = not self._playing
+                error_log.log_throttled("peer.announce", "Peer playing flag not announced",
+                                        code="discovery.cleanup_failed")
 
     @staticmethod
     def _text(properties: dict, key: str) -> str:
@@ -179,6 +210,7 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
                 self._text(properties, "version"),
                 self._text(properties, "capabilities"), info.parsed_addresses(),
                 info.port, now=self._clock(), own_id=self.instance_id,
+                playing=self._text(properties, "playing"),
             )
         except Exception:  # noqa: BLE001 - a malformed advertisement is ignored
             return
@@ -216,6 +248,8 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
                 browser.cancel()
             except Exception:  # noqa: BLE001 - best-effort browser cancel on close
                 error_log.log("Peer browser cancel failed", exc_info=True, code="discovery.cleanup_failed")
+        with self._announce:  # an in-flight announcement must not follow the goodbye
+            pass
         zeroconf = self._zc
         if zeroconf is not None:
             try:
