@@ -88,6 +88,14 @@ def _log_load_unreachable(port: CastReceiverPort) -> None:
                   code="cast.load_unreachable")
 
 
+def _log_load_failure(cancel) -> None:
+    """A probe or start that raised. A superseded or stopped LOAD is a cancel, not a fault."""
+    if cancel is not None and cancel.is_set():
+        error_log.log("Headless receiver load cancelled")
+    else:
+        error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+
+
 def _is_connection_failure(exc: BaseException) -> bool:
     """No status at all, or the helper never connected. A refusal is neither."""
     code = getattr(exc, "code", None)
@@ -416,7 +424,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if cancel is not None and cancel.is_set():
                 return False  # preserve any previous stream for ordered shutdown
         except Exception:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
-            error_log.log("Headless receiver load failed", exc_info=True, code="cast.backend_failure")
+            _log_load_failure(cancel)
             return False
         try:
             device = self._connect()
@@ -477,13 +485,13 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
         except Exception as exc:  # noqa: BLE001 - any engine failure is a refused LOAD, never a daemon crash
-            if _is_connection_failure(exc):
+            if _is_connection_failure(exc) and not (cancel is not None and cancel.is_set()):
                 _log_load_unreachable(self)
             else:
-                error_log.log("Headless receiver load failed", exc_info=True,
-                              code="cast.backend_failure")
+                _log_load_failure(cancel)
                 # Never a second URL once one was offered: the watch binds one per LOAD.
-                retry = not self._load_offered and recovery_guard is None and captions_suspected(exc)
+                retry = (not self._load_offered and recovery_guard is None and captions_suspected(exc)
+                         and not (cancel is not None and cancel.is_set()))
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
