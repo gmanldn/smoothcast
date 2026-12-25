@@ -416,6 +416,10 @@ class ReceiverStatus:
     def disarm(self) -> None:
         self.watch.disarm()
 
+    def seed(self, info: dict) -> None:
+        """A status already read: a push feed may stay silent until something changes."""
+        self.watch.feed(info)
+
     def start(self, device: str) -> None:
         """Subscribe once the receiver is connected and before the LOAD goes out, so the
         first item's status (and a fast finish) is seen."""

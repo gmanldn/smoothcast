@@ -1,0 +1,183 @@
+"""A queued YouTube video survives a daemon restart: status only, never a LOAD (#9575)."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import cast_receiver_port
+import headless_owner
+import headless_state
+import native_youtube as yt
+import receiver_watch as rw
+from test_ring1_native_youtube import ITEM, OTHER, Status, status
+
+SECOND = "sc-youtube:" + "B" * 11
+FILM = 600.0
+
+
+def at(position, state="PLAYING", **extra):
+    return status(state, current_time=position, duration=FILM, **extra)
+
+
+class Feed(Status):
+    seed = rw.ReceiverStatus.seed
+
+    def start(self, device):
+        self.device = device
+
+
+class TV:
+    """What the receiver reports; records everything that would change it."""
+
+    def __init__(self, info):
+        self.info, self.commands = info, []
+
+    def port(self, monkeypatch, address="127.0.0.1:8009"):
+        port = cast_receiver_port.CastReceiverPort(address)
+
+        def attach():
+            port._device = "tv"
+            return "tv"
+
+        monkeypatch.setattr(port, "_attach", attach)
+        monkeypatch.setattr(port, "_connect", attach)
+        monkeypatch.setattr(port, "_own_backend", lambda _name: lambda *a, **k: self.info)
+        monkeypatch.setattr(port, "load", lambda *a, **k: self.commands.append(("load", *a)) or True)
+        monkeypatch.setattr(port, "_command", lambda *a: self.commands.append(a) or True)
+        return port
+
+
+def daemon(tmp_path, port=None):
+    """A freshly started core over the profile in ``tmp_path``."""
+    statuses = []
+    owner = headless_owner.HeadlessOwner(
+        status=lambda cb: statuses.append(Feed(cb)) or statuses[-1])
+    checkpoint = headless_state.QueueCheckpoint(owner, tmp_path / "room-checkpoint.json")
+    checkpoint.restore()
+    if port is not None:
+        assert owner.attach(port)
+    return owner, checkpoint, statuses
+
+
+def playing_before_restart(tmp_path, monkeypatch):
+    tv = TV(at(100))
+    port = tv.port(monkeypatch)
+    owner, checkpoint, _ = daemon(tmp_path, port)
+    for item in (ITEM, SECOND):
+        assert owner.handle("queue.add", {"media": item})["accepted"]
+    port._youtube_item, port._youtube_session = ITEM, yt.session(tv.info)
+    port.note_length(ITEM, FILM)
+    for command in ({"kind": "claim", "receiver": port.name}, {"kind": "play", "item": ITEM}):
+        owner._send(command.pop("kind"), **command)
+    checkpoint.save()
+    marker = json.loads((tmp_path / "youtube-playing.json").read_text())
+    assert marker["item"] == ITEM and marker["app_session"] == "receiver-1"
+    assert marker["media_session"] == "1" and marker["known"] == FILM
+    return tv
+
+
+def restart(tmp_path, monkeypatch, tv, info, **port_args):
+    tv.info, tv.commands = info, []
+    port = tv.port(monkeypatch, **port_args)
+    owner, checkpoint, statuses = daemon(tmp_path, port)
+    followed = checkpoint.resume_playback()
+    return owner, checkpoint, statuses, followed
+
+
+def state(owner):
+    playback = owner.snapshot()["playback"]
+    return playback["status"], playback["item"]
+
+
+@pytest.mark.parametrize("info, shown", [
+    (at(200), "playing"), (at(200, "PAUSED"), "paused"), (at(200, media=7), "playing"),
+    (at(200, "BUFFERING"), "playing"),
+])
+def test_the_video_still_on_the_tv_is_followed_without_a_load(tmp_path, monkeypatch, info, shown):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, info)
+    assert followed and state(owner) == (shown, ITEM) and tv.commands == []
+    assert statuses[0].watch.item == ITEM
+    assert (tmp_path / "youtube-playing.json").exists()
+
+
+def test_the_reattached_video_hands_on_to_the_queue_when_it_ends(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, _, statuses, _ = restart(tmp_path, monkeypatch, tv, at(595))
+    statuses[0].watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
+    assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]
+
+
+def test_a_video_that_ended_while_down_waits_for_next(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    ended = at(FILM, "IDLE", idle_reason="FINISHED")
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, ended)
+    statuses[0].watch.feed(ended)
+    assert followed and state(owner) == ("paused", ITEM) and tv.commands == []
+    assert owner.step(1)["accepted"] and tv.commands == [("load", SECOND)]
+
+
+@pytest.mark.parametrize("info", [
+    status(video=OTHER), at(10, receiver="receiver-2"), {"app_id": "CC1AD845"}, None,
+], ids=["other video", "other app session", "other app", "unreadable"])
+def test_anything_else_on_the_tv_is_left_alone_and_the_marker_dropped(tmp_path, monkeypatch, info):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    monkeypatch.setattr(cast_receiver_port.CastReceiverPort, "read_youtube",
+                        _no_wait(cast_receiver_port.CastReceiverPort.read_youtube))
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, info)
+    assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert statuses == [] or statuses[0].watch.item is None
+    assert not (tmp_path / "youtube-playing.json").exists()
+
+
+def _no_wait(read):
+    return lambda self, video, session: read(self, video, session, wait=lambda _s: None)
+
+
+@pytest.mark.parametrize("spoil", ["old", "receiver", "garbage"])
+def test_a_stale_foreign_or_broken_marker_is_never_followed(tmp_path, monkeypatch, spoil):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    path = tmp_path / "youtube-playing.json"
+    marker = json.loads(path.read_text())
+    if spoil == "old":
+        marker["time"] -= headless_state.MARKER_MAX_AGE + 1
+    path.write_text("{" if spoil == "garbage" else json.dumps(marker))
+    address = {"address": "127.0.0.2:8009"} if spoil == "receiver" else {}
+    owner, checkpoint, _, followed = restart(tmp_path, monkeypatch, tv, at(200), **address)
+    checkpoint.save()
+    assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert not path.exists()
+
+
+def test_the_marker_waits_for_a_receiver_and_goes_when_playback_ends(tmp_path, monkeypatch):
+    playing_before_restart(tmp_path, monkeypatch)
+    path = tmp_path / "youtube-playing.json"
+    owner, checkpoint, _ = daemon(tmp_path)
+    assert not checkpoint.resume_playback()
+    checkpoint.save()  # no receiver yet: the note must survive
+    assert path.exists()
+
+
+def test_a_receiver_bound_after_the_marker_expired_follows_nothing(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, checkpoint, _ = daemon(tmp_path)
+    checkpoint._pending_youtube["time"] -= headless_state.MARKER_MAX_AGE + 1
+    assert owner.attach(tv.port(monkeypatch))
+    assert not checkpoint.resume_playback() and state(owner)[0] == "idle"
+    assert not (tmp_path / "youtube-playing.json").exists() and tv.commands == []
+
+
+def test_stop_drops_the_marker(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, checkpoint, _, followed = restart(tmp_path, monkeypatch, tv, at(200))
+    assert followed and owner.handle("stop", {})["accepted"]
+    checkpoint.save()
+    assert not (tmp_path / "youtube-playing.json").exists()
+
+
+def test_the_daemon_status_takes_a_seed():
+    status_feed = rw.ReceiverStatus(lambda event: None)
+    status_feed.watch.arm(ITEM)
+    status_feed.seed(status())
+    assert status_feed.watch._youtube_session == yt.session(status())
