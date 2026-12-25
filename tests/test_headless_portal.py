@@ -3,6 +3,7 @@ import http.client
 import json
 import os
 import time
+import types
 from types import SimpleNamespace
 
 import pytest
@@ -392,3 +393,16 @@ def test_a_transport_press_during_a_slow_start_is_refused_in_words_not_stalled()
         assert refused.value.message == transport.STILL_STARTING
     assert receiver.calls == calls
     assert budgets and max(budgets) <= transport.OWNER_LOAD_WAIT < 4
+
+
+def test_a_publish_with_no_page_open_ends_the_transcript_of_a_stopped_film():
+    stopped = []
+    engine = types.SimpleNamespace(item="/a.mkv", stop=lambda **kw: stopped.append(kw))
+    owner = headless_owner.HeadlessOwner()
+    served = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    served._speech = engine
+    with owner._lock:  # a publish from inside an owner change must not deadlock or judge
+        served._publish_portal_status()
+    assert stopped == []
+    served._publish_portal_status()
+    assert stopped == [{"discard": True}]

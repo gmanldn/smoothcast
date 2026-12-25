@@ -47,6 +47,14 @@ def test_embedded_track_is_opt_in_and_choice_survives_a_reload(tmp_path):
     assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is False
 
 
+def test_a_failed_encoder_start_does_not_repeat_the_captions(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is True
+    port._drop_failed_subtitles(media, None)
+    assert port._subtitle_args(media, info, {"subs": "auto"})["burn_subs"] is False
+
+
 def test_bad_choices_change_nothing_and_audio_only_takes_none(tmp_path):
     info, port = film(tmp_path), Port()
     media = str(info.path)
@@ -114,6 +122,23 @@ def test_owner_restarts_at_the_confirmed_position_only():
     port.position = lambda: 42.0
     assert owner._receiver_command(port, "subtitles", {"index": 0})["accepted"] is True
     assert played == [("/a.mkv", 42.0)]
+
+
+def test_a_restart_keeps_the_cast_session_and_a_stop_ends_it():
+    from headless_owner import HeadlessOwner, OWNER_ID
+
+    forgotten, seen = [], []
+    owner = HeadlessOwner.__new__(HeadlessOwner)
+    owner.room = SimpleNamespace(snapshot=lambda: {"playback": {"owner": OWNER_ID, "status": "playing",
+                                                               "item": "/a.mkv"}})
+    owner._play = lambda port, media, start=0.0: seen.append(owner._restarting) or {"accepted": True}
+    port = SimpleNamespace(position=lambda: 42.0, choose_subtitle=lambda media, **kw: True,
+                           forget_generated=lambda: forgotten.append(True))
+    owner._port = port
+    owner._receiver_command(port, "subtitles", {"index": 0})
+    assert seen == [True] and owner._restarting is False and owner.cast_session == 0
+    owner._new_cast_session()
+    assert owner.cast_session == 1 and forgotten == [True]
 
 
 class Restartable:
