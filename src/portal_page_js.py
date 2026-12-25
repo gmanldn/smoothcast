@@ -2932,7 +2932,7 @@ function renderSubtitleTracks(state){
   const changed=pick.dataset.sig!==sig;
   if(changed){
     pick.dataset.sig=sig;pick.textContent="";
-    const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);
+    if(!state?.subtitle_explicit_off){const automatic=document.createElement("option");automatic.value="off";automatic.textContent="Auto (file default)";pick.append(automatic);}
     tracks.forEach(track=>{const option=document.createElement("option");option.value=track.id;option.textContent=track.label+(track.available?"":` · ${track.reason||"Unavailable"}`);option.disabled=!track.available;pick.append(option)});
   }
   if(hidden||(!changed&&pick===document.activeElement))return;
