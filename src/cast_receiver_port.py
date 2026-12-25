@@ -11,6 +11,7 @@ portal reads (host, state, has_info, active).
 from __future__ import annotations
 
 import functools
+import math
 import pathlib
 import sys
 import threading
@@ -63,6 +64,14 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
     """Whether stream second ``stream`` is safely inside the retained window that ends at
     ``encoded`` stream seconds (FFmpeg's ``out_time``). A finished encode deletes nothing
     more and its tail is complete, so only the segments already deleted are out of reach."""
+    if (type(finished) is not bool
+            or type(encoded) not in (int, float) or type(stream) not in (int, float)):
+        return False
+    try:
+        if not math.isfinite(encoded) or not math.isfinite(stream) or encoded <= 0 or stream < 0:
+            return False
+    except OverflowError:
+        return False
     retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
     oldest = max(0.0, encoded - retained)
     if finished:
@@ -580,7 +589,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return False  # a direct cast is one seekable file
         try:
             progress = session.progress()
-            encoded, finished = float(progress.out_time), bool(progress.done)
+            encoded, finished = progress.out_time, progress.done
         except Exception:  # noqa: BLE001 - unreadable progress is unknown, never "seekable"
             return True
         return not hls_window_contains(encoded, stream, finished=finished)
