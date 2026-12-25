@@ -1,0 +1,83 @@
+"""Local, explicitly enrolled Torznab transport; no arbitrary URL authority."""
+from dataclasses import dataclass, field
+from http.client import HTTPConnection, HTTPException
+import re
+import time
+from urllib.parse import urlencode
+
+
+@dataclass(frozen=True)
+class LocalEndpoint:
+    service: str
+    indexer: str
+    port: int
+    api_key: str = field(repr=False)
+
+    def __post_init__(self):
+        valid_id = (isinstance(self.indexer, str) and
+                    ((self.service == "jackett" and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", self.indexer)
+                      and self.indexer != "all") or
+                     (self.service == "prowlarr" and re.fullmatch(r"[1-9][0-9]{0,8}", self.indexer))))
+        if (not valid_id or type(self.port) is not int or not 1024 <= self.port <= 65535
+                or not isinstance(self.api_key, str) or not re.fullmatch(r"[A-Za-z0-9]{16,128}", self.api_key)):
+            raise ValueError("Invalid local Torznab enrollment")
+
+    def _target(self, params):
+        if params != {"t": "caps"}:
+            if (not isinstance(params, dict) or set(params) != {"t", "q", "limit", "offset"}
+                    or params["t"] != "search" or not isinstance(params["q"], str)
+                    or not 3 <= len(params["q"]) <= 200 or not params["q"].isprintable()
+                    or params["limit"] != "50" or params["offset"] not in ("0", "50", "100")):
+                raise ValueError("Invalid Torznab request")
+        path = (f"/api/v2.0/indexers/{self.indexer}/results/torznab/api"
+                if self.service == "jackett" else f"/{self.indexer}/api")
+        return path + "?" + urlencode({**params, "apikey": self.api_key})
+
+    def fetch(self, params, max_bytes, cancelled, deadline, *, clock=time.monotonic,
+              connection=HTTPConnection):
+        """Read one bounded response; never follow redirects or returned URLs."""
+        target = self._target(params)
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 256 * 1024:
+            raise ValueError("Invalid Torznab response limit")
+
+        def remaining():
+            seconds = deadline - clock()
+            if cancelled() or seconds <= 0:
+                raise TimeoutError("Torznab request expired")
+            return min(2.0, seconds)
+
+        conn = connection("127.0.0.1", self.port, timeout=remaining())
+        try:
+            conn.connect()
+            if conn.sock is not None:
+                conn.sock.settimeout(remaining())
+            conn.request("GET", target, headers={"Accept": "application/xml", "Connection": "close"})
+            if conn.sock is not None:
+                conn.sock.settimeout(remaining())
+            response = conn.getresponse()
+            if response.status != 200:
+                raise OSError("Torznab response refused")
+            declared = response.getheader("Content-Length")
+            if declared is not None and (not re.fullmatch(r"[0-9]{1,12}", declared)
+                                         or int(declared) > max_bytes):
+                raise OSError("Torznab response exceeds limit")
+            chunks = bytearray()
+            while True:
+                timeout = remaining()
+                if conn.sock is not None:
+                    conn.sock.settimeout(timeout)
+                block = response.read1(min(16384, max_bytes + 1 - len(chunks)))
+                if not block:
+                    break
+                chunks.extend(block)
+                if len(chunks) > max_bytes:
+                    raise OSError("Torznab response exceeds limit")
+            remaining()
+            if declared is not None and len(chunks) != int(declared):
+                raise OSError("Incomplete Torznab response")
+            return bytes(chunks)
+        except (OSError, HTTPException, ValueError):
+            # The request target contains credentials; never propagate underlying details.
+            raise OSError("Local Torznab request failed") from None
+        finally:
+            conn.close()
