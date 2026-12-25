@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 import sys
 
 import pytest
@@ -193,8 +193,11 @@ def test_unknown_length_is_not_loopable():
 def test_room_route_takes_the_dispatched_payload():
     owner, port = build()
     host = SimpleNamespace(owner=owner, _publish_portal_status=lambda: None)
-    host._ab_repeat = lambda op: HeadlessOpsMixin._ab_repeat(host, op)
-    route = lambda payload: HeadlessOpsMixin._portal_route(host, "ab_repeat", payload, None, None)
+    host._ab_repeat = MethodType(HeadlessOpsMixin._ab_repeat, host)
+
+    def route(payload):
+        return HeadlessOpsMixin._portal_route(host, "ab_repeat", payload, None, None)
+
     port.at = 10.0
     assert "0:10" in route({"action": "ab_repeat", "op": "mark_a"})
     port.at = 5.0
