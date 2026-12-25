@@ -6,9 +6,13 @@ import json
 import os
 from pathlib import Path
 import stat
+from typing import TYPE_CHECKING
 
 import paths
 from cache_privacy import ensure_private_directory, write_private_json_atomic
+
+if TYPE_CHECKING:
+    from torznab_transport import LocalEndpoint
 
 MAX_ENDPOINTS = 8
 MAX_BYTES = 16384
