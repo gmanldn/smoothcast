@@ -57,7 +57,7 @@ PREFERENCES = (
     )),
     ("Appearance", (
         ("Theme", "Choose the appearance that makes the player most comfortable to read."),
-        ("Updates", "Nothing is downloaded or installed automatically. These options apply on the next app launch, not during playback."),
+        ("Updates", "Choose update checks, channel and optional automatic staging. Installed updates activate only when the runtime safety checks allow it."),
     )),
     ("Library", (
         ("Library folders", "Folders SmoothCast indexes on this computer. Shared folders can be searched and played from every device in the house."),
@@ -374,7 +374,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "eq_preset": {
         "group": "Audio",
         "title": "Channel EQ preset",
-        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Applied to Cast encodes.",
+        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the filter response; a safety limiter stops boosts clipping. Applied to Cast encodes.",
         "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
         "choices": (*((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
                     ("Custom", parametric_eq.CUSTOM)),
@@ -961,7 +961,9 @@ SETTINGS_JUMP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Sound and subtitles", ("settings-sound-subtitles",)),
     ("Appearance and updates", ("settings-appearance",)),
     ("Library and folders", ("hostFolders",)),
-    ("Room, network and torrents", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel", "magnetSettingsPanel")),
+    ("Room and receivers", ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")),
+    ("Torrent sources and trackers", ("magnetSettingsPanel",)),
+    ("Online film discovery", ("tmdbPanel",)),
     ("Maintenance and diagnostics", ("hostMaintenance", "hostTransfer")),
     ("Kept on the computer", ("hostLocalSettings",)),
 )

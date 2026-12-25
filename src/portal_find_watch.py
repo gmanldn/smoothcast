@@ -158,9 +158,9 @@ _PANEL = r"""
 <h4 id="tmdbHeading">Movie discovery, where to watch, posters and synopses</h4>
 <p>Optional. Add a free TMDB API key for an additional independent movie search source, streaming providers, film posters and synopses with Find results. Searched titles are sent to TMDB; turning off online title lookup stops movie discovery, posters and synopses. The key stays on this computer and is never shown again.</p>
 <form id="tmdbForm" class="queue-actions">
-<input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" placeholder="TMDB API key">
-<button type="submit" id="tmdbSave">Save key</button>
-<button type="button" class="secondary" id="tmdbClear">Remove key</button></form>
+<input id="tmdbKey" type="password" maxlength="64" autocomplete="off" spellcheck="false" aria-label="TMDB API key" title="Why use it: enable additional film discovery, artwork and viewing-provider metadata. Your searches are sent to TMDB." placeholder="TMDB API key">
+<button type="submit" id="tmdbSave" title="Why use it: enable TMDB with this key without displaying the stored secret.">Save key</button>
+<button type="button" class="secondary" id="tmdbClear" title="Why use it: disable TMDB requests and remove the saved key from this computer.">Remove key</button></form>
 <p id="tmdbStatus" role="status" aria-live="polite">Checking the saved key…</p>
 <script type="text/javascript">
 (()=>{

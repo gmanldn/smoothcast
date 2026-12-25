@@ -662,7 +662,10 @@ CSS += r"""
 # One owner of update-control geometry and connection notice presentation (#8870).
 # Status attributes affect text, never the size, radius, border or base fill.
 CSS += r"""
-#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px;margin:0;padding:3px var(--sc-space-sm);box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+#appBar #updateBtn{order:4;flex:0 0 auto;width:11.25rem;max-width:100%;min-width:44px;margin:0;padding:3px var(--sc-space-sm);box-sizing:border-box;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);font-size:.76rem;font-weight:650;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:none;animation:none}
+/* One border-box height for blue masthead actions; widths follow their content. */
+#appBar{--masthead-action-h:48px}
+#appBar :is(#homeButton,#projectHeaderEdit,#projectHeaderSelect,#updateBtn){box-sizing:border-box;height:var(--masthead-action-h);min-height:var(--masthead-action-h);max-height:var(--masthead-action-h)}
 #appBar #updateBtn:not([hidden]){display:block}
 #appBar #updateBtn[hidden]{display:none}
 #appBar #updateBtn::before,#appBar #updateBtn::after{display:block;height:11px;line-height:11px;font-size:.67rem;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -690,6 +693,55 @@ CSS += r"""
 .recovery-strip .help-body{padding:0 0 var(--sc-space-sm)}
 .recovery-strip #recoveryDetail{overflow-wrap:anywhere}
 #scBoot .recovery-strip{margin:var(--sc-space-md) auto 0;width:min(88vw,26rem)}
+"""
+
+# Shared Settings density: consistent rows, compact group framing, accessible touch sizes.
+CSS += r"""
+#advancedPanel .preference-catalog{gap:var(--sc-space-sm)}
+#advancedPanel .preference-catalog>.preference-map{padding:var(--sc-space-sm) var(--sc-space-md)}
+#advancedPanel #hostSettingsControls>section{margin-top:var(--sc-space-xs);padding:var(--sc-space-sm);background:var(--card)}
+#advancedPanel #hostSettingsControls>section>section{padding:0 var(--sc-space-sm);margin:var(--sc-space-xs) 0;background:transparent}
+#advancedPanel #hostSettingsControls h5{margin:var(--sc-space-sm) 0 var(--sc-space-xs);color:var(--info)}
+#advancedPanel .settings-jump-links a{padding:6px var(--sc-space-sm);min-height:32px;display:flex;align-items:center;box-sizing:border-box}
+@media(min-width:481px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:36px;padding:3px 0}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:30px;padding:3px var(--sc-space-sm)}
+}
+#advancedPanel #magnetSettingsPanel .tracker-heading{margin:0;gap:var(--sc-space-xs)}
+#advancedPanel #magnetSettingsPanel .tracker-manager{margin-top:var(--sc-space-sm);padding-top:var(--sc-space-sm)}
+#advancedPanel .settings-jump{top:calc(var(--bar-h) + var(--sc-space-sm))}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting{min-height:44px}
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting>:is(select,input:not([type="checkbox"],[type="radio"])){min-height:44px}
+}
+"""
+
+# Live control deck: use the full width for telemetry, not an orphaned grid cell.
+CSS += r"""
+#playback .np-control-deck .np-audio{
+ display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+ align-items:center;gap:0 var(--sc-space-sm);min-width:0
+}
+#playback .np-control-deck .np-audio>.row{
+ min-width:0;align-items:center;flex-wrap:wrap;gap:var(--sc-space-xs);
+}
+#playback .np-control-deck .np-audio #volume{
+ width:100%;min-width:0;min-height:44px;margin:0
+}
+#playback .np-control-deck .np-audio #volumeHelp:not([hidden]){grid-column:1/-1}
+#playback .np-control-deck #masterLevels{
+ grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;
+ gap:var(--sc-space-xs) var(--sc-space-sm);margin:0;min-width:0;
+ padding-block-start:var(--sc-space-xs);border-top:var(--hair)
+}
+#playback .np-control-deck #masterLevels[hidden],
+#playback .np-control-deck #levelsClip[hidden]{display:none}
+#playback #masterLevels .np-levels-pair{flex:1 1 8rem;min-width:min(100%,6rem);max-width:none}
+#playback #masterLevels .np-levels-label{flex:0 0 auto}
+#playback #masterLevels .np-levels-text{
+ flex:0 1 auto;min-width:0;overflow-wrap:anywhere;line-height:1.35;
+ font-variant-numeric:tabular-nums
+}
 """
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.

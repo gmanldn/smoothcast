@@ -24,8 +24,20 @@ class HeadlessTransportMixin:
         if self.owner.own_playback() or self.owner.external.active():
             self.external_watch.poke()
 
+    def _toggle_captions(self) -> str:
+        reply = self.owner.handle("captions", {}, load_wait=OWNER_LOAD_WAIT)
+        self._publish_portal_status()
+        if not reply.get("accepted"):
+            raise PortalRequestError(409, STILL_STARTING if reply.get("reason") == "loading"
+                                     else "The TV did not accept the captions request.")
+        return ("Asked the TV to show YouTube captions. If none appear, this video may have none."
+                if reply.get("captions") else "Asked the TV to hide YouTube captions.")
+
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
+        if operation == "subtitle_toggle":
+            return (self._toggle_captions() if self.owner.youtube_captions() is not None
+                    else self._subtitle_command(operation, payload))
         status = self.owner.room.snapshot()["playback"]["status"]
         args: dict = {}
         if operation == "play_pause":

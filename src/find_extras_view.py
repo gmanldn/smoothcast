@@ -13,7 +13,7 @@ import find_extras
 
 def settings_html() -> str:
     rows = "".join(
-        f'<li><label><input type="checkbox" id="findFeature-{name}" data-find-feature="{name}">'
+        f'<li><label><input type="checkbox" id="findFeature-{name}" data-find-feature="{name}" title="{escape(why, quote=True)}">'
         f'<span>{escape(title)}<small class="field-hint">{escape(why)}</small></span></label></li>'
         for name, (title, why) in find_extras.FEATURES.items())
     return f"""<div class="tracker-manager">
@@ -22,7 +22,7 @@ def settings_html() -> str:
 <p id="findUpstreamNotice" class="field-hint" role="status" hidden></p>
 <p id="findHealthSummary" class="field-hint">Sources not checked yet.</p>
 <ul id="findHealthRows" aria-label="Search source status"></ul>
-<div class="queue-actions"><button type="submit">Save list settings</button></div>
+<div class="queue-actions"><button type="submit" title="Why use it: apply the list and automatic search feature choices to future searches.">Save list settings</button></div>
 </div>"""
 
 

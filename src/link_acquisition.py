@@ -1662,15 +1662,41 @@ class CommandProvider:
                                       measure=self._measure_seeds)
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if cached is not None:
+            if on_source is None:
+                self._warm_public_catalogue(policy)
+                return MagnetSearchResults(cached)
+            # An explicit streamed Find is a refresh, not a ten-minute
+            # suppression of live discovery. The cache remains advisory:
+            # the final response is built from the canonical live/retained lane.
+            on_source("retained", cached[:policy["result_limit"]])
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            self._warm_public_catalogue(policy)
-            return MagnetSearchResults(cached)
-        found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                        registry=magnet_sources.Registry(), policy=policy,
-                                        observe=magnet_catalogue.commit_observations,
-                                        cached=magnet_catalogue.cached_results, on_source=on_source)
+        try:
+            found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
+                                            registry=magnet_sources.Registry(), policy=policy,
+                                            observe=magnet_catalogue.commit_observations,
+                                            cached=magnet_catalogue.cached_results, on_source=on_source)
+        except LinkError as exc:
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+            if (on_source is None or not cached or exc.status not in (429, 502, 503, 504)
+                    or magnet_sources.Policy().read() != policy):
+                raise
+            # The streamed retained event was advisory. If the refresh could
+            # not complete, keep that same policy's still-valid observations
+            # even when the durable catalogue has not caught up. Do not renew
+            # the cache TTL or claim a fresh swarm observation.
+            retained = _MAGNET_CACHE.get(key)
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+            if not retained:
+                raise
+            return MagnetSearchResults(retained[:policy["result_limit"]],
+                                       unavailable_sources=tuple(name for name in magnet_sources.ORIGINS
+                                                                 if policy.get(name) is True))
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)

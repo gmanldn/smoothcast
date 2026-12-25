@@ -617,9 +617,13 @@ class CastPathMixin:
                 gain = session.state.audio_gain_db if session.state else 0.0
                 chain, hint = streamer.monitor_summary(
                     profile, gain, streamer.state_loudness(session.state))
+                # Meter the chain the encoder really runs (compressor preset included).
+                emitted = getattr(session, "audio_chain", None)
+                if isinstance(emitted, list) and emitted:
+                    chain = list(emitted)
+                elif master_filters:
+                    chain = chain + master_filters
                 if master_filters:
-                    emitted = getattr(session, "audio_chain", None)
-                    chain = list(emitted) if isinstance(emitted, list) else chain + master_filters
                     hint += " · Manual master EQ"
             else:
                 chain = []

@@ -1,0 +1,73 @@
+"""The room page's subtitle controls for a film on the headless cast (#8526)."""
+from __future__ import annotations
+
+from cast_receiver_subtitles import OFF
+from portal_errors import PortalRequestError
+import subtitle_delay
+import track_choices
+
+SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
+RESTARTING = "The picture restarts at this point with the new subtitle setting."
+UNAVAILABLE = "Subtitles cannot be changed on this stream right now."
+
+
+class HeadlessSubtitlesMixin:
+    """Picker status and the commands that restart the cast with another choice."""
+
+    def _subtitle_choices(self, item: str | None) -> tuple[dict, list[dict]] | None:
+        """The port's cached view and its opaque picker rows, bound to this LOAD."""
+        view = self.owner.subtitle_view(item) if item else None
+        if view is None:
+            return None
+        rows = [{"kind": "subtitle", "index": row["index"], "language": row["label"],
+                 "codec": row.get("codec", ""), "forced": row.get("forced", False)}
+                for row in view["rows"]]
+        return view, rows
+
+    def _subtitle_status(self, item: str | None) -> dict:
+        choices = self._subtitle_choices(item)
+        if choices is None:
+            return {}
+        view, rows = choices
+        generation = getattr(self.owner, "_load_generation", 0)
+        selected = track_choices.track_id(item, generation, "subtitle", view["selected"])
+        published = track_choices.describe(item, generation, rows,
+                                           selected={"subtitle": selected})["subtitle"]
+        showing = view["selected"] != OFF
+        return {"subtitle_tracks": published, "selected_subtitle_track": selected,
+                "subtitle_explicit_off": True, "can_select_subtitle_track": True,
+                "can_delay_subtitles": showing, "can_toggle_subtitles": len(rows) > 1}
+
+    def _subtitle_command(self, operation: str, payload: dict) -> str:
+        item = self.owner.room.snapshot()["playback"]["item"]
+        choices = self._subtitle_choices(item)
+        if choices is None:
+            raise PortalRequestError(409, UNAVAILABLE)
+        view, rows = choices
+        args: dict = {"toggle": True}
+        delay = None
+        if operation == "subtitle_track":
+            generation = getattr(self.owner, "_load_generation", 0)
+            index, reason = track_choices.resolve(item, generation, rows, "subtitle",
+                                                  payload.get("track_id"), True)
+            if index is None or index == -1:
+                raise PortalRequestError(409, reason or "Choose a subtitle track from the list.")
+            args = {"index": index}
+        elif operation == "subtitle_delay":
+            direction = payload.get("value")
+            if type(direction) is not int or direction not in (-1, 0, 1):
+                raise PortalRequestError(400, "Subtitle timing requires earlier, later or reset")
+            delay = 0 if direction == 0 else subtitle_delay.step(view["delay_ms"], direction)
+            if delay == view["delay_ms"]:
+                return f"Subtitle delay is already {subtitle_delay.label(delay)}."
+            args = {"delay_ms": delay}
+        reply = self.owner.handle("subtitles", args, load_wait=2.5)
+        self._publish_portal_status()
+        if not reply.get("accepted"):
+            raise PortalRequestError(409, "The TV or speaker is still starting this. Try again in a moment."
+                                     if reply.get("reason") == "loading" else UNAVAILABLE)
+        if delay is not None:
+            subtitle_delay.put(self.cfg, item, delay)
+            self._save(self.cfg)
+            return f"Subtitle delay {subtitle_delay.label(delay)}. {RESTARTING}"
+        return RESTARTING

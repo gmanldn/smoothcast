@@ -1236,7 +1236,7 @@ def test_home_is_media_first_without_duplicate_receiver_card():
                  "queue", "queueCount", "homePeople", "roomInvite",
                  "advancedPanel", "localLivePanel", "homeYoutube", "homeMagnet"):
         assert name in page.ids
-    assert ("details", {"id": "castEntry", "class": "help"}) in page.elements
+    assert ("details", {"id": "castEntry", "class": "home-card help"}) in page.elements
     assert any(tag == "details" and attrs.get("class") == "home-card"
                for tag, attrs in page.elements)
 

@@ -120,3 +120,71 @@ CSS += r"""
   background:var(--card);color:var(--danger);border:1px solid var(--danger);
 }
 """
+
+# Owner #9367: the playback identity, not a pinned transfer or selection, owns
+# the current tint. When playback is absent, distinguish the first accepted
+# waiting item without changing its truthful "Up next" label.
+CSS += r"""
+#queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[aria-current="true"],
+#queuePanel #queue>.queue-item.pinned[aria-current="true"],
+#queuePanel #queue:not(:has(>.queue-item[aria-current="true"]))>.queue-item[data-queue-id]:not(.pinned):nth-child(1 of .queue-item[data-queue-id]:not(.pinned)){
+  background:color-mix(in srgb,var(--info) 16%,var(--input));
+  border-color:var(--accent);
+  box-shadow:inset 3px 0 var(--accent);
+}
+@media(forced-colors:active){
+  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)[aria-current="true"],
+  #queuePanel #queue>.queue-item.pinned[aria-current="true"],
+  #queuePanel #queue:not(:has(>.queue-item[aria-current="true"]))>.queue-item[data-queue-id]:not(.pinned):nth-child(1 of .queue-item[data-queue-id]:not(.pinned)){
+    background:Canvas;border-color:Highlight;box-shadow:none;
+    border-inline-start:3px solid Highlight;
+  }
+}
+#queuePanel #queueContribution>#linkAcquisition:not([hidden]){
+  grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);
+  gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center;
+  padding:var(--sc-space-xs) var(--sc-space-sm);margin:0;
+  border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);
+}
+#queuePanel #linkAcquisition[hidden]{display:none}
+#queuePanel #linkAcquisition :is(#linkHeading,#linkAvailability,#linkFeedback){margin:0;min-width:0;overflow-wrap:anywhere}
+#queuePanel #linkAcquisition #linkHeading{font-size:1rem}
+#queuePanel #linkAcquisition #linkForm{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--sc-space-xs) var(--sc-space-sm);align-items:center;margin:0}
+#queuePanel #linkAcquisition #linkForm>label[for="linkInput"],
+#queuePanel #linkAcquisition #linkForm>#linkInput,
+#queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:1/-1;margin:0;min-width:0;max-width:100%}
+#queuePanel #linkAcquisition #linkForm>#linkSubmit{width:100%;min-height:44px;white-space:normal}
+#queuePanel #linkAcquisition #linkFeedback{grid-column:1/-1}
+#queuePanel #linkAcquisition #linkFeedback:empty{display:none}
+@container queue-pane (min-width:820px) and (min-width:52rem){
+  #queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:auto minmax(0,1fr)}
+  #queuePanel #linkAcquisition #linkForm{grid-template-columns:auto minmax(0,1fr) auto}
+  #queuePanel #linkAcquisition #linkForm>label[for="linkInput"],
+  #queuePanel #linkAcquisition #linkForm>#linkInput,
+  #queuePanel #linkAcquisition #linkForm>#linkSubmit{grid-column:auto}
+  #queuePanel #linkAcquisition #linkForm>#linkSubmit{width:auto}
+}
+#queueAddDialog{width:min(94vw,64rem);padding:var(--sc-space-md)}
+#queueAddDialog h3{margin:0 0 var(--sc-space-xs)}
+#queueAddDialog #queueAddIntro{margin:0;line-height:1.35}
+#queueAddDialog .queue-add-options{gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}
+#queueAddDialog .queue-add-option{gap:var(--sc-space-xs)}
+#queueAddDialog .queue-add-options p{font-size:.88rem;line-height:1.4}
+@media(min-width:720px) and (min-width:45rem){
+  #queueAddDialog .queue-add-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #queueAddDialog #queueAddCancel{display:block;width:auto;min-width:8rem;margin-left:auto}
+}
+"""
+
+# Owner #9376: reversible, draft-preserving disclosure.
+CSS += r"""
+#queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:minmax(0,1fr) auto}
+#queuePanel #linkAcquisition>#linkHeading{grid-column:1;grid-row:1}
+#queuePanel #linkAcquisition>#linkDismiss{grid-column:2;grid-row:1;min-width:44px;min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#queuePanel #linkAcquisition>#linkAvailability{grid-column:1/-1;grid-row:2}
+@container queue-pane (min-width:820px) and (min-width:52rem){
+  #queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:auto minmax(0,1fr) auto}
+  #queuePanel #linkAcquisition>#linkAvailability{grid-column:2;grid-row:1}
+  #queuePanel #linkAcquisition>#linkDismiss{grid-column:3}
+}
+"""
