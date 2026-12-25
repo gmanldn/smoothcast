@@ -39,7 +39,6 @@ from receiver_status_feed import (
 )
 
 FINISHED, FAILED, LOST = "finished", "failed", "lost"
-SHORT_SETTLE = 15.0  # an advert's video resumes well within this
 MISS_LIMIT = 3          # consecutive unavailable reads before the receiver counts as lost
 
 
@@ -152,11 +151,6 @@ class ReceiverWatch(HeldEndMixin):
     @property
     def item(self) -> str | None:
         return self._item
-
-    @property
-    def short_end_held(self) -> bool:
-        """A status that settles a held short clip may never be pushed: keep reading."""
-        return self._item is not None and self._short_since is not None
 
     def arm(self, item: str, *, generation: int | None = None,
             require_content_identity: bool = False) -> None:
@@ -363,34 +357,6 @@ class ReceiverWatch(HeldEndMixin):
         elif reason in ("", "INTERRUPTED"):
             return self._idle_event({"idle_reason": "FINISHED"})
         return self._idle_event(info)
-
-    def _short_end(self, video: str, identity: tuple | None, info: dict,
-                   state: str) -> tuple[bool, WatchEvent | None]:
-        """A finished short clip of unknown length is an advert or the whole video (#9710).
-        Our video resuming says advert; another video, or idle for long enough, says the
-        video. Returns whether this status was consumed, and the outcome if settled."""
-        mine = self._youtube_session
-        reason = str(info.get("idle_reason") or "").upper()
-        same_app = info.get("app_id") == native_youtube.APP and info.get("receiver_session_id") == mine[1]
-        finishing = (state == "IDLE" and reason == "FINISHED" and identity in (None, mine)
-                     and self._head.short_clip(info))
-        if self._short_since is None:
-            if not (finishing and same_app):
-                return False, None
-            self._short_since = self._head.clock()
-            return True, None
-        other = identity is not None and identity[0] != video and identity[1] == mine[1]
-        idle = same_app and state == "IDLE" and reason in ("", "FINISHED", "INTERRUPTED") and (
-            identity is None or identity == mine)
-        if idle and self._head.clock() - self._short_since < SHORT_SETTLE:
-            return True, None
-        if other or idle:
-            event = self._idle_event({"idle_reason": "FINISHED"})
-            return True, replace(event, ran_out=True) if event.kind == FINISHED else event
-        if same_app and identity is None and state != "IDLE":
-            return True, None  # still loading whatever comes next
-        self._short_since = None
-        return False, None
 
     def _observe_youtube(self, info: dict | None) -> None:
         self._youtube_advert = self._head.advert(info or {})
