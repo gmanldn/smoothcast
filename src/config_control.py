@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from collections import deque
 from copy import deepcopy
-from contextlib import contextmanager
-import errno
 import json
 import math
 import os
@@ -17,7 +15,7 @@ import shutil
 import stat
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 import aspect_override
 import parametric_eq
 import picture_adjustments
@@ -228,7 +226,6 @@ _PROTECTED: set[str] = set()
 _CORRUPT_BACKED_UP: set[str] = set()
 _STATE_LOCK = threading.RLock()
 _BASELINES: dict[str, dict] = {}
-_FILE_LOCKS: dict[str, threading.RLock] = {}
 _MISSING = object()
 
 
@@ -236,55 +233,14 @@ def _path_key(path: Path) -> str:
     return str(path.resolve())
 
 
+#: The writers' lock lives in the leaf reader module so both can take it without a cycle.
+_advisory_lock = config_read.advisory_lock
+
+
 def _remember(path: Path, cfg: dict) -> dict:
     with _STATE_LOCK:
         _BASELINES[_path_key(path)] = deepcopy(cfg)
     return cfg
-
-
-@contextmanager
-def _advisory_lock(path: Path) -> Iterator[None]:
-    """Serialize writers across threads and processes on all supported OSes."""
-    key = _path_key(path)
-    with _STATE_LOCK:
-        thread_lock = _FILE_LOCKS.setdefault(key, threading.RLock())
-    with thread_lock:
-        lock_path = path.with_name(path.name + ".lock")
-        lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a+b") as lock_file:
-            if os.name == "nt":
-                import msvcrt
-
-                deadline = time.monotonic() + 30
-                while True:
-                    # No data is ever read or written in the lock file, so lock byte 0 even
-                    # while the file is empty (Windows allows locking past EOF). Writing a
-                    # seed byte raced: two first-time writers both appended, and the loser's
-                    # write landed on the byte the winner had locked, a mandatory-lock
-                    # PermissionError that save_file reported as a refused save (#2142).
-                    lock_file.seek(0)
-                    try:
-                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError as exc:
-                        if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                            raise
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError("timed out locking SmoothCast settings") from exc
-                        time.sleep(0.01)
-                try:
-                    yield
-                finally:
-                    lock_file.seek(0)
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 #: Windows reports a transient PermissionError while another process has just
@@ -318,6 +274,25 @@ def _read_text_retrying(path: Path) -> str:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, 0.05)
+
+
+def read_settled_text(path: Path) -> str:
+    """The settings text, never reporting a file that is mid-replace as absent.
+
+    Windows can raise ``FileNotFoundError`` for a reader while a peer replaces the
+    file (#9342). Every writer replaces under the sidecar lock, so absence is only
+    real once confirmed under that lock. No sidecar means nothing was ever saved:
+    report absent at once and create nothing. A writer that keeps the lock past the
+    bound raises ``TimeoutError`` (unreadable, not absent). Never call this while
+    holding the lock.
+    """
+    try:
+        return _read_text_retrying(path)
+    except FileNotFoundError:
+        if not path.with_name(path.name + ".lock").exists():
+            raise
+    with _advisory_lock(path, config_read.SETTLE_TIMEOUT_S):
+        return _read_text_retrying(path)
 
 
 def _read_object(path: Path) -> dict | None:
@@ -452,7 +427,7 @@ def load_file(path: Path, defaults: dict) -> dict:
         _PROTECTED.discard(key)
         _CORRUPT_BACKED_UP.discard(key)
     try:
-        raw = json.loads(_read_text_retrying(path))
+        raw = json.loads(read_settled_text(path))
     except FileNotFoundError:
         return _remember(path, sanitise_config({}, defaults))
     except OSError:

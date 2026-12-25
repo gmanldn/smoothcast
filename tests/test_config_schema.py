@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import config_control as cc
 import config_persistence
+import config_read
 
 DEFAULTS = {"schema_version": 1, "quality": "balanced", "audio_gain": 6.0}
 
@@ -165,7 +166,7 @@ class ConfigSchemaTests(unittest.TestCase):
         gate.wait(timeout=20)
         while any(worker.is_alive() for worker in workers):
             try:
-                text = self.path.read_text(encoding="utf-8")
+                text = cc.read_settled_text(self.path)
             except PermissionError:
                 # Windows can briefly refuse to open a file a peer is replacing; that is
                 # not a partial read. Invalid JSON below still fails the test.
@@ -177,6 +178,70 @@ class ConfigSchemaTests(unittest.TestCase):
             self.assertEqual(worker.exitcode, 0)
         final = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual((final["left"], final["right"]), (200, 200))
+
+    def _mid_replace(self):
+        """Hold the writer lock with config.json gone, as a Windows reader can see it (#9342)."""
+        saved = {"schema_version": cc.SCHEMA_VERSION, "quality": "high", "audio_gain": 3.0}
+        self.assertTrue(cc.save_file(self.path, saved))
+        payload = self.path.read_bytes()
+        gone, finish = threading.Event(), threading.Event()
+
+        def writer():
+            with cc._advisory_lock(self.path):
+                self.path.unlink()
+                gone.set()
+                finish.wait(20)
+                self.path.write_bytes(payload)
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        self.addCleanup(thread.join, 20)
+        self.addCleanup(finish.set)
+        self.assertTrue(gone.wait(20))
+        return finish
+
+    def test_load_waits_for_a_replace_instead_of_returning_defaults(self):
+        finish = self._mid_replace()
+        real_lock = cc._advisory_lock
+
+        def lock_then_release(path, timeout=None):
+            finish.set()  # the reader reached the lock: let the writer put the file back
+            return real_lock(path, timeout)
+
+        with mock.patch.object(cc, "_advisory_lock", lock_then_release):
+            cfg = cc.load_file(self.path, DEFAULTS)
+        self.assertEqual((cfg["quality"], cfg["audio_gain"]), ("high", 3.0))
+        cfg["audio_gain"] = 9.0
+        self.assertTrue(cc.save_file(self.path, cfg))
+        disk = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual((disk["quality"], disk["audio_gain"]), ("high", 9.0))
+
+    def test_replace_outlasting_the_bound_is_unreadable_not_absent(self):
+        finish = self._mid_replace()
+        with mock.patch.object(config_read, "SETTLE_TIMEOUT_S", 0.05):
+            cc.load_file(self.path, DEFAULTS)
+        finish.set()
+        self.assertFalse(cc.save_file(self.path, dict(DEFAULTS, audio_gain=1.0)))
+        self.assertIn("protected", cc.last_save_error())
+
+    def test_small_policy_read_waits_for_a_replace(self):
+        finish = self._mid_replace()
+        real_lock = config_read.advisory_lock
+
+        def lock_then_release(path, timeout=None):
+            finish.set()
+            return real_lock(path, timeout)
+
+        with mock.patch.object(config_read, "advisory_lock", lock_then_release):
+            self.assertEqual(config_read.read_config(self.path)["quality"], "high")
+
+    def test_genuinely_missing_file_is_still_absent(self):
+        self.assertEqual(cc.load_file(self.path, DEFAULTS)["quality"], "balanced")
+        self.assertEqual(list(self.path.parent.iterdir()), [])  # no sidecar, no side effects
+        self.assertTrue(cc.save_file(self.path, dict(DEFAULTS)))
+        self.path.unlink()  # deleted by the user, sidecar left behind
+        self.assertEqual(cc.load_file(self.path, DEFAULTS)["quality"], "balanced")
+        self.assertTrue(cc.save_file(self.path, dict(DEFAULTS, quality="high")))
 
     def test_debounced_writer_coalesces_updates_off_the_calling_thread(self):
         writes = []
