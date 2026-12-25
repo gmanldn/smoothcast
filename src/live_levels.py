@@ -369,7 +369,9 @@ class SessionMeter:
     """
 
     def __init__(self, levels_factory=Levels) -> None:
-        self._factory, self._levels, self._session = levels_factory, None, None
+        self._factory = levels_factory
+        self._levels: Levels | None = None
+        self._session: object = None
         self._lock = threading.Lock()
 
     def start(self, path: object, session: object) -> None:
@@ -399,7 +401,8 @@ class SessionMeter:
             if session is None or session is not self._session:
                 return
             levels, self._levels, self._session = self._levels, None, None
-        levels.stop()
+        if levels is not None:
+            levels.stop()
 
     def view(self, session: object, position: object, *, paused: bool) -> dict | None:
         with self._lock:
