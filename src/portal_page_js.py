@@ -2299,19 +2299,21 @@ function renderHostSettings(values){
 // Sound controls are shared with guests; the server refuses a guest write to anything else.
 const GUEST_AUDIO_KEY=/^(audio|compressor_|ducking_db$|subtitle_boost_db$|music_autogain$|strip_|eq_|preferred_audio_languages$|language_overrides$)/;
 let hostSettingsGuest=false;
-const audioControlsOpen=gate=>!!gate&&(!gate.hidden||gate.dataset?.guestAudio==="1");
-async function loadHostSettings(guest=hostSettingsGuest){
+async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===false){
   if((hostSettingsLoaded&&guest===hostSettingsGuest)||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
   hostSettingsLoading=true;
   try{
-    const response=await fetch(guest?"/api/settings/shared":"/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const options={credentials:"same-origin",cache:"no-store",headers:clientHeaders};
+    const response=guest?await fetch("/api/settings/shared",options):await fetch("/api/settings",options);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Host settings are unavailable");
-    renderHostSettings(guest?Object.fromEntries(Object.entries(data.settings||{}).filter(([key])=>GUEST_AUDIO_KEY.test(key))):data.settings);
+    if(guest)renderHostSettings(Object.fromEntries(Object.entries(data.settings||{}).filter(([key])=>GUEST_AUDIO_KEY.test(key))));
+    else renderHostSettings(data.settings);
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
     hostSettingsGuest=guest;
-    if(controls){controls.dataset.guestAudio=guest?"1":"";controls.hidden=guest}
-    if(guest){hostSettingsLoaded=true;window.scAudioTabSync?.();return}
+    if(controls?.dataset)controls.dataset.guestAudio=guest?"1":"";
+    if(guest){if(controls)controls.hidden=true;hostSettingsLoaded=true;window.scAudioTabSync?.();return}
+    if(controls)controls.hidden=false;
     if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
     const storage=$("hostStorageReadout"),path=$("hostStoragePath");
     if(storage&&path&&typeof data.settings.storage_folder==="string"){
@@ -2321,11 +2323,12 @@ async function loadHostSettings(guest=hostSettingsGuest){
   }catch(error){
     // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus"),host=lastRoom?.can_rename===true;
-    if(controls){controls.hidden=!host;controls.dataset.guestAudio=""}
+    if(controls){controls.hidden=!host;if(controls.dataset)controls.dataset.guestAudio=""}
     if(host&&status)status.textContent=(error.message||"Host settings are unavailable")+". Retrying shortly…";
     hostSettingsRetryAt=Date.now()+10000;
   }finally{hostSettingsLoading=false}
 }
+window.scLoadGuestAudio=()=>loadHostSettings(true);
 async function saveHostSetting(key,input){
   if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
   const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
@@ -2353,7 +2356,7 @@ async function saveHostSetting(key,input){
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{
   const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!audioControlsOpen(gate)||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
   const names=["threshold_db","ratio","attack_ms","release_ms","knee_db","mix","makeup_db","output_gain_db"];
   const keys=["audio","compressor_preset",...names.map(n=>"compressor_"+n)];
   const inputs=keys.map(k=>$("hostSetting-"+k));
@@ -2367,7 +2370,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
   window.scAudioTabSync?.();
   try{
     const data=await post("/api/settings",{key:"compressor_preset",value:snapshot});
-    if(csrf!==session||stalePage||!audioControlsOpen(gate))return false;
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1")))return false;
     const settings=data.settings;
     if(!settings||settings.compressor_preset!=="custom"||
        names.some(n=>settings["compressor_"+n]!==snapshot.parameters[n]))throw Error("Compressor restore not confirmed");
@@ -2375,7 +2378,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     if(status)status.textContent="Saved compressor snapshot. Applies from the next cast.";
     return true;
   }catch(error){
-    if(csrf===session&&!stalePage&&audioControlsOpen(gate)){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       // A conflict or lost response may mean the saved state changed. Refresh, never replay a write.
       hostSettingsLoaded=false;
       await loadHostSettings();
@@ -2384,7 +2387,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     return false;
   }finally{
     compressorRestorePending=false;
-    if(csrf===session&&!stalePage&&audioControlsOpen(gate)&&hostSettingsLoaded){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded){
       for(const input of inputs)input.disabled=false;
     }
     window.scAudioTabSync?.();
@@ -2393,7 +2396,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
 // EQ snapshots include the dormant custom curve even while a factory preset is selected.
 window.scReadEqSnapshot=()=>{
   const gate=$("hostSettingsControls");
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||!audioControlsOpen(gate)||
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||
     hostSettingsWrites||compressorRestorePending||eqRestorePending||!confirmedEq)return null;
   const inputs=["eq_preset","eq_bands","eq_bypass"].map(k=>$("hostSetting-"+k));
   if(inputs.some(n=>!n||n.disabled||!n.dataset.bound))return null;
@@ -2416,21 +2419,21 @@ window.scRestoreEqSnapshot=async snapshot=>{
   window.scAudioTabSync?.();window.scVideoTabSync?.();
   try{
     const data=await post("/api/settings",{key:"eq_preset",value:{state:{...state},expected:current}});
-    if(csrf!==session||stalePage||!audioControlsOpen(gate)){confirmedEq=null;hostSettingsLoaded=false;return false}
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){confirmedEq=null;hostSettingsLoaded=false;return false}
     if(!sameEqState(eqStateFromSettings(data.settings),state))throw Error("EQ restore not confirmed");
     renderHostSettings(data.settings);
     if(status)status.textContent="Saved EQ snapshot. Applies from the next cast.";
     return true;
   }catch(error){
     confirmedEq=null;hostSettingsLoaded=false;
-    if(csrf===session&&!stalePage&&audioControlsOpen(gate)){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       await loadHostSettings();
       if(status)status.textContent=error.message||"Could not restore EQ settings.";
     }
     return false;
   }finally{
     eqRestorePending=false;
-    if(csrf===session&&!stalePage&&audioControlsOpen(gate)&&hostSettingsLoaded&&confirmedEq){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded&&confirmedEq){
       for(const input of locked)input.disabled=false;
     }
     window.scAudioTabSync?.();window.scVideoTabSync?.();
@@ -2609,7 +2612,7 @@ function renderRoomIdentity(room){
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
-  void loadHostSettings(!canRename);
+  if(canRename)void loadHostSettings();else void window.scLoadGuestAudio?.();
   const magnetSettings=$("magnetSettingsPanel");
   if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;void window.scLoadSharedFind?.()}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
