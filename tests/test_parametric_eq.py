@@ -48,7 +48,8 @@ def test_presets_have_at_least_six_bands_and_each_type_builds_its_filter():
         assert eq.MIN_BANDS <= len(bands) <= eq.MAX_BANDS
     custom = [eq.band("highpass", 100), eq.band("lowpass", 8000), eq.band("lowshelf", 150, 4),
               eq.band("highshelf", 6000, -3), eq.band("peak", 1000, 6, 2), eq.band("peak", 3000, 0, 1, on=False)]
-    args = eq.filter_args("custom", custom)
+    prefix, *args = eq.filter_args("custom", custom)
+    assert prefix == eq.HEADROOM_FORMAT
     assert args[0] == "volume=-6.0dB" and eq.headroom_db("custom", custom) == -6.0
     assert args[1:3] == ["highpass=f=100.0:p=1", "highpass=f=100.0:t=q:w=1.000"]
     assert args[3:5] == ["lowpass=f=8000.0:p=1", "lowpass=f=8000.0:t=q:w=1.000"]
@@ -141,7 +142,7 @@ def test_modelled_response_matches_ffmpeg_for_every_band_type():
 def test_pass_filters_have_18_db_octave_slope_and_minus_three_db_corner(kind):
     band = eq.band(kind, 1000)
     args = eq.filter_args("custom", [band] + [eq.band()] * 5)
-    assert args == [f"{kind}=f=1000.0:p=1", f"{kind}=f=1000.0:t=q:w=1.000"]
+    assert args == [eq.HEADROOM_FORMAT, f"{kind}=f=1000.0:p=1", f"{kind}=f=1000.0:t=q:w=1.000"]
     corner = _gain_db(args, 1000)
     one_octave = _gain_db(args, 500 if kind == "highpass" else 2000)
     assert abs(corner + 3.0) < 0.7
@@ -257,7 +258,7 @@ def test_headroom_bound_holds_when_the_chain_is_evaluated_at_other_sample_rates(
 def test_disjoint_boosts_keep_the_single_largest_boost_preamp():
     bands = [eq.band("peak", 100, 6, 8.0), eq.band("peak", 8000, 6, 8.0)] + [eq.band("peak", 1000, 0)] * 4
     assert eq.headroom_db("custom", bands) == -6.0
-    assert eq.filter_args("custom", bands)[0] == "volume=-6.0dB"
+    assert eq.filter_args("custom", bands)[1] == "volume=-6.0dB"
 
 
 def test_headroom_calculation_is_bounded_and_shared_by_display_and_encoder():
@@ -268,7 +269,7 @@ def test_headroom_calculation_is_bounded_and_shared_by_display_and_encoder():
         eq.filter_args("custom", bands)
     assert time.perf_counter() - start < 2.0
     shown = eq.headroom_db("custom", bands)
-    assert eq.filter_args("custom", bands)[0] == f"volume={shown:.1f}dB"
+    assert eq.filter_args("custom", bands)[1] == f"volume={shown:.1f}dB"
     assert eq.response_db([1000], "custom", bands)[0] <= 0.1
 
 
@@ -308,7 +309,7 @@ def test_disabled_zero_and_malformed_bands_add_no_attenuation():
             eq.band("peak", 1000, 0, 2), {"type": "peak", "freq": "x", "gain": None, "q": float("nan")},
             {"gain": float("inf")}, None, "bad"]
     assert eq.headroom_db("custom", junk) <= 0.0
-    assert eq.filter_args("custom", junk)[0].startswith("volume=-")
+    assert eq.filter_args("custom", junk)[1].startswith("volume=-")
     assert eq.headroom_db("custom", [eq.band("peak", 1000, 6, 2)] + [eq.band("peak", 1000, 0)] * 5) == -6.0
     assert eq.headroom_db("custom", junk[:1] + junk[1:3] * 2 + [eq.band("peak", 1000, 0)] * 2) == -6.0
 
@@ -411,7 +412,7 @@ def test_eq_bands_survive_config_sanitising_and_damage_is_dropped():
 def test_headroom_uses_emitted_gain_precision_for_stacked_fractional_bands(gain, expected):
     bands = [eq.band("peak", 1000, gain, 1)] * 10
     assert eq.headroom_db("custom", bands) == expected
-    assert eq.filter_args("custom", bands)[0] == f"volume={expected:.1f}dB"
+    assert eq.filter_args("custom", bands)[1] == f"volume={expected:.1f}dB"
     assert abs(eq.response_db([1000], "custom", bands)[0]) < 0.001
     assert bands[0]["gain"] == gain  # editor/persistence retain the requested value
 
@@ -431,4 +432,24 @@ def test_fractional_stacked_boost_is_compensated_in_real_decoded_audio():
     chain = eq.filter_args("custom", bands)
     assert abs(_gain_db(chain, 1000)) < 0.05
     # Mutation control: previous preamp used raw gains, leaving +0.4 dB.
-    assert _gain_db(["volume=-0.6dB", *chain[1:]], 1000) > 0.3
+    assert _gain_db([chain[0], "volume=-0.6dB", *chain[2:]], 1000) > 0.3
+
+
+def _clip_log(chain) -> str:
+    """FFmpeg warnings for a hot 16-bit tone through ``chain``; audio is discarded."""
+    source = f"aevalsrc=0.8*sin(2*PI*1000*t):s={RATE}:d=1,aformat=sample_fmts=s16"
+    return subprocess.run(["ffmpeg", "-v", "warning", "-nostdin", "-f", "lavfi", "-i", source,
+                           "-af", ",".join(chain), "-f", "null", "-"],
+                          capture_output=True, text=True, check=True, timeout=20).stderr
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("kind,freq", [("peak", 1000), ("lowshelf", 4000), ("highshelf", 250)])
+@pytest.mark.parametrize("limiter", [True, False])
+def test_boosted_eq_never_clips_16_bit_input_inside_the_biquads(monkeypatch, kind, freq, limiter):
+    monkeypatch.setattr(eq, "DRIVE_DB", 12.0)  # the shipped drive: the whole boost is let through
+    bands = [eq.band(kind, freq, 12, 0.707)] + [eq.band(on=False)] * 5
+    chain = eq.filter_args("custom", bands, limiter=limiter)
+    assert "clipping" not in _clip_log(chain)
+    # Mutation control: without the float prefix the same chain clips.
+    assert "clipping" in _clip_log([part for part in chain if part != eq.HEADROOM_FORMAT])
