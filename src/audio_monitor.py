@@ -85,6 +85,8 @@ class LevelSample:
     # Per-channel output sample peaks (dBFS); None when astats did not report them.
     out_peak_l: float | None = None
     out_peak_r: float | None = None
+    # RMS of the chain with its dynamics stages bypassed (static gains kept); None without one.
+    ref_rms: float | None = None
 
     @property
     def gain_db(self) -> float:
@@ -192,6 +194,7 @@ class AudioMonitor:
         self._scope: task_runtime.Scope | None = None
         self._rin: _Reader | None = None
         self._rout: _Reader | None = None
+        self._rref: _Reader | None = None
         self._dir: pathlib.Path | None = None
         self._lock = threading.Lock()
         self._offset = 0.0
@@ -209,19 +212,24 @@ class AudioMonitor:
         self._out_peak: array.array = array.array("f")
         self._out_pl: array.array = array.array("f")
         self._out_pr: array.array = array.array("f")
+        self._ref_rms: array.array = array.array("f")
 
     # ---- lifecycle ----
 
-    def start(self, media_path, chain, *, offset: float = 0.0, audio_track_index: int = 0) -> None:
+    def start(self, media_path, chain, *, offset: float = 0.0, audio_track_index: int = 0,
+              reference=None) -> None:
+        """``reference`` is ``chain`` with dynamics bypassed; measuring it gives real gain reduction."""
         self.stop()
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
-                    self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr):
+                    self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr,
+                    self._ref_rms):
             del seq[:]
         directory = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
         self._dir = directory
         in_path = directory / "in.txt"
         out_path = directory / "out.txt"
+        ref_path = directory / "ref.txt"
         try:
             chain_str = ",".join(chain) if chain else "anull"
             # Split the decoded stereo stream: [a] measures the untouched source,
@@ -229,19 +237,25 @@ class AudioMonitor:
             # gives both branches identical windowing so their records align 1:1.
             track = audio_track_index if type(audio_track_index) is int and audio_track_index >= 0 else 0
             filter_complex = (
-                f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[a][b];"
+                f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                f"asplit={2 if reference is None else 3}[a][b]{'' if reference is None else '[c]'};"
                 f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
                 f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
                 f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
                 f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
             )
+            if reference is not None:
+                filter_complex += (
+                    f";[c]{','.join(reference) or 'anull'},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                    f"ametadata=mode=print:file={_filter_path(ref_path)}:direct=1[o3]")
             args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
             if self._offset > 0:
                 args += ["-ss", f"{self._offset:.3f}"]
             args += [
                 "-i", str(media_path),
                 "-filter_complex", filter_complex,
-                "-map", "[o1]", "-map", "[o2]", "-f", "null", "-",
+                "-map", "[o1]", "-map", "[o2]",
+                *([] if reference is None else ["-map", "[o3]"]), "-f", "null", "-",
             ]
             self._stderr_tail = ""
             self._stderr_file = directory / "err.txt"
@@ -259,6 +273,7 @@ class AudioMonitor:
             raise
         self._rin = _Reader(in_path)
         self._rout = _Reader(out_path)
+        self._rref = None if reference is None else _Reader(ref_path)
         runtime = task_runtime.shared()
         scope = runtime.scope()
         self._scope = scope
@@ -275,17 +290,20 @@ class AudioMonitor:
                 done = proc is not None and proc.poll() is not None
                 read_in = self._rin.poll() if self._rin is not None else False
                 read_out = self._rout.poll() if self._rout is not None else False
+                read_ref = self._rref.poll() if self._rref is not None else False
                 self._pair()
                 if done:
                     # A fast decoder can exit with many chunks still unread.
                     # Pair each bounded batch and check cancellation on every
                     # iteration; only finalise records after both reach EOF.
-                    if read_in or read_out:
+                    if read_in or read_out or read_ref:
                         continue
                     if self._rin is not None:
                         self._rin.finish()
                     if self._rout is not None:
                         self._rout.finish()
+                    if self._rref is not None:
+                        self._rref.finish()
                     self._pair()
                     return
                 scope.wait(0.05)
@@ -295,7 +313,8 @@ class AudioMonitor:
     def _pair(self) -> None:
         rin = self._rin.records if self._rin else []
         rout = self._rout.records if self._rout else []
-        total = min(len(rin), len(rout))
+        rref = self._rref.records if self._rref else None
+        total = min(len(rin), len(rout), *(() if rref is None else (len(rref),)))
         if not total:
             return
         with self._lock:
@@ -314,11 +333,14 @@ class AudioMonitor:
                 # NaN marks "not reported" so the compact array stays typed.
                 self._out_pl.append(dst.get("pl", math.nan))
                 self._out_pr.append(dst.get("pr", math.nan))
+                self._ref_rms.append(math.nan if rref is None else rref[i].get("rms", FLOOR_DB))
             # Each record is now represented by compact arrays. Keeping both
             # branches' original dictionaries for an entire film wastes RAM.
             # Leave only unmatched frames for the next incremental pass.
             del rin[:total]
             del rout[:total]
+            if rref is not None:
+                del rref[:total]
 
     # ---- query ----
 
@@ -354,7 +376,18 @@ class AudioMonitor:
                 out_l=self._out_l[idx], out_r=self._out_r[idx],
                 out_peak_l=self._channel_peak(self._out_pl, idx),
                 out_peak_r=self._channel_peak(self._out_pr, idx),
+                ref_rms=self._channel_peak(self._ref_rms, idx),
             )
+
+    def series(self, position: float, step: float, count: int) -> list[LevelSample]:
+        """Samples from ``position`` every ``step`` seconds, up to the first unanalysed one."""
+        out: list[LevelSample] = []
+        for index in range(count):
+            sample = self.sample_at(position + index * step)
+            if sample is None:
+                break
+            out.append(sample)
+        return out
 
     @staticmethod
     def _channel_peak(values: array.array, idx: int) -> float | None:
@@ -391,6 +424,9 @@ class AudioMonitor:
         if self._rout is not None:
             self._rout.close()
             self._rout = None
+        if self._rref is not None:
+            self._rref.close()
+            self._rref = None
         self._cleanup()
 
     def stderr_tail(self) -> str:

@@ -17,6 +17,15 @@ needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not
 RATE = 48000
 
 
+@pytest.fixture(autouse=True)
+def _full_headroom(monkeypatch):
+    """This file checks the peak-bound maths, so the preamp offsets the whole boost here.
+
+    The shipped drive (boost let through into the limiter) is covered in test_live_meter_motion.py.
+    """
+    monkeypatch.setattr(eq, "DRIVE_DB", 0.0)
+
+
 def test_flat_bypass_and_zero_gain_emit_no_filter():
     assert eq.filter_args() == []
     assert eq.filter_args("speech", bypass=True) == []

@@ -1855,9 +1855,37 @@ function meterPaint(id,percent){
   el.style.setProperty("--peak",percent===null?"0%":percent+"%");
   el.classList.toggle("live",percent!==null);
 }
-function renderLevels(levels){
-  const box=$("masterLevels");if(!box)return;
+// The status feed is sparse (at most every 10 s while nothing changes), so each
+// reading carries the analysed windows that follow it; step through those in time
+// with playback. Measured audio only: past the last frame the meter holds still.
+let levelsAnim=null;
+function levelsFrame(l,row){
+  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction]=row;
+  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,clip_l:!!clip&&peakLeft>=-1,clip_r:!!clip&&peakRight>=-1};
+  if(l.dynamics&&net!==null){
+    out.dynamics={...l.dynamics,in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net};
+    if(reduction!==null)out.dynamics.gain_reduction_db=reduction;
+  }
+  return out;
+}
+function levelsStep(){
+  const a=levelsAnim;if(!a)return;
+  const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
+  if(index>=a.levels.frames.length)return;
+  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index]),say)}
+  a.timer=setTimeout(levelsStep,50);
+}
+function renderLevels(levels,status){
+  if(levelsAnim){clearTimeout(levelsAnim.timer);levelsAnim=null}
   const l=levels&&typeof levels==="object"?levels:null;
+  paintLevels(l,true);
+  if(l&&Array.isArray(l.frames)&&l.frames.length&&l.frame_s>0&&status&&status.state==="PLAYING"){
+    levelsAnim={levels:l,at:performance.now(),age:(Number(status.snapshot_age_ms)||0)/1000,rate:Number(status.rate)||1,index:-1};
+    levelsStep();
+  }
+}
+function paintLevels(l,say){
+  const box=$("masterLevels");if(!box)return;
   if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
@@ -1871,7 +1899,7 @@ function renderLevels(levels){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
 }
 
 // App presence is separate from actual playback and never changes transport.
@@ -1947,7 +1975,7 @@ function applyStatus(d){
     // normalised view. Queue admission, revisions and transfer receipts stay raw.
     const s=liveView(raw);
     renderStreamHealth(s.stream_health);
-    renderLevels(s.levels);
+    renderLevels(s.levels,s);
     syncScrubPreview(s);
     window.scLivePoster&&window.scLivePoster.update(s,csrf,clientHeaders);
     renderExternalCast(s);
