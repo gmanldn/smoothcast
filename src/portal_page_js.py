@@ -1303,17 +1303,6 @@ $("identifyExternal")?.addEventListener("click",async()=>{
   finally{externalAcquireBusy=false;button.disabled=!externalAcquire}
 });
 function updateLinkControls(){
-  function linkWorkerExplanation(kind){
-    const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
-    const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
-    if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
-    const local=prerequisites?.[kind],missing=[];
-    if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
-    if(local?.probe===false)missing.push("FFprobe");
-    if(local?.isolation===false)missing.push("isolated worker launcher");
-    if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
-    return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
-  }
   const search=$("youtubeSearch"),availability=$("youtubeAvailability");
   if(search&&availability){
     const ready=linkCapabilities.youtube_search??linkCapabilities.youtube;
@@ -1330,50 +1319,11 @@ function updateLinkControls(){
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
   const value=String(input.value||"").trim();
-  // Advisory preflight only; the server remains the validation/policy authority.
-  function classify(text){
-    const fail=message=>({kind:null,message});
-    if(!text)return {kind:null,message:""};
-    if(text.length>1500)return fail("This link is too long. Copy the video's share link instead.");
-    if(/[\s\x00-\x1f\x7f]/.test(text))return fail("Paste just one link, without surrounding text or spaces. For a title, use Find.");
-    const queryValues=(query,key)=>{
-      const fields=query.split("&");
-      if(fields.length>80)throw Error("Too many link parameters");
-      return fields.filter(Boolean).map(field=>{
-        const i=field.indexOf("="),decode=x=>decodeURIComponent(x.replace(/\+/g," "));
-        return i<0?[decode(field),""]:[decode(field.slice(0,i)),decode(field.slice(i+1))];
-      }).filter(pair=>pair[0]===key&&pair[1]).map(pair=>pair[1]);
-    };
-    try{
-      if(/^magnet:/i.test(text)){
-        const match=/^magnet:\?([^#]+)$/.exec(text);
-        if(match){
-          const xt=queryValues(match[1],"xt");
-          if(xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0]))return {kind:"magnet"};
-        }
-        return fail("This magnet is incomplete or unsupported. Copy a single BitTorrent v1 magnet from its source.");
-      }
-      const match=/^https:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#.*)?$/.exec(text);
-      if(match){
-        const host=match[1].toLowerCase().replace(/:443$/,""),path=match[2],query=match[3]||"";
-        const youtube=["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host);
-        if(youtube){
-          const ids=path==="/watch"&&host!=="youtu.be"?queryValues(query,"v"):[host==="youtu.be"?path.slice(1):path.startsWith("/shorts/")?path.slice(8):""];
-          if(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]))return {kind:"youtube"};
-          return fail("Choose one YouTube video or Short, then copy its Share link. Channel and playlist links are not supported.");
-        }
-        return fail("This website is not supported for downloads here. Use a YouTube video, magnet link, shared library or a file from your device.");
-      }
-      if(/^http:\/\//i.test(text))return fail("Use the secure HTTPS Share link from the video page.");
-      if(/^(?:www\.)?(?:youtube\.com|youtu\.be)\//i.test(text))return fail("Copy the complete YouTube Share link, including https://.");
-      return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
-    }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
-  }
-  const intent=classify(value),kind=intent.kind;
-  const sourceName=kind==="youtube"?"YouTube":"BitTorrent magnets";
+  const intent=classifyLink(value),kind=intent.kind;
   const native=kind==="youtube"&&linkCapabilities.youtube_playback===true;
+  const refusal=kind?linkRefusal(kind):"";
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
-  const allowed=native||!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
+  const allowed=!!kind&&!refusal;
   input.disabled=linkPosting;
   const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
@@ -1381,17 +1331,75 @@ function updateLinkControls(){
   if(native){
     label.textContent="Ready to queue for the TV's YouTube player (adverts may play); no download needed.";
   }else if(linkStorageAvailable===false){
-    label.textContent="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
+    label.textContent=LINK_STORAGE_BUSY;
   }else if(value&&!kind){
     label.textContent=intent.message;
-  }else if(kind&&!allowed){
-    label.textContent=sourceName+" unavailable in this room. "+linkWorkerExplanation(kind);
+  }else if(refusal){
+    label.textContent=refusal;
   }else if(kind){
-    label.textContent=sourceName+" recognised. Ready to request download; playback will not be interrupted.";
+    label.textContent=linkSourceName(kind)+" recognised. Ready to request download; playback will not be interrupted.";
   }else{
     label.textContent=sources.length?"Available: "+sources.join(" and ")+".":"Downloads are not ready. Ask the host to enable guest downloads in Settings → Shared room, or check the acquisition worker in Settings → Maintenance. You can still add files or use shared libraries.";
   }
   return !button.disabled;
+}
+// Advisory preflight only; the server remains the validation/policy authority.
+function classifyLink(text){
+  const fail=message=>({kind:null,message});
+  if(!text)return {kind:null,message:""};
+  if(text.length>1500)return fail("This link is too long. Copy the video's share link instead.");
+  if(/[\s\x00-\x1f\x7f]/.test(text))return fail("Paste just one link, without surrounding text or spaces. For a title, use Find.");
+  const queryValues=(query,key)=>{
+    const fields=query.split("&");
+    if(fields.length>80)throw Error("Too many link parameters");
+    return fields.filter(Boolean).map(field=>{
+      const i=field.indexOf("="),decode=x=>decodeURIComponent(x.replace(/\+/g," "));
+      return i<0?[decode(field),""]:[decode(field.slice(0,i)),decode(field.slice(i+1))];
+    }).filter(pair=>pair[0]===key&&pair[1]).map(pair=>pair[1]);
+  };
+  try{
+    if(/^magnet:/i.test(text)){
+      const match=/^magnet:\?([^#]+)$/.exec(text);
+      if(match){
+        const xt=queryValues(match[1],"xt");
+        if(xt.length===1&&/^urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})$/i.test(xt[0]))return {kind:"magnet"};
+      }
+      return fail("This magnet is incomplete or unsupported. Copy a single BitTorrent v1 magnet from its source.");
+    }
+    const match=/^https:\/\/([^/?#]+)([^?#]*)(?:\?([^#]*))?(?:#.*)?$/.exec(text);
+    if(match){
+      const host=match[1].toLowerCase().replace(/:443$/,""),path=match[2],query=match[3]||"";
+      const youtube=["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(host);
+      if(youtube){
+        const ids=path==="/watch"&&host!=="youtu.be"?queryValues(query,"v"):[host==="youtu.be"?path.slice(1):path.startsWith("/shorts/")?path.slice(8):""];
+        if(ids.length===1&&/^[A-Za-z0-9_-]{11}$/.test(ids[0]))return {kind:"youtube"};
+        return fail("Choose one YouTube video or Short, then copy its Share link. Channel and playlist links are not supported.");
+      }
+      return fail("This website is not supported for downloads here. Use a YouTube video, magnet link, shared library or a file from your device.");
+    }
+    if(/^http:\/\//i.test(text))return fail("Use the secure HTTPS Share link from the video page.");
+    if(/^(?:www\.)?(?:youtube\.com|youtu\.be)\//i.test(text))return fail("Copy the complete YouTube Share link, including https://.");
+    return fail("Looking for a title? Use Find. To add a download, paste a YouTube video or magnet link.");
+  }catch(_){return fail("The link contains invalid parameters. Copy a fresh Share link and try again.")}
+}
+function linkWorkerExplanation(kind){
+  const owner=typeof linkOwnerEnabled==="undefined"?null:linkOwnerEnabled;
+  const prerequisites=typeof linkLocalPrerequisites==="undefined"?null:linkLocalPrerequisites;
+  if(owner?.[kind]===false)return "Ask the host to enable guest downloads in Settings → Shared room on the SmoothCast computer.";
+  const local=prerequisites?.[kind],missing=[];
+  if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
+  if(local?.probe===false)missing.push("FFprobe");
+  if(local?.isolation===false)missing.push("isolated worker launcher");
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
+  return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
+}
+const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
+const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
+// Why this viewer cannot add this kind of link right now; empty when they can.
+function linkRefusal(kind){
+  if(kind==="youtube"&&linkCapabilities.youtube_playback===true)return "";
+  if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
+  return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
 }
 function renderLinkJobs(state){
   linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
@@ -1420,15 +1428,44 @@ if(linkForm&&typeof linkForm.addEventListener==="function"){
   linkForm.addEventListener("submit",async event=>{
     event.preventDefault();if(!updateLinkControls())return;
     const url=$("linkInput").value.trim();if(!url)return;
-    if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
-      native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
-    linkPosting=true;updateLinkControls();showError("linkFeedback","Sending to the SmoothCast computer…");
+    showError("linkFeedback","Sending to the SmoothCast computer…");
     try{
-      const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
-      $("linkInput").value="";linkAttempt=null;
-      showError("linkFeedback",result.message||"Download accepted");void refresh();
+      const message=await sendLink(url);
+      $("linkInput").value="";updateLinkControls();showError("linkFeedback",message);
     }catch(error){showError("linkFeedback",error.message)}
-    finally{linkPosting=false;updateLinkControls()}
+  });
+}
+// The one add route for a pasted link; the same request id is reused when the same link is retried.
+async function sendLink(url){
+  if(!linkAttempt||linkAttempt.url!==url)linkAttempt={url,id:"link-"+Date.now()+"-"+Math.random().toString(36).slice(2),
+    native:linkCapabilities.youtube_playback===true&&url.startsWith("https://")};
+  linkPosting=true;updateLinkControls();
+  try{
+    const result=await post(linkAttempt.native?"/api/link-jobs/playback":"/api/link-jobs",{url,request_id:linkAttempt.id});
+    linkAttempt=null;void refresh();
+    return result.message||"Download accepted";
+  }finally{linkPosting=false;updateLinkControls()}
+}
+// #9362: the Live pane's link box, beside Open. Same preflight and add route as the box in Up Next.
+const liveLinkForm=$("liveLinkForm");
+if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
+  const input=$("liveLinkInput"),status=$("liveLinkStatus");
+  const say=(text,bad)=>{
+    status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
+    input.setAttribute("aria-invalid",bad?"true":"false");
+  };
+  input.addEventListener("input",()=>say(""));
+  liveLinkForm.addEventListener("submit",async event=>{
+    event.preventDefault();if(linkPosting||stalePage)return;
+    let url=input.value.trim();
+    // Magnets copied with a long tracker list shrink to their canonical form (#9125).
+    if(url.length>1500)url=magnetFromText(url)||url;
+    const intent=classifyLink(url);
+    const problem=intent.kind?linkRefusal(intent.kind):intent.message||"Paste a YouTube video or magnet link first.";
+    if(problem){say(problem,true);input.focus();return}
+    say("Sending to the SmoothCast computer…");
+    try{const message=await sendLink(url);input.value="";say(message)}
+    catch(error){say(error.message,true)}
   });
 }
 let libraryCopySignature="";
@@ -2834,16 +2871,15 @@ function extraTransportEnvelope(action,state,seek,volume){
 }
 const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["seekForwardThirty","seek_forward30"],["toggleMute","mute"]];
 (function addSkipThirtyButtons(){
-  // Same group and fences as the 10 s buttons; created here so the room markup stays untouched.
-  const back=$("seekBackTen"),forward=$("seekForwardTen");
-  if(!back||!forward||$("seekBackThirty"))return;
+  // Same fences as the 10 s buttons beside the transport; these sit in the Looper (#9362).
+  const mute=$("toggleMute");
+  if(!mute||$("seekBackThirty"))return;
   const make=(id,label,spoken)=>{
     const b=document.createElement("button");
     b.id=id;b.type="button";b.className="secondary";b.dataset.entryAction="true";b.disabled=true;
     b.textContent=label;b.setAttribute("aria-label",spoken);return b;
   };
-  back.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"));
-  forward.after(make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
+  mute.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"),make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
 })();
 // #8818: who takes the TV next and in how many seconds. Status gives the seconds
 // once; this tab counts them down itself, so no request is made to tick.

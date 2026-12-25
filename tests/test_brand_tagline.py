@@ -408,9 +408,10 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
     ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeChooseScreen",
-                             "homeAddToggle", "identifyExternal")),
+                             "homeAddToggle", "identifyExternal", "liveLinkGo")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
-    ("actions np-secondary", "id", ("seekBackTen", "seekForwardTen", "toggleMute", "pictureOpen")),
+    ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
+    ("actions np-secondary", "id", ("toggleMute", "pictureOpen")),
 )
 _LIVE_BUTTON_PALETTE = {
     "entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",

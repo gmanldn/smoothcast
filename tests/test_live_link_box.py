@@ -1,0 +1,136 @@
+"""The Live pane's link box beside Open & Play Locally (#9362), at desktop and phone widths.
+
+A real room page in a headless browser; the add route is answered by ``page.route``,
+so no provider, peer or download is ever contacted.
+"""
+from __future__ import annotations
+
+import pytest
+
+import portal
+
+from test_add_queue_find_controls import MAGNET_ID, YT_ID, _enable_downloads, room_page  # noqa: F401
+from test_portal_audio_tab_browser import browser  # noqa: F401
+
+try:
+    from playwright.sync_api import expect
+except ImportError:
+    expect = None
+
+YOUTUBE = f"https://youtu.be/{YT_ID}"
+WIDTHS = pytest.mark.parametrize("width", [1280, 390, 320])
+
+
+def _open_live(page, width, youtube=True, magnet=True):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.evaluate("location.hash = '#homePanel'")
+    page.locator("#liveLinkInput").wait_for(state="visible")
+    _enable_downloads(page, youtube=youtube, magnet=magnet)
+
+
+def _send(page, text, how="enter"):
+    page.locator("#liveLinkInput").fill(text)
+    if how == "enter":
+        page.locator("#liveLinkInput").press("Enter")
+    else:
+        page.locator("#liveLinkGo").click()
+
+
+@WIDTHS
+def test_enter_and_go_each_add_one_link_through_the_existing_route(room_page, width):  # noqa: F811
+    page, net = room_page
+    _open_live(page, width)
+    net.reply("/api/link-jobs", {"message": "Download accepted"})
+    _send(page, YOUTUBE)
+    expect(page.locator("#liveLinkStatus")).to_have_text("Download accepted")
+    expect(page.locator("#liveLinkInput")).to_have_value("")
+    _send(page, f"magnet:?xt=urn:btih:{MAGNET_ID}", how="go")
+    expect(page.locator("#liveLinkStatus")).to_have_text("Download accepted")
+    assert [path for path, _ in net.calls] == ["/api/link-jobs"] * 2
+    assert net.count("/api/link-jobs", url=YOUTUBE) == 1
+    layout = page.evaluate("""() => {
+      const box = id => document.getElementById(id).getBoundingClientRect();
+      return {input: box('liveLinkInput'), go: box('liveLinkGo'), open: box('openLocalNow'),
+              sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    }""")
+    assert layout["input"]["height"] >= 44 and layout["go"]["height"] >= 44 and layout["go"]["width"] >= 44, layout
+    # layout-limit: beside Open, at most the other two action rows (44px each) plus gaps between them
+    assert 0 <= layout["input"]["top"] - layout["open"]["bottom"] <= 120, layout
+    assert layout["sideways"] == 0, layout
+
+
+@WIDTHS
+def test_a_bad_link_shows_its_error_and_sends_nothing(room_page, width):  # noqa: F811
+    page, net = room_page
+    _open_live(page, width)
+    status = page.locator("#liveLinkStatus")
+    for text, message in [("", "Paste a YouTube video or magnet link first."),
+                          ("https://example.com/film.mp4", "This website is not supported"),
+                          ("magnet:?dn=nothing", "incomplete or unsupported")]:
+        _send(page, text)
+        expect(status).to_be_visible()
+        expect(status).to_contain_text(message)
+        expect(page.locator("#liveLinkInput")).to_have_attribute("aria-invalid", "true")
+    page.locator("#liveLinkInput").fill("h")
+    expect(status).to_be_hidden()
+    assert net.calls == []
+
+
+@pytest.mark.parametrize("width", [1280, 320])
+def test_a_viewer_without_download_rights_is_told_and_nothing_is_sent(room_page, width):  # noqa: F811
+    page, net = room_page
+    _open_live(page, width, youtube=False, magnet=False)
+    _send(page, f"magnet:?xt=urn:btih:{MAGNET_ID}")
+    expect(page.locator("#liveLinkStatus")).to_contain_text("BitTorrent magnets unavailable in this room.")
+    expect(page.locator("#liveLinkInput")).to_have_value(f"magnet:?xt=urn:btih:{MAGNET_ID}")
+    assert net.calls == []
+
+
+def test_a_rejected_add_keeps_the_link_and_the_retry_reuses_its_request_id(room_page):  # noqa: F811
+    page, net = room_page
+    _open_live(page, 390)
+    net.reply("/api/link-jobs", (400, {"error": "Guest downloads are off."}))
+    _send(page, YOUTUBE)
+    expect(page.locator("#liveLinkStatus")).to_have_text("Guest downloads are off.")
+    expect(page.locator("#liveLinkStatus")).to_have_attribute("data-tone", "error")
+    expect(page.locator("#liveLinkInput")).to_have_value(YOUTUBE)
+    net.reply("/api/link-jobs", {"message": "Download accepted"})
+    page.locator("#liveLinkInput").press("Enter")
+    expect(page.locator("#liveLinkStatus")).to_have_text("Download accepted")
+    assert len({body["request_id"] for _, body in net.calls}) == 1 and len(net.calls) == 2
+
+
+def test_guests_are_served_the_box_too():
+    for host in (False, True):
+        assert b'id="liveLinkForm"' in portal._page(host_client=host)
+
+
+@WIDTHS
+def test_live_transport_skips_looper_and_outlined_scrub_bar(room_page, width):  # noqa: F811
+    page, _ = room_page
+    page.set_viewport_size({"width": width, "height": 900})
+    page.evaluate("location.hash = '#homePanel'")
+    page.locator("#seekBackTen").wait_for(state="visible")
+    expect(page.locator("#npFine > summary")).to_have_text("Looper")
+    seen = page.evaluate("""() => {
+      const box = sel => document.querySelector(sel).getBoundingClientRect();
+      const bar = getComputedStyle(document.querySelector('#playback .np-timeline'));
+      const inside = id => !!document.getElementById(id).closest('#playback .np-timeline');
+      return {stop: box('[data-action=stop]').bottom, back: box('#seekBackTen'), forward: box('#seekForwardTen'),
+              border: bar.borderTopWidth, shadow: bar.boxShadow,
+              around: ['timelineStart', 'seek', 'duration'].every(inside),
+              sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth};
+    }""")
+    for button in (seen["back"], seen["forward"]):
+        assert button["height"] >= 44 and button["width"] >= 44 and button["top"] >= seen["stop"], seen
+    assert seen["border"] == "2px" and seen["shadow"] != "none" and seen["around"], seen
+    assert seen["sideways"] == 0, seen
+    page.locator("#npFine > summary").click()
+    for ident in ("seekBackThirty", "seekForwardThirty", "toggleMute"):
+        expect(page.locator(f"#npFine #{ident}")).to_be_visible()
+
+
+def test_ten_second_skips_stay_disabled_until_seeking_is_available():
+    html = portal._page(host_client=False).decode()
+    skip = html.split('class="actions np-skip"', 1)[1].split("</div>", 1)[0]
+    assert skip.count(" disabled ") == 2 and "seekBackTen" in skip and "seekForwardTen" in skip

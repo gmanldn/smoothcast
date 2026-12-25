@@ -99,7 +99,7 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
         g.page.locator("#title").filter(has_text="a-rather-long").wait_for(timeout=8000)
-        g.page.locator("#npFine > summary").click()  # the 30 s buttons live under Playback options
+        g.page.locator("#npFine > summary").click()  # the 30 s buttons live in the Looper
         back, fwd = g.page.locator("#seekBackThirty"), g.page.locator("#seekForwardThirty")
         wait_until(fwd.is_enabled, "+30 s enabled", pump=g.page)
         expect(g.page.locator("#seek")).to_have_value(re.compile(r"^(9[7-9]|10[0-2])(\.|$)"), timeout=15000)
@@ -119,7 +119,7 @@ def test_ab_loop_buttons_mark_and_clear(room):
     with chromium() as browser:
         g = Guest(browser, room, "Ann", (1280, 900))
         g.open("homePanel")
-        g.page.locator("#npFine > summary").click()  # the A-B loop lives under Playback options
+        g.page.locator("#npFine > summary").click()  # the A-B loop lives in the Looper
         mark_a, mark_b, clear = (g.page.locator(i) for i in ("#abMarkA", "#abMarkB", "#abClear"))
         wait_until(mark_a.is_enabled, "Mark A enabled", pump=g.page)
         mark_a.click()
