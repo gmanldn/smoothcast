@@ -496,10 +496,13 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
         if command == "captions":
-            toggle = getattr(port, "toggle_youtube_captions", None)
-            shown = toggle() if mine and state["status"] != "idle" and toggle is not None else None
-            return ({"accepted": False, "command": command, "reason": "captions_unavailable"}
-                    if shown is None else {"accepted": True, "command": command, "captions": shown})
+            send = getattr(port, "set_youtube_captions", None)
+            outcome = (send(args["on"]) if mine and state["status"] != "idle" and send is not None
+                       else None)
+            if outcome in ("sent", "unconfirmed"):
+                return {"accepted": True, "command": command, "captions": args["on"],
+                        "confirmed": outcome == "sent"}
+            return _refuse("captions_busy" if outcome == "busy" else "captions_unavailable", command)
         if command == "subtitles":
             choose = getattr(port, "choose_subtitle", None)
             position = getattr(port, "position", lambda: None)()
