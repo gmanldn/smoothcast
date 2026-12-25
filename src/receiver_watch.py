@@ -341,7 +341,8 @@ class ReceiverWatch(HeldEndMixin):
             if identity is not None and (identity == self._baseline_youtube or identity in self._youtube_replaced):
                 return None  # a late redelivery of an earlier media session
             if self._up_next(info, identity, state):
-                return self._idle_event({"idle_reason": "FINISHED"})
+                event = self._idle_event({"idle_reason": "FINISHED"})
+                return replace(event, ran_out=True) if identity and identity[0] != video else event
             if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
                 return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.", allow_recovery=False)
             return None  # incomplete app/ad status never advances the room queue
@@ -371,17 +372,6 @@ class ReceiverWatch(HeldEndMixin):
                     and (self._youtube_advert or self._head.advert(info or {})
                          or self._head.short_clip({}))  # the clip before this session
                     and not self._head.ended())
-
-    def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
-        """The app moved on by itself as our video ended: the queue decides instead.
-        Anything started mid-video, in another app or another app session is a person's.
-        Another video needs our end to be closer still (``Playhead.ran_out``)."""
-        if (info or {}).get("app_id") != native_youtube.APP or not self._head.ended():
-            return False
-        if identity is not None:
-            mine = self._youtube_session
-            return identity[1] == mine[1] and (identity[0] == mine[0] or self._head.ran_out())
-        return state == "IDLE" and str((info or {}).get("idle_reason") or "").upper() in ("", "FINISHED", "INTERRUPTED")
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
         item = self._item
