@@ -1653,11 +1653,18 @@ class CommandProvider:
         self._refresh_trackers()
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if cached is not None:
+            if on_source is None:
+                self._warm_public_catalogue(policy)
+                return MagnetSearchResults(cached)
+            # An explicit streamed Find is a refresh, not a ten-minute
+            # suppression of live discovery. The cache remains advisory:
+            # the final response is built from the canonical live/retained lane.
+            on_source("retained", cached[:policy["result_limit"]])
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            self._warm_public_catalogue(policy)
-            return MagnetSearchResults(cached)
         found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                         registry=magnet_sources.Registry(), policy=policy,
                                         observe=magnet_catalogue.commit_observations,
