@@ -165,7 +165,7 @@ class RoomHost(PortalQueueMixin):
             guest_keys = None
             if action in ("settings_read", "settings_update"):  # the production host gate
                 guest_keys = portal_host_ops.authorise_settings(
-                    self.server, payload.get("_portal_auth_key"), action, payload)
+                    self._portal.server, payload.get("_portal_auth_key"), action, payload)
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":

@@ -3127,3 +3127,18 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
     assert "event: final\n" in text and '"discovery_error"' in text
     assert "Incomplete search. Try again." in text or "Magnet discovery could not complete" in text
     assert "event: done\n" in text
+
+
+def test_guest_may_write_audio_controls_over_http_and_nothing_else(rig, monkeypatch):
+    """#9361: the route's room:host capability must not refuse a guest's audio edit."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "session_is_host", lambda _token: False)
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append((action, payload.get("key"))) or {})
+    for key, value, expected in (("eq_bypass", True, 200), ("autonext", True, 403)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": key, "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, key
+    assert seen == [("settings_update", "eq_bypass")]
