@@ -283,6 +283,7 @@ def test_lower_live_uses_width_and_only_expands_open_disclosure(browser, width, 
             assert m["extras"]["h"] <= 80 and m["footer"]["h"] <= 80
         elif m["extras"]["w"] >= 264:
             assert len({round(i["y"]) for i in m["items"]}) == 2
+            # layout-limit: two 44px disclosure rows plus spacing; 125px allows 37px of padding, gap and font slack
             assert m["extras"]["h"] <= 125
         page.locator("#npFine > summary").click()
         expanded = page.evaluate(measure)

@@ -296,7 +296,11 @@ def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
         assert page.parent[ident] == "livePlaybackExtras"
         assert page.tags[ident] == "details"
         assert page.ids.count(ident) == 1
-    for ident, owner in (("localPreviewPlay", "localPreview"), ("localPreviewDevice", "localPreview"),
+    assert page.tags["localPreviewChooser"] == "dialog"
+    assert page.ids.count("localPreviewChooser") == 1
+    assert "localPreview" not in page.ancestors["localPreviewChooser"]
+    for ident, owner in (("localPreviewPlay", "localPreviewChooser"), ("localPreviewDevice", "localPreviewChooser"),
+                         ("localPreviewItem", "localPreviewChooser"),
                          ("seekBackTen", "npFine"), ("liveDiagnosticsLink", "nowMore")):
         assert owner in page.ancestors[ident]
     assert page.parent["homeFooter"] == "homePanel"

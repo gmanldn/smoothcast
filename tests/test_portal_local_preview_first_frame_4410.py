@@ -96,6 +96,9 @@ def test_first_frame_latency_is_recorded_for_synthetic_media(browser, film):
         ms = int(page.evaluate("document.getElementById('localPreviewVideo').dataset.firstFrameMs"))
         assert 0 <= ms < 10000
         assert not any("/api/action" in url for url in seen)
+        assert page.locator("#localPreviewChooser").is_hidden()
+        assert page.locator("#localPreviewDevice").is_hidden()
+        assert page.locator("#localPreviewVideo").is_visible()
     finally:
         page.close()
 
@@ -178,7 +181,7 @@ def test_loaded_subtitle_track_shows_cues_at_the_right_time(browser, film):
 def test_disclosure_stays_closed_across_receiver_status_and_reconnect(browser):
     page, seen = _open(browser, b"")
     try:
-        page.locator("#localPreviewDisclosure").click()
+        page.locator("#localPreviewChooserCancel").click()
         for patch in ({"state": "PLAYING", "active": True}, {"state": "EXTERNAL"},
                       {"external_view": True}, {"state": "BUFFERING"}, {"active": False}):
             page.evaluate("s => scLocalPreview.update(s, 'csrf-token')", {**STATE, **patch})
@@ -187,6 +190,8 @@ def test_disclosure_stays_closed_across_receiver_status_and_reconnect(browser):
             assert page.locator("#localPreviewItem").is_hidden()
         page.locator("#localPreviewDisclosure").click()
         assert page.locator("#localPreviewPlay").is_visible()
+        assert page.locator("#localPreviewChooser").evaluate("el => el.matches(':modal')")
+        assert page.locator("#localPreview").evaluate("el => !el.querySelector('#localPreviewPlay,#localPreviewDevice,#localPreviewItem')")
         page.evaluate("s => scLocalPreview.update(s, 'new-session')", STATE)
         assert page.locator("#localPreviewPlay").is_hidden()
         page.evaluate("scLocalPreview.reset()")
