@@ -1,0 +1,270 @@
+"""Resumable "keep searching" passes over the reviewed magnet sources (Refs #9183).
+
+A first Find answer verifies only the best few candidates. Each further pass walks
+the same reviewed catalogue pages, in order, from where the last one stopped, so
+every listed item is eventually checked. Passes keep the normal deadline, single
+search slot, provider cooldown, licence filter and torrent validation. State is
+per normalised query and policy, short-lived and bounded; no search is persisted.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from functools import partial
+from urllib.parse import quote, urlencode
+
+import find_query
+import find_schema
+import guest_messages
+import magnet_catalogue
+
+TTL = 1800.0
+MAX_SESSIONS = 8
+MAX_ROWS = 1000          # accumulated answer rows per query
+MAX_PAGES = 100          # catalogue pages per source and query
+PASS_PAGES = 3           # page reads per source in one pass
+MAX_FAILED_IN_A_ROW = 3  # stop a pass rather than hammer a failing source
+ATTEMPTS = 2             # reads of one torrent before it is counted as unreadable
+RESERVE = 7.0            # never start a read which the pass deadline would cut short
+ARCHIVES = ("archive", "archive_texts")
+
+
+@dataclass
+class Cursor:
+    page: int = 1
+    pending: list = field(default_factory=list)  # listed, not yet verified
+    total: int | None = None
+    seen: set = field(default_factory=set)       # archive identifiers already dealt with
+    retries: dict = field(default_factory=dict)
+    empty: int = 0
+    failed: int = 0
+    state: str = "more"                          # more, exhausted, incomplete, capped
+
+
+class Session:
+    def __init__(self, now: float):
+        self.cursors = {name: Cursor() for name in ARCHIVES}
+        self.rows: dict[str, dict] = {}
+        self.films_done = False
+        self.used = now
+
+
+_SESSIONS: OrderedDict[tuple, Session] = OrderedDict()
+_LOCK = threading.Lock()
+
+
+def clear() -> None:
+    with _LOCK:
+        _SESSIONS.clear()
+
+
+def session_for(key: tuple, create, *, clock=time.monotonic) -> Session:
+    with _LOCK:
+        now = clock()
+        session = _SESSIONS.get(key)
+        if session is None or now - session.used >= TTL:
+            session = _SESSIONS[key] = create(now)
+        session.used = now
+        _SESSIONS.move_to_end(key)
+        while len(_SESSIONS) > MAX_SESSIONS:
+            _SESSIONS.popitem(last=False)
+        return session
+
+
+def archive_pass(links, session: Session, provider: str, launcher: str, curl: str, text: str,
+                 cancelled, limit: float):
+    """Verify as many further candidates of one Archive catalogue as fit before ``limit``.
+
+    Works on a copy of the cursor: it is committed only when the coordinator
+    accepts these rows, so a dropped answer is read again instead of lost.
+    """
+    with _LOCK:
+        cursor = copy.deepcopy(session.cursors[provider])
+    size = links.ARCHIVE_PAGE_SIZE
+    texts = provider == "archive_texts"
+    verify = links.archive_text_result if texts else links.archive_torrent_result
+    params = links._archive_query_params(text, texts=texts)
+    rows: list[dict] = []
+    failure = None
+    pages = failed_in_a_row = 0
+    progressed = False
+
+    def listed_all():
+        return cursor.total is not None and (cursor.page - 1) * size >= cursor.total
+
+    while params and cursor.state == "more" and failed_in_a_row < MAX_FAILED_IN_A_ROW:
+        if cancelled():
+            raise links.LinkError(403, guest_messages.ACCESS_REMOVED)
+        if not cursor.pending:
+            if listed_all():
+                break
+            if cursor.page > MAX_PAGES:
+                cursor.state = "capped"
+                break
+        if limit - time.monotonic() < RESERVE:
+            break
+        if not cursor.pending:
+            if pages >= PASS_PAGES:
+                break
+            url = "https://archive.org/advancedsearch.php?" + urlencode(
+                [*params, ("sort[]", "identifier asc"), ("page", str(cursor.page))])
+            try:
+                listed, total = links._archive_page(links._archive_fetch(
+                    launcher, curl, url, links.SEARCH_OUTPUT_LIMIT, cancelled, limit))
+            except links.LinkError as exc:
+                if exc.status not in (502, 503, 504):
+                    raise
+                failure = exc
+                break
+            pages += 1
+            cursor.total = total if total is not None else cursor.total
+            if not listed:
+                if listed_all():
+                    break
+                cursor.empty += 1
+                failure = links.LinkError(502, "Archive search returned an empty page.")
+                if cursor.empty >= ATTEMPTS:
+                    cursor.state = "incomplete"
+                break
+            cursor.empty = 0
+            cursor.page += 1
+            progressed = True
+            cursor.pending = [c for c in links._rank_archive_candidates(listed, text, limit=size)
+                              if c["archive_id"] not in cursor.seen]
+            if cursor.total is None:  # no count: never guess that there are further pages
+                cursor.total = (cursor.page - 1) * size
+                cursor.failed += 1
+            continue
+        candidate = cursor.pending.pop(0)
+        ident = candidate["archive_id"]
+        if ident in cursor.seen:
+            continue
+        name = quote(ident, safe="")
+        try:
+            data = links._archive_fetch(
+                launcher, curl, f"https://archive.org/download/{name}/{name}_archive.torrent",
+                2 * 1024**2, cancelled, limit)
+            row = verify(candidate, data)
+        except links.LinkError as exc:
+            if exc.status in (413, 422):  # reviewed validator refused it for good
+                cursor.seen.add(ident)
+                progressed = True
+                continue
+            if exc.status not in (502, 503, 504):
+                raise
+            failure = exc
+            failed_in_a_row += 1
+            cursor.retries[ident] = cursor.retries.get(ident, 0) + 1
+            if cursor.retries[ident] < ATTEMPTS:
+                cursor.pending.append(candidate)
+            else:
+                cursor.seen.add(ident)
+                cursor.failed += 1
+            continue
+        failed_in_a_row = 0
+        progressed = True
+        cursor.seen.add(ident)
+        rows.append(row)
+    if cursor.state == "more" and not cursor.pending and listed_all():
+        cursor.state = "incomplete" if cursor.failed else "exhausted"
+    if failure is not None and not progressed:
+        with _LOCK:  # nothing to lose: keep the retry counts, then report the outage
+            session.cursors[provider] = cursor
+        raise failure
+    found = links.MagnetSearchResults(rows, partial_sources=(provider,) if failure else ())
+    found.cursor = cursor
+    return found
+
+
+def commit(session: Session, provider: str, found) -> None:
+    with _LOCK:
+        cursor = getattr(found, "cursor", None)
+        if cursor is not None:
+            session.cursors[provider] = cursor
+        elif provider == "webtorrent":
+            session.films_done = not getattr(found, "partial_sources", ())
+        for row in found:
+            if row["id"] not in session.rows:
+                if len(session.rows) >= MAX_ROWS:
+                    for name in ARCHIVES:
+                        session.cursors[name].state = "capped"
+                    break
+                session.rows[row["id"]] = row
+
+
+def _position(session: Session) -> tuple:
+    return (len(session.rows), session.films_done, *(
+        (c.page, len(c.pending), len(c.seen), c.state) for c in session.cursors.values()))
+
+
+def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, registry,
+        on_source=None, measure=None):
+    """One further pass; returns every row collected so far plus per-source state.
+
+    ``links`` is link_acquisition, passed in so this module never imports it back.
+    """
+
+    def create(now):
+        session = Session(now)
+        # Rows from the first answer are already retained: show them, do not re-read them.
+        for row in magnet_catalogue.cached_results(text, {**policy, "result_limit": 100}):
+            session.rows[row["id"]] = row
+            if row.get("provider") in ARCHIVES and row.get("archive_id"):
+                session.cursors[row["provider"]].seen.add(row["archive_id"])
+        return session
+
+    key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
+    session = session_for(key, create)
+    with _LOCK:
+        before, known = _position(session), set(session.rows)
+        live = {**policy, **{name: False for name in ARCHIVES if session.cursors[name].state != "more"}}
+        if session.films_done:
+            live["webtorrent"] = False
+
+    def observe(provider, found):
+        commit(session, provider, found)
+        if found:
+            magnet_catalogue.commit_observations(provider, list(found))
+
+    unavailable: tuple = ()
+    partial_sources: tuple = ()
+    if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
+        try:
+            found = links._archive_search_command(
+                launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
+                on_source=on_source, result_cap=MAX_ROWS,
+                adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
+            unavailable, partial_sources = found.unavailable_sources, found.partial_sources
+        except links.LinkError as exc:
+            if exc.status not in (429, 502, 503, 504) or not session.rows:
+                raise
+            if exc.status != 429:
+                unavailable = tuple(name for name in ARCHIVES if live.get(name))
+    with _LOCK:
+        fresh = [row for ident, row in session.rows.items() if ident not in known]
+    if measure is not None and fresh:
+        measure(fresh, policy, cancelled)
+    with _LOCK:
+        now = time.time()
+        rows = [find_schema.expire_seeds(copy.deepcopy(row), now) for row in session.rows.values()]
+        states = {}
+        for name in ("webtorrent", *ARCHIVES):
+            if policy.get(name) is not True:
+                states[name] = "disabled"
+            elif name in unavailable:
+                states[name] = "cooling" if registry is not None and not registry.ready(name) else "unavailable"
+            elif name in ARCHIVES:
+                states[name] = session.cursors[name].state
+            else:
+                states[name] = "more" if name in partial_sources else "exhausted"
+        progress = _position(session) != before
+    rows.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
+    result = links.MagnetSearchResults(rows, unavailable, partial_sources)
+    result.harvest = {"sources": states, "progress": progress,
+                      "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
+    return result
