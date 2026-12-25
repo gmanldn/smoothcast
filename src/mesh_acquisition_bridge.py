@@ -159,7 +159,8 @@ class AcquisitionBridge:
                                   for row in results[:links.SEARCH_LIMIT])
                 if not job["cancel"].is_set() and not task_scope.cancelled:
                     job["reply"] = {"ok": True, "verdict": "ready",
-                                    "results": links.youtube_results(raw)}
+                                    "results": links.youtube_results(raw),
+                                    **({"more": True} if getattr(results, "more", False) else {})}
             except links.LinkError as exc:
                 if exc.status == 429:
                     job["reply"] = {"ok": False, "verdict": "busy"}
