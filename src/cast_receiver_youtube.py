@@ -4,12 +4,14 @@ Split from ``cast_receiver_port`` as a mixin; same methods, same ``self`` contra
 """
 from __future__ import annotations
 
+import functools
 import math
 import time
 
 import castctl
 import error_log
 import native_youtube
+import withdrawn_stop
 import youtube_captions
 
 READ_FAILURES = 4  # tries at a TV that fails to answer after a restart
@@ -127,23 +129,16 @@ class CastReceiverYouTubeMixin:
         """A LOAD is waiting on the TV to finish buffering our video: it may be replaced."""
         return self._youtube_buffering is not None and not self._loaded.is_set()
 
+    _youtube_sent: tuple[str, dict | None] | None = None  # (video, TV before the send)
+
     def stop_buffering_youtube(self) -> bool:
-        """Stop during that wait: close only the app session seen loading our video."""
-        seen = self._youtube_buffering
-        if seen is None:
+        """Stop before playback was confirmed: close our video, now or when it shows up
+        (watched off the LOAD worker until the next LOAD). True when closed now."""
+        if self._youtube_sent is None or not self._native_unconfirmed:
             return False
-        try:
-            info = self._own_backend("info")(self._device, timeout=2) or {}
-            current = native_youtube.session(info)
-            if current is None or current[:2] != seen[:2]:
-                return False
-            self._cast.quit_app()
-            self._youtube_buffering = None
-            return True
-        except Exception:  # noqa: BLE001 - an unconfirmed Stop, never a daemon crash
-            error_log.log("YouTube could not be stopped while loading", exc_info=True,
-                          code="cast.backend_failure")
-            return False
+        read = functools.partial(self._own_backend("info"), self._device, timeout=2)
+        return withdrawn_stop.close_youtube(self._late, read, self._cast.quit_app,
+                                            *self._youtube_sent, self._youtube_buffering)
 
     def end_youtube(self, up_next: bool = False) -> bool:
         """Nothing more will play: close the app before its up-next does. Never while it
@@ -180,7 +175,7 @@ class CastReceiverYouTubeMixin:
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
             self._youtube_attempt = video
-            self._youtube_buffering = None
+            self._youtube_buffering = self._youtube_sent = None
             reads = 0
 
             def read():
@@ -192,6 +187,10 @@ class CastReceiverYouTubeMixin:
                 return info
 
             self._late.cancel()  # about to be sent: no late STOP may follow into it
+            def sending(before):
+                self._youtube_sent = (video, before)
+
+            read.sending = sending  # ``launch`` says when it really sends
             info = native_youtube.launch(self._cast, video, read, cancel)
             if info is None or (cancel is not None and cancel.is_set()):
                 return False

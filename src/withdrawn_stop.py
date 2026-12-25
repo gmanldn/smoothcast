@@ -15,6 +15,7 @@ from collections.abc import Callable
 from typing import Any
 
 import castctl
+import native_youtube
 import playback_state
 import task_runtime
 
@@ -50,6 +51,21 @@ class LateWatch:
                              lambda scope: self._run(device, ours, guard, unconfirmed, scope),
                              thread_name="sc-late-landing")
 
+    def follow(self, step: Callable[[], bool]) -> None:
+        """Run ``step`` until it says it has finished; same lock, ``cancel`` and bound."""
+        self.cancel()
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope(LATE)
+        runtime.spawn_daemon("late-landing", self._scope,
+                             lambda scope: self._follow(step, scope),
+                             thread_name="sc-late-landing")
+
+    def _follow(self, step, scope: task_runtime.Scope) -> None:
+        while not scope.wait(LATE_POLL):
+            with self._lock:
+                if scope.cancelled or step():
+                    return
+
     def _run(self, device, ours: dict, guard, unconfirmed, scope: task_runtime.Scope) -> None:
         refused = False  # our film was last seen playing and its STOP was not accepted
         while not scope.wait(LATE_POLL):
@@ -82,6 +98,26 @@ def _playing(device: str, timeout: float) -> str | None:
         return None
     playing = castctl.player_state(info) in playback_state.PLAYING_STATES
     return str(info.get("content_id") or "") if playing else ""
+
+
+def close_youtube(late: LateWatch, read: Callable[[], dict | None], quit_app: Callable[[], None],
+                  video: str, before: dict | None, seen) -> bool:
+    """Close the YouTube app once it shows the ``video`` we sent: now (True), or from
+    ``late``. Never for another sender's video."""
+    def look() -> bool | None:
+        try:
+            verdict = native_youtube.ours_to_close(read() or {}, video, before, seen)
+            if verdict:
+                quit_app()
+            return verdict
+        except Exception as exc:  # noqa: BLE001 - asked again until the deadline
+            castctl.log_backend_failure(f"YouTube stop while loading failed: {exc}")
+            return None
+
+    closed = look()
+    if closed is None:
+        late.follow(lambda: look() is not None)
+    return closed is True
 
 
 def track(session: Any, offered: list) -> None:
