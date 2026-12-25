@@ -243,7 +243,7 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-track{height:3.5rem}
 #audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
 #audioPanel .audio-knob{width:2.4rem;height:2.4rem}
-@media(max-width:560px){#audioPanel .audio-dynamics{grid-template-columns:2.75rem minmax(0,1fr) 2.75rem}#audioPanel .audio-dynamics-dial{column-gap:var(--sc-space-sm)}#audioPanel .audio-dynamics-dial :is(strong,output){font-size:.69rem}}
+@media(max-width:560px){#audioPanel .audio-dynamics{grid-template-columns:2.75rem minmax(0,1fr) 2.75rem}#audioPanel .audio-dynamics-dial{column-gap:var(--sc-space-sm)}#audioPanel .audio-dynamics-dial :is(strong,output){font-size:.68rem}}
 @media(min-width:761px){#audioPanel .audio-row:has(#audioSetting-compressor_preset){grid-column:span 2}}
 #audioPanel #audioEqPlot .audio-dial-scale text:first-child{transform:translate(10px,-3px)}
 #audioPanel #audioEqPlot .audio-dial-scale text:last-child{transform:translate(-10px,-3px)}
