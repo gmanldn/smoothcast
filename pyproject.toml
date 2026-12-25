@@ -46,6 +46,7 @@ packaging = [
 [project.scripts]
 smoothcast = "cli:main"
 sc = "cli:main"
+smoothcast-torznab = "torznab_admin:main"
 
 [project.gui-scripts]
 smoothcast-gui = "cli:main"
@@ -803,6 +804,7 @@ py-modules = [
     "torrent_search_links",
     "torrent_search_links_view",
     "torrent_swarm_sim",
+    "torznab_admin",
     "torznab_caps",
     "torznab_enrollment",
     "torznab_search",
