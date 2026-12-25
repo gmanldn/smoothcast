@@ -27,9 +27,24 @@ class CastReceiverYouTubeMixin:
                 and (info or {}).get("player_state") in native_youtube.PLAYING | {"BUFFERING"}):
             self._youtube_session = now
 
+    _left_youtube: tuple[str, str, str] | None = None  # held until the next LOAD lands
+
+    def taken_over(self) -> bool:
+        """After a refused LOAD: the TV left the app session our video was in."""
+        left = self._left_youtube
+        if left is None:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+        except Exception:  # noqa: BLE001 - an unreadable TV is not proof it is free
+            return True
+        app = info.get("app_id")
+        return app is not None and (app != native_youtube.APP
+                                    or info.get("receiver_session_id") != left[1])
+
     def end_youtube(self) -> bool:
-        """Our video ended with nothing queued: close the app before its up-next plays."""
-        session = self._youtube_session
+        """Nothing more will play: close the app before its up-next does."""
+        session = self._youtube_session or self._left_youtube
         if session is None:
             return False
         try:
@@ -38,6 +53,7 @@ class CastReceiverYouTubeMixin:
                     or info.get("receiver_session_id") != session[1]):
                 return False  # another app or app session is someone else's
             self._cast.quit_app()
+            self._left_youtube = None
             return True
         except Exception:  # noqa: BLE001 - the room still goes idle
             error_log.log("YouTube could not be closed after the queue ended", exc_info=True,
@@ -51,6 +67,7 @@ class CastReceiverYouTubeMixin:
             device = self._connect()
             if cancel is not None and cancel.is_set():
                 return False
+            self._left_youtube = self._youtube_session or self._left_youtube
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
 
@@ -73,6 +90,7 @@ class CastReceiverYouTubeMixin:
             runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
+                self._left_youtube = None
                 self._native_unconfirmed = False
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)
