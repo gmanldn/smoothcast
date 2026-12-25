@@ -51,8 +51,8 @@ class SearchResult:
     fault: int | None = field(default=None, compare=False)  # Retry-After seconds of a failure
 
 
-def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
-    """Read only v1 hash observations; never follow returned links or trust seeds."""
+def _channel(raw: bytes):
+    """The single bounded channel of a feed and its items; refuses anything odd."""
     if not isinstance(raw, bytes) or not raw or len(raw) > MAX_BYTES:
         raise ValueError("Invalid Torznab response size")
     try:
@@ -69,14 +69,26 @@ def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
     items = channel.findall("item")
     if len(items) > MAX_ITEMS:
         raise ValueError("Oversized Torznab page")
-    hashes = []
-    for item in items:
-        values = [attr.get("value", "") for attr in item.findall(NS + "attr")
-                  if attr.get("name", "").casefold() == "infohash"]
-        if values and all(_HASH.fullmatch(value) for value in values):
-            unique = {value.lower() for value in values}
-            if len(unique) == 1:
-                hashes.append(unique.pop())
+    return channel, items
+
+
+def _attrs(item, name):
+    return [attr.get("value", "") for attr in item.findall(NS + "attr")
+            if attr.get("name", "").casefold() == name]
+
+
+def _infohash(item) -> str | None:
+    values = _attrs(item, "infohash")
+    if not values or not all(_HASH.fullmatch(value) for value in values):
+        return None
+    unique = {value.lower() for value in values}
+    return unique.pop() if len(unique) == 1 else None
+
+
+def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
+    """Read only v1 hash observations; never follow returned links or trust seeds."""
+    channel, items = _channel(raw)
+    hashes = [digest for item in items if (digest := _infohash(item))]
     responses = channel.findall(NS + "response")
     if len(responses) > 1:
         raise ValueError("Ambiguous Torznab pagination")
@@ -265,3 +277,92 @@ def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_polic
     if stopped() or not unchanged():
         return ReviewedResult((), attempted, False)
     return ReviewedResult(tuple(rows.values())[:50], attempted, complete and len(rows) <= 50)
+
+
+# Unverified rows: the owner's opt-in only (Refs #9754). Nothing below is
+# rights-checked, so it never enters catalogues, caches or download authority.
+MAX_UNVERIFIED = 50
+UNVERIFIED_REUSE_SECONDS = 60   # a repeated search is answered without asking again
+_recent: dict = {}
+_recent_lock = threading.Lock()
+
+
+def _media_only(item) -> bool:
+    """Fail closed: a film, audio, TV, book or other category, never console, PC or adult."""
+    values = _attrs(item, "category") + [node.text or "" for node in item.findall("category")]
+    numbers = [int(v) for v in (value.strip() for value in values) if re.fullmatch(r"[0-9]{1,6}", v)]
+    major = {n // 1000 for n in numbers if n < 100000}   # 100000 and up are an app's own labels
+    return bool(major & {2, 3, 5, 7, 8}) and not major & {1, 4, 6}
+
+
+def _number(value: str, digits: int) -> int | None:
+    return int(value) if re.fullmatch(f"[0-9]{{1,{digits}}}", value) else None
+
+
+def parse_unverified(raw: bytes) -> tuple[dict, ...]:
+    """Hash, title, size and reported seeders only. Links, GUIDs and comments are
+    never copied: an indexer's own download links usually carry its API key."""
+    rows = []
+    for item in _channel(raw)[1]:
+        digest = _infohash(item)
+        title = " ".join((item.findtext("title") or "").split())
+        title = "".join(ch for ch in title if ch.isprintable())[:200].strip()
+        if not digest or not title or not _media_only(item):
+            continue
+        sizes = _attrs(item, "size") or [item.findtext("size") or ""]
+        rows.append({"id": digest, "title": title, "size": _number(sizes[0].strip(), 15),
+                     "seeders": _number((_attrs(item, "seeders") or [""])[0].strip(), 7),
+                     "unverified": True})
+    return tuple(rows)
+
+
+def search_unverified(query, endpoints, cancelled, deadline, *, clock=time.monotonic):
+    """One page from each enrolled endpoint; returns ``(rows, complete)``.
+
+    The caller owns the owner's opt-in and host-only admission. Shares the
+    verified search's cooldowns, and asks for one page only.
+    """
+    import torznab_caps
+
+    text = query.strip()
+    key = (text.casefold(), tuple(endpoints))
+    with _recent_lock:
+        held = _recent.get(key)
+    if held and clock() - held[0] < UNVERIFIED_REUSE_SECONDS:
+        return held[1], True
+    ready = _rested(endpoints, clock())
+    complete = len(ready) == len(endpoints)
+    rows: dict = {}
+    for index, endpoint in enumerate(ready):
+        now = clock()
+        if cancelled() or now >= deadline:
+            return tuple(rows.values())[:MAX_UNVERIFIED], False
+        budget = now + (deadline - now) / (len(ready) - index)
+
+        def stopped(budget=budget):
+            return cancelled() or clock() >= budget
+
+        try:
+            caps = torznab_caps.parse(endpoint.fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, budget))
+            # No advertised media category means the query cannot be narrowed: not asked.
+            if not caps.supports("search", "q") or not caps.categories:
+                complete = False
+                continue
+            found = parse_unverified(endpoint.fetch(
+                {"t": "search", "q": text, "limit": str(PAGE_SIZE), "offset": "0",
+                 "cat": ",".join(map(str, caps.categories))}, MAX_BYTES, stopped, budget))
+        except (OSError, ValueError) as exc:
+            complete = False
+            if not stopped():
+                _note(endpoint, getattr(exc, "retry_after", 0), clock())
+            continue
+        _note(endpoint, None, clock())
+        for row in found:
+            rows.setdefault(row["id"], row)
+    result = tuple(rows.values())[:MAX_UNVERIFIED]
+    if complete and not cancelled():
+        with _recent_lock:
+            if len(_recent) >= 16:
+                _recent.clear()
+            _recent[key] = clock(), result
+    return result, complete
