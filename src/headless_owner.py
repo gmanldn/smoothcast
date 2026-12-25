@@ -301,6 +301,13 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             return None
         return read(media)
 
+    def levels_note(self, media: str) -> str | None:
+        """Why the settled current LOAD cannot be metered; None when it can be."""
+        read = getattr(self._port, "levels_note", None)
+        if read is None or not self._load_idle.is_set() or not self.own_playback():
+            return None
+        return read(media)
+
     def source_start(self, media: str) -> float | None:
         """Requested source anchor for the current LOAD, not receiver confirmation."""
         origin = self._load_origin

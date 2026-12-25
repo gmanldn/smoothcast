@@ -32,6 +32,13 @@ def download_list(owner, harvested=()) -> list[str]:
 
 
 _LOCK = threading.Lock()
+_started_at = 0.0
+RESUME_WITHIN = 15 * 60     # a test cut off by its deadline is continued by the next press
+
+
+def started_at() -> float:
+    """When the owner's current or last test began; rows probed since then were reached by it."""
+    return _started_at
 
 
 def running() -> bool:
@@ -43,11 +50,19 @@ def test_in_background(fetch, owner, book: tracker_book.Book | None = None, *, f
     """Measure the owner's own trackers off the request path. One run at a time; True when started."""
     book = book or tracker_book.Book()
     urls = tracker_book.owner_list(owner)
-    if not urls or not active() or not _LOCK.acquire(blocking=False):
+    if not urls or not active():
+        return False
+    global _started_at
+    now = book.clock()
+    if force and not (now - _started_at < RESUME_WITHIN
+                      and book.owner_due_for_probe(urls, 1, before=_started_at)):
+        _started_at = now       # the last test reached everything, or is old: measure all again
+    since = _started_at
+    if not _LOCK.acquire(blocking=False):
         return False
 
     def run(scope) -> None:
-        tracker_probe.probe_owner(fetch, book, urls, force=force,
+        tracker_probe.probe_owner(fetch, book, urls, force=force, before=since if force and since < now else float("inf"),
                                   cancelled=lambda: scope.cancelled or not active())
 
     try:

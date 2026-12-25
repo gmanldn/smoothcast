@@ -4,6 +4,7 @@ import json
 import os
 import time
 import types
+from types import SimpleNamespace
 
 import pytest
 
@@ -278,6 +279,18 @@ def test_status_says_starting_until_the_receiver_load_settles():
     work.pop()()  # the receiver accepted the LOAD
     settled = h.status()
     assert settled["state"] == "PLAYING" and settled["state_label"] == "Playing"
+
+
+def test_status_says_why_the_loaded_source_has_no_meter():
+    path, why = "/m/a.wav", "No level meter here."
+    h = host()
+    h.owner.attach(SimpleNamespace(name="TV", load=lambda *_: True,
+                                   levels_note=lambda item: why if item == path else None))
+    h._enqueue([path])
+    assert h.status()["levels_note"] is None  # nothing is playing yet
+    assert h.owner.handle("play", {"media": path})["accepted"]
+    status = h.status()
+    assert status["levels_note"] == why and status["levels"] is None
 
 
 def test_headless_status_publishes_and_revokes_real_preview_capabilities(tmp_path):
