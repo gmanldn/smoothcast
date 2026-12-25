@@ -543,7 +543,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         if command == "resume" and self._audio_stale(port, state["item"]):  # edited while paused
             position = getattr(port, "position", lambda: None)()
             if position is not None:
-                return {**self._play(port, state["item"], start=position), "command": command}
+                return {**self._restart_play(port, state["item"], position), "command": command}
         if command == "stop":
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the

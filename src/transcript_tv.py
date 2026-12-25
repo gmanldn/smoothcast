@@ -20,6 +20,7 @@ LEAD = 600.0  # seconds of captions a restart must add before the transcript is 
 EDGE = 15.0  # refresh this close to the end of what the TV was given
 UNSUPPORTED = "This stream cannot have captions burned into it."
 CHANGED = "The TV's subtitles are no longer the generated ones, so SmoothCast stopped updating them."
+RECHOSEN = "You changed the subtitles, so SmoothCast will not put the generated ones on the TV."
 STOPPED = "The transcript stopped early, so SmoothCast will not update the TV's captions."
 NOTHING = "No speech was recognised, so nothing was sent to the TV."
 NEW_CAST = "That cast has ended, so SmoothCast will not update the TV's captions."
@@ -78,6 +79,7 @@ class _Job:
     def __init__(self, item: str, session: int, who: str | None) -> None:
         self.item, self.session, self.who = item, session, who
         self.given: float | None = None  # film time the TV's latest file reaches
+        self.chosen: object = None  # the subtitles showing when asked
 
 
 class TvCaptions:
@@ -125,6 +127,7 @@ class TvCaptions:
         if not w.owner.offer_generated_subtitles(item, None):
             return UNSUPPORTED
         self._job, self._note = _Job(item, w.owner.cast_session, who), ""
+        self._job.chosen = (w.owner.subtitle_view(item) or {}).get("selected")
         engine.read_whole_film()
         return ""
 
@@ -152,8 +155,9 @@ class TvCaptions:
         from cast_receiver_subtitles import GENERATED  # first use: it loads the whole streamer
         view = w.owner.subtitle_view(job.item)
         showing = view is not None and view["selected"] == GENERATED
-        if job.given is not None and view is not None and not showing:
-            return self._end(CHANGED)
+        if view is not None and not showing and (job.given is not None
+                                                 or job.chosen not in (None, view["selected"])):
+            return self._end(CHANGED if job.given is not None else RECHOSEN)
         cues, covered, finished, running = engine.transcript()
         if job.given is not None and finished and covered <= job.given + 1 and showing:
             return self._end("The TV was given the complete generated captions.")

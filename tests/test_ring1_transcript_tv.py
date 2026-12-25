@@ -166,6 +166,18 @@ def test_the_viewer_changing_subtitles_stands_it_down(room):
     assert len(room.restarts) == 2
 
 
+def test_a_subtitle_choice_made_before_the_first_restart_is_kept(room):
+    room.info.path.with_suffix(".srt").write_text("1\n00:00:01,000 --> 00:00:02,000\nhi\n")
+    room.args = room.port._subtitle_args(room.media, room.info, {"subs": "auto"})
+    assert room.port.subtitle_view(room.media)["selected"] != subs.OFF
+    room.ask("tv_on")
+    room.handle("subtitles", {"index": subs.OFF})
+    room.heard(110, 800)
+    result = room.ask()
+    assert result["tv_wanted"] is False and result["tv_note"] == transcript_tv.RECHOSEN
+    assert len(room.restarts) == 1
+
+
 def test_the_restart_releasing_the_room_keeps_the_transcript(room):
     room.heard(110, 130)
     room.status, room.loading = "idle", True
