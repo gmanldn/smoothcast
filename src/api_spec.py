@@ -343,7 +343,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/rename", "post"): "room:host",
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:write",
-    ("/api/transcript", "post"): "room:write",
+    ("/api/transcript", "post"): "room:read",  # start/control: host, in the handler
     ("/api/settings", "get"): "room:host",
     ("/api/settings", "post"): "room:write",  # non-audio keys: host, checked in the handler
     ("/api/import", "post"): "room:host",
