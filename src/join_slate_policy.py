@@ -7,9 +7,8 @@ does not prove the TV is free, nothing is cast.
 from __future__ import annotations
 
 import ipaddress
+import re
 from typing import Mapping
-
-import portal_join
 
 BACKDROP_APP_ID = "E8C28D3C"
 DEFAULT_MEDIA_RECEIVER_APP_ID = "CC1AD845"
@@ -19,11 +18,24 @@ IDLE_STATES = frozenset({"IDLE", "UNKNOWN", ""})
 MIN_IDLE_SECONDS = 60.0
 BACKOFF_SECONDS = 600.0
 SLATE_PATH = "join-slate.png"
+_ROOM_URL = re.compile(r"http://(?:[0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}/")
+
+
+def is_room_url(url: object) -> bool:
+    """True for the plain numeric LAN room URL that may appear in a join QR."""
+    if not isinstance(url, str) or not _ROOM_URL.fullmatch(url):
+        return False
+    host, port = url[len("http://"):-1].rsplit(":", 1)
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return 1 <= int(port) <= 65535
 
 
 def slate_url(room_url: object) -> str | None:
     """The slate address a TV can fetch, or None when the room is not LAN-reachable."""
-    if not isinstance(room_url, str) or not portal_join.is_room_url(room_url):
+    if not isinstance(room_url, str) or not is_room_url(room_url):
         return None
     host = room_url[len("http://"):].split(":", 1)[0]
     try:
