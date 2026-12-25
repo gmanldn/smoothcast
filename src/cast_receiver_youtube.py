@@ -9,6 +9,7 @@ import math
 import castctl
 import error_log
 import native_youtube
+import youtube_captions
 
 
 class CastReceiverYouTubeMixin:
@@ -120,7 +121,7 @@ class CastReceiverYouTubeMixin:
     def set_youtube_captions(self, wanted: bool) -> str | None:
         """Ask the TV's YouTube app to show or hide captions.
 
-        Returns a ``native_youtube.CAPTIONS_*`` outcome, or None when it was not asked.
+        Returns a ``youtube_captions.CAPTIONS_*`` outcome, or None when it was not asked.
         """
         session = self._youtube_session
         if session is None:
@@ -128,9 +129,14 @@ class CastReceiverYouTubeMixin:
         info = self._own_backend("info")(self._device, timeout=2)
         if native_youtube.session(info) != session:
             return None  # never change a replacement video or another app
-        language = (native_youtube.caption_language(self._cfg.get("preferred_subtitle_languages"))
-                    if wanted else "")
-        outcome = native_youtube.set_captions(self._cast, session[0], language)
-        if outcome == native_youtube.CAPTIONS_SENT:
-            self._youtube_captions = wanted
-        return outcome
+        language = ""
+        if wanted:
+            preferred = self._cfg.get("preferred_subtitle_languages")
+            language = youtube_captions.choose_captions(session[0], preferred)
+            language = language or youtube_captions.caption_language(preferred)  # no track known
+
+        def taken() -> None:  # may run after this call returns
+            if self._youtube_session == session:
+                self._youtube_captions = wanted
+
+        return youtube_captions.set_captions(self._cast, session[0], language, on_sent=taken)

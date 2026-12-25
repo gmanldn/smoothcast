@@ -872,6 +872,7 @@ py-modules = [
     "web_scrub_preview",
     "wikimedia_duration",
     "win_console",
+    "youtube_captions",
     "youtube_order",
     "youtube_playhead",
     "youtube_queue_metadata",

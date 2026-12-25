@@ -69,6 +69,10 @@ def test_pasted_link_hydrates_exact_row_without_blocking_and_reuses_image(monkey
 
 
 def test_find_seed_has_title_channel_and_duration_before_network(monkeypatch):
+    import youtube_captions
+
+    monkeypatch.setattr(youtube_captions, "_tracks", {})
+    youtube_captions.remember_captions(VIDEO, {"subtitles": {"en": []}, "automatic_captions": {}})
     cache, calls, jobs, changes, clock, _ = fixture()
     monkeypatch.setattr(portal_cover, "fetch_external", lambda *a: ART)
     cache.seed([{"id": VIDEO, "title": "Find title", "channel": "Find channel",
@@ -85,6 +89,18 @@ def test_find_seed_has_title_channel_and_duration_before_network(monkeypatch):
     assert len(jobs) == 1
     jobs.pop()()
     assert calls == [VIDEO] and cache.view(ITEM)["title"] == "Verified title"
+
+
+def test_find_seeded_video_still_looks_up_its_caption_tracks(monkeypatch):
+    import youtube_captions
+
+    monkeypatch.setattr(youtube_captions, "_tracks", {})
+    cache, calls, jobs, _, _, _ = fixture()
+    monkeypatch.setattr("portal_cover.fetch_external", lambda *a: None)
+    cache.seed([{"id": VIDEO, "title": "Find title", "channel": "Find channel", "duration": 9}])
+    cache.sync([ITEM])
+    jobs.pop()()
+    assert calls == [VIDEO]
 
 
 def test_partial_find_seed_still_resolves_missing_facts(monkeypatch):
