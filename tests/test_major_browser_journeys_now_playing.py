@@ -162,7 +162,7 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 assert row["actual"][3] == "2px" and row["actual"][5] != "none", row
             page.emulate_media(reduced_motion="no-preference")
             roles = page.evaluate("""() => {
-                const controls = [...document.querySelectorAll('#playback .np-transport button, #playback .np-secondary button')];
+                const controls = [...document.querySelectorAll('#playback .np-transport button, #playback .np-audio button, #playback .np-secondary button')];
                 return controls.map(el => {
                     const s = getComputedStyle(el);
                     return {id: el.id || el.dataset.action, role: el.dataset.entryAction,
@@ -173,8 +173,9 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
             }""")
             assert [control["id"] for control in roles] == [
                 "previous", "play_pause", "next", "stop",
+                "toggleMute",
                 "seekBackThirty", "seekBackTen", "seekForwardTen", "seekForwardThirty",
-                "toggleMute", "pictureOpen"]
+                "pictureOpen"]
             for control in roles:
                 assert control["role"] == "true" and control["radius"] == "12px", control
                 assert control["height"] >= 44 and control["width"] >= 44, control
