@@ -69,7 +69,8 @@ def test_provider_sorts_by_measured_seeders_and_answers_repeats_from_cache(monke
 
     seeds = {hashes[0]: 2, hashes[1]: None, hashes[2]: 90}
     monkeypatch.setattr(la, "_archive_search_command", search)
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h, **kw: seeds[h])
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", lambda fetch, trackers, asked, **kw: {
+        h: seeds[h] for h in asked if seeds[h] is not None})
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(magnet_sources.DEFAULT_POLICY))
     first = provider.search_magnets("Sintel film", lambda: False)
     assert [row["id"] for row in first] == [hashes[2], hashes[0], hashes[1]]
@@ -156,13 +157,13 @@ def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
     def probe(*args):
         started.set()
         assert release.wait(5)
-        return 99
+        return {"a" * 40: 99}
 
     def timeout(pending, *, timeout):
         assert started.wait(5)
         return set(), set(pending)
 
-    monkeypatch.setattr(la.tracker_probe, "seeders", probe)
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", probe)
     monkeypatch.setattr(la, "wait", timeout)
     with ThreadPoolExecutor(max_workers=1) as pool:
         class Runtime:
@@ -211,7 +212,8 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
     monkeypatch.setattr(la.tracker_book, "Book", Book)
     monkeypatch.setattr(la.task_runtime, "shared", Runtime)
     observations = {"a": None, "b": 0, "c": -1, "d": 14, "e": True}
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h: observations[h[0]])
+    monkeypatch.setattr(la.tracker_probe, "seeders_many",
+                        lambda fetch, trackers, hashes: {h: observations[h[0]] for h in hashes})
     rows = [{"id": c * 40, "seeders": None, "seed_provenance": "unknown"} for c in observations]
     provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
     assert [row["id"][0] for row in rows] == ["d", "b", "a", "c", "e"]
@@ -396,3 +398,44 @@ def test_streamed_warm_cache_survives_availability_only_refresh_failure(monkeypa
     assert exc.value.status == 503
     assert cache.lookup(old["id"]) is None
     assert measured == [1]
+
+
+def _scrape_reply(url, *, one_per_request=False):
+    from urllib.parse import unquote_to_bytes
+    asked = [unquote_to_bytes(part.split("=", 1)[1]) for part in url.split("?", 1)[1].split("&")]
+    if one_per_request:
+        asked = asked[:1]
+    files = b"".join(b"20:" + h + b"d8:completei7ee" for h in sorted(asked))
+    return b"d5:filesd" + files + b"ee"
+
+
+def test_every_row_is_scraped_with_one_request_per_batch(monkeypatch):
+    import link_acquisition as la
+
+    class Book:
+        def enabled(self):
+            return False
+
+    urls = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        urls.append(url)
+        return _scrape_reply(url)
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la.tracker_book, "Book", Book)
+    monkeypatch.setattr(la, "_archive_fetch", fetch)
+    rows = [{"id": f"{n:040x}", "seeders": None, "seed_provenance": "unknown"} for n in range(95)]
+    provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
+    assert [row["seeders"] for row in rows] == [7] * 95
+    assert len(urls) == 3
+
+
+def test_a_tracker_which_answers_one_hash_per_request_is_asked_for_each():
+    import tracker_probe
+
+    hashes = [f"{n:040x}" for n in range(1, 5)]
+    counts = tracker_probe.seeders_many(lambda url, limit: _scrape_reply(url, one_per_request=True),
+                                        ["https://tracker.example.org/announce"], hashes)
+    assert counts == dict.fromkeys(hashes, 7)

@@ -1937,7 +1937,7 @@ class CommandProvider:
         scope = runtime.scope(deadline=5.0)
         deadline = time.monotonic() + 5.0
 
-        def measure(identity):
+        def measure(identities):
             def work(worker_scope):
                 def stopped():
                     return worker_scope.cancelled or cancelled()
@@ -1950,21 +1950,21 @@ class CommandProvider:
 
                 if stopped():
                     return None
-                count = tracker_probe.seeders(fetch, ranked, identity)
-                if stopped() or type(count) is not int or count < 0:
-                    return None
-                return count, time.time()
+                counts = tracker_probe.seeders_many(fetch, ranked, identities)
+                return None if stopped() else (counts, time.time())
 
             return runtime.submit("magnet_seed_probe", scope, work)
 
         futures = {}
         try:
-            for row in rows:
+            # One scrape covers many rows, so every row fits the window with few requests.
+            for start in range(0, len(rows), tracker_probe.SCRAPE_BATCH):
                 if scope.cancelled or cancelled():
                     break
-                future = measure(row["id"])
+                batch = rows[start:start + tracker_probe.SCRAPE_BATCH]
+                future = measure([row["id"] for row in batch])
                 if future is not None:
-                    futures[future] = row
+                    futures[future] = batch
             done, _ = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
             # Workers never own a result row. Only completed observations from
             # this request can be published, even if a tracker ignores cancellation.
@@ -1973,10 +1973,14 @@ class CommandProvider:
                     if future.cancelled():
                         continue
                     observation = future.result()
-                    if observation is not None:
-                        count, observed_at = observation
-                        futures[future].update(seeders=count, seeders_observed_at=observed_at,
-                                               seed_provenance="observed")
+                    if observation is None:
+                        continue
+                    counts, observed_at = observation
+                    for row in futures[future]:
+                        count = counts.get(row["id"])
+                        if type(count) is int and count >= 0:
+                            row.update(seeders=count, seeders_observed_at=observed_at,
+                                       seed_provenance="observed")
         finally:
             scope.cancel()
         rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))

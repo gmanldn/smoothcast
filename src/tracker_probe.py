@@ -16,6 +16,7 @@ import bencode_lite
 PROBE_INFOHASH = bytes.fromhex("08ada5a7a6183aae1e09d831df6748d566095a10")  # Sintel, CC-BY
 MAX_REPLY = 16 * 1024
 PER_RUN = 6
+SCRAPE_BATCH = 40  # infohashes in one scrape: a short URL and a reply well inside MAX_REPLY
 
 
 def scrape_url(announce: str, infohash: bytes = PROBE_INFOHASH) -> str | None:
@@ -127,3 +128,50 @@ def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None
         if asked >= tries:
             break
     return 0 if zero_seen else None
+
+
+def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
+    """Measured seeders for many infohashes, asking one BEP 48 scrape for all of them.
+
+    Each tracker is only asked for the hashes still without a positive count. A tracker
+    which answers one hash per request, or refuses several, is noticed, and the rest are
+    asked one at a time.
+    Hashes nobody answered for are left out: unknown, not zero.
+    """
+    wanted = {}
+    for name in hashes:
+        try:
+            raw_hash = bytes.fromhex(name)
+        except ValueError:
+            continue
+        if len(raw_hash) == 20:
+            wanted[name] = raw_hash
+    counts: dict[str, int] = {}
+    asked = most = 0
+    for url in trackers:
+        missing = [name for name in wanted if not counts.get(name)]
+        if not missing or asked >= tries:
+            break
+        target = scrape_url(url, wanted[missing[0]])
+        if target is None:
+            continue
+        asked += 1
+        target += "".join(f"&info_hash={quote_from_bytes(wanted[name])}" for name in missing[1:])
+        try:
+            raw = fetch(target, MAX_REPLY)
+        except Exception:  # noqa: BLE001 - try the next tracker
+            continue
+        answered = 0
+        for name in missing:
+            count = parse_scrape(raw, wanted[name], seeds_only=True) if isinstance(raw, bytes) else None
+            if count is not None:
+                answered += 1
+                counts[name] = max(count, counts.get(name, 0))
+        most = max(most, answered if len(missing) > 1 else 2)
+    if asked and most <= 1:  # no tracker showed it takes several (or refused the request)
+        for name in wanted:
+            if name not in counts:
+                count = seeders(fetch, trackers, name, tries=tries)
+                if count is not None:
+                    counts[name] = count
+    return counts
