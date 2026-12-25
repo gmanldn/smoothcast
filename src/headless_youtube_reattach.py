@@ -120,8 +120,8 @@ class HeldEndMixin:
         mine = self._youtube_session
         reason = str(info.get("idle_reason") or "").upper()
         same_app = info.get("app_id") == native_youtube.APP and info.get("receiver_session_id") == mine[1]
-        finishing = (state == "IDLE" and reason == "FINISHED" and identity in (None, mine)
-                     and self._head.short_clip(info))
+        finishing = (state == "IDLE" and identity in (None, mine) and self._head.short_clip(info)
+                     and self._head.clip_over(reason))
         if self._short_since is None:
             if not (finishing and same_app):
                 return False, None
