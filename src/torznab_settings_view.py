@@ -18,7 +18,8 @@ def section_html() -> str:
 _HTML = r"""
 <div class="tracker-manager torznab-manager" id="torznabSection">
 <div class="tracker-heading"><h5 id="__ANCHOR__" tabindex="-1" title="__TOOLTIP__">Your own indexer (Torznab)</h5><span id="torznabCount" class="field-hint"></span></div>
-<p class="field-hint">Torznab is the standard way indexer apps answer searches. If you run <strong>Prowlarr</strong>, <strong>Jackett</strong> or another Torznab app (NZBHydra2 and bitmagnet are two) on this computer, connect it here and Find will also ask it on every search. Its answers confirm titles that the catalogues below already list; they do not add other titles, and searching never downloads anything. Only this computer is contacted.</p>
+<p class="field-hint">Torznab is the standard way indexer apps answer searches. If you run <strong>Prowlarr</strong>, <strong>Jackett</strong> or another Torznab app (NZBHydra2 and bitmagnet are two) on this computer, connect it here and Find will also ask it on every search. Its answers confirm titles that the catalogues below already list; they do not add other titles unless you turn on unverified results below, and searching never downloads anything. Only this computer is contacted.</p>
+<label class="host-setting" for="torznabUnverified"><strong>Also show unverified results from my indexer</strong><input id="torznabUnverified" type="checkbox" aria-describedby="torznabUnverifiedHelp" title="Why use it: list everything your indexer finds, not only catalogue titles. SmoothCast does not check the rights to these results. Off unless you turn it on; saved straight away."><span id="torznabUnverifiedHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: Find on this computer also lists what your own indexer answers, in a separate list marked unverified. Their rights are not checked, so make sure you may use anything you pick. Guests do not see them. Adult, PC and console categories are left out.</span></label>
 <ul id="torznabRows" aria-label="Connected indexers"></ul>
 <form id="torznabForm" autocomplete="off">
 <div class="torznab-paste"><label for="torznabPaste"><strong>Quickest: paste the app's Torznab address</strong></label><input id="torznabPaste" type="text" maxlength="600" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabPasteNote" placeholder="Paste the address the app gives you for one indexer" title="Why use it: fills the four boxes below for you, so nothing is mistyped. Prowlarr: Indexers, click the indexer, copy its Torznab Url. Jackett: press Copy Torznab Feed on the indexer. Other apps: copy the Torznab address from their settings or help page. If the address carries a key it goes into the API key box and the pasted text is cleared at once. Nothing is saved or contacted until you press Connect and test."><small id="torznabPasteNote" class="field-hint" role="status" aria-live="polite">Or fill in the four boxes yourself.</small></div>
@@ -35,7 +36,7 @@ _HTML = r"""
 <ul class="torznab-facts">
 <li><strong>What Torznab is.</strong> A standard search address that indexer apps offer. An app asks it a question and gets back a list with each torrent's fingerprint, size and how many people are sharing it.</li>
 <li><strong>What SmoothCast asks.</strong> First what the indexer can do (its search types, categories and page size), then a plain text search for what you typed in Find, up to 150 results.</li>
-<li><strong>What SmoothCast does with the answer.</strong> It keeps only results whose fingerprint matches a title in the catalogues ticked below. Nothing else from the indexer is shown or downloaded, and its links are never followed.</li>
+<li><strong>What SmoothCast does with the answer.</strong> It keeps results whose fingerprint matches a title in the catalogues ticked below. Other results are shown only if you turn on unverified results, only to you, marked unverified and with rights not checked. SmoothCast never downloads one by itself, and the indexer's links are never followed.</li>
 <li><strong>What Test connection tells you.</strong> Whether the app answered, whether it accepted the key, and what the indexer offers. It runs only when you press it.</li>
 <li><strong>Turning one off.</strong> Off keeps the indexer and its key but stops asking it. Remove deletes both.</li>
 <li><strong>Apps in Docker or on another machine.</strong> SmoothCast asks this computer only. Publish the app's port to this computer and use that port. An app that can only be reached on another machine cannot be connected.</li>
@@ -46,6 +47,7 @@ _HTML = r"""
 const el=id=>document.getElementById(id);
 const panel=el("magnetSettingsPanel"),rows=el("torznabRows"),form=el("torznabForm"),status=el("torznabStatus");
 if(!panel||!rows||!form||!status)return;
+const unverified=el("torznabUnverified");
 const service=el("torznabService"),port=el("torznabPort"),indexer=el("torznabIndexer"),key=el("torznabKey"),count=el("torznabCount"),add=el("torznabAdd");
 const NAMES={prowlarr:"Prowlarr",jackett:"Jackett",torznab:"Torznab app"};
 const paste=el("torznabPaste"),pasteNote=el("torznabPasteNote");
@@ -127,6 +129,7 @@ function render(data){
   rows.replaceChildren();
   const usable=data.available!==false;
   for(const control of form.elements)control.disabled=!usable||busy;
+  unverified.checked=data.show_unverified===true;unverified.disabled=!usable;
   count.textContent=usable?current.length+" of "+limit+" connected":"";
   if(!usable){rows.append(make("li",data.problem||"The indexer list is unavailable.","field-hint"));return}
   if(!current.length)rows.append(make("li","No indexer connected yet. Fill in the four boxes below, in order.","field-hint"));
@@ -172,6 +175,56 @@ async function act(action,e,extra){
   }catch(error){busy=false;render({endpoints:current,limit,ports});status.textContent=error.message||"That did not work. Nothing was changed.";return false}
 }
 service.addEventListener("change",fieldWords);
+unverified.addEventListener("change",async()=>{
+  const wanted=unverified.checked;unverified.disabled=true;
+  try{
+    render(await post("/api/settings/torznab",{action:"unverified",enabled:wanted}));
+    status.textContent=wanted?"Find will also list unverified results from your indexer.":"Unverified results are off.";
+    if(!wanted)clearUnverified();
+  }catch(error){unverified.checked=!wanted;status.textContent=error.message||"That did not work. Nothing was changed."}
+  unverified.disabled=false;
+});
+let unverifiedSeq=0,unverifiedBox=null;
+function clearUnverified(){unverifiedSeq++;if(unverifiedBox)unverifiedBox.hidden=true}
+function showUnverified(found,complete){
+  const anchor=el("magnetResultsPanel");
+  if(!anchor)return;
+  if(!unverifiedBox){unverifiedBox=make("section");unverifiedBox.id="torznabUnverifiedPanel";unverifiedBox.setAttribute("aria-label","Unverified results from your indexer");anchor.after(unverifiedBox)}
+  const list=make("ul",null,"find-list"),note=make("p",null,"field-hint");
+  note.setAttribute("role","status");
+  note.textContent=(found.length?"From your indexer, rights not checked. ":"Your indexer returned no other results. ")+(complete?"":"An indexer did not answer in full.");
+  for(const row of found){
+    const li=make("li"),magnet="magnet:?xt=urn:btih:"+row.id+"&dn="+encodeURIComponent(row.title);
+    const facts=["UNVERIFIED: from your indexer, rights not checked"];
+    if(row.size)facts.push((row.size/1048576).toFixed(row.size<10485760?1:0)+" MB");
+    if(row.seeders!=null)facts.push(row.seeders+" seeders reported");
+    const actions=make("div",null,"tracker-row-actions");
+    const use=()=>{const box=el("linkInput");if(!box)return;box.value=magnet;box.dispatchEvent(new Event("input",{bubbles:true}));box.scrollIntoView({block:"center"});box.focus();box.select()};
+    actions.append(
+      button("Put in link box","place this magnet in the paste-a-link box. Nothing is downloaded until you submit it there.",use),
+      button("Copy magnet","copy this magnet link to use elsewhere.",async()=>{try{await navigator.clipboard.writeText(magnet);note.textContent="Magnet copied."}catch(e){use()}}));
+    li.append(make("strong",row.title),make("span",facts.join(" · "),"field-hint"),actions);
+    list.append(li);
+  }
+  unverifiedBox.replaceChildren(make("h3","Unverified results from your indexer"),note,list);
+  unverifiedBox.hidden=false;
+}
+async function findUnverified(){
+  clearUnverified();
+  const mine=unverifiedSeq,q=(el("findInput")?.value||"").trim();
+  // Guests never ask: the owner's indexer is host only.
+  if(q.length<3||typeof lastRoom==="undefined"||lastRoom?.can_rename!==true)return;
+  try{
+    const state=await fetch("/api/settings/torznab",{credentials:"same-origin"});
+    if(!state.ok||!(await state.json()).show_unverified||mine!==unverifiedSeq)return;
+    const data=await post("/api/settings/torznab",{action:"search",q});
+    if(mine===unverifiedSeq&&data.enabled)showUnverified(data.unverified,data.complete);
+  }catch(e){}
+}
+el("findForm")?.addEventListener("submit",()=>void findUnverified());
+el("magnetSearch")?.addEventListener("click",()=>void findUnverified());
+el("findInput")?.addEventListener("input",clearUnverified);
+el("findClear")?.addEventListener("click",clearUnverified);
 paste.addEventListener("paste",()=>setTimeout(usePasted,0));
 paste.addEventListener("change",usePasted);
 paste.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();usePasted()}});

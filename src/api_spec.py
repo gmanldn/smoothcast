@@ -75,7 +75,7 @@ PATHS: dict[str, dict] = {
                     method_body="TmdbKey", tag="settings")},
     "/api/settings/torznab": {
         "get": _op("Read the owner's own Torznab indexers on this computer (never a key)", tag="settings"),
-        "post": _op("Connect, change key, switch, remove or test one own Torznab indexer (key write-only, host only)",
+        "post": _op("Manage one own Torznab indexer, or switch on and read unverified results (key write-only, host only)",
                     csrf=True, method_body="TorznabSettings", tag="settings")},
     "/api/find/links": {"get": _op("Ticked search links the host shows to guests, list switches and new releases",
                                   tag="search")},
@@ -521,8 +521,10 @@ SCHEMAS = {
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
     "TorznabSettings": {"type": "object", "additionalProperties": False,
-                        "required": ["action", "service", "indexer", "port"], "properties": {
-        "action": {"type": "string", "enum": ["enrol", "rotate", "enable", "disable", "remove", "test"]},
+                        "required": ["action"], "properties": {
+        "action": {"type": "string",
+                   "enum": ["enrol", "rotate", "enable", "disable", "remove", "test", "unverified", "search"]},
+        "enabled": {"type": "boolean"}, "q": {"type": "string", "minLength": 3, "maxLength": 200},
         "service": {"type": "string", "enum": ["prowlarr", "jackett", "torznab"]},
         "indexer": {"type": "string", "maxLength": 64},
         "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
