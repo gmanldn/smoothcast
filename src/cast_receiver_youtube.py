@@ -215,6 +215,7 @@ class CastReceiverYouTubeMixin:
                 self.clock.native_player()  # ``runtime`` may be a pre-roll advert's
                 if start > 0:
                     self.clock.transport("PLAYING", start)
+            youtube_captions.disable_autoplay(self._cast)
             return True
         except Exception:  # noqa: BLE001 - refused native LOAD follows the normal recovery path
             error_log.log("Native YouTube playback could not be confirmed", exc_info=True,
