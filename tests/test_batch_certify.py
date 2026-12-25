@@ -490,6 +490,50 @@ def test_dry_run_writes_nothing_and_concurrent_deferral_is_not_lost(tmp_path):
     assert json.loads(ledger.read_text())["a" * 40]["tests"] == ["tests/test_b.py", "tests/test_c.py"]
 
 
+def test_reconcile_judges_outside_the_lock_and_never_overwrites_a_ledger_changed_meanwhile(tmp_path, monkeypatch):
+    monkeypatch.setattr(bc, "LEDGER_LOCK_SECONDS", 1)  # a held lock would fail the mid-compute writes
+    ledger = tmp_path / "ledger.json"
+    test = "tests/test_a.py"
+    for sha in ("grown", "quiet"):
+        bc.record_deferral(sha, [test], ledger)
+    wrote = []
+
+    def ancestor(_old, _new):
+        if not wrote:
+            wrote.append(True)
+            bc.record_deferral("grown", ["tests/test_late.py"], ledger)
+            bc.record_deferral("new", [test], ledger)
+        return True
+    skipped = set()
+    out = bc.reconcile_hosted(ledger, [_hosted(1, "tip", [("tests.test_a", "t", "passed")])],
+                              is_ancestor=ancestor, exists=lambda *_: True, skipped=skipped)
+    data = json.loads(ledger.read_text())
+    assert set(out) == {"quiet"} and data["quiet"]["verdict"] == "certified"
+    assert data["grown"]["verdict"] == "deferred" and data["grown"]["tests"] == [test, "tests/test_late.py"]
+    assert data["new"]["verdict"] == "deferred" and skipped == {"grown", "new"}
+
+
+def test_supersede_asks_outside_the_lock_and_leaves_changed_or_skipped_entries(tmp_path, monkeypatch):
+    monkeypatch.setattr(bc, "LEDGER_LOCK_SECONDS", 1)
+    ledger = tmp_path / "ledger.json"
+    for sha in ("grown", "verdict", "quiet", "held"):
+        bc.record_deferral(sha, ["tests/test_a.py"], ledger)
+    wrote = []
+
+    def state(_sha):
+        if not wrote:
+            wrote.append(True)
+            bc.record_deferral("grown", ["tests/test_late.py"], ledger)
+            bc._store(ledger, {"verdict": {"verdict": "certified", "tip": "t"}})
+        return "closed"
+    out = bc.supersede_orphans(ledger, is_on_develop=lambda _s: False, pr_state=state,
+                               branch_gone=lambda _s: False, skip={"held"})
+    data = json.loads(ledger.read_text())
+    assert set(out) == {"quiet"} and data["quiet"]["verdict"] == "superseded"
+    assert data["grown"]["verdict"] == "deferred" and "tests/test_late.py" in data["grown"]["tests"]
+    assert data["verdict"] == {"verdict": "certified", "tip": "t"} and data["held"]["verdict"] == "deferred"
+
+
 def test_batch_certify_timer_reconciles_hosted_evidence_only():
     """#3766: the periodic unit never runs local pytest; consume stays a manual command."""
     import install_batch_certify_timer as timer
