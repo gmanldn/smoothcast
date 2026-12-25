@@ -92,7 +92,7 @@ STYLE = r"""<style>
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
-#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master" "scope master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
@@ -148,8 +148,8 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text);transition:inset 40ms linear}
 #audioPanel .audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}
 #audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
-#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
-@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
+#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings" "scope"}
+@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings" "scope"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill,#audioPanel .audio-meter-peak{transition:none!important}}
 @media(forced-colors:active){#audioPanel .audio-console,#audioPanel .audio-card{border:2px solid CanvasText;box-shadow:none;background:Canvas}#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
@@ -243,6 +243,10 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-track{height:3.5rem}
 #audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
 #audioPanel .audio-knob{width:2.4rem;height:2.4rem}
+@media(max-width:560px){#audioPanel .audio-dynamics{grid-template-columns:2.75rem minmax(0,1fr) 2.75rem}#audioPanel .audio-dynamics-dial{column-gap:var(--sc-space-sm)}#audioPanel .audio-dynamics-dial :is(strong,output){font-size:.68rem}}
+@media(min-width:761px){#audioPanel .audio-row:has(#audioSetting-compressor_preset){grid-column:span 2}}
+#audioPanel #audioEqPlot .audio-dial-scale text:first-child{transform:translate(10px,-3px)}
+#audioPanel #audioEqPlot .audio-dial-scale text:last-child{transform:translate(-10px,-3px)}
 #audioPanel .audio-status:empty{display:none}
 </style>"""
 

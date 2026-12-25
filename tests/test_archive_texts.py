@@ -82,7 +82,8 @@ def test_books_lane_returns_a_copy_only_magnet_from_authenticated_metadata(monke
     assert row["format"] == "EPUB" and row["size"] == 128
     assert row["source"] == "Internet Archive books" and row["archive_id"] == "green_book"
     assert row["seeders"] is None and row["seed_provenance"] == "unknown"
-    assert results.partial_sources == () and results.unavailable_sources == ()
+    # One title match: the wider fields are left to the continuation passes (#9521).
+    assert results.partial_sources == ("archive_texts",) and results.unavailable_sources == ()
     query = dict(parse_qsl(urlsplit(calls[0]).query))["q"]
     assert "mediatype:texts" in query and "licenseurl:*" in query
     assert "access-restricted-item:true" in query and "collection:loggedin" in query
@@ -91,8 +92,8 @@ def test_books_lane_returns_a_copy_only_magnet_from_authenticated_metadata(monke
 
 def test_books_lane_requires_a_recognised_licence_before_any_torrent_fetch(monkeypatch):
     calls, results = _lane(monkeypatch, rows=[_search_row(licenseurl="https://example.org/terms")])
-    assert results == [] and len(calls) == 1
-    assert calls[0].startswith("https://archive.org/advancedsearch.php?")
+    assert results == [] and calls  # wider listings are allowed, torrent reads are not
+    assert all(url.startswith("https://archive.org/advancedsearch.php?") for url in calls)
 
 
 def test_books_lane_skips_a_torrent_without_a_supported_document(monkeypatch):

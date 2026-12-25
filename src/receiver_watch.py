@@ -30,6 +30,7 @@ import castctl
 import native_youtube
 import youtube_playhead
 import playback_state
+from headless_youtube_reattach import HeldEndMixin
 import settings
 from receiver_status_feed import (
     CONFIRM_INTERVAL as CONFIRM_INTERVAL,
@@ -103,7 +104,7 @@ def next_item(item: str, queue: Sequence[str], cfg: dict,
         repeat_all=loops.loop_all, successor=successor)
 
 
-class ReceiverWatch:
+class ReceiverWatch(HeldEndMixin):
     """Classify status for one armed item; reports each outcome at most once."""
 
     def __init__(self, on_event: Callable[[WatchEvent], None], *,
@@ -130,6 +131,7 @@ class ReceiverWatch:
         self._youtube_session: tuple[str, str, str] | None = None
         self._head = youtube_playhead.Playhead()
         self._youtube_advert = False  # our latest status was an advert's
+        self._youtube_held = False  # it had ended before we looked (restart)
         self._youtube_replaced: set[tuple[str, str, str]] = set()
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
@@ -221,7 +223,7 @@ class ReceiverWatch:
             ours = armed and self._ours is not None and (event is not None or (
                 state != "UNKNOWN" and (not content or not self._ours or content == self._ours)))
             if youtube is not None:
-                ours = armed and self._youtube_session is not None and (
+                ours = armed and self._youtube_session is not None and not self._youtube_held and (
                     event is not None or native_youtube.session(info) == self._youtube_session)
             active = ours and event is None and state in ("PLAYING", "PAUSED", "BUFFERING")
             # Sparse active status is not evidence of this exact LOAD's clock.
@@ -316,6 +318,13 @@ class ReceiverWatch:
     def _classify_youtube(self, video: str, info: dict | None, state: str) -> WatchEvent | None:
         identity = native_youtube.session(info)
         item = self._item
+        if self._youtube_held:
+            change = self._held_change(identity, info, state)
+            if change == "autoplay":  # that is our video ending, so the queue takes over
+                event = self._idle_event({"idle_reason": "FINISHED"})
+                return replace(event, ran_out=True) if event.kind == FINISHED else event
+            return (WatchEvent(LOST, item, "The TV moved on from the finished video.", allow_recovery=False)
+                    if change else None)
         if self._youtube_session is None:
             if state == "IDLE":
                 self._idle_since_arm = True
@@ -420,6 +429,10 @@ class ReceiverStatus:
 
     def disarm(self) -> None:
         self.watch.disarm()
+
+    def seed(self, info: dict) -> None:
+        """A status already read: a push feed may stay silent until something changes."""
+        self.watch.seed(info)
 
     def start(self, device: str) -> None:
         """Subscribe once the receiver is connected and before the LOAD goes out, so the

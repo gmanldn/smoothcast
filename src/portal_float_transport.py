@@ -36,10 +36,11 @@ CSS = (
 @media print{#floatBar{display:none}}
 """
     + f"""
-@media(max-width:1099.98px){{{_SHOWN} #dashboard nav{{top:calc(var(--bar-h) + 66px)}}}}
+@media(max-width:1099.98px){{#floatBar,#dashboard nav{{box-shadow:0 0 0 100vmax var(--bg);clip-path:inset(0 -100vmax)}}#dashboard nav{{border-radius:0}}{_SHOWN} #dashboard nav{{top:calc(var(--bar-h) + 59px)}}}}
 {_SHOWN} #updateNotice{{top:calc(var(--bar-h) + 60px + var(--sc-space-sm))}}
 {_SHOWN} :is(#dashboard section,#advancedPanel,#dashboard :target){{scroll-margin-top:calc(var(--bar-h) + 140px)}}
 {_SHOWN} #dashboard :is(a,button,input,select,summary,textarea){{scroll-margin-top:calc(var(--bar-h) + 140px)}}
+@media(max-width:760px){{#dashboard nav{{top:var(--bar-h);padding:var(--sc-space-xs)}}{_SHOWN} #floatBar{{height:48px}}{_SHOWN} #floatBar>[role=group]{{padding:0;border:0;background:none;box-shadow:none}}{_SHOWN} #floatBar>[data-float-peer]{{padding-block:0}}{_SHOWN} #dashboard nav{{top:calc(var(--bar-h) + 47px)}}{_SHOWN} :is(#dashboard section,#advancedPanel,#dashboard :target),{_SHOWN} #dashboard :is(a,button,input,select,summary,textarea){{scroll-margin-top:calc(var(--bar-h) + 112px)}}}}
 @media(min-width:761px){{{_SHOWN} #audioPanel .audio-console{{top:calc(var(--bar-h) + 60px + var(--sc-space-md));max-height:calc(100dvh - var(--bar-h) - 60px - 2 * var(--sc-space-md))}}}}
 """
 )

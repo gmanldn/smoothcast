@@ -15,6 +15,7 @@ from __future__ import annotations
 import error_log
 import headless_recovery
 import native_youtube
+from headless_youtube_reattach import YouTubeReattachMixin
 import web_recovery
 from headless_takeover import PLAY_NOW, RETRY
 
@@ -29,7 +30,7 @@ def _record_failure() -> None:
     install_store.record_event("cast_failed")
 
 
-class ReceiverStatusMixin:
+class ReceiverStatusMixin(YouTubeReattachMixin):
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
     ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``. The takeover mixin keeps
     a displaced caster's offer beside this one (#8818)."""

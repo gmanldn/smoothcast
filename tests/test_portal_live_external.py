@@ -769,6 +769,12 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
         page.emulate_media(color_scheme=scheme)
         for width in (1024, 1280):
             page.set_viewport_size({"width": width, "height": 800})
+            # Compare resting paint: the pointer left by the login click can sit
+            # over an entry and give it the (intended) hover glow (#9634).
+            page.mouse.move(0, 0)
+            page.wait_for_function("""() => ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle',
+              'identifyExternal'].every(id => !document.getElementById(id).matches(':hover')
+              && document.getElementById(id).getAnimations().length === 0)""")
             geometry = page.evaluate("""() => {
               const card=document.getElementById('playback');
               const quick=document.getElementById('quickCastCard');
