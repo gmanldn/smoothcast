@@ -316,9 +316,13 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     # body stopped at the same byte on two runs (51516144713, 51594839167).
     sock = _raw_get(url, rcvbuf=64 * 1024)
     received = bytearray()
+    started = last = time.monotonic()
+    longest_gap = 0.0  # tells a trickle from a total stall if a platform cuts off
     try:
         while True:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
             data = sock.recv(16 * 1024)
+            now = time.monotonic()
+            longest_gap, last = max(longest_gap, now - last), now
             if not data:
                 break
             received += data
@@ -326,7 +330,9 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     finally:
         sock.close()
         srv.close()
-    assert received.endswith(body), f"body cut off: received {len(received)} of {len(body)} bytes"
+    assert received.endswith(body), (
+        f"body cut off: received {len(received)} of {len(body)} bytes "
+        f"after {last - started:.2f}s, longest recv gap {longest_gap:.2f}s")
 
 
 def test_reader_that_stops_reading_is_still_dropped_and_releases_its_slot(
