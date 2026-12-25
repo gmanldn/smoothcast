@@ -475,6 +475,7 @@ def test_torrents_are_read_side_by_side_within_bounds(archive, monkeypatch):
     archive.items = Archive(media=40, texts=20).items
     quick, lock = archive.fetch, threading.Lock()
     live, peak = [0], [0]
+    overlapped = threading.Event()
 
     def fetch(launcher, curl, url, *args, **kwargs):
         if "/download/" not in url:
@@ -482,8 +483,10 @@ def test_torrents_are_read_side_by_side_within_bounds(archive, monkeypatch):
         with lock:
             live[0] += 1
             peak[0] = max(peak[0], live[0])
+            if live[0] > 1:
+                overlapped.set()
         try:
-            time.sleep(0.02)
+            overlapped.wait(2)  # holds the first read until a second joins it
             return quick(launcher, curl, url, *args, **kwargs)
         finally:
             with lock:
