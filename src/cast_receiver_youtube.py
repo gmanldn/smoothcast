@@ -14,6 +14,12 @@ import native_youtube
 class CastReceiverYouTubeMixin:
     """Native YouTube LOAD on the receiver."""
 
+    def note_length(self, media: str, seconds: float) -> None:
+        """The catalogue length of the loaded video (see ``StreamClock.note_length``)."""
+        with self._lock:
+            if self._youtube_item == media:
+                self.clock.note_length(seconds)
+
     def end_youtube(self) -> bool:
         """Our video ended with nothing queued: close the app before its up-next plays."""
         session = self._youtube_session
@@ -64,6 +70,7 @@ class CastReceiverYouTubeMixin:
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)
                 self.clock.observe(info, True)
+                self.clock.native_player()  # ``runtime`` may be a pre-roll advert's
                 if start > 0:
                     self.clock.transport("PLAYING", start)
             return True
