@@ -2607,6 +2607,7 @@ RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the 
 # Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
 # budget. The ship lease's own beat thread keeps the lease live meanwhile.
 RATCHET_PERMIT_WAIT = 180.0
+_BASE_RED = "already red on develop, not holding: "
 
 
 def debt_ratchets(base: str) -> tuple[str, set[str], str]:
@@ -2617,7 +2618,7 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
     listing = ROOT / "tests" / "static_ratchets.txt"
     if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
         return "absent", set(), ""
-    said, unproven, proven = [], [], True
+    said, unproven, base_red = [], [], None
     head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
     # The delta goes first and on its own: it is light, so a busy permit never hides a weak test.
     for script, extra in (("weak_test_delta.py", ["--head", head]), ("pr_ratchets.py", [])):
@@ -2631,7 +2632,9 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
             if res.returncode and "NEW ratchet hit" not in res.stdout:
                 unproven.append(res.stdout.strip()[-240:])
                 continue
-            proven = "already red on develop" not in res.stdout
+            if "already red on develop" in res.stdout:
+                base_red = {line[len(_BASE_RED):].split("::")[0]
+                            for line in res.stdout.splitlines() if line.startswith(_BASE_RED)}
         elif res.returncode not in (0, 1):
             unproven.append(res.stdout.strip()[-240:])
             continue
@@ -2641,10 +2644,13 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
         return "red", set(), "".join(said)
     if unproven:
         return "unverified", set(), "; ".join(unproven)
-    if not proven:
-        return "baseline", set(), ""
     lines = listing.read_text(encoding="utf-8").splitlines()
-    return "ok", {s for line in lines if (s := line.strip()) and not s.startswith("#")}, ""
+    listed = {s for line in lines if (s := line.strip()) and not s.startswith("#")}
+    if base_red is None:
+        return "ok", listed, ""
+    # The comparison completed, so every other listed file passed. A red that cannot
+    # be matched to a listed file credits nothing.
+    return "baseline", listed - base_red if base_red and base_red <= listed else set(), ""
 
 
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
