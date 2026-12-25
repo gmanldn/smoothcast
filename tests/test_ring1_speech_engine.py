@@ -128,6 +128,17 @@ def test_the_engine_gets_samples_not_a_path(tmp_path, monkeypatch, capsys):
     assert [len(audio) for audio in heard] == [1600, 16000] and heard[0][0] == 0.5
 
 
+def test_lines_are_timed_from_the_words_not_across_pauses(monkeypatch):
+    asked = []
+    chunks = iter([True, False])
+    monkeypatch.setattr(subtitle_transcribe, "extract", lambda *a: next(chunks))
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: [0.0] * 1600)
+    model = SimpleNamespace(transcribe=lambda _audio, **kw: asked.append(kw) or (
+        [], SimpleNamespace(language="en", language_probability=1.0)))
+    subtitle_transcribe.run(model, "film", 0.0, "ffmpeg", queue.Queue())
+    assert asked[0]["word_timestamps"] is True
+
+
 def test_a_failed_self_check_never_marks_the_engine_ready(tmp_path, monkeypatch):
     logged = []
     monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **_kw: logged.append(message))
