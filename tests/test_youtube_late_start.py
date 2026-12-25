@@ -1,5 +1,6 @@
 """A video that starts late is adopted; a stopped one is closed when it shows up (#9727)."""
 import functools
+import threading
 import time
 
 import pytest
@@ -17,6 +18,22 @@ def test_a_video_that_starts_well_after_a_minute_is_adopted_not_loaded_over():
 def test_a_tv_that_stops_answering_is_not_waited_for_the_whole_limit():
     result, ended, _ = _launch(lambda t: None if t >= 30.0 else _info("BUFFERING"))
     assert result is None and 60.0 <= ended <= 120.0
+
+
+@pytest.fixture(autouse=True)
+def _no_watch_left_behind(monkeypatch):
+    """A watch outlives its test otherwise, and other tests look for its thread."""
+    watches, follow = [], withdrawn_stop.LateWatch.follow
+
+    def tracked(self, step):
+        watches.append(self)
+        follow(self, step)
+
+    monkeypatch.setattr(withdrawn_stop.LateWatch, "follow", tracked)
+    yield
+    for watch in watches:
+        watch.cancel()
+    _until(lambda: not any(t.name == "sc-late-landing" for t in threading.enumerate()))
 
 
 def _stopped_before_buffering(monkeypatch, before=None):

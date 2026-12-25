@@ -86,7 +86,7 @@ def _send(cast, video: str) -> None:
 
 
 def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.monotonic,
-           wait=None, sent=None) -> dict | None:
+           wait=None) -> dict | None:
     """Request the native app and wait for fresh matching playback, not app launch."""
     item(video)
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
@@ -98,8 +98,8 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
     baseline = dict(initial) if initial is not None else None
     if event.is_set():
         return None
-    if sent is not None:
-        sent(baseline)  # before the send: one that raises may still have arrived
+    # Told before the send: one that raises may still have arrived.
+    getattr(read, "sending", lambda _baseline: None)(baseline)
     (send or _send)(cast, video)
     started = heard = clock()
     wait = wait or event.wait

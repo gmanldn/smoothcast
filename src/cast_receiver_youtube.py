@@ -211,10 +211,11 @@ class CastReceiverYouTubeMixin:
                 return info
 
             self._late.cancel()  # about to be sent: no late STOP may follow into it
-            def sent(before):
+            def sending(before):
                 self._youtube_sent = (video, before)
 
-            info = native_youtube.launch(self._cast, video, read, cancel, sent=sent)
+            read.sending = sending  # ``launch`` says when it really sends
+            info = native_youtube.launch(self._cast, video, read, cancel)
             if info is None or (cancel is not None and cancel.is_set()):
                 return False
             identity = native_youtube.session(info)
