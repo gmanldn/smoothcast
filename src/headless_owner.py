@@ -504,6 +504,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             if (not mine or state["status"] == "idle" or choose is None or position is None
                     or not choose(state["item"], **args)):
                 return _refuse("subtitles_unavailable", command)
+            self._keep_paused(port, state)
             return {**self._play(port, state["item"], start=position), "command": command}
         # Our finished item leaves the room core-owned but idle: that is not our playback.
         if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
@@ -518,6 +519,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
                 return _refuse("bad_arguments", command)
             reload_at_seek = getattr(port, "reload_at_seek", None)
             if reload_at_seek is not None and reload_at_seek(args["position"]):
+                self._keep_paused(port, state)
                 return {**self._play(port, state["item"], start=args["position"]), "command": command}
             ok = port.seek(args["position"])
             return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
@@ -552,6 +554,22 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         else:
             return _refuse("unknown_command", command)
         return {"accepted": True, "command": command} if ok else _refuse("receiver_rejected", command)
+
+    _stay_paused = False  # set for the next _play only
+    _paused_load: int | None = None  # generation of a restart that must land paused
+
+    def _keep_paused(self, port, state: dict) -> None:
+        """A seek or subtitle restart of a paused film stays paused, TV-remote pauses included."""
+        read = getattr(port, "playback_display", None)
+        display = read(state["item"]) if read is not None else None
+        self._stay_paused = state["status"] == "paused" or (display is not None and display[2] == "PAUSED")
+
+    def _pause_restarted(self, port: ReceiverPort, generation: int) -> None:
+        """The receiver autoplays every LOAD: pause the one that restarted a paused film."""
+        if generation == self._paused_load:
+            self._paused_load = None
+            if port.pause():
+                self._send("pause")
 
     def _unbound_external_port(self):
         receiver = self.external.receiver()
@@ -616,6 +634,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     def _play(self, port: ReceiverPort, media: str, start: float = 0.0, *,
               expected_revision: int | None = None, recovery_guard: dict | None = None,
               cast=None) -> dict:
+        stay_paused, self._stay_paused = self._stay_paused, False
         if self._closing:
             return _refuse("closing", "play")
         _record("cast_start")
@@ -633,6 +652,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
         self._load_generation += 1
+        self._paused_load = self._load_generation if stay_paused else None
         self._load_origin = ((self._load_generation, media, float(start))
                              if type(start) in (int, float) and 0 <= start < 1e12 else None)
         self._track_locked(media, cast)
@@ -660,6 +680,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         if _load(port, media, start, self.settings, recovery_guard):
             self._on_tv = True
             self._send("play", item=media)
+            self._pause_restarted(port, self._load_generation)
             self._confirmed_locked(port)
             return {"accepted": True, "command": "play"}
         self._send("release")  # never leave ownership held for media that did not start
@@ -720,6 +741,8 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
                 _record("cast_failed")
             state = self.room.snapshot()["playback"]
             if ok:
+                if state["owner"] == OWNER_ID and state["item"] == media:
+                    self._pause_restarted(port, generation)
                 self._confirmed_locked(port)
             if ok or state["owner"] != OWNER_ID or state["item"] != media:
                 return
