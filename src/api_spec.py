@@ -513,7 +513,7 @@ SCHEMAS = {
     "FindWatch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200}, "more": {"type": "boolean"}}},
     "TorrentFile": {"type": "object", "required": ["torrent"], "properties": {
         "torrent": {"type": "string", "contentEncoding": "base64"}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {

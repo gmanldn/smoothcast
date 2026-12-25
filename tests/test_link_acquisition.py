@@ -2178,3 +2178,70 @@ def test_archive_candidate_deadlines_preserve_later_matches(monkeypatch, origin,
         assert deadlines[-1][2] == 20.0
     assert deadlines[0][2] == pytest.approx(13.0 + 7.0 / 3.0)
     assert all(0 < until - started <= 7.0 for _, started, until in deadlines)
+
+
+@pytest.mark.parametrize("query,matched", [
+    ("Big Buck Bunny", True), ("buck bunny", True), ("Bunny Big", True),
+    ("Big Buck Buny", False),
+    ("BigBuck Bunny", True), ("Big BuckBunny", True),
+    ("The Big Buck Bunny", True), ("Big Buck Bunny 2008", False),
+    ("Big Buck Funny", True), ("Big Buck Dog", False), ("unrelated", False),
+    ("!!!", False),
+])
+@pytest.mark.parametrize("federated", [False, True])
+def test_reviewed_publisher_query_variants_recover_pinned_hash(monkeypatch, query, matched, federated):
+    import magnet_sources
+
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Big Buck Bunny", "big-buck-bunny", digest),))
+    calls = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        assert not cancelled()
+        calls.append(url)
+        assert url == "https://webtorrent.io/torrents/big-buck-bunny.torrent"
+        return raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    if federated:
+        policy = {**magnet_sources.DEFAULT_POLICY, "archive": False,
+                  "archive_texts": False, "webtorrent": True, "trackers": []}
+        events = []
+        rows = acquisition._archive_search_command("fixture", "fixture", query, lambda: False,
+                                                    policy=policy, on_source=lambda origin, found: events.append((origin, found)))
+        assert events == ([("webtorrent", list(rows))] if matched else [])
+        assert not rows.unavailable_sources
+    else:
+        rows = acquisition._webtorrent_results("fixture", "fixture", query, lambda: False,
+                                               time.monotonic() + 5)
+    assert [row["id"] for row in rows] == ([digest] if matched else [])
+    assert calls == (["https://webtorrent.io/torrents/big-buck-bunny.torrent"] if matched else [])
+    assert all(row["seeders"] is None and row["seed_provenance"] == "unknown" for row in rows)
+
+
+def test_publisher_title_variant_still_requires_pinned_infohash_and_enabled_policy(monkeypatch):
+    import magnet_sources
+
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Big Buck Bunny", "big-buck-bunny", "0" * 40),))
+    calls = []
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        calls.append(url)
+        return raw
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False,
+              "archive_texts": False, "webtorrent": False, "trackers": []}
+    assert acquisition._archive_search_command("fixture", "fixture", "BigBuck Bunny", lambda: False,
+                                                policy=policy) == []
+    assert not calls
+    with pytest.raises(acquisition.LinkError):
+        acquisition._webtorrent_results("fixture", "fixture", "BigBuck Bunny", lambda: False,
+                                        time.monotonic() + 5)
+    assert calls == ["https://webtorrent.io/torrents/big-buck-bunny.torrent"]
+    calls.clear()
+    with pytest.raises(acquisition.LinkError) as exc:
+        acquisition._webtorrent_results("fixture", "fixture", "BigBuck Bunny", lambda: True,
+                                        time.monotonic() + 5)
+    assert exc.value.status == 403 and not calls

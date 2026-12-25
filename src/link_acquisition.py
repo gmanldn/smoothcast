@@ -40,6 +40,7 @@ import find_extras
 import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
+import magnet_harvest
 from torrent_arrival import ArrivingFile
 import torrent_bandwidth
 import torrent_frontier
@@ -95,6 +96,8 @@ class LinkError(ValueError):
 
 class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
+    cursor: object = None          # where a "keep searching" pass stopped (magnet_harvest)
+    harvest: dict | None = None    # per-source state of an accumulated answer
 
     def __init__(self, rows, unavailable_sources=(), partial_sources=()):
         super().__init__(rows)
@@ -166,6 +169,8 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     if seasons:
         payload["seasons"] = seasons
     if isinstance(results, MagnetSearchResults):
+        if getattr(results, "harvest", None):
+            payload["harvest"] = results.harvest
         if results.unavailable_sources:
             payload["unavailable_sources"] = list(results.unavailable_sources)
         if results.partial_sources:
@@ -692,7 +697,7 @@ def archive_candidates(raw: bytes, query: str) -> list[dict]:
     return _rank_archive_candidates(rows, query)
 
 
-def _rank_archive_candidates(rows: list, query: str) -> list[dict]:
+def _rank_archive_candidates(rows: list, query: str, limit: int = ARCHIVE_CANDIDATE_LIMIT) -> list[dict]:
     phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
     terms = set(phrase.split())
     found = []
@@ -744,7 +749,7 @@ def _rank_archive_candidates(rows: list, query: str) -> list[dict]:
             "downloads": downloads, "creator": creator, "kind": kind,
         }))
     found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], -item[4], item[5]))
-    return [item[6] for item in found[:ARCHIVE_CANDIDATE_LIMIT]]
+    return [item[6] for item in found[:limit]]
 
 
 def archive_torrent_result(candidate: dict, data: bytes) -> dict:
@@ -861,15 +866,22 @@ _WEBTORRENT_FILMS = (
 )
 
 
-def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
-                        deadline: float) -> list[dict]:
+def _publisher_title_matches(text: str, title: str) -> bool:
+    """Match only reviewed titles; spelling relevance never establishes availability."""
     terms = set(re.findall(r"[^\W_]+", text.casefold()))
     if not terms:
-        return []
+        return False
+    return (terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
+            or find_query.title_relevance_rank(text, title) > 0
+            or find_query.title_identity_rank(text, title) > 0)
+
+
+def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
+                        deadline: float) -> list[dict]:
     results = []
     failure = None
     for title, slug, digest in _WEBTORRENT_FILMS:
-        if not terms.issubset(set(re.findall(r"[^\W_]+", title.casefold()))):
+        if not _publisher_title_matches(text, title):
             continue
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -971,19 +983,27 @@ def _archive_candidate_deadline(deadline: float, remaining: int) -> float:
     return min(deadline, now + max(1.0, (deadline - now) / min(3, remaining)))
 
 
-def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
-                            deadline: float) -> list[dict]:
+def _archive_query_params(text: str, *, texts: bool = False) -> list[tuple[str, str]]:
+    """The reviewed Advanced Search query; empty when there are no search words."""
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
     if not terms:
         return []
     fields = ("title", "creator", "subject", "description")
     clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
                for term in terms]
-    query = ('format:"Archive BitTorrent" AND mediatype:(movies OR audio) '
-             'AND licenseurl:* AND ' + " AND ".join(clauses))
+    scope = ('mediatype:texts AND licenseurl:* AND NOT access-restricted-item:true AND NOT collection:loggedin'
+             if texts else 'mediatype:(movies OR audio) AND licenseurl:*')
+    query = f'format:"Archive BitTorrent" AND {scope} AND ' + " AND ".join(clauses)
     params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
-    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
-                                             "creator", "subject", "description")]
+    return params + [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads",
+                                                   "mediatype", "creator", "subject", "description")]
+
+
+def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
+                            deadline: float) -> list[dict]:
+    params = _archive_query_params(text)
+    if not params:
+        return []
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
     rows, total = _archive_page(raw)
@@ -1059,18 +1079,9 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
     metadata is still authenticated per candidate, and one bounded document is
     selected; anything else is skipped without failing healthy providers.
     """
-    terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
-    if not terms:
+    params = _archive_query_params(text, texts=True)
+    if not params:
         return []
-    fields = ("title", "creator", "subject", "description")
-    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
-               for term in terms]
-    query = ('format:"Archive BitTorrent" AND mediatype:texts AND licenseurl:* '
-             'AND NOT access-restricted-item:true AND NOT collection:loggedin AND '
-             + " AND ".join(clauses))
-    params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
-    params += [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads", "mediatype",
-                                             "creator", "subject", "description")]
     raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
                          SEARCH_OUTPUT_LIMIT, cancelled, deadline)
     rows, total = _archive_page(raw)
@@ -1140,7 +1151,7 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
 def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None, *, observe=None, cached=None,
-                            on_source=None) -> list[dict]:
+                            on_source=None, adapters=None, result_cap=None) -> list[dict]:
     """Search concurrently, optionally reporting bounded rows on the request thread."""
     if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
@@ -1150,7 +1161,8 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         deadline = time.monotonic() + SEARCH_SECONDS
         policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
         adapters = {"webtorrent": _webtorrent_results, "archive": _archive_search_results,
-                    "archive_texts": _archive_texts_search_results}
+                    "archive_texts": _archive_texts_search_results, **(adapters or {})}
+        cap = result_cap or policy["result_limit"]
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=SEARCH_SECONDS)
         failures = {}
@@ -1158,11 +1170,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
         for provider, budget in plan:
             search = adapters[provider]
-            if provider == "webtorrent":
-                terms = set(re.findall(r"[^\W_]+", text.casefold()))
-                if not terms or not any(terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
-                                        for title, _, _ in _WEBTORRENT_FILMS):
-                    continue
+            if provider == "webtorrent" and not any(
+                    _publisher_title_matches(text, title) for title, _, _ in _WEBTORRENT_FILMS):
+                continue
             if registry is not None and not registry.ready(provider):
                 failures[provider] = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
                 continue
@@ -1195,7 +1205,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if cancelled() or scope.revoked:
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if on_source is not None and retained_rows:
-            on_source("retained", [row.copy() for row in retained_rows[:policy["result_limit"]]])
+            on_source("retained", [row.copy() for row in retained_rows[:cap]])
 
         pending = set(futures.values())
         while pending and not cancelled() and not scope.revoked:
@@ -1216,7 +1226,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 if error is None:
                     results[provider] = rows
                     if on_source is not None and rows:
-                        on_source(provider, [row.copy() for row in rows[:policy["result_limit"]]])
+                        on_source(provider, [row.copy() for row in rows[:cap]])
                 elif isinstance(error, LinkError):
                     if error.status not in (413, 422, 502, 503, 504):
                         raise error
@@ -1258,7 +1268,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if not unique and failure is not None:
             raise failure
         return MagnetSearchResults(
-            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:policy["result_limit"]],
+            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:cap],
             unavailable_sources=failures, partial_sources=partial_sources,
         )
     finally:
@@ -1669,7 +1679,7 @@ class CommandProvider:
     def magnet_search_available(self) -> bool:
         return self._search_verified("magnet", "curl", self.archive_curl)
 
-    def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
+    def search_magnets(self, value: object, cancelled, on_source=None, more=False) -> list[dict]:
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1679,6 +1689,10 @@ class CommandProvider:
         if not any(policy.get(key) for key in magnet_sources.ORIGINS):
             raise LinkError(503, "Magnet catalogues are disabled in host Settings.")
         self._refresh_trackers()
+        if more:  # #9183: resume every source past the first answer, uncached
+            return magnet_harvest.run(sys.modules[__name__], self.launcher, str(self.archive_curl), text, cancelled, policy,
+                                      registry=magnet_sources.Registry(), on_source=on_source,
+                                      measure=self._measure_seeds)
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
         cached = _MAGNET_CACHE.get(key)
         if cancelled():
@@ -2343,7 +2357,7 @@ class LinkJobs:
         available = getattr(self.provider, "magnet_search_available", None)
         return bool(not self._closed and callable(available) and available())
 
-    def search_magnets(self, owner: str, value: object, on_source=None) -> list[dict]:
+    def search_magnets(self, owner: str, value: object, on_source=None, more=False) -> list[dict]:
         search = getattr(self.provider, "search_magnets", None)
         if not self.magnet_search_available() or not callable(search):
             raise LinkError(503, "Archive search is unavailable in this room.")
@@ -2355,7 +2369,10 @@ class LinkJobs:
             if on_source is not None and not cancelled():
                 on_source(source, rows)
 
-        results = search(value, cancelled, on_source=report) if on_source is not None else search(value, cancelled)
+        options = {"more": True} if more else {}
+        if on_source is not None:
+            options["on_source"] = report
+        results = search(value, cancelled, **options)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         return results
