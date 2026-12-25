@@ -7,6 +7,7 @@ is a normal answer, never a delay.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import math
 import time
 from collections.abc import Iterable
@@ -19,6 +20,9 @@ CLIP_DB = -1.0      # a peak at or above this counts as a clip
 STALE_S = 3.0       # no fresh window for this long -> honest "no data" (must exceed CLIP_HOLD_S)
 FRAME_S = 0.1       # spacing of the look-ahead frames the page animates through
 FRAMES = 140        # 14 s: outlasts the 10 s status resend plus one publish period
+# Never reused: every session builds a new Sampler, and a page refuses one generation
+# naming two sources. Clock-seeded so a restarted daemon does not repeat one either.
+_GENERATIONS = itertools.count(int(time.time() * 1000))
 
 
 def _clamp(value: object, floor: float) -> float:
@@ -254,7 +258,7 @@ class Sampler:
             self.stage = stage
             return True
         self.stop()
-        self.generation += 1
+        self.generation = next(_GENERATIONS)
         self.meter.reset()  # a prior source/chain/track must never appear live
         if self._factory is None:
             from audio_monitor import AudioMonitor
