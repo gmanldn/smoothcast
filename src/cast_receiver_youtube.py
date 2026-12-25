@@ -44,6 +44,7 @@ class CastReceiverYouTubeMixin:
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
                 self._native_unconfirmed = False
+                self._youtube_captions = False
                 self.clock.start(0.0, runtime)
                 self.clock.observe(info, True)
                 if start > 0:
@@ -53,3 +54,23 @@ class CastReceiverYouTubeMixin:
             error_log.log("Native YouTube playback could not be confirmed", exc_info=True,
                           code="cast.backend_failure")
             return False
+
+    def youtube_captions(self) -> bool | None:
+        """Whether captions were last requested on; None when no YouTube video is ours."""
+        return self._youtube_captions if self._youtube_session is not None else None
+
+    def toggle_youtube_captions(self) -> bool | None:
+        """Ask the TV's YouTube app to show or hide captions; None when it was not asked."""
+        session = self._youtube_session
+        if session is None:
+            return None
+        info = self._own_backend("info")(self._device, timeout=2)
+        if native_youtube.session(info) != session:
+            return None  # never change a replacement video or another app
+        wanted = not self._youtube_captions
+        language = (native_youtube.caption_language(self._cfg.get("preferred_subtitle_languages"))
+                    if wanted else "")
+        if not native_youtube.set_captions(self._cast, session[0], language):
+            return None
+        self._youtube_captions = wanted
+        return wanted
