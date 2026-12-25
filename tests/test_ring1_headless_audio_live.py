@@ -195,3 +195,15 @@ def test_saving_audio_settings_on_the_room_page_asks_the_owner(monkeypatch):
     for operation in ("settings_update", "music_autogain"):
         headless_portal_ops.HeadlessOpsMixin._portal_route(host, operation, {}, None, None)
     assert len(calls) == 2
+
+
+def test_the_restart_uses_the_playhead_not_the_last_report(cast, monkeypatch):
+    """Refs #9641: the TV reports rarely; its place is projected between reports."""
+    now = [1000.0]
+    monkeypatch.setattr("headless_position.time.monotonic", lambda: now[0])
+    cast.port._session.state.file = cast.owner.snapshot()["playback"]["item"]
+    cast.port.clock.observe({"current_time": 10.0, "player_state": "PLAYING"}, True)
+    now[0] += 20.0
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    assert [start for start, _ in cast.loads] == [0.0, 30.0]

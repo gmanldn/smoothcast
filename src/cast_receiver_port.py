@@ -40,6 +40,7 @@ import paths
 import media_worker_reservation
 import playback_state
 import streamer
+import withdrawn_stop
 import settings
 from pychromecast_backend import PyChromecastBackend
 
@@ -149,6 +150,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._loaded.set()
         self._load_cancel = threading.Event()
         self._cancelled_load_stopped = False
+        self._offered: list[tuple[Any, str]] = []  # LOADs sent or about to be, not yet confirmed
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self.pace = headless_pace.PaceWatch()  # #5549: an encode slower than playback
         self.on_encoder_death: Callable[[str], None] | None = None  # the owner's (#8904)
@@ -455,6 +457,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 from headless_cast_helper import recovery_command
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
             session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
+            if cancel is not None:
+                withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
@@ -496,6 +500,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
             self._session, self._retired = session, None
+            self._offered.clear()
             self._mesh_source = mesh_source
             self._metrics = attempt
             self._loaded_media = info
@@ -724,10 +729,12 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             # A cancelled LOAD may have reached the receiver before its
             # confirmation failed. The engine attempts exact-URL cleanup.
             # Reuse only the actual owned STOP acknowledgement from this
-            # cancelled generation. Never send another blind STOP.
+            # cancelled generation, else watch for our exact URLs: the TV
+            # keeps playing the old one until the new one lands. Never blind.
             accepted = self._cancelled_load_stopped
             self._cancelled_load_stopped = False
-            return accepted
+            offered, self._offered = self._offered, []
+            return accepted or withdrawn_stop.stop(self._device, self._retired, offered)
         return self._command("stop")
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
