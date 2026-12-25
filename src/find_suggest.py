@@ -136,7 +136,7 @@ def wikidata_rows(data) -> list[dict]:
 def film_prefix_urls(query: str) -> tuple[str, ...]:
     """The film-only prefix search in English and "all languages" labels."""
     words = re.findall(r"[^\W_]+", clean(query).casefold())
-    if wikidata_url(query) is None or not words:
+    if wikidata_url(query) is None or not words or len(" ".join(words)) > 200:  # casefold grows (#9338)
         return ()
     search = f"{' '.join(words)}* haswbstatement:P31=Q11424"
     urls = tuple(find_film_wikidata._query_url(search, language) + "&gsrsort=incoming_links_desc"
