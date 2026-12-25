@@ -2101,7 +2101,8 @@ function applyStatus(d){
     {const why={receiver:"Duration reported by the TV or speaker",provider:"Estimated from matched catalogue metadata",estimate:"Estimated duration",sender:"Duration reported by the paired source tab",live:"Live stream"}[s.external_provenance]||(s.duration_provisional?"Length read from the file; the host confirms it":"");if(durationText.title!==(s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why))durationText.title=s.duration_catalogue_estimate?"Estimated from matched catalogue metadata":why}
     trackPlayhead(s);
     if(!editingControls.has("volume")){
-      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,label=s.volume==null?"Volume unavailable":`${s.volume}%`;
+      const volume=$("volume"),volumeText=$("volumeText"),value=s.volume||0,limit=s.volume_limit,max=String(limit?Math.max(limit,value):100),label=s.volume==null?"Volume unavailable":`${s.volume}%`+(limit?` (guest limit ${limit}%)`:"");
+      if(volume.max!==max)volume.max=max;
       if(volume.disabled!==(s.volume==null))volume.disabled=s.volume==null;
       if(Number(volume.value)!==value)volume.value=value;
       if(volumeText.textContent!==label)volumeText.textContent=label;

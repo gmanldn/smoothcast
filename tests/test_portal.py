@@ -3177,16 +3177,16 @@ def test_guest_audio_write_needs_a_live_session(rig):
 
 
 @pytest.mark.parametrize("requested", [100, 0])
-def test_guest_volume_reaches_the_owner_exactly_as_requested(rig, monkeypatch, requested):
-    """Owner 2026-12-25 (#9361): guests have full audio control, with no volume ceiling."""
+def test_guest_volume_is_marked_for_the_guest_limit_by_the_server(rig, monkeypatch, requested):
+    """Owner 2026-12-25 (#9668, replacing #9361): guests are capped at 60%, decided by the owner side."""
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)  # before joining
     status, data, cookie = login(rig)
     assert status == 200
     monkeypatch.setattr(rig.server, "status_peek", lambda: (1, {"volume": 20}))
-    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
     seen = []
     execute = rig.server.commands.execute
     monkeypatch.setattr(rig.server.commands, "execute",
                         lambda envelope, **kw: seen.append(envelope.payload) or execute(envelope, **kw))
     rig.request("POST", "/api/action", {"action": "volume", "value": requested},
                 cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
-    assert seen == [{"value": requested}]
+    assert seen == [{"value": requested, "guest": True}]

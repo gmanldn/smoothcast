@@ -155,7 +155,7 @@ The Room pane's survey combines the receivers SmoothCast already knows, the othe
 
 The header always shows the build that is actually running. Taps show a waiting state until the host answers, and a compact transfer status stays visible as you move between panes. Dragging the volume slider sends at most one request every 150 ms and commits the final value on release. Volume and mute work for Cast and DLNA receivers with the state the receiver acknowledged.
 
-The **TV or speaker volume** slider and mute change the television's or speaker's own volume, for host and guests alike, with no guest ceiling. They work before the first cast, the slider shows the level the TV reports (including changes made with its remote), and an unreported level reads as unavailable. Mute is shown in Now Playing. Nothing sets a volume on cast start, page load or reconnect.
+The **TV or speaker volume** slider and mute change the television's or speaker's own volume, for host and guests. The host has no limit. Guests can set at most 60%; if the TV is already louder than that, a guest can only turn it down. They work before the first cast, the slider shows the level the TV reports (including changes made with its remote), and an unreported level reads as unavailable. Mute is shown in Now Playing. Nothing sets a volume on cast start, page load or reconnect.
 
 Guests can also change the sound controls in the Audio pane (tone, compressor, dialogue and language settings). Every other host setting stays host-only.
 
