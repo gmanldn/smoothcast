@@ -394,3 +394,56 @@ def test_retained_magnet_rows_are_reported_before_blocked_live_source(monkeypatc
     assert reports[0] == ("retained", [retained])
     assert [source for source, _ in reports] == ["retained", "archive"]
     assert [row["id"] for row in results] == [live["id"], retained["id"]]
+
+
+@pytest.mark.parametrize("case", ["complete", "partial", "disabled", "revoked", "unavailable"])
+def test_enrolled_indexer_worker_preserves_builtin_priority_and_reports_coverage(monkeypatch, tmp_path, case):
+    from torznab_enrollment import Enrollment, Registry
+    from torznab_search import ReviewedResult
+    from torznab_transport import LocalEndpoint
+
+    reg = Registry(tmp_path / "private" / "endpoints.json")
+    endpoint = LocalEndpoint("prowlarr", "7", 9696, "x" * 32)
+    reg.replace((Enrollment(endpoint, case != "disabled"),))
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": True, "archive_texts": False,
+              "webtorrent": False, "result_limit": 2}
+    monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: policy)
+    builtin = {"id": "a" * 40, "title": "Open film", "provider": "archive"}
+    extra = {"id": "b" * 40, "title": "Open film", "provider": "archive"}
+    retained = {**builtin, "source": "Cached archive"}
+    calls, reports, observations = [], [], []
+    monkeypatch.setattr(acquisition, "_archive_search_results", lambda *_: [builtin])
+
+    def indexers(text, registry, endpoints, catalogue, read_policy, cancelled, deadline):
+        calls.append(endpoints)
+        assert text == "Open film" and endpoints == (endpoint,)
+        assert not cancelled()
+        if case == "revoked":
+            registry.replace(())
+            assert cancelled()
+        if case == "unavailable":
+            raise OSError("fixture unavailable")
+        return ReviewedResult((retained, extra), True, case != "partial")
+
+    monkeypatch.setattr(acquisition.torznab_search, "search_enrolled_catalogues", indexers)
+    result = acquisition._archive_search_command(
+        "launcher", "curl", "Open film", lambda: False, policy=policy,
+        observe=lambda source, rows: observations.append((source, list(rows))),
+        on_source=lambda source, rows: reports.append((source, rows)),
+        indexer_registry=reg)
+    assert result[0] == builtin
+    assert observations == [("archive", [builtin])]
+    assert result.unavailable_sources == result.partial_sources == ()
+    expected = {"complete": "complete", "partial": "incomplete", "disabled": None,
+                "revoked": "not_checked", "unavailable": "unavailable"}[case]
+    assert result.indexer_coverage == expected
+    payload = acquisition.magnet_search_response(result)
+    assert payload.get("indexer_coverage") == expected
+    assert "x" * 32 not in repr(payload)
+    if case in ("complete", "partial"):
+        assert result == [builtin, extra]
+        assert ("torznab", [retained, extra]) in reports
+    else:
+        assert result == [builtin]
+        assert all(source != "torznab" for source, _ in reports)
+    assert calls == ([] if case == "disabled" else [(endpoint,)])
