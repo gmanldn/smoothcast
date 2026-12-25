@@ -4,7 +4,9 @@ Browser face of the private registry the terminal command manages. The same
 rules hold: explicit Prowlarr or Jackett endpoints on this computer only, a
 write-only key, no network when settings change. A connection test is its own
 explicit action. Nothing here gives an indexer any authority over what Find
-may show or download; see ``torznab_search``.
+may show or download; see ``torznab_search``. The one exception is the
+owner's own off-by-default switch for listing results marked unverified, which
+only the host's Find asks for (Refs #9754).
 """
 from __future__ import annotations
 
@@ -13,13 +15,16 @@ import time
 
 import torznab_caps
 import torznab_enrollment
+import torznab_search
 from torznab_enrollment import MAX_ENDPOINTS, Registry
 from torznab_transport import LocalEndpoint, RequestFailed
 
 ACTIONS = ("enrol", "rotate", "enable", "disable", "remove", "test")
+UNVERIFIED_ACTIONS = ("unverified", "search")   # the opt-in switch and its host-only results
 SERVICES = ("prowlarr", "jackett", "torznab")   # "torznab": any other app at /<name>/api
 DEFAULT_PORTS = {"prowlarr": 9696, "jackett": 9117}
 TEST_SECONDS = 4.0
+SEARCH_SECONDS = 8.0
 _PLACEHOLDER_KEY = "0" * 16   # identity-only actions never read or change the stored key
 
 _KEY_HELP = ("The API key should be 16 to 128 letters and digits with no spaces. "
@@ -35,7 +40,8 @@ def snapshot(registry: Registry | None = None) -> dict:
         return {"available": False, "endpoints": [], "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS,
                 "problem": "The private indexer list on this computer could not be read safely, "
                            "so no indexer is used. Check that only your account can open it."}
-    return {"available": True, "endpoints": rows, "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS}
+    opted = {"show_unverified": True} if registry.show_unverified() else {}  # absent means off
+    return {"available": True, **opted, "endpoints": rows, "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS}
 
 
 _FIELDS = frozenset(("action", "service", "indexer", "port", "api_key"))
@@ -169,6 +175,38 @@ def check(body: dict, registry: Registry | None = None, *, seconds: float = TEST
             "message": "Reachable and ready. SmoothCast will ask it on each Find search while it is on."}
 
 
+def set_unverified(body: dict, registry: Registry | None = None) -> dict:
+    """The owner's switch for listing unverified results. No network."""
+    registry = registry if registry is not None else Registry()
+    if not set(body) <= {"action", "enabled"} or type(body.get("enabled")) is not bool:
+        raise ValueError("Choose whether to show unverified results. Nothing was saved.")
+    registry.set_show_unverified(body["enabled"])
+    return snapshot(registry)
+
+
+def unverified_results(body: dict, registry: Registry | None = None, *, cancelled=lambda: False,
+                       seconds: float = SEARCH_SECONDS, clock=time.monotonic) -> dict:
+    """What the host's Find may list as unverified. Off: nothing is contacted."""
+    registry = registry if registry is not None else Registry()
+    query = body.get("q")
+    if (not set(body) <= {"action", "q"} or not isinstance(query, str)
+            or not 3 <= len(query.strip()) <= 200 or not query.isprintable()):
+        raise ValueError("Enter a search of 3 to 200 characters.")
+    off = {"enabled": False, "unverified": [], "complete": True}
+    if not registry.show_unverified():
+        return off
+    try:
+        endpoints = registry.active()
+        rows, complete = torznab_search.search_unverified(
+            query, endpoints, cancelled, clock() + seconds, clock=clock) if endpoints else ((), True)
+        # Switched off or an indexer changed while asking: discard the answer.
+        if not registry.show_unverified() or registry.active() != endpoints:
+            return off
+    except ValueError:
+        raise OSError("Torznab enrollment unavailable") from None
+    return {"enabled": True, "unverified": list(rows), "complete": complete}
+
+
 def read(handler) -> None:
     """``GET /api/settings/torznab``: the redacted list."""
     return handler._send(200, {"ok": True, **snapshot()})
@@ -179,6 +217,10 @@ def save(handler, body: dict) -> None:
     try:
         if isinstance(body, dict) and body.get("action") == "test":
             return handler._send(200, {"ok": True, "test": check(body), **snapshot()})
+        if isinstance(body, dict) and body.get("action") == "unverified":
+            return handler._send(200, {"ok": True, **set_unverified(body)})
+        if isinstance(body, dict) and body.get("action") == "search":
+            return handler._send(200, {"ok": True, **unverified_results(body)})
         return handler._send(200, {"ok": True, **apply(body)})
     except ValueError as exc:
         return handler._error(400, str(exc))

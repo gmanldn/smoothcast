@@ -311,7 +311,7 @@ def test_the_api_document_lists_the_routes_as_owner_only_with_a_write_only_key()
     assert api_spec.required_capability("/api/settings/torznab", "GET") == "room:host"
     assert api_spec.required_capability("/api/settings/torznab", "POST") == "room:host"
     schema = api_spec.SCHEMAS["TorznabSettings"]
-    assert schema["additionalProperties"] is False and set(schema["properties"]["action"]["enum"]) == set(ts.ACTIONS)
+    assert schema["additionalProperties"] is False and set(schema["properties"]["action"]["enum"]) == {*ts.ACTIONS, *ts.UNVERIFIED_ACTIONS}
     assert "never a key" in api_spec.dumps()
 
 
