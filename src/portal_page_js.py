@@ -4488,15 +4488,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // only when a pass finds nothing left or makes no progress (cooldown), and on any new search.
   const harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
   const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
+  const harvestPassLimit=1000;  // generous: over two hours of passes for one search
   let shownResults=[];
   function harvestOn(job,response){
     const harvest=response.harvest;
     const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
-    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit)return false;
-    setTimeout(()=>{
+    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit||job.pass>=harvestPassLimit)return false;
+    const next=()=>{
       if(job.generation!==generation||csrf!==job.session||busy||pending)return;
+      if(document.hidden){setTimeout(next,harvestPauseMs);return}  // nobody is looking: wait, do not crawl
       pending={...job,pass:(job.pass||0)+1,idle};void drain();
-    },idle?harvestRetryMs:harvestPauseMs);
+    };
+    setTimeout(next,idle?harvestRetryMs:harvestPauseMs);
     return true;
   }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.

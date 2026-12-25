@@ -384,6 +384,8 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
         raise failure
     found = links.MagnetSearchResults(rows, partial_sources=(provider,) if failure else ())
     found.cursor = cursor
+    # Stopped on refusals: keep the rows, but the source must still cool down.
+    found.refused = failed_in_a_row >= MAX_FAILED_IN_A_ROW and failure.status in (502, 503)
     return found
 
 

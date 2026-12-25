@@ -16,6 +16,7 @@ def test_further_passes_are_automatic_bounded_and_cancelled_by_a_new_search():
     harness = r"""
 const assert=require("node:assert/strict");
 let generation=1,csrf="s",busy=false,pending=null,drains=0;
+const document={hidden:false};
 const timers=[],setTimeout=fn=>timers.push(fn),drain=async()=>{drains++};
 """ + helper + r"""
 const job={q:"open film",session:"s",generation:1};
@@ -33,6 +34,10 @@ for(const response of [{harvest:{more:true,progress:false}},{}]){
   for(;;){pending=null;if(!harvestOn(next,response))break;run();next=pending;tries++}
   assert.equal(tries,harvestRetryLimit);
 }
+pending=null;document.hidden=true;harvestOn(job,{});run();
+assert.equal(pending,null);assert.equal(timers.length,1);      // a hidden tab waits
+document.hidden=false;run();assert.equal(pending.pass,1);       // and resumes when shown
+assert.equal(harvestOn({...job,pass:harvestPassLimit},more),false);
 pending=null;harvestOn(job,{});generation=2;run();assert.equal(pending,null);  // a new search wins
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)

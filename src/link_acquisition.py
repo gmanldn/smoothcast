@@ -148,6 +148,7 @@ class OversizedResponse(LinkError):
 class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
     cursor: object = None          # where a "keep searching" pass stopped (magnet_harvest)
+    refused: bool = False          # that pass stopped because the source kept refusing reads
     harvest: dict | None = None    # per-source state of an accumulated answer
     indexer_coverage: str | None = None  # optional private enrolment aggregate, no endpoint details
 
@@ -1381,7 +1382,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
             if provider in results:
                 partial_sources.update(getattr(results[provider], "partial_sources", ()))
                 if registry is not None:
-                    registry.record(provider, success=True)
+                    registry.record(provider, success=not getattr(results[provider], "refused", False))
                 if observe is not None:
                     observe(provider, results[provider])
                 for row in results[provider]:
