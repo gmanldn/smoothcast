@@ -1395,7 +1395,8 @@ def test_smartfind_starts_both_provider_requests_without_waiting_for_local_or_ot
     submit = excerpt("  function submitFind(){", "  if(form)form.addEventListener")
     yt = JS.index('const input=$("findInput"),search=$("youtubeSearch")')
     mag = JS.index('const input=$("findInput"),button=$("magnetSearch")')
-    youtube_request = excerpt("  function request(){", "  async function drain(){", yt)
+    # Includes the page's own More-button reset and result invalidation, not stand-ins.
+    youtube_request = excerpt("  function showMore(label,busy){", "  async function drain(){", yt)
     magnet_request = excerpt("  function request(){", "  const groupOpen=", mag)
     yt_listeners = excerpt('  search.addEventListener("click",()=>request());', "\n})();", yt)
     mag_listeners = excerpt('  input.addEventListener("input",invalidate);', "\n})();", mag)
@@ -1405,13 +1406,11 @@ let csrf="paired",youtubeSearchBusy=false;
 const linkCapabilities={youtube_search:true,magnet_search:true};
 const input={value:"Example title",focus(){},addEventListener(type,fn){(listeners[type]??=[]).push(fn)},
   dispatchEvent(e){events.push(e.type);for(const fn of listeners[e.type]||[])fn(e)}};
-const button=input,search=input,panel={},status={},out={replaceChildren(){}};
+const button=input,search=input,panel={},status={},out={replaceChildren(){}},moreButton={hidden:true};
 const $=()=>({textContent:"Unavailable"});
 function run(){calls.push("local");return new Promise(()=>{})}
 function initYoutube(){
-  let generation=0,pending=null;
-  function invalidate(){generation++;pending=null}
-  input.addEventListener("sc-find-submit",invalidate);
+  let generation=0,pending=null,paging=null;
   function drain(){if(!pending)return;calls.push("youtube:"+pending.q);return new Promise(()=>{})}
 """
     middle = r"""
@@ -1431,7 +1430,8 @@ function initMagnets(){
 initYoutube();initMagnets();
 assert.deepEqual(calls,[]);
 submitFind();assert.deepEqual(calls,["youtube:Example title","magnets:Example title","local"]);
-calls.length=0;input.value="Another title";submitFind();
+moreButton.hidden=false;  // a previous search offered a further page
+calls.length=0;input.value="Another title";submitFind();assert.equal(moreButton.hidden,true);
 assert.deepEqual(calls,["youtube:Another title","magnets:Another title","local"]);
 calls.length=0;linkCapabilities.youtube_search=false;submitFind();
 assert.deepEqual(calls,["magnets:Another title","local"]);
