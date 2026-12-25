@@ -267,3 +267,14 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 @media(prefers-contrast:more),(forced-colors:active){
   #scBoot>strong,#scBoot>span,html[data-sc-reduce-motion] #scBoot>strong{color:var(--scene-text);animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;text-shadow:none}}
 """
+
+# Compact lower Live disclosures; keep a single column on narrow displays.
+LIVE_CSS += r"""
+#dashboard #homePanel #homeFooter{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:var(--sc-space-xs);align-items:start;margin:0}
+#dashboard #homePanel #homeFooter>details{margin:0;padding:0 var(--sc-space-md);min-width:0}
+#dashboard #homePanel #homeFooter>details[open]{padding-bottom:var(--sc-space-sm)}
+#dashboard #homePanel #homeFooter>details>summary{min-height:44px;overflow-wrap:anywhere}
+#dashboard #meshStreamDiagnostics .mesh-stream-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:var(--sc-space-sm);align-items:start}
+#dashboard #meshStreamDiagnostics .mesh-stream-grid>details{margin:0;min-width:0}
+#dashboard #meshStreamDiagnostics .mesh-stream-grid dd{overflow-wrap:anywhere}
+"""

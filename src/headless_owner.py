@@ -260,10 +260,11 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         return not self._load_idle.is_set()
 
     def note_length(self, media: str, seconds: float) -> None:
-        """Hand the port a catalogue length, so an advert's cannot stand in for it."""
-        note = getattr(self._port, "note_length", None)
-        if note is not None and seconds:
-            note(media, seconds)
+        """A catalogue length, so an advert's cannot stand in for the video's."""
+        for target in (self._port, self._status):
+            note = getattr(target, "note_length", None)
+            if note is not None and seconds:
+                note(media, seconds)
 
     def playback_duration(self, media: str) -> float:
         """Read the current LOAD's duration without waiting on the receiver."""
@@ -458,6 +459,11 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
     def bound_port(self) -> ReceiverPort | None:
         return self._port
 
+    def youtube_captions(self) -> bool | None:
+        """Captions state of our playing YouTube video; None when there is none."""
+        read = getattr(self._port, "youtube_captions", None)
+        return read() if read is not None and self.own_playback() else None
+
     def own_playback(self) -> bool:
         """The core holds the receiver: our media plays, pauses or is still loading."""
         state = self.room.snapshot()["playback"]
@@ -470,6 +476,11 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
+        if command == "captions":
+            toggle = getattr(port, "toggle_youtube_captions", None)
+            shown = toggle() if mine and state["status"] != "idle" and toggle is not None else None
+            return ({"accepted": False, "command": command, "reason": "captions_unavailable"}
+                    if shown is None else {"accepted": True, "command": command, "captions": shown})
         # Our finished item leaves the room core-owned but idle: that is not our playback.
         if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
                 and self.external.active(getattr(port, "name", "") or "")):

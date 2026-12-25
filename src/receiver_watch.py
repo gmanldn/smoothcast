@@ -125,6 +125,7 @@ class ReceiverWatch:
         self._baseline = self._last
         self._baseline_youtube = self._last_youtube
         self._youtube_session: tuple[str, str, str] | None = None
+        self._head = native_youtube.Playhead()
         self._idle_since_arm = (self._baseline is None
                                 or self._baseline[0] not in playback_state.PLAYING_STATES)
         self._ours: str | None = None  # our media's content id, once it plays
@@ -151,6 +152,12 @@ class ReceiverWatch:
             self._generation = generation
             self._require_content = require_content_identity
             self._reset()
+
+    def note_length(self, item: str, seconds: float) -> None:
+        """The catalogue length of the armed video: how its end is recognised."""
+        with self._lock:
+            if item == self._item:
+                self._head.note(seconds)
 
     def bind_content(self, content: str, *, generation: int) -> bool:
         """Bind the actual HLS URL before LOAD; a superseded worker cannot rebind."""
@@ -310,12 +317,35 @@ class ReceiverWatch:
             if (identity is not None and identity[0] == video and state in native_youtube.PLAYING
                     and (identity != self._baseline_youtube or self._idle_since_arm)):
                 self._youtube_session = identity
+                self._head.observe(info or {})
             return None
         if identity != self._youtube_session:
+            if identity is not None and identity == self._baseline_youtube:
+                return None  # a late redelivery of what played before our LOAD
+            if self._up_next(info, identity, state):
+                return self._idle_event({"idle_reason": "FINISHED"})
             if state == "IDLE" or identity is not None or (info or {}).get("app_id") not in (None, native_youtube.APP):
                 return WatchEvent(LOST, item, "YouTube playback ownership or completion was not confirmed.", allow_recovery=False)
             return None  # incomplete app/ad status never advances the room queue
-        return self._idle_event(info) if state == "IDLE" else None
+        if state != "IDLE":
+            self._head.observe(info or {})
+            return None
+        reason = str((info or {}).get("idle_reason") or "").upper()
+        if reason in ("", "FINISHED", "INTERRUPTED") and not self._head.ended():
+            if self._head.advert(info or {}):
+                return None  # an advert finished, not our video
+        elif reason in ("", "INTERRUPTED"):
+            return self._idle_event({"idle_reason": "FINISHED"})
+        return self._idle_event(info)
+
+    def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
+        """The app moved on by itself as our video ended: the queue decides instead.
+        Anything started mid-video, in another app or another app session is a person's."""
+        if (info or {}).get("app_id") != native_youtube.APP or not self._head.ended():
+            return False
+        if identity is not None:
+            return identity[1] == self._youtube_session[1]
+        return state == "IDLE" and str((info or {}).get("idle_reason") or "").upper() in ("", "FINISHED", "INTERRUPTED")
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
         item = self._item
@@ -358,6 +388,9 @@ class ReceiverStatus:
     def observe_samples(self, on_sample: Callable[[dict | None, bool], None]) -> None:
         """Route our stream's status samples (``ReceiverWatch.on_sample``)."""
         self.watch.on_sample = on_sample
+
+    def note_length(self, item: str, seconds: float) -> None:
+        self.watch.note_length(item, seconds)
 
     def disarm(self) -> None:
         self.watch.disarm()

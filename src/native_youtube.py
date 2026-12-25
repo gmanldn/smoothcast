@@ -11,11 +11,14 @@ import re
 import threading
 import time
 
+import error_log
+
 APP = "233637DE"
 VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
+CAPTION_WAIT = 3.0  # under the page's 4 s command budget
 
 
 def item(video: str) -> str:
@@ -87,3 +90,120 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
         if wait(min(0.25, max(0.0, deadline - clock()))):
             break
     return None
+
+
+def caption_language(preferred: object) -> str:
+    """Two-letter code for the player: the room's first preferred language, else English."""
+    first = preferred[0] if isinstance(preferred, (list, tuple)) and preferred else preferred
+    code = first.strip().lower().split("-")[0] if isinstance(first, str) else ""
+    code = {"eng": "en", "fre": "fr", "fra": "fr", "ger": "de", "deu": "de", "spa": "es",
+            "ita": "it", "por": "pt", "dut": "nl", "nld": "nl", "jpn": "ja", "chi": "zh",
+            "zho": "zh", "kor": "ko", "rus": "ru"}.get(code, code)
+    return code if len(code) == 2 and code.isalpha() else "en"
+
+
+def _send_captions(cast, video: str, language: str) -> None:
+    """The player's own remote-control command; an empty language turns captions off."""
+    from pychromecast.controllers.youtube import YouTubeController
+
+    controller = YouTubeController(timeout=CAPTION_WAIT)
+    cast.register_handler(controller)
+    try:
+        controller.start_session_if_none()
+        session = controller._session
+        session._start_session()  # joins the playing session; never replaces its queue
+        data = session._format_session_params(
+            {"__sc": "setSubtitlesTrack", "_videoId": video, "_languageCode": language})
+        session._do_post(
+            "https://www.youtube.com/api/lounge/bc/bind", data={**data, "count": 1},
+            headers={"X-YouTube-LoungeId-Token": session._lounge_token}, session_request=True,
+            params={"SID": session._sid, "gsessionid": session._gsession_id,
+                    "RID": session._rid, "VER": 8, "CVER": 1})
+    finally:
+        cast.unregister_handler(controller)
+
+
+def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> bool:
+    """True when the request left without an error; the TV sends no caption receipt.
+
+    The request runs off the caller so a slow lounge cannot hold the room: one still
+    running after ``timeout`` is reported as sent, a failed one as refused.
+    """
+    item(video)
+    if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
+        return False  # tests must inject a fake sender
+    failed: list[Exception] = []
+
+    def work() -> None:
+        try:
+            (send or _send_captions)(cast, video, language)
+        except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
+            failed.append(exc)
+            error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+
+    worker = threading.Thread(target=work, name="youtube-captions", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    return not failed
+
+
+END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
+SLACK = 3.0
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e9:
+        return None
+    return float(value)
+
+
+class Playhead:
+    """Where our own video has got to, to tell the app's up-next from a person's pick.
+
+    The app reports an advert under the video's own id with the advert's length,
+    so only the catalogue length can say that the video has ended."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self.known = self.length = self.position = self._seen = None
+        self._at, self._playing = 0.0, False
+
+    def note(self, seconds: float) -> None:
+        self.known = _seconds(seconds) or self.known
+
+    def _now_at(self) -> float | None:
+        if self.position is None or not self._playing:
+            return self.position
+        return self.position + max(0.0, self.clock() - self._at)
+
+    def advert(self, info: dict) -> bool:
+        """This status's length is not the video's."""
+        length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
+        if length is None or (position is not None and position > length + SLACK):
+            return False  # no length, or one that playback has already passed
+        if self.known:
+            return abs(length - self.known) > SLACK
+        reached = self._now_at()  # without a catalogue length only a mid-roll is certain
+        return bool(self.length and length < self.length - SLACK
+                    and reached is not None and reached > length + SLACK)
+
+    def observe(self, info: dict) -> None:
+        position, state = _seconds(info.get("current_time")), info.get("player_state")
+        stamp = info.get("status_stamp")
+        if stamp is not None:  # a redelivered status says nothing new
+            if (stamp, position, state) == self._seen:
+                return
+            self._seen = (stamp, position, state)
+        reached = self._now_at()
+        if self.advert(info):
+            self.position, self._playing = reached, False  # the video is waiting
+            return
+        self.length = _seconds(info.get("duration")) or self.length
+        if position is None or (state == "BUFFERING" and reached is not None and position < reached):
+            position = reached  # a buffering app briefly reports zero
+        self.position = position
+        self._at, self._playing = self.clock(), state == "PLAYING"
+
+    def ended(self) -> bool:
+        reached = self._now_at()
+        return bool(self.known and reached is not None and reached >= self.known - END_WINDOW)

@@ -126,6 +126,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
         self._native_unconfirmed = False
+        self._youtube_captions = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
         self.load_unreachable = False  # the latest LOAD never reached the TV
         self._lock = threading.RLock()

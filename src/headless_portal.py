@@ -316,7 +316,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                 "source_start": source_start,
                 "duration_provisional": provisional, "starting": starting,
                 "starting_age_ms": starting_age_ms,
-                "can_play_pause": active, "queue": queue, "queue_total": len(queue),
+                "can_play_pause": active, "can_toggle_subtitles": self.owner.youtube_captions() is not None,
+                "queue": queue, "queue_total": len(queue),
                 "queue_revision": self._portal_observe_queue(), **self.receivers.view(),
                 "queue_playing_id": playing_queue_id(self.queue, room["item"]) if active else None,
                 "external": None, "loopback_notice": getattr(self, "loopback_notice", None)}
