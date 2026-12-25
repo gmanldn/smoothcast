@@ -394,8 +394,11 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
     for identity in ("title", "nowSummary", "nowTech", "nowFilename", "nowApp",
                      "receiver", "nowDetails", "nowLinks", "idleHint"):
         assert description in doc.ancestors(doc.one(id=identity)), identity
-    for identity in ("livePoster", "nowArt", "localPreview"):
+    for identity in ("livePoster", "nowArt"):
         assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
+    # #9405: queued local playback is its own disclosure below the control deck.
+    assert surface not in doc.ancestors(doc.one(id="localPreview"))
+    assert doc.one(**{"class": "np-control-deck"}) < doc.one(id="localPreview") < doc.one(id="npFine")
     assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
     timeline = doc.one(**{"class": "np-timeline"})
     assert surface not in doc.ancestors(timeline)
@@ -407,8 +410,8 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # Independent owner-approved inventory: never discover membership by asking
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
-    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeChooseScreen",
-                             "homeAddToggle", "identifyExternal", "liveLinkGo")),
+    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
+                             "homeChooseScreen", "identifyExternal", "liveLinkGo")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
     ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
     ("actions np-secondary", "id", ("toggleMute", "pictureOpen")),
