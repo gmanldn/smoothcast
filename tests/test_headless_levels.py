@@ -16,7 +16,7 @@ import pytest
 
 import test_headless_e2e_fakecast as daemon  # also puts scripts/ and setup/ on sys.path
 
-import live_levels
+import session_meter
 
 
 class _Levels:
@@ -48,7 +48,7 @@ def _session(chain):
 
 def test_a_meter_answers_only_for_its_session_and_stops_with_it():
     _Levels.made = []
-    meter, first, second = live_levels.SessionMeter(_Levels), _session(["volume=3dB"]), _session([])
+    meter, first, second = session_meter.SessionMeter(_Levels), _session(["volume=3dB"]), _session([])
     meter.start("/m/a.mkv", first)
     assert _Levels.made[0].started[:2] == ("/m/a.mkv", ["volume=3dB"])
     assert _Levels.made[0].started[2]["offset"] == 30.0 and _Levels.made[0].started[2]["audio_track_index"] == 1

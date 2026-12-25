@@ -30,8 +30,8 @@ import config_defaults
 import error_log
 import headless_pace
 import headless_position
-import live_levels
 import reliability_metrics
+import session_meter
 import low_end_policy
 import native_youtube
 import paths
@@ -131,7 +131,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._native_unconfirmed = False
         self._youtube_captions = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
-        self._meter = live_levels.SessionMeter()  # output levels of that stream, for the page
+        self._meter = session_meter.SessionMeter()  # output levels of that stream, for the page
         self.load_unreachable = False  # the latest LOAD never reached the TV
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
