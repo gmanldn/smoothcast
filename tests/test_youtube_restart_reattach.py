@@ -249,7 +249,9 @@ DEFAULT_APP = cast_receiver_port.DEFAULT_APP
 @pytest.mark.parametrize("info", [
     {"app_id": "CA5E8412", "player_state": "PLAYING"}, {"app_id": "CA5E8412", "player_state": "UNKNOWN"},
     at(20), at(20, "PAUSED"), {"app_id": DEFAULT_APP, "player_state": "PLAYING"},
-    {"app_id": DEFAULT_APP, "player_state": "BUFFERING"}, {"app_id": DEFAULT_APP, "player_state": "UNKNOWN"},
+    {"app_id": DEFAULT_APP, "player_state": "BUFFERING"}, {"app_id": DEFAULT_APP},
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN", "is_stand_by": True},
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN", "is_active_input": False},
     {"app_id": "", "player_state": "UNKNOWN", "is_stand_by": True},
     {"app_id": "", "player_state": "UNKNOWN", "is_active_input": False}, {"player_state": "UNKNOWN"}, None,
 ])
@@ -265,7 +267,8 @@ def test_a_saved_cast_is_never_loaded_over_a_tv_not_proven_free(tmp_path, monkey
 @pytest.mark.parametrize("info", [
     {"app_id": "", "player_state": "UNKNOWN"}, {"app_id": "E8C28D3C", "player_state": "UNKNOWN"},
     {"app_id": DEFAULT_APP, "player_state": "IDLE"}, {"player_state": "IDLE"},
-], ids=["no app", "home screen", "our finished receiver", "idle renderer"])
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN"},
+], ids=["no app", "home screen", "our finished receiver", "idle renderer", "our leftover receiver"])
 def test_a_saved_cast_resumes_on_a_free_tv(tmp_path, monkeypatch, info):
     film = guest_cast_saved(tmp_path)
     tv = TV(info)

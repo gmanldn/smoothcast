@@ -13,12 +13,17 @@ import youtube_playhead
 
 def _tv_free(info: object) -> bool:
     """A status proving nobody else is using the TV. A renderer with no apps (DLNA)
-    has to say it is idle; anything unreadable is not proof."""
+    has to say it is idle; anything unreadable is not proof. Our leftover receiver
+    app may say UNKNOWN (owner decision, though that app is shared with other senders)."""
     import idle_slate  # deferred: only a restart asks
+    import join_slate_policy
     if not isinstance(info, dict):
         return False
     if "app_id" in info:
-        return idle_slate.receiver_is_free(info)
+        leftover = (info["app_id"] == join_slate_policy.DEFAULT_MEDIA_RECEIVER_APP_ID
+                    and str(info.get("player_state") or "").upper() == "UNKNOWN"
+                    and join_slate_policy.receiver_is_free(info))  # not standby, not another input
+        return leftover or idle_slate.receiver_is_free(info)
     return castctl.player_state(info) == "IDLE"
 
 
