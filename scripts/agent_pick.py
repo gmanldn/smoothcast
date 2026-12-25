@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent  # noqa: E402
-import agent_dispatch  # noqa: E402
+import agent_dispatch
 
 SKIP_LABELS = {
     "awaiting-verification": "fix already landed; verify it, do not rebuild",
