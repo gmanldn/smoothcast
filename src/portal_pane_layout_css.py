@@ -103,6 +103,8 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
+/* The 100px phone header holds a 46px logo above a 48px second row; a 57px one overflows it. */
+@media(min-width:400px) and (max-width:560px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .brand .site-mark{width:46px;height:46px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .brand .site-mark svg{width:36px;height:36px}}
 @media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
 /* The narrowest phones wrap the update state and TV name onto two lines inside the same 48px controls. */
 @media(max-width:379px){
