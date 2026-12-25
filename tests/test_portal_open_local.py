@@ -352,7 +352,7 @@ def test_cast_smart_subtitles_dialog_follows_the_session_its_own_command_rotated
     if node is None:
         pytest.skip("node is not installed")
     render = JS[JS.index("function smartSubtitleState("):JS.index('$("subtitlesOpen").addEventListener("click"')]
-    change = JS[JS.index("let subtitlePending=false"):JS.index('$("subtitlesToggle").addEventListener')]
+    change = JS[JS.index("let subtitlePending="):JS.index('$("subtitlesToggle").addEventListener')]
     harness = r"""
 const assert=require("node:assert/strict");
 const A="a".repeat(32),B="b".repeat(32),C="c".repeat(32);
