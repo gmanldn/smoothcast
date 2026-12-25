@@ -192,3 +192,33 @@ def test_the_retry_without_captions_casts_the_film(rig, monkeypatch):
     monkeypatch.setattr(Session, "start_transcode", start)
     assert rig.load("new.mp4")
     assert len(attempts) == 2 and rig.stops == [] and rig.port._session is not None
+
+
+def test_a_superseded_load_is_never_replayed_without_captions(rig, monkeypatch):
+    starts = []
+    started = Session.start_transcode
+
+    def subtitle_args(media, info, cfg):
+        rig.port._subtitle_loaded = {"media": media, "delay": 0, "selected": 0}
+        return {}
+
+    def start(session, info, start_at, **kwargs):
+        starts.append(start_at)
+        started(session, info, start_at, **kwargs)
+
+    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
+    monkeypatch.setattr(Session, "start_transcode", start)
+    rig.port.bind_hls_identity(lambda url: False)
+    assert rig.load("new.mp4") is False
+    assert len(starts) == 1
+
+
+def test_the_live_read_requires_our_exact_stream(rig):
+    """#8530: the guard before an unasked caption restart, on the real port."""
+    assert rig.port.live_state("old.mp4") == "PLAYING"
+    rig.tv["player_state"] = "PAUSED"
+    assert rig.port.live_state("old.mp4") == "PAUSED"
+    for seen in ({"content_id": "http://elsewhere/film.mp4", "player_state": "PLAYING"},
+                 {"content_id": OLD, "player_state": "IDLE"}):
+        rig.tv.update(seen)
+        assert rig.port.live_state("old.mp4") == ""
