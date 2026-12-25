@@ -322,6 +322,8 @@ def _magnet_answer_cache_forgotten():
     if module is not None:
         module._MAGNET_CACHE.clear()
         module.magnet_harvest.clear()
+        module._SLOT_HELD_BY_CONTINUATION.clear()
+        module._SEARCH_WAITING.clear()
     yield
 
 

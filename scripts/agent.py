@@ -24,8 +24,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -2845,18 +2847,25 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-    # Files arrive most-relevant first, so a short budget drops the least relevant importers.
-    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
-    done, waiting = concurrent.futures.wait(pending, timeout=timeout)
-    priority = {name for name in files[:PRIORITY_FILES]}
-    if any(pending[f] in priority for f in waiting):
-        # The tests nearest the change are never allowed to fall off the budget silently.
-        more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
-        done |= more
-    done = _finish_ring1(pending, done, waiting)
-    for future in done:
-        outcomes[pending[future]] = future.result()
-    pool.shutdown(wait=False, cancel_futures=True)
+    try:
+        # Files arrive most-relevant first, so a short budget drops the least relevant importers.
+        pending = {pool.submit(run, [*base, name], timeout): name for name in files}
+        done, waiting = concurrent.futures.wait(pending, timeout=timeout)
+        priority = {name for name in files[:PRIORITY_FILES]}
+        if any(pending[f] in priority for f in waiting):
+            # The tests nearest the change are never allowed to fall off the budget silently.
+            more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
+            done |= more
+        done = _finish_ring1(pending, done, waiting)
+        for future in done:
+            outcomes[pending[future]] = future.result()
+    except (KeyboardInterrupt, SystemExit):
+        # Children run in their own sessions and never see our signal; exit would
+        # also join the pool threads that are still waiting on them.
+        process_budget.stop_all()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     failed = [name for name in files
               if outcomes.get(name, (None, ""))[0] is not None
               and outcomes[name][0].returncode]
@@ -3941,8 +3950,25 @@ def warn_own_stash(branch: str | None) -> None:
               "refs/stash, so restore them as a commit now and never stash (#3562)")
 
 
+def exit_on_sigterm() -> None:
+    """Turn a SIGTERM into SystemExit so ship's cleanup runs, child groups included.
+
+    Without a handler (nothing leased yet) the default action would kill ship and
+    orphan its checks. A repeat TERM is ignored so it cannot cut the cleanup short.
+    """
+    if (threading.current_thread() is not threading.main_thread()
+            or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL):
+        return
+
+    def on_term(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, on_term)
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    exit_on_sigterm()
     if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
         return _cmd_ship(a)
     try:
