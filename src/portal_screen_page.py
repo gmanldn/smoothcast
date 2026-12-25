@@ -5,6 +5,8 @@ Text reaches the DOM only through ``textContent``/attributes, never ``innerHTML`
 """
 from __future__ import annotations
 
+import re
+
 import design_tokens
 import portal_reduce_motion
 import smoothcast_assets
@@ -54,8 +56,13 @@ html[data-sc-reduce-motion] :is(button,.home-link,.home-btn,.update-btn){transit
 """
 
 
-def screen_page(*, pin_required: bool = True) -> bytes:
+def screen_page(*, pin_required: bool = True, client_schema: int = 0, client_build: str = "") -> bytes:
+    """The standalone screen page. ``client_schema`` and ``client_build`` are the room's
+    current page identity: joining is a browser write, and the room refuses browser
+    writes that do not say which build they came from."""
     return (_SCREEN_HTML.replace("__MIMES__", KNOWN_MIMES_JS)
+            .replace("__SC_SCREEN_SCHEMA__", str(int(client_schema)))
+            .replace("__SC_SCREEN_BUILD__", client_build if re.fullmatch(r"[0-9A-Za-z.+_-]{0,64}", client_build) else "")
             .replace("__SC_MOTION_KEY__", portal_reduce_motion.PREFERENCE_KEY)
             .replace("__SC_MOTION_ATTR__", portal_reduce_motion.ATTRIBUTE)
             .replace("__SCREEN_PIN_LABEL_ATTRS__", "" if pin_required else " hidden")
@@ -244,7 +251,7 @@ async function login(e){
   e.preventDefault();if(joining)return;joining=true;
   const button=$("loginSubmit");button.disabled=true;button.textContent="Joining…";
   $("loginError").textContent="";const name=$("name").value.trim(),pin=$("pin").disabled?"":$("pin").value.trim();
-  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin,name})});
+  try{const d=await requestJSON("/api/login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-SmoothCast-Client-Schema":"__SC_SCREEN_SCHEMA__","X-SmoothCast-Client-Build":"__SC_SCREEN_BUILD__"},body:JSON.stringify({pin,name})});
     if(!d.csrf)throw Error("Invalid room response. Please try again.");csrf=d.csrf;store.set("sc_screen_name",name);$("pin").value="";await enter(name)}
   catch(err){$("loginError").textContent=err.message||"Could not join. Please try again."}
   finally{joining=false;button.disabled=false;button.textContent="Join the room"}}
@@ -302,6 +309,11 @@ function apply(o){
   else if(o.kind==="seek"&&current){seekTo(o.value)}
   else if(o.kind==="volume"){video.volume=o.value/100}
   else if(o.kind==="stop"){playSeq=o.seq;stopPlayback()}
+  else if(o.kind==="board"&&typeof o.url==="string"&&o.url.startsWith("/superquiz/tv?")){
+    // Show the SuperQuiz board. An order is followed once, so coming back here does not bounce.
+    const mark=screenId+":"+o.seq;
+    if(safe(()=>sessionStorage.getItem("sc_board_order"))!==mark){safe(()=>sessionStorage.setItem("sc_board_order",mark));report(true,o.seq);setTimeout(()=>location.assign(o.url),200);return}
+  }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
 let transcoded=false,baseStart=0,activeUrl=null,recoverBudget=2,recoveryFailed=false;
