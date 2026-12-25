@@ -110,3 +110,66 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
     if cancelled():
         return SearchResult((), False)
     return SearchResult(tuple(found), complete and not stopped())
+
+
+@dataclass(frozen=True)
+class ReviewedResult:
+    rows: tuple[dict, ...]
+    attempted: bool
+    complete: bool
+
+
+def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled, deadline,
+                              *, clock=time.monotonic):
+    """Corroborate canonical publisher records via an explicitly enrolled endpoint.
+
+    The caller must own endpoint enrolment and scheduling. No new rights, source
+    identity, seed evidence or persistence authority comes from the indexer.
+    Completeness is relative to this bounded candidate set, never the internet.
+    """
+    import sqlite3
+
+    import magnet_provider_defs
+    from torznab_transport import LocalEndpoint
+
+    empty = ReviewedResult((), False, False)
+    if not isinstance(endpoint, LocalEndpoint):
+        return empty
+
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    if stopped():
+        return empty
+    try:
+        policy = read_policy()
+        providers = tuple(key for key in magnet_provider_defs.defaults()
+                          if policy.get(key) is True)
+        limit = policy.get("result_limit")
+        if not providers or type(limit) is not int or not 1 <= limit <= 50:
+            return empty
+        candidates = catalogue.search(query, providers=providers, limit=100)
+    except (OSError, sqlite3.Error, ValueError):
+        return empty
+    if not candidates or stopped() or read_policy() != policy:
+        return empty
+    approved = {row["id"] for row in candidates if row.get("provider") in providers}
+    if not approved:
+        return empty
+    try:
+        result = search(query, endpoint.fetch, approved, cancelled, deadline, clock=clock)
+        if stopped() or read_policy() != policy:
+            return ReviewedResult((), True, False)
+        # Read the same canonical authority again: an index reply must not
+        # resurrect a removed/changed record or a now-disabled publisher.
+        current = {row["id"]: row for row in
+                   catalogue.search(query, providers=providers, limit=100)
+                   if row.get("provider") in providers}
+        if stopped() or read_policy() != policy:
+            return ReviewedResult((), True, False)
+    except (OSError, sqlite3.Error, ValueError):
+        return ReviewedResult((), True, False)
+    rows = tuple(current[digest] for digest in result.hashes if digest in current)
+    complete = (result.complete and len(candidates) < 100 and len(current) < 100
+                and approved == set(current) and len(rows) <= limit)
+    return ReviewedResult(rows[:limit], True, complete)
