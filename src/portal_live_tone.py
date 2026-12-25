@@ -104,8 +104,13 @@ LIVE_TONE_SCRIPT = r"""<script>
     if(b.out.textContent!==label)b.out.textContent=label;
     if(b.input.getAttribute("aria-valuetext")!==label)b.input.setAttribute("aria-valuetext",label);
   }
+  // Session admission says who is host before the settings load: hold the strip's
+  // space (controls stay disabled) so the Live card does not grow on reconcile.
+  let expected=false;
+  window.scExpectLiveTone=value=>{expected=value===true;root.hidden=!(host()||expected)};
   function sync(){
-    root.hidden=!host();
+    if(host())expected=false; // the hold ends once the gate has shown: revocation still hides
+    root.hidden=!(host()||expected);
     if(trim)trim.hidden=!host();
     if(!host()) {mode.disabled=true;for(const b of bands){b.drag=null;b.input.disabled=true;b.knob.dataset.disabled="true"}return}
     const realMode=source("strip_mode");
@@ -121,7 +126,10 @@ LIVE_TONE_SCRIPT = r"""<script>
     const message=mode.disabled?"Waiting for the SmoothCast computer's audio settings.":mode.value!=="manual"?
       "Autogain: manual EQ bypassed. Select Manual to edit.":"Drag knobs or use arrow keys · double-click resets.";
     const saved=(get("hostSettingsStatus")?.textContent||"").trim();
-    const next=message+(saved&&!saved.startsWith("Saved on this computer")?" · "+saved:"");
+    // A failed load repeats its long reason in Settings; one short line here keeps the card still.
+    const next=saved.endsWith("Retrying shortly…")?"Audio settings unavailable · retrying…":
+      message+(saved&&!saved.startsWith("Saved on this computer")?" · "+saved:"");
+    if(status.title!==saved)status.title=saved;
     if(status.textContent!==next)status.textContent=next;
   }
   function write(key,value,scope=root){
