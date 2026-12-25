@@ -1544,6 +1544,7 @@ const $=()=>({textContent:"Unavailable"});
 const requests=[];
 function drain(){requests.push(pending);pending=null}
 function applyKind(){status.textContent="Existing results. "+staleNote}
+function clearOnlineOffers(){}
 """
     checks = r"""
 const row={requestId:"same-request"};

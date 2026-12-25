@@ -626,7 +626,8 @@ assert.equal(workSummary(null),"");
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
     assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
-    assert 'workSummary(response.work)+relatedOnly' in html
+    assert 'matched+relatedOnly' in html
+    assert 'summary.textContent=workSummary(response?.work)' in html
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
