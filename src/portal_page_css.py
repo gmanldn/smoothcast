@@ -128,7 +128,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .queue-item:first-child,#findPanel #magnetResults>:first-child{border-top:0}
 #findPanel #youtubeResults .queue-item>div:first-child,#findPanel #magnetResults .queue-item>div:first-child{min-width:0;flex:1}
 #findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{flex:0 0 auto;flex-wrap:nowrap}
-#findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:40px;white-space:nowrap}
+#findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:44px;white-space:nowrap}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
 #magnetResultsPanel #magnetLiveSummary{margin:var(--sc-space-xs) 0;color:var(--text);font-variant-numeric:tabular-nums}
 #magnetResultsPanel #magnetLiveSummary:empty,#magnetManualSearches:not(:has(a)),#findOnlineOffers:not(:has(a)):not(:has(#findOnlineSummary:not(:empty))),#findOnlineSummary:empty{display:none}
