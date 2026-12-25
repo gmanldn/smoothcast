@@ -16,7 +16,8 @@ import queue
 import subprocess
 import sys
 import tempfile
-import threading
+
+import task_runtime
 
 MODEL = "tiny"
 CHUNK = 20.0
@@ -98,7 +99,8 @@ def main(argv: list[str]) -> int:
         model = WhisperModel(folder, device="cpu", compute_type="int8", cpu_threads=2,
                              local_files_only=True)
         positions: "queue.Queue[float | None]" = queue.Queue()
-        threading.Thread(target=_read_positions, args=(positions,), daemon=True).start()
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon("speech-positions", runtime.scope(), lambda _scope: _read_positions(positions))
         run(model, source, float(start), ffmpeg, positions)
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and one line

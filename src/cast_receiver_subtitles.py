@@ -12,6 +12,7 @@ import pathlib
 import tempfile
 
 import error_log
+from settings import SubtitleSettings
 import streamer
 import subtitle_delay
 import subtitle_encoding
@@ -35,13 +36,14 @@ def _stageable(path: pathlib.Path) -> bool:
 
 
 def _find_sidecar(path: pathlib.Path, cfg: dict) -> pathlib.Path | None:
-    preferred = cfg.get("preferred_subtitle_languages") or ()
-    if cfg.get("subs") == "pick":
-        picked = pathlib.Path(str(cfg.get("subs_path") or "")).expanduser()
+    wanted = SubtitleSettings.from_config(cfg)
+    preferred = wanted.preferred_languages
+    if wanted.mode == "pick":
+        picked = pathlib.Path(wanted.picked).expanduser()
         found = picked if picked.is_file() else None
     else:
         found = (streamer.find_subtitles(path, preferred) or subtitle_search.find_subtitle(
-            path, cfg.get("subtitle_search_folders"), preferred=preferred))
+            path, list(wanted.search_folders), preferred=preferred))
     if found is None or found.suffix.lower() not in streamer.SUBTITLE_EXTS:
         return None
     return found if _stageable(found) else None
@@ -68,7 +70,7 @@ class CastReceiverSubtitlesMixin:
                 index, delay = None, None
             if delay is None:
                 delay = subtitle_delay.get(cfg, media)
-            mode = cfg.get("subs", "auto")
+            mode = SubtitleSettings.from_config(cfg).mode
             sidecar = _find_sidecar(info.path, cfg)
             tracks = [t for t in getattr(info, "subtitle_tracks", ()) if t.is_supported]
             if index is None:  # no request from the room: the saved subtitle setting

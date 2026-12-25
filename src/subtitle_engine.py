@@ -16,6 +16,7 @@ import threading
 import error_log
 import paths
 import subtitle_asr
+import task_runtime
 
 PACKAGE = "faster-whisper>=1.0,<2"
 CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
@@ -65,8 +66,13 @@ class SpeechEngine:
             if self._installing or self.ready() or not (self._present() or self._can_install()):
                 return False
             self._installing, self._error = True, ""
-        threading.Thread(target=self._install, name="sc-speech-install", daemon=True).start()
+        self._spawn("speech-install", "sc-speech-install", self._install)
         return True
+
+    @staticmethod
+    def _spawn(name: str, thread_name: str, work) -> None:
+        runtime = task_runtime.shared()
+        runtime.spawn_daemon(name, runtime.scope(), lambda _scope: work(), thread_name=thread_name)
 
     def _install(self) -> None:
         folder = self._folder()
@@ -102,8 +108,8 @@ class SpeechEngine:
                                 stderr=subprocess.DEVNULL, text=True)
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._cues = subtitle_asr.CueSession(item, duration or None)
-        threading.Thread(target=self._read, args=(child, self._cues), name="sc-speech-cues",
-                         daemon=True).start()
+        cues = self._cues
+        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues))
         return ""
 
     def _read(self, child, session: subtitle_asr.CueSession) -> None:

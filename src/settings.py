@@ -280,6 +280,22 @@ def _strings(cfg: dict, key: str, *, limit: int) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True)
+class SubtitleSettings:
+    """Which subtitle file a cast picks up on its own (#8526)."""
+
+    mode: str = "auto"
+    picked: str = ""
+    search_folders: tuple[str, ...] = ()
+    preferred_languages: tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "SubtitleSettings":
+        return cls(mode=str(cfg.get("subs") or "auto"), picked=str(cfg.get("subs_path") or ""),
+                   search_folders=_strings(cfg, "subtitle_search_folders", limit=64),
+                   preferred_languages=_strings(cfg, "preferred_subtitle_languages", limit=32))
+
+
+@dataclass(frozen=True)
 class RoomSettings:
     """Validated labels and user pins used by the desktop room surface."""
 
