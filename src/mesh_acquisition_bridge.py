@@ -144,8 +144,9 @@ class AcquisitionBridge:
         except links.LinkError:
             return {"ok": False, "verdict": "invalid"}
         runtime = task_runtime.shared()
-        scope = runtime.scope(deadline=links.SEARCH_SECONDS + 6.0)
-        job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL,
+        seconds = links.page_seconds(offset)
+        scope = runtime.scope(deadline=seconds + 6.0)
+        job = {"owner": owner, "expires": self.clock.monotonic() + _SEARCH_TTL + seconds - links.SEARCH_SECONDS,
                "cancel": threading.Event(), "done": threading.Event(),
                "reply": {"ok": False, "verdict": "failed"}, "scope": scope}
         self._search_job = job
