@@ -1117,6 +1117,24 @@ def _playhead_jumped(motion: tuple[float, float, float] | None, state: object, n
     return abs(current[0] - expected) > EVENT_SEEK_TOLERANCE_SECONDS
 
 
+def _meter_envelope_deadline(state: object, now: float) -> float | None:
+    """When a sent frame's level envelope is about to run out on a playing page, else None.
+
+    A first envelope is often only seconds long (the analyser has just started), and
+    the page blanks its meters past the last frame, so it must not wait for the resend."""
+    if not isinstance(state, dict) or state.get("state") != "PLAYING":
+        return None
+    levels = state.get("levels")
+    frames = levels.get("frames") if isinstance(levels, dict) else None
+    if not frames:
+        return None
+    rate, age = state.get("rate"), state.get("snapshot_age_ms")
+    speed = rate if isinstance(rate, (int, float)) and 0.05 <= rate <= 4 else 1.0
+    old = age / 1000 if isinstance(age, (int, float)) and age >= 0 else 0.0
+    # One second early; never more than one such frame a second.
+    return now + max(1.0, (len(frames) * levels.get("frame_s", 0.0) - old) / speed - 1.0)
+
+
 def _secret_equal(supplied: str, expected: str) -> bool:
     """Constant-time text compare that tolerates lone surrogates from JSON ``\\ud800`` escapes."""
     return hmac.compare_digest(supplied.encode("utf-8", "surrogatepass"),
@@ -1483,6 +1501,11 @@ class _Handler(BaseHTTPRequestHandler):
         fields += (round(rate, 2) if isinstance(rate, (int, float)) else rate,
                    {k: v for k, v in external.items() if k != "position"}
                    if isinstance(external, dict) else external)
+        # Meters appearing, going or naming another analysed source (never the frames).
+        levels = state.get("levels")
+        fence = levels.get("fence") if isinstance(levels, dict) else None
+        fields += (isinstance(levels, dict), state.get("levels_note"),
+                   (fence.get("source"), fence.get("generation")) if isinstance(fence, dict) else None)
         rec = state.get("recovery")
         recovery = (rec.get("stage"), rec.get("detail")) if isinstance(rec, dict) else None
         jobs = self.server.link_jobs
@@ -1562,7 +1585,7 @@ class _Handler(BaseHTTPRequestHandler):
         last_write = last_state = clock()
         payload = first
         wait = getattr(server, "status_wait", None)
-        motion = None
+        motion = envelope = None
         try:
             for frame in replay:
                 self.wfile.write(frame)
@@ -1576,6 +1599,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                     last_write = last_state = clock()
                     motion = _playhead_motion(payload.get("state"), last_state)
+                    envelope = _meter_envelope_deadline(payload.get("state"), last_state)
                     payload = None
                 if wait is not None and version is not None:
                     # A new published revision wakes this stream at once (#4000).
@@ -1590,7 +1614,8 @@ class _Handler(BaseHTTPRequestHandler):
                 seen, version = version, self._status_version()
                 current = self._event_key()
                 moved = seen != version and _playhead_jumped(motion, self._peeked_state(), now)
-                if current != key or moved or now - last_state >= EVENT_RESEND_SECONDS:
+                ending = envelope is not None and now >= envelope
+                if current != key or moved or ending or now - last_state >= EVENT_RESEND_SECONDS:
                     # Coalesce bursts: never more than one state frame per
                     # EVENT_MIN_FRAME_SECONDS; the frame then carries the latest state.
                     gap = EVENT_MIN_FRAME_SECONDS - (now - last_state)
