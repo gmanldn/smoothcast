@@ -1,14 +1,15 @@
-"""The SuperQuiz single page for the SmoothCast easter egg (#9442).
+"""The SuperQuiz single page for the SmoothCast easter egg (#9442, rebuilt in #9458).
 
-Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later) and recoloured to
-SmoothCast's palette. A ``string.Template``: ``$player_slots``, ``$category_options``, ``$version`` and
-``$cache_buster`` are filled by ``portal_superquiz_http.page_html``; a literal dollar is written ``$$``.
-Self-contained: inline style and script, no external request. The text lives in three slices.
+Written for SmoothCast in its own palette: one self-contained document with inline style
+and script and no external request. ``__VERSION__`` is filled in by
+``portal_superquiz_http.page_html``. The text lives in four slices to keep modules small.
 """
 from __future__ import annotations
 
 import superquiz_page_markup
 import superquiz_page_script_a
 import superquiz_page_script_b
+import superquiz_page_script_c
 
-HTML = "\n".join((superquiz_page_markup.PART, superquiz_page_script_a.PART, superquiz_page_script_b.PART))
+HTML = "\n".join((superquiz_page_markup.PART, superquiz_page_script_a.PART, superquiz_page_script_b.PART,
+                  superquiz_page_script_c.PART))
