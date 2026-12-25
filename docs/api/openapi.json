@@ -3656,7 +3656,7 @@
             "csrf": []
           }
         ],
-        "summary": "Update one allowlisted host appearance setting",
+        "summary": "Update one allowlisted setting; guests with room:write may change Audio keys, every other key is host-only",
         "tags": [
           "settings"
         ]

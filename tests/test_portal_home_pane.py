@@ -303,5 +303,6 @@ def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
                          ("localPreviewItem", "localPreviewChooser"),
                          ("seekBackTen", "npFine"), ("liveDiagnosticsLink", "nowMore")):
         assert owner in page.ancestors[ident]
+    assert "npFine" not in page.ancestors["toggleMute"]  # mute is never behind a disclosure (#9539)
     assert page.parent["homeFooter"] == "homePanel"
     assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="livePlaybackExtras"')

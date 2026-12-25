@@ -24,8 +24,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -2607,6 +2609,7 @@ RATCHET_SECONDS = 300  # one process plus, only when red, the same files at the 
 # Owner, #9010: the pytest ratchets alone wait this long for a test permit, on top of their run
 # budget. The ship lease's own beat thread keeps the lease live meanwhile.
 RATCHET_PERMIT_WAIT = 180.0
+_BASE_RED = "already red on develop, not holding: "
 
 
 def debt_ratchets(base: str) -> tuple[str, set[str], str]:
@@ -2617,7 +2620,7 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
     listing = ROOT / "tests" / "static_ratchets.txt"
     if not (listing.is_file() and (ROOT / "scripts/ci/pr_ratchets.py").is_file()):
         return "absent", set(), ""
-    said, unproven, proven = [], [], True
+    said, unproven, base_red = [], [], None
     head = git("rev-parse", "HEAD").strip()  # the weak-test delta takes full SHAs only
     # The delta goes first and on its own: it is light, so a busy permit never hides a weak test.
     for script, extra in (("weak_test_delta.py", ["--head", head]), ("pr_ratchets.py", [])):
@@ -2631,7 +2634,9 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
             if res.returncode and "NEW ratchet hit" not in res.stdout:
                 unproven.append(res.stdout.strip()[-240:])
                 continue
-            proven = "already red on develop" not in res.stdout
+            if "already red on develop" in res.stdout:
+                base_red = {line[len(_BASE_RED):].split("::")[0]
+                            for line in res.stdout.splitlines() if line.startswith(_BASE_RED)}
         elif res.returncode not in (0, 1):
             unproven.append(res.stdout.strip()[-240:])
             continue
@@ -2641,10 +2646,13 @@ def debt_ratchets(base: str) -> tuple[str, set[str], str]:
         return "red", set(), "".join(said)
     if unproven:
         return "unverified", set(), "; ".join(unproven)
-    if not proven:
-        return "baseline", set(), ""
     lines = listing.read_text(encoding="utf-8").splitlines()
-    return "ok", {s for line in lines if (s := line.strip()) and not s.startswith("#")}, ""
+    listed = {s for line in lines if (s := line.strip()) and not s.startswith("#")}
+    if base_red is None:
+        return "ok", listed, ""
+    # The comparison completed, so every other listed file passed. A red that cannot
+    # be matched to a listed file credits nothing.
+    return "baseline", listed - base_red if base_red and base_red <= listed else set(), ""
 
 
 def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = (),
@@ -2845,18 +2853,25 @@ def run_headless_check(cmd: list[str], timeout: int = 0
     workers = pytest_workers(len(files))
     outcomes: dict[str, tuple[subprocess.CompletedProcess | None, str]] = {}
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-    # Files arrive most-relevant first, so a short budget drops the least relevant importers.
-    pending = {pool.submit(run, [*base, name], timeout): name for name in files}
-    done, waiting = concurrent.futures.wait(pending, timeout=timeout)
-    priority = {name for name in files[:PRIORITY_FILES]}
-    if any(pending[f] in priority for f in waiting):
-        # The tests nearest the change are never allowed to fall off the budget silently.
-        more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
-        done |= more
-    done = _finish_ring1(pending, done, waiting)
-    for future in done:
-        outcomes[pending[future]] = future.result()
-    pool.shutdown(wait=False, cancel_futures=True)
+    try:
+        # Files arrive most-relevant first, so a short budget drops the least relevant importers.
+        pending = {pool.submit(run, [*base, name], timeout): name for name in files}
+        done, waiting = concurrent.futures.wait(pending, timeout=timeout)
+        priority = {name for name in files[:PRIORITY_FILES]}
+        if any(pending[f] in priority for f in waiting):
+            # The tests nearest the change are never allowed to fall off the budget silently.
+            more, waiting = concurrent.futures.wait(waiting, timeout=timeout)
+            done |= more
+        done = _finish_ring1(pending, done, waiting)
+        for future in done:
+            outcomes[pending[future]] = future.result()
+    except (KeyboardInterrupt, SystemExit):
+        # Children run in their own sessions and never see our signal; exit would
+        # also join the pool threads that are still waiting on them.
+        process_budget.stop_all()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     failed = [name for name in files
               if outcomes.get(name, (None, ""))[0] is not None
               and outcomes[name][0].returncode]
@@ -3941,8 +3956,25 @@ def warn_own_stash(branch: str | None) -> None:
               "refs/stash, so restore them as a commit now and never stash (#3562)")
 
 
+def exit_on_sigterm() -> None:
+    """Turn a SIGTERM into SystemExit so ship's cleanup runs, child groups included.
+
+    Without a handler (nothing leased yet) the default action would kill ship and
+    orphan its checks. A repeat TERM is ignored so it cannot cut the cleanup short.
+    """
+    if (threading.current_thread() is not threading.main_thread()
+            or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL):
+        return
+
+    def on_term(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, on_term)
+
+
 def cmd_ship(a: argparse.Namespace) -> int:
     """Run one ship under a host-wide slot (default 3, FIFO, --urgent jumps); --dry-run takes none."""
+    exit_on_sigterm()
     if getattr(a, "dry_run", False) or os.environ.get(ship_slots.HELD_ENV):  # nested retry: slot already held
         return _cmd_ship(a)
     try:

@@ -79,7 +79,6 @@ import portal_update_http
 import portal_pwa
 import portal_host_welcome
 import portal_accents
-import portal_float_transport
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -109,9 +108,6 @@ import portal_identify_panel
 import portal_sender_http
 import sender_companion_files
 import portal_uploads
-import link_acquisition
-import youtube_order
-import magnet_sources
 import shortcut_map
 import version
 
@@ -1931,6 +1927,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": result})
 
     def _get_magnet_settings(self) -> None:
+        import magnet_sources
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
         refresh = getattr(getattr(self.server, "link_readiness_provider", None), "refresh_daily", None)
@@ -1939,6 +1936,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
     def _get_find_links(self) -> None:
+        import magnet_sources
         if not self._authorized("/api/find/links", "GET") or self._throttle("read"):
             return
         return self._send(200, {"ok": True, **magnet_sources.shared_snapshot()})
@@ -2027,6 +2025,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
         owner = self.server._session_key(self._cookie_token() or "")
+        import link_acquisition
         try:
             fields = parse_qs(urlsplit(self.path).query, max_num_fields=4, keep_blank_values=True)
             ids, queued = fields.get("id", []), fields.get("queue_id", [])
@@ -2057,6 +2056,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(303, b"", extra_headers={"Location": source.url})
 
     def _queue_native_youtube(self, body: dict) -> None:
+        import link_acquisition
         native = getattr(self.server, "youtube_queue_enabled", None)
         if not callable(native) or not native():
             return self._error(409, "Select a compatible Cast TV and enable YouTube in room settings.")
@@ -2182,6 +2182,7 @@ class _Handler(BaseHTTPRequestHandler):
         return lambda: self._send(200, {"ok": True, "room": room})
 
     def do_POST(self) -> None:  # noqa: N802
+        import magnet_sources
         # The companion extension has its own origin rule; see portal_sender_http.
         import upload_probe
         import find_lookup
@@ -2549,6 +2550,14 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
+            name = body.get("key")
+            if not (isinstance(name, str) and name in settings_catalog.AUDIO_KEYS
+                    or self.server.session_is_host(self._cookie_token())):
+                return self._error(403, "This action requires the room:host capability",
+                                   code="portal.missing_capability")
+            # Dicts are for the owner boundary; from a browser they skip the text cap and can break round trips.
+            if name == "language_overrides" and isinstance(body.get("value"), dict):
+                return self._error(400, "Enter overrides like: some show: audio=fr; subs=en")
             try:
                 key, value = settings_catalog.validate_host_setting(
                     body.get("key"), body.get("value"))
@@ -2566,6 +2575,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
         if handler_name in {"search_magnets", "search_magnets_stream", "search_youtube"}:
+            import link_acquisition
+            import youtube_order
             jobs = self.server.link_jobs
             provider = getattr(self.server, "link_readiness_provider", None)
             owner = self.server._session_key(self._cookie_token() or "")
@@ -2679,6 +2690,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "link_jobs_playback":
             return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
+            import link_acquisition
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
@@ -3010,6 +3022,7 @@ class Portal:
         self.port = int(self.server.server_address[1])
         self.server.pin_rotated = lambda value: setattr(self, "pin", value)
         self.server.status_peek = status_peek
+        import link_acquisition
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
@@ -3322,7 +3335,7 @@ __SC_OPEN_LOCAL__
 </div>
 <div class="np-control-deck"><div class="actions np-transport" role="group" aria-label="Playback controls"><button data-entry-action="true" data-action="previous" data-entry-paint="persistent" title="Go to the previous item for everyone">Previous</button><button data-entry-action="true" data-action="play_pause" data-entry-paint="persistent" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button data-entry-action="true" data-action="next" data-entry-paint="persistent" title="Skip to the next item for everyone">Next</button><button data-entry-action="true" data-action="stop" data-entry-paint="persistent" title="Stop playing on the TV or speaker">Stop</button></div>
 
-<div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted" title="Volume reported by the TV or speaker; unavailable volume is shown as unknown, not zero.">—</p></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
+<div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted" title="Volume reported by the TV or speaker; unavailable volume is shown as unknown, not zero.">—</p><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
 <div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
@@ -3330,7 +3343,7 @@ __SC_LIVE_TONE__
 <div id="livePlaybackExtras" role="group" aria-label="Additional playback controls">
 __SC_LOCAL_PREVIEW__
 __SC_TRANSCRIPT_LINE__
-<details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
+<details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, and fine seeking controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
 <details id="nowMore" class="help np-diagnostics np-more"><summary title="View media information, playback guidance and a link to Mesh diagnostics.">Media info &amp; help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <p class="quick-links"><a id="liveDiagnosticsLink" href="#meshStreamDiagnostics">Stream activity &amp; health in Mesh</a></p>
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>
@@ -3517,6 +3530,8 @@ def _page_template() -> str:
     if _HTML_BUILT is None:
         with _HTML_LOCK:
             if _HTML_BUILT is None:
+                import magnet_sources
+                import portal_float_transport
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
@@ -3560,4 +3575,6 @@ portal_page_template.register(_page_template)
 def __getattr__(name: str):
     if name == "_HTML":
         return _page_template()
+    if name in ("link_acquisition", "magnet_sources", "portal_float_transport", "youtube_order"):
+        return __import__(name)  # deferred (#9517), still readable as portal.<name>
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
