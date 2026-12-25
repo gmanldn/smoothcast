@@ -269,6 +269,7 @@ py-modules = [
     "handoff_accuracy",
     "handoff_prewarm",
     "hdr_tonemap",
+    "headless_ab_repeat",
     "headless_audio_live",
     "headless_cast_helper",
     "headless_discovery",

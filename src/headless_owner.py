@@ -17,6 +17,7 @@ from typing import Protocol
 
 import error_log
 from headless_audio_live import AudioLiveMixin
+from headless_ab_repeat import ABRepeatMixin
 import headless_external
 import native_youtube
 from headless_owner_status import ReceiverStatusMixin
@@ -89,7 +90,7 @@ def run_in_thread(work: Callable[[], None]) -> bool:
         "owner-load", runtime.scope(), lambda _scope: work(), thread_name="sc-owner-load") is not None
 
 
-class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
+class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
@@ -101,6 +102,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
                  settings: Callable[[], dict] | None = None,
                  clock: Callable[[], float] = time.monotonic, schedule=None) -> None:
         self._init_takeover(clock, schedule)
+        self._init_ab_repeat()
         self.room = room if room is not None else RoomService()
         self._port = port
         self._spawn = spawn
@@ -158,6 +160,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             self._detaching = True
             self._new_cast_session()
             port, self._port = self._port, None
+            self._ab_clear()
             self._cancel_preparing_load(port)
             self._load_dispatched = self._on_tv = False
             self._load_generation += 1
@@ -236,6 +239,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             self._queued_load = self._pending_status = None
             self._disarm()
             self._disarm_audio_locked()
+            self._ab_clear()
             self._clear_takeover_locked()
             self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -471,6 +475,8 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             return {**self._play(port, items[index]), "command": command}
 
     def _send(self, kind: str, **fields) -> dict:
+        if kind == "stop":
+            self._ab_clear()
         return self.room.command({"kind": kind, "key": secrets.token_hex(8),
                                   "owner": OWNER_ID, **fields})
 
@@ -514,9 +520,12 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
         if command == "play":
+            self._ab_clear()  # a new cast, even of the same file, starts unmarked
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
+        if command == "ab_repeat":
+            return self._ab_command(port, args["op"])
         if command == "captions":
             send = getattr(port, "set_youtube_captions", None)
             outcome = (send(args["on"]) if mine and state["status"] != "idle" and send is not None
@@ -560,6 +569,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             if position is not None:
                 return {**self._restart_play(port, state["item"], position), "command": command}
         if command == "stop":
+            self._ab_clear()  # even a refused Stop must not be followed by a loop
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
             # armed generation and its evidence until acknowledgement.
@@ -666,6 +676,10 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
         stay_paused, self._stay_paused = self._stay_paused, False
         if self._closing:
             return _refuse("closing", "play")
+        if cast is None:
+            self._ab_on_play(port, media)
+        else:
+            self._ab_clear()  # someone's new cast, not a restart of the looped one
         _record("cast_start")
         if expected_revision is None:
             if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
