@@ -143,7 +143,7 @@ def start(w, engine, item: str) -> str:
     token = engine.begin_captions(item)
     if token is None:
         return ""  # already fetching this video
-    preferred = w.cfg.get("preferred_subtitle_languages")
+    preferred = list(settings.SubtitleSettings.from_config(w.cfg).preferred_languages)
 
     def cancelled() -> bool:
         return not engine.captions_current(token) or not _enabled(w)
