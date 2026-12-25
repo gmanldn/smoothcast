@@ -36,14 +36,14 @@ def _stageable(path: pathlib.Path) -> bool:
 
 
 def _find_sidecar(path: pathlib.Path, cfg: dict) -> pathlib.Path | None:
-    wanted = SubtitleSettings.from_config(cfg)
-    preferred = wanted.preferred_languages
-    if wanted.mode == "pick":
-        picked = pathlib.Path(wanted.picked).expanduser()
+    subtitles = SubtitleSettings.from_config(cfg)
+    preferred = subtitles.preferred_languages
+    if subtitles.mode == "pick":
+        picked = pathlib.Path(subtitles.path).expanduser()
         found = picked if picked.is_file() else None
     else:
         found = (streamer.find_subtitles(path, preferred) or subtitle_search.find_subtitle(
-            path, list(wanted.search_folders), preferred=preferred))
+            path, subtitles.search_folders, preferred=preferred))
     if found is None or found.suffix.lower() not in streamer.SUBTITLE_EXTS:
         return None
     return found if _stageable(found) else None

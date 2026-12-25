@@ -264,6 +264,24 @@ class TrackSettings:
 
 
 @dataclass(frozen=True)
+class SubtitleSettings:
+    """How a local film's subtitle file is chosen."""
+
+    mode: str = "auto"                       # off | auto | pick | embedded
+    path: str = ""                           # the picked file when mode is "pick"
+    search_folders: tuple[str, ...] = ()     # subtitle_search bounds and validates these
+    preferred_languages: tuple[str, ...] = ()
+
+    @classmethod
+    def from_config(cls, cfg: dict) -> "SubtitleSettings":
+        mode, path = cfg.get("subs", "auto"), cfg.get("subs_path")
+        return cls(mode=mode if isinstance(mode, str) else "auto",
+                   path=path if isinstance(path, str) else "",
+                   search_folders=_strings(cfg, "subtitle_search_folders", limit=64),
+                   preferred_languages=_strings(cfg, "preferred_subtitle_languages", limit=64))
+
+
+@dataclass(frozen=True)
 class NotificationsSettings:
     enabled: bool = True  # in-app toasts only; never OS desktop notifications
 
@@ -277,22 +295,6 @@ def _strings(cfg: dict, key: str, *, limit: int) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(item for item in value if isinstance(item, str) and item)[:limit]
-
-
-@dataclass(frozen=True)
-class SubtitleSettings:
-    """Which subtitle file a cast picks up on its own (#8526)."""
-
-    mode: str = "auto"
-    picked: str = ""
-    search_folders: tuple[str, ...] = ()
-    preferred_languages: tuple[str, ...] = ()
-
-    @classmethod
-    def from_config(cls, cfg: dict) -> "SubtitleSettings":
-        return cls(mode=str(cfg.get("subs") or "auto"), picked=str(cfg.get("subs_path") or ""),
-                   search_folders=_strings(cfg, "subtitle_search_folders", limit=64),
-                   preferred_languages=_strings(cfg, "preferred_subtitle_languages", limit=32))
 
 
 @dataclass(frozen=True)
@@ -423,6 +425,7 @@ class Settings:
     window: WindowSettings = WindowSettings()
     history: HistorySettings = HistorySettings()
     capture: CaptureSettings = CaptureSettings()
+    subtitles: SubtitleSettings = SubtitleSettings()
 
     @classmethod
     def from_config(cls, cfg: object) -> "Settings":
@@ -435,4 +438,5 @@ class Settings:
                    tracks=TrackSettings.from_config(data),
                    window=WindowSettings.from_config(data),
                    history=HistorySettings.from_config(data),
-                   capture=CaptureSettings.from_config(data))
+                   capture=CaptureSettings.from_config(data),
+                   subtitles=SubtitleSettings.from_config(data))

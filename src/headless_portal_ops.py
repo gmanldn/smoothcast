@@ -138,11 +138,15 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                     # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
                     self._save(self.cfg)
                 return renamed
-            return portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            updated = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
+            return updated
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)
         if operation == "music_autogain":
-            return portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            message = portal_host_ops.music_autogain(self.cfg, payload, save=self._save)
+            self.owner.audio_settings_changed()
+            return message
         if operation == "upload_target":
             return self._portal_upload_target()
         if operation in portal_external_identify.OPERATIONS:

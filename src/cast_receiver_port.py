@@ -31,6 +31,7 @@ import error_log
 import headless_pace
 import headless_position
 import reliability_metrics
+import session_meter
 import low_end_policy
 import native_youtube
 import paths
@@ -130,6 +131,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._native_unconfirmed = False
         self._youtube_captions = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
+        self._meter = session_meter.SessionMeter()  # output levels of that stream, for the page
         self.load_unreachable = False  # the latest LOAD never reached the TV
         self._lock = threading.RLock()
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -443,6 +445,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             if self.on_encoder_death is not None:
                 session.on_encoder_death = functools.partial(self.on_encoder_death, media)
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
+            self._remember_sound(media, info, cfg)
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
                 **self._subtitle_args(media, info, cfg),
@@ -470,6 +473,10 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         duration = getattr(info, "duration", None)
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
+        path = getattr(info, "path", None)
+        if (isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None
+                and getattr(session, "_growing_input_path", None) is None):
+            self._meter.start(path, session)  # before publication, so any retire stops it
         with self._lock:
             self._session, self._retired = session, None
             self._mesh_source = mesh_source
@@ -602,6 +609,15 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                 return None
             return self.clock.display()
 
+    def playback_levels(self, media: str) -> dict | None:
+        """Measured output levels of the matching loaded stream; no receiver I/O."""
+        with self._lock:
+            session = self._session if self._loaded.is_set() else None
+        if getattr(getattr(session, "state", None), "file", None) != str(pathlib.Path(media)):
+            return None
+        position, _rate, state = self.clock.display()
+        return self._meter.view(session, position, paused=state == "PAUSED")
+
     def pace_view(self, media: str) -> dict | None:
         """The loaded stream's encode pace for the room status (cached; no I/O)."""
         with self._lock:
@@ -679,6 +695,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
 
     def _stop_session(self, session, *, send_stop: bool) -> bool:
         self.pace.stop(session)
+        self._meter.stop(session)
         try:
             return bool(session.stop(self._device, send_stop=send_stop))
         except Exception:  # noqa: BLE001 - cleanup must not mask the operation result

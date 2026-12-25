@@ -1,13 +1,19 @@
 """Local Torznab enrolment. Never serialize these records into shared state."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import stat
+from typing import TYPE_CHECKING
 
+import ipc_platform
 import paths
 from cache_privacy import ensure_private_directory, write_private_json_atomic
-from torznab_transport import LocalEndpoint
+
+if TYPE_CHECKING:
+    from torznab_transport import LocalEndpoint
 
 MAX_ENDPOINTS = 8
 MAX_BYTES = 16384
@@ -19,6 +25,7 @@ class Enrollment:
     enabled: bool
 
     def __post_init__(self):
+        from torznab_transport import LocalEndpoint
         if not isinstance(self.endpoint, LocalEndpoint) or type(self.enabled) is not bool:
             raise ValueError("Invalid Torznab enrollment")
 
@@ -48,6 +55,7 @@ def _unique(pairs):
 
 
 def _decode(raw):
+    from torznab_transport import LocalEndpoint
     if len(raw) > MAX_BYTES:
         raise ValueError("Invalid Torznab enrollment")
     try:
@@ -71,7 +79,7 @@ def _decode(raw):
 def _check_file(metadata):
     if not stat.S_ISREG(metadata.st_mode):
         raise OSError("Unsafe Torznab enrollment storage")
-    if os.name != "nt" and (metadata.st_uid != os.getuid()
+    if os.name != "nt" and (metadata.st_uid != ipc_platform.current_user()
                             or stat.S_IMODE(metadata.st_mode) != 0o600
                             or metadata.st_nlink != 1):
         raise OSError("Unsafe Torznab enrollment storage")
@@ -90,7 +98,7 @@ class Registry:
                 raise OSError("Unsafe Torznab enrollment storage")
             parent = self.path.parent.stat()
             if not stat.S_ISDIR(parent.st_mode) or (os.name != "nt" and
-                    (parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode) != 0o700)):
+                    (parent.st_uid != ipc_platform.current_user() or stat.S_IMODE(parent.st_mode) != 0o700)):
                 raise OSError("Unsafe Torznab enrollment storage")
             flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                      | getattr(os, "O_BINARY", 0))
@@ -151,6 +159,7 @@ class Registry:
         return tuple(e.endpoint for e in self.read() if e.enabled)
 
     def still_enrolled(self, endpoint):
+        from torznab_transport import LocalEndpoint
         try:
             return isinstance(endpoint, LocalEndpoint) and endpoint in self.active()
         except (OSError, ValueError):
