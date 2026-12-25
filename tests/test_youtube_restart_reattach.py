@@ -181,3 +181,87 @@ def test_the_daemon_status_takes_a_seed():
     status_feed.watch.arm(ITEM)
     status_feed.seed(status())
     assert status_feed.watch._youtube_session == yt.session(status())
+
+
+ENDED = at(FILM, "IDLE", idle_reason="FINISHED")
+
+
+@pytest.mark.parametrize("info", [
+    at(200, "IDLE", idle_reason="CANCELLED"), at(200, "IDLE", idle_reason="INTERRUPTED"),
+    at(200, "IDLE", idle_reason="ERROR"), at(0, "IDLE"),
+], ids=["cancelled", "interrupted", "error", "no reason"])
+def test_a_video_stopped_on_the_tv_is_not_followed(tmp_path, monkeypatch, info):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, _, _, followed = restart(tmp_path, monkeypatch, tv, info)
+    assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert not (tmp_path / "youtube-playing.json").exists()
+
+
+def held(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, ENDED)
+    assert followed
+    return tv, owner, statuses[0].watch
+
+
+def test_autoplay_after_a_held_end_hands_on_to_the_queue(tmp_path, monkeypatch):
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    assert watch.feed(ENDED) is None and watch.feed({"app_id": yt.APP}) is None
+    event = watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
+    assert event.kind == rw.FINISHED and event.ran_out
+    assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]
+
+
+@pytest.mark.parametrize("change", [
+    {"app_id": "CC1AD845"}, at(5), at(5, media=2), status(video=OTHER, receiver="receiver-2"),
+    at(FILM, "IDLE", idle_reason="FINISHED", is_stand_by=True, media=2),
+], ids=["other app", "rewound", "replayed", "other app session", "standby"])
+def test_any_other_change_releases_a_held_room(tmp_path, monkeypatch, change):
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    watch.feed(change)
+    assert state(owner)[0] == "idle" and tv.commands == []
+
+
+@pytest.mark.parametrize("removed", ["while playing", "from the saved queue"])
+@pytest.mark.parametrize("how", ["next", "auto"])
+def test_the_queue_goes_on_when_our_item_was_not_restored(tmp_path, monkeypatch, removed, how):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    path = tmp_path / "youtube-playing.json"
+    owner, checkpoint, _ = daemon(tmp_path, tv.port(monkeypatch))
+    assert checkpoint.resume_playback()
+    assert owner.room.command({"kind": "remove", "key": "k", "item": ITEM})["ok"]
+    queued_marker = path.read_text()  # written while our item was still queued
+    checkpoint.save()
+    if removed == "from the saved queue":
+        path.write_text(queued_marker)
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, at(595))
+    assert followed and [e["item"] for e in owner.room.snapshot()["queue"]["items"]] == [SECOND]
+    if how == "next":
+        assert owner.step(1)["accepted"]
+    else:
+        statuses[0].watch.feed(at(FILM, "IDLE", idle_reason="FINISHED"))
+    assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]
+
+
+def test_a_few_failed_reads_at_boot_are_retried(monkeypatch):
+    port = TV(at(200)).port(monkeypatch)
+    replies = [OSError("no route")] * 3 + [at(200)]
+
+    def info(*_a, **_k):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(port, "_own_backend", lambda _name: info)
+    assert port.read_youtube(ITEM[-11:], "receiver-1", wait=lambda _s: None) == at(200)
+    replies = [OSError("no route")] * 4 + [at(200)]
+    assert port.read_youtube(ITEM[-11:], "receiver-1", wait=lambda _s: None) is None
+
+
+def test_someone_elses_re_cast_of_the_same_video_is_left_alone(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    path = tmp_path / "youtube-playing.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "position": 300.0}))
+    owner, _, _, followed = restart(tmp_path, monkeypatch, tv, at(2, media=7))
+    assert not followed and state(owner)[0] == "idle" and tv.commands == []

@@ -11,6 +11,8 @@ import castctl
 import error_log
 import native_youtube
 
+READ_FAILURES = 4  # tries at a TV that fails to answer after a restart
+
 
 class CastReceiverYouTubeMixin:
     """Native YouTube LOAD on the receiver."""
@@ -31,28 +33,41 @@ class CastReceiverYouTubeMixin:
             if session is None or self._youtube_item != media:
                 return None
             known = self._youtube_length
-            return {"receiver": self.name, "app_session": session[1], "media_session": session[2],
+            return {"receiver": self.name, "app_session": session[1], "media_session": session[2], "position": self.position(),
                     "known": known[1] if known and known[0] == media else None,
                     "length": self.clock.duration()}
 
     def read_youtube(self, video: str, app_session: str, *, wait=time.sleep) -> dict | None:
         """Status only, after a restart: what the TV says when it still runs our ``video``
-        in our app session, else None. Never launches, loads or commands anything."""
+        in our app session, playing or finished, else None (stopped or replaced there
+        too). A failed read is retried. Never launches, loads or commands anything."""
         if self._reservation is not None:
             return None
-        try:
-            device = self._attach()
-            for _attempt in range(20):  # a new connection learns the media status late
+        device, failures = None, 0
+        for _attempt in range(20):  # a new connection learns the media status late
+            try:
+                device = device or self._attach()
                 info = self._own_backend("info")(device, timeout=2) or {}
-                current = native_youtube.session(info)
-                if current is not None:
-                    return dict(info) if current[:2] == (video, app_session) else None
-                if info.get("app_id") not in (None, native_youtube.APP):
+            except Exception:  # noqa: BLE001 - an unreadable TV is left alone
+                failures += 1
+                if failures >= READ_FAILURES:
+                    error_log.log("YouTube could not be read back after a restart", exc_info=True,
+                                  code="cast.backend_failure")
                     return None
-                wait(0.25)
-        except Exception:  # noqa: BLE001 - an unreadable TV is left alone
-            error_log.log("YouTube could not be read back after a restart", exc_info=True,
-                          code="cast.backend_failure")
+                wait(1.0)
+                continue
+            current = native_youtube.session(info)
+            if current is not None:
+                if current[:2] != (video, app_session):
+                    return None
+                state = info.get("player_state")
+                if state in native_youtube.PLAYING | {"BUFFERING"}:
+                    return dict(info)
+                if state == "IDLE":  # cancelled or interrupted is someone's choice
+                    return dict(info) if info.get("idle_reason") == "FINISHED" else None
+            elif info.get("app_id") not in (None, native_youtube.APP):
+                return None
+            wait(0.25)
         return None
 
     def adopt_youtube(self, media: str, info: dict, known: float | None) -> bool:
@@ -60,12 +75,16 @@ class CastReceiverYouTubeMixin:
         identity = native_youtube.session(info)
         if identity is None:
             return False
-        try:
-            self._connect()
-        except Exception:  # noqa: BLE001 - not adopted; the TV plays on
-            error_log.log("YouTube could not be adopted after a restart", exc_info=True,
-                          code="cast.backend_failure")
-            return False
+        for attempt in range(1, READ_FAILURES + 1):
+            try:
+                self._connect()
+                break
+            except Exception:  # noqa: BLE001 - not adopted; the TV plays on
+                if attempt == READ_FAILURES:
+                    error_log.log("YouTube could not be adopted after a restart", exc_info=True,
+                                  code="cast.backend_failure")
+                    return False
+                time.sleep(0.5)
         duration = info.get("duration")
         runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
         with self._lock:

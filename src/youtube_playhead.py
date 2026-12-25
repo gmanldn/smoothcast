@@ -7,6 +7,7 @@ END_WINDOW = 10.0  # within this of its end, an idle or restarted video has fini
 # Another video this close to our end is the app's up-next; earlier it is a person's pick.
 PICK_WINDOW = 5.0
 SLACK = 3.0
+RECAST_BACK = 30.0  # this far behind our last place is a fresh start
 # Without a catalogue length, a clip this short is taken for an advert: unskippable
 # ones run 30 s at most, and advancing on one would cut off the video behind it.
 ADVERT_CEILING = 60.0
@@ -18,6 +19,16 @@ def _seconds(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e9:
         return None
     return float(value)
+
+
+def recast(marker: dict, info: dict) -> bool:
+    """After a restart: a new media session showing our whole video well before where
+    we left it was started by someone else (an advert has its own length)."""
+    known, was = _seconds(marker.get("known")), _seconds(marker.get("position"))
+    length, now = _seconds(info.get("duration")), _seconds(info.get("current_time"))
+    return bool(str(info.get("media_session_id")) != marker.get("media_session")
+                and None not in (known, was, length, now)
+                and abs(length - known) <= SLACK and now < was - RECAST_BACK)
 
 
 class Playhead:

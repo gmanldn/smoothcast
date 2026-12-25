@@ -34,7 +34,8 @@ def checkpoint_file() -> Path:
 
 RESUME_MAX_AGE = 30 * 60  # a cast older than this is not resumed after a restart
 MARKER_MAX_AGE = 10 * 60  # a YouTube marker not refreshed for this long is nobody's
-MARKER_BEAT = 10.0  # how often an unchanged marker's time is refreshed
+MARKER_BEAT = 10.0  # how often an unchanged marker's time and place are refreshed
+MARKER_FOLLOWERS = 16  # queue items after ours, kept in case ours is not restored
 
 
 def _load_marker(path: Path, now: float) -> dict | None:
@@ -99,7 +100,8 @@ class QueueCheckpoint:
         if not self._marker_ready:
             return
         with self._marker_lock:
-            state = self.owner.room.snapshot()["playback"]
+            snap = self.owner.room.snapshot()
+            state = snap["playback"]
             item = state["item"]
             live = (state["status"] != "idle" and state["owner"] is not None
                     and native_youtube.video_id(item) is not None)
@@ -114,11 +116,16 @@ class QueueCheckpoint:
                 evidence = getattr(port, "youtube_evidence", lambda _item: None)(item)
                 if evidence is None:
                     return
-                marker, at = {"item": item, **evidence}, time.time()
-                if (self._marker_written is None or self._marker_written[0] != marker
+                items = [entry["item"] for entry in snap["queue"]["items"]]
+                first = (items[items.index(item) + 1:][:1] if item in items
+                         else [self.owner.room.successors.after(item, items)])
+                following = items[items.index(first[0]):][:MARKER_FOLLOWERS] if first and first[0] else []
+                marker, at = {"item": item, "next": following, **evidence}, time.time()
+                seen = {**marker, "position": None}  # the place alone is no reason to write
+                if (self._marker_written is None or self._marker_written[0] != seen
                         or not 0 <= at - self._marker_written[1] < MARKER_BEAT):
                     cache_privacy.write_private_json_atomic(self._marker_file, {**marker, "time": at})
-                    self._marker_written = (marker, at)
+                    self._marker_written = (seen, at)
             except Exception:  # noqa: BLE001 - best effort: never fail a save or the daemon's loop
                 error_log.log_throttled("YouTube marker write failed", "The YouTube restart marker was not saved",
                                         code="cast.backend_failure")

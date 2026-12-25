@@ -15,6 +15,7 @@ from __future__ import annotations
 import error_log
 import headless_recovery
 import native_youtube
+import youtube_playhead
 import web_recovery
 from headless_takeover import PLAY_NOW, RETRY
 
@@ -104,6 +105,8 @@ class ReceiverStatusMixin:
         if read is None or getattr(port, "name", None) != marker["receiver"] or not self._unclaimed():
             return False
         info = read(native_youtube.video_id(item), marker["app_session"])  # outside the lock
+        if info is not None and youtube_playhead.recast(marker, info):
+            return False
         with self._lock:
             known = marker.get("known")
             known = known if type(known) in (int, float) and known > 0 else None
@@ -115,6 +118,7 @@ class ReceiverStatusMixin:
                 return False
             self._load_generation += 1
             self._send("play", item=item)
+            self._recall_followers(item, marker.get("next"))
             self._arm(item, port)
             if known:
                 self.note_length(item, known)
@@ -124,6 +128,14 @@ class ReceiverStatusMixin:
             if info.get("player_state") not in ("PLAYING", "BUFFERING"):
                 self._send("pause")
         return True
+
+    def _recall_followers(self, item: str, followers) -> None:
+        """Our video is not in the restored queue: keep Next and auto-advance going."""
+        items = [entry["item"] for entry in self.room.snapshot()["queue"]["items"]]
+        if item not in items and isinstance(followers, list):
+            following = next((other for other in followers if other in items), None)
+            if following:
+                self.room.successors.note([item, following], [following])
 
     def _unclaimed(self) -> bool:
         state = self.room.snapshot()["playback"]
