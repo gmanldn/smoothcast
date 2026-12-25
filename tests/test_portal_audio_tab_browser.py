@@ -629,7 +629,7 @@ def test_live_master_eq_is_compact_and_uses_existing_settings(tab, width, scheme
     bass = page.locator("#liveTone-strip_bass")
     expect(bass).to_have_value("3")
     assert strip.locator('[data-tone-value="strip_bass"]').text_content() == "+3.0 dB"
-    assert strip.locator("svg.live-tone-knob").count() == 3
+    assert strip.locator("svg.live-tone-knob").count() == 4
     geometry = strip.evaluate("""el => {
         const box=el.getBoundingClientRect();
         return [...el.querySelectorAll('svg.live-tone-knob, select, button')].every(n=>{
@@ -685,3 +685,42 @@ def test_live_master_eq_cancels_drag_on_revocation_and_changed_saved_value(tab):
         if not revoke:
             expect(page.locator("#liveTone-strip_bass")).to_have_value("-2")
     expect(page.locator("#liveToneStrip")).to_be_hidden()
+
+
+@pytest.mark.parametrize("width,scheme", [(320, "dark"), (390, "light"), (1180, "dark")])
+def test_shared_trim_is_synchronised_across_live_master_and_precision_editor(tab, width, scheme):
+    from playwright.sync_api import expect
+
+    page = tab(width, 900, scheme)
+    master = page.locator("#audioMasterTrim")
+    rail = page.locator("#audioTone-strip_trim")
+    expect(master).to_be_visible()
+    expect(rail).to_have_value("0")
+    knob = master.locator("svg.live-tone-knob")
+    assert knob.bounding_box()["height"] >= 43.5
+    assert knob.bounding_box()["width"] >= 43.5
+    rail.focus()
+    page.keyboard.press("ArrowRight")
+    assert page.evaluate("window.audioSaved") == [["strip_trim", "0.5"]]
+    page.locator('nav a[href="#homePanel"]').click()
+    live = page.locator("#liveTone-strip_trim")
+    expect(live).to_have_value("0.5")
+    live.focus()
+    page.keyboard.press("ArrowLeft")
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_trim", "0"]
+    page.locator('nav a[href="#audioPanel"]').click()
+    expect(rail).to_have_value("0")
+    open_advanced(page)
+    page.locator(".audio-legacy-tone summary").click()
+    precision = page.locator("#audioSetting-strip_trim")
+    precision.fill("-3")
+    precision.press("Tab")
+    expect(rail).to_have_value("-3")
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_trim", "-3"]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    page.locator('nav a[href="#homePanel"]').click()
+    expect(live).to_have_value("-3")
+    page.locator('#liveToneStrip [data-tone-knob="strip_trim"]').dblclick()
+    expect(live).to_have_value("0")
+    assert page.evaluate("window.audioSaved")[-1] == ["strip_trim", "0"]
+    assert page.evaluate("window.audioSaved.length") == 4
