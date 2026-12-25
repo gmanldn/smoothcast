@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,9 +57,12 @@ def _free_bytes() -> int:
 class SpeechEngine:
     """Thread-safe owner of the install and of the single transcription child."""
 
-    def __init__(self, *, run=subprocess.run, popen=subprocess.Popen, present=_package_present,
+    def __init__(self, *, run=None, popen=subprocess.Popen, present=_package_present,
                  can_install=_can_install, folder=model_dir, free_bytes=_free_bytes) -> None:
-        self._run, self._popen = run, popen
+        self._run, self._popen = run or self._run_tracked, popen
+        self._installer = None  # the running install step, so that closing can kill it
+        self._closed = False
+        self._temp = ""  # the child's scratch directory: it holds the film's audio
         self._present, self._can_install = present, can_install
         self._folder, self._free = folder, free_bytes
         self._lock = threading.RLock()
@@ -73,7 +78,7 @@ class SpeechEngine:
 
     def install(self) -> bool:
         with self._lock:
-            if self._installing or self.ready() or not (self._present() or self._can_install()):
+            if self._closed or self._installing or self.ready() or not (self._present() or self._can_install()):
                 return False
             self._installing, self._error = True, ""
         self._spawn("speech-install", "sc-speech-install", self._install)
@@ -83,6 +88,31 @@ class SpeechEngine:
     def _spawn(name: str, thread_name: str, work) -> None:
         runtime = task_runtime.shared()
         runtime.spawn_daemon(name, runtime.scope(), lambda _scope: work(), thread_name=thread_name)
+
+    def _run_tracked(self, command, *, check, capture_output, timeout):
+        """``subprocess.run`` for the install steps, but ``close`` can reach the process."""
+        with self._lock:
+            if self._closed:
+                raise OSError("SmoothCast is closing")
+            process = self._installer = subprocess.Popen(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out, err = process.communicate(timeout=timeout)
+        finally:
+            self._installer = None
+            if process.returncode is None:  # timed out or interrupted
+                process.kill()
+                process.wait()
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, out, err)
+
+    def close(self) -> None:
+        """Daemon shutdown: end the transcript and any running install."""
+        with self._lock:
+            self._closed, process = True, self._installer
+        if process is not None:
+            process.kill()
+        self.stop()
 
     def _install(self) -> None:
         folder = self._folder()
@@ -96,8 +126,11 @@ class SpeechEngine:
                       check=True, capture_output=True, timeout=900)
             self._run([sys.executable, CHILD, "--check", str(folder)],
                       check=True, capture_output=True, timeout=300)
-            (folder / "ready").write_text("tiny\n")
+            if not self._closed:
+                (folder / "ready").write_text("tiny\n")
         except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
+            if self._closed:
+                return  # killed by us, not a failure
             error_log.log(f"Speech engine install failed: {_tail(getattr(exc, 'stderr', None))}",
                           exc_info=True, code="cast.backend_failure")
             self._error = "Installation failed. Check the internet connection and free disk space, then try again."
@@ -116,21 +149,33 @@ class SpeechEngine:
                 return "Not enough free memory to run speech recognition now."
             subtitle_asr.validate(subtitle_asr.AsrRequest(enabled=True), ())
             errors = tempfile.TemporaryFile()  # a file, so a chatty child can never block
+            # Ours to delete: a killed child cannot remove the film audio it extracted.
+            temp = tempfile.mkdtemp(prefix="sc-asr-")
             try:
                 child = self._popen([sys.executable, CHILD, "--run", str(self._folder()), item,
                                      f"{max(0.0, position):.3f}", ffmpeg],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=errors, text=True)
+                                    stderr=errors, text=True,
+                                    env={**os.environ, "TMPDIR": temp, "TEMP": temp, "TMP": temp})
             except OSError:
                 errors.close()
+                shutil.rmtree(temp, ignore_errors=True)
                 raise
+            self._temp = temp
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._cues = subtitle_asr.CueSession(item, duration or None)
         cues = self._cues
-        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors))
+        self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
         return ""
 
-    def _read(self, child, session: subtitle_asr.CueSession, errors) -> None:
+    def _read(self, child, session: subtitle_asr.CueSession, errors, temp: str = "") -> None:
+        try:
+            self._follow(child, session, errors)
+        finally:  # however the child ended, an OOM kill included
+            if temp:
+                shutil.rmtree(temp, ignore_errors=True)
+
+    def _follow(self, child, session: subtitle_asr.CueSession, errors) -> None:
         for line in child.stdout:
             try:
                 row = json.loads(line)
@@ -163,8 +208,11 @@ class SpeechEngine:
     def stop(self) -> None:
         with self._lock:
             child, self._child, self._cues, self._item = self._child, None, None, ""
+            temp, self._temp = self._temp, ""
         if child is not None:
             child.kill()
+        if temp:  # now, not only in the reader thread, which a closing daemon may not run
+            shutil.rmtree(temp, ignore_errors=True)
 
     def view(self, item: str | None, position: float | None) -> dict:
         """State for the page; also tells the child how far playback has got."""

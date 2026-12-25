@@ -1,6 +1,7 @@
 """Local speech transcript (#8530): install on request only, cues follow playback, honest states."""
 import io
 import json
+import pathlib
 import queue
 import subprocess
 import threading
@@ -265,3 +266,58 @@ def test_the_hub_cache_stays_in_the_data_directory(tmp_path, monkeypatch):
     subtitle_transcribe.keep_cache_beside(str(tmp_path / "speech-model-tiny"))
     for name in ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE"):
         assert subtitle_transcribe.os.environ[name].startswith(str(tmp_path / "speech-hub"))
+
+
+def test_the_parent_removes_the_film_audio_of_a_killed_child(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path)
+    child.stdout = iter(queue.Queue().get, None)  # still running
+    seen = {}
+    speech._popen = lambda _command, **kw: seen.update(kw["env"]) or child
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    scratch = pathlib.Path(seen["TMPDIR"])
+    (scratch / "chunk.wav").write_bytes(b"audio")
+    speech.stop()
+    assert child.killed and not scratch.exists()
+
+
+def test_closing_kills_a_running_install_and_never_marks_it_ready(tmp_path, monkeypatch):
+    logged, killed, running = [], threading.Event(), threading.Event()
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **_kw: logged.append(message))
+
+    class Installer:
+        returncode = -9
+
+        def __init__(self, _command, **_kw):
+            running.set()
+
+        def communicate(self, timeout):
+            assert killed.wait(5)
+            return b"", b""
+
+        def kill(self):
+            killed.set()
+
+    monkeypatch.setattr(subtitle_engine.subprocess, "Popen", Installer)
+    speech = subtitle_engine.SpeechEngine(present=lambda: True, folder=lambda: tmp_path / "model")
+    worker = threading.Thread(target=speech._install)
+    worker.start()
+    assert running.wait(5)
+    speech.close()
+    worker.join(5)
+    assert killed.is_set() and not (tmp_path / "model" / "ready").exists() and logged == []
+    assert speech.install() is False
+
+
+def test_the_film_audio_of_a_child_that_dies_by_itself_is_removed(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path)
+    seen = {}
+    speech._popen = lambda _command, **kw: seen.update(kw["env"]) or child
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    assert not pathlib.Path(seen["TMPDIR"]).exists() and not child.killed
