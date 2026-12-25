@@ -1,0 +1,388 @@
+"""SuperQuiz easter egg served by the portal under ``/superquiz/`` (#9442).
+
+A port of the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later): the single
+page, the solo and table question API, and the in-memory Wi-Fi rooms and presence. It is
+reached from a quiet link at the foot of Settings.
+
+Boundaries, all inherited from or matching the portal's own:
+- LAN peers only (the request handler refuses anything else before routing) and a valid
+  ``Host``; every mutation must be a same-origin JSON request, so a hostile web page in a
+  guest's browser cannot drive a room.
+- No SmoothCast session is needed and none is touched: quiz identity is the original's
+  per-room bearer token in a request header. Nothing here can reach the queue, receivers,
+  settings or media.
+- Offline: questions come only from the packaged catalogue. No outbound request, no
+  background thread, no file read or written. Rooms and presence are bounded and expire by themselves.
+"""
+from __future__ import annotations
+
+import html
+import ipaddress
+import re
+import socket
+import threading
+from functools import lru_cache
+from string import Template
+
+import superquiz_page
+import superquiz_presence
+import superquiz_questions as questions
+import superquiz_rooms
+
+PREFIX = "/superquiz"
+MAX_BODY = 16 * 1024
+MAX_QUESTIONS_BODY = 768 * 1024   # the page may send its bounded 4,000-entry seen list
+_ROOM = re.compile(r"/api/rooms/([A-Za-z0-9]{1,12})(?:/([a-z]+))?")
+_LOCK = threading.Lock()
+_STORES: dict[str, object] = {}
+_NO_CACHE = {"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache", "Expires": "0"}
+
+
+def room_store() -> superquiz_rooms.RoomStore:
+    with _LOCK:
+        return _STORES.setdefault("rooms", superquiz_rooms.RoomStore())  # type: ignore[return-value]
+
+
+def presence_store() -> superquiz_presence.PresenceStore:
+    with _LOCK:
+        return _STORES.setdefault("presence", superquiz_presence.PresenceStore())  # type: ignore[return-value]
+
+
+def reset_for_tests() -> None:
+    with _LOCK:
+        _STORES.clear()
+
+
+def _cache_buster() -> str:
+    return f"superquiz-{questions.VERSION}"
+
+
+@lru_cache(maxsize=1)
+def page_html() -> str:
+    """The single-page UI with its server-rendered player slots and topic list."""
+    slots = "\n".join(
+        '<label class="player-slot" for="player-{i}"><span class="player-slot-badge">P{i}</span>'
+        '<div class="player-slot-fields"><span class="player-slot-label">{label}</span>'
+        '<input id="player-{i}" type="text" value="{value}" placeholder="Player {i}" maxlength="32" autocomplete="nickname">'
+        '</div></label>'.format(i=i, label="Required player" if i == 1 else "Optional player",
+                                value="Player 1" if i == 1 else "")
+        for i in range(1, questions.MAX_TABLE_PLAYERS + 1))
+    options = '<option value="">All categories</option>' + "".join(
+        f'\n<option value="{html.escape(name)}">{html.escape(name)}</option>'
+        for name in questions._quiz_category_names())
+    template = Template(superquiz_page.HTML)
+    return template.substitute(player_slots=slots, category_options=options,
+                               version=html.escape(questions.VERSION), cache_buster=html.escape(_cache_buster()))
+
+
+def _lan_host() -> str:
+    """The address on the default IPv4 route; no packet is sent by a UDP connect."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("192.0.2.1", 9))
+            address = probe.getsockname()[0]
+            if address and not address.startswith("127."):
+                return address
+    except OSError:
+        pass
+    return "127.0.0.1"
+
+
+def network_details(bind_host: str, port: int) -> dict[str, object]:
+    """A share address built from this computer's own LAN address, never from a Host header."""
+    try:
+        lan_enabled = bind_host in {"0.0.0.0", "::", ""} or not ipaddress.ip_address(bind_host).is_loopback
+    except ValueError:
+        lan_enabled = False
+    advertised = _lan_host() if bind_host in {"0.0.0.0", "::", ""} else bind_host
+    try:
+        address = ipaddress.ip_address(advertised)
+        available = lan_enabled and isinstance(address, ipaddress.IPv4Address) and any(
+            address in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    except ValueError:
+        available = False
+    base = f"http://{advertised}:{port}{PREFIX}/?room="
+    return {"lan_enabled": lan_enabled, "lan_address_available": available, "host": advertised, "port": port,
+            "join_path": PREFIX + "/", "join_url": base if available or not lan_enabled else ""}
+
+
+def _network(handler) -> dict[str, object]:
+    host, port = handler.server.server_address[:2]
+    return network_details(str(host), int(port))
+
+
+def _version() -> dict[str, object]:
+    size = questions.catalogue_size()
+    return {"module": "smoothcast.superquiz", "version": questions.VERSION, "cache_buster": _cache_buster(),
+            "cache_policy": "no-store", "cache_size": size, "cache_target_size": size}
+
+
+def _json(handler, payload: object, status: int = 200, *, cookie: str | None = None) -> None:
+    handler._send(status, payload, cookie=cookie, extra_headers=_NO_CACHE)  # type: ignore[arg-type]
+
+
+def _fail(handler, message: str, status: int) -> None:
+    _json(handler, {"error": message}, status)
+
+
+def _body(handler, limit: int = MAX_BODY):
+    """The JSON object of a same-origin mutation, or None after answering the refusal."""
+    kind = handler.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+    if kind != "application/json":
+        _fail(handler, "Requests must be JSON", 415)
+        return None
+    try:
+        return handler._body(max_bytes=limit)
+    except Exception as exc:  # noqa: BLE001 - the portal's request error carries status and wording
+        status = getattr(exc, "status", 400)
+        _fail(handler, str(getattr(exc, "message", "") or "Request must be a JSON object"),
+              status if isinstance(status, int) else 400)
+        return None
+
+
+def _cookie(handler, name: str) -> str:
+    for part in handler.headers.get("Cookie", "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return ""
+
+
+def _questions(handler) -> None:
+    payload = _body(handler, MAX_QUESTIONS_BODY)
+    if payload is None:
+        return
+    count = payload.get("count", questions.DEFAULT_QUESTION_COUNT)
+    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+        return _fail(handler, "count must be a positive integer", 400)
+    count = min(count, questions.MAX_QUESTION_COUNT)
+    category = payload.get("category")
+    category_name = category if isinstance(category, str) else None
+    raw = payload.get("difficulty")
+    if raw is None or raw == "" or raw == "mixed":
+        difficulty = None
+    elif isinstance(raw, str) and raw in questions._QUIZ_DIFFICULTIES:
+        difficulty = raw
+    else:
+        return _fail(handler, "difficulty must be challenge, mixed, easy, medium or hard", 400)
+    excluded = questions._parse_excluded_question_signatures(payload.get("exclude_questions"))
+    deck = questions.get_questions(category_name, count, excluded_signatures=excluded, difficulty=difficulty)
+    unseen = len(deck)
+    if unseen < count and excluded:   # exhaust the unseen deck first, then cycle older questions
+        played = {questions._question_signature(q) for q in deck}
+        deck.extend(questions.get_questions(category_name, count - unseen, excluded_signatures=played,
+                                            difficulty=difficulty))
+    previous = {_cookie(handler, questions._LAST_OPENING_COOKIE)}
+    last = payload.get("last_opening")
+    if isinstance(last, str) and 0 < len(last) <= 4096:
+        previous.add(questions._opening_key(last))
+    previous = {value for value in previous if len(value) == 64}
+    if previous and deck:
+        def alternates():
+            blocked = {questions._question_signature(q) for q in deck}
+            openings = previous | {questions._opening_key(q["question"]) for q in deck}
+            return (questions.get_questions(category_name, 1, excluded_signatures=blocked | excluded,
+                                            excluded_openings=openings, difficulty=difficulty)
+                    or questions.get_questions(category_name, 1, excluded_signatures=blocked,
+                                               excluded_openings=openings, difficulty=difficulty))
+        deck = questions._avoid_previous_opening(deck, previous, alternates)
+        opening, tail = deck[0], deck[1:]
+        deck = [opening, *(q for q in tail if questions._question_signature(q) not in excluded),
+                *(q for q in tail if questions._question_signature(q) in excluded)]
+        unseen = sum(questions._question_signature(q) not in excluded for q in deck)
+    reused = len(deck) - unseen
+    size = questions.catalogue_size()
+    cookie = None
+    if deck:
+        cookie = (f"{questions._LAST_OPENING_COOKIE}={questions._opening_key(deck[0]['question'])}; "
+                  f"Max-Age=2592000; HttpOnly; SameSite=Lax; Path={PREFIX}/")
+    _json(handler, {
+        "questions": deck, "count": len(deck), "available_questions": len(deck),
+        "difficulty": difficulty or "mixed", "question_memory_reset": reused > 0,
+        "unseen_count": unseen, "reused_count": reused,
+        "opening_repeated": bool(deck and questions._opening_key(deck[0]["question"]) in previous),
+        "version": questions.VERSION, "cache_buster": _cache_buster(),
+        "cache_size": size, "cache_target_size": size}, cookie=cookie)
+
+
+def _create_room(handler) -> None:
+    payload = _body(handler)
+    if payload is None:
+        return
+    count = payload.get("count", 12)
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 30:
+        return _fail(handler, "count must be an integer between 1 and 30", 400)
+    reveal = payload.get("reveal_seconds", 3)
+    if isinstance(reveal, bool) or not isinstance(reveal, int) or not 3 <= reveal <= 10:
+        return _fail(handler, "Answer reading time must be 3–10 seconds", 400)
+    listed = payload.get("listed", True)
+    if not isinstance(listed, bool):
+        return _fail(handler, "listed must be true or false", 400)
+    category = payload.get("category")
+    category_name = category if isinstance(category, str) else None
+    gathered = questions.gather_questions(category_name, count)
+    batch = questions._room_question_batch(gathered, payload.get("formats"))
+    if not batch:
+        return _fail(handler, "No questions are available right now", 503)
+    network = _network(handler)
+    room = room_store().create(
+        batch, str(payload.get("host_name", "Host")), join_url_base=str(network["join_url"]),
+        lan_enabled=bool(network["lan_enabled"]), lan_address_available=bool(network["lan_address_available"]),
+        reveal_seconds=reveal, listed=listed,
+        settings={"count": count,
+                  "category": category_name.strip()[:80] if category_name and category_name.strip() else None,
+                  "formats": questions._normalize_room_formats(payload.get("formats"))},
+        seen_signatures=questions._room_origin_signatures(gathered))
+    _json(handler, room, 201)
+
+
+def _guarded(handler, call, *, created: bool = False, forbidden_value_error: bool = False) -> None:
+    """Run one store call and map its errors exactly as the original routes did."""
+    try:
+        result = call()
+    except KeyError as exc:
+        return _fail(handler, str(exc).strip("'"), 404)
+    except PermissionError as exc:
+        return _fail(handler, str(exc), 403)
+    except ValueError as exc:
+        return _fail(handler, str(exc), 403 if forbidden_value_error else 409)
+    _json(handler, result, 201 if created else 200)
+
+
+def _replay(handler, code: str, payload: dict) -> None:
+    round_id = payload.get("round")
+    if isinstance(round_id, bool) or not isinstance(round_id, int):
+        return _fail(handler, "round must be an integer", 400)
+    token = str(payload.get("host_token", ""))
+    store = room_store()
+
+    def run():
+        plan = store.replay_plan(code, token, round_id)
+        if plan["already_replayed"]:
+            snapshot = store.snapshot(code, host_token=token)
+            snapshot["replayed"] = False
+            return snapshot
+        settings = plan["settings"]
+        gathered = questions.gather_questions(settings.get("category"), int(settings.get("count") or 1),
+                                              excluded_signatures=plan["seen_signatures"])
+        batch = questions._room_question_batch(gathered, settings.get("formats")) if gathered else []
+        if not batch:
+            raise LookupError
+        return store.replay(code, token, round_id, batch, questions._room_origin_signatures(gathered))
+    try:
+        _guarded(handler, run)
+    except LookupError:
+        _fail(handler, "Could not load new questions right now. The results are unchanged; try again.", 503)
+
+
+def _room_post(handler, code: str, action: str) -> None:
+    player = handler.headers.get("X-SuperQuiz-Player", "")
+    store = room_store()
+    if action == "leave":   # identity comes only from the session header, never from the body
+        if not player:
+            return _fail(handler, "A valid player session is required", 403)
+        return _guarded(handler, lambda: store.leave(code, player))
+    payload = _body(handler)
+    if payload is None:
+        return
+    token = str(payload.get("host_token", ""))
+    if action == "join":
+        return _guarded(handler, lambda: store.join(code, payload.get("name", "")), created=True)
+    if action in ("ready", "answer"):
+        player_id = str(payload.get("player_id", ""))
+        if not player_id or player != player_id:   # player ids are bearer secrets, not roster names
+            return _fail(handler, "A valid player session is required", 403)
+        if action == "ready":
+            return _guarded(handler, lambda: store.set_ready(code, player_id, payload.get("ready")))
+        return _guarded(handler, lambda: store.answer(
+            code, player_id, payload.get("answer", ""), question_index=payload.get("question_index"),
+            round_id=payload.get("round")))
+    if action == "invite":
+        def invite():
+            target = store.invite_target(code, token, player)
+            if not presence_store().invite(str(payload.get("target_id", "")), target["code"], target["host_name"]):
+                raise KeyError("That player is no longer nearby")
+            return {"invited": True}
+        return _guarded(handler, invite)
+    if action == "start":
+        return _guarded(handler, lambda: store.start(code, token, round_id=payload.get("round")))
+    if action == "remove":
+        return _guarded(handler, lambda: store.remove_player(code, token, str(payload.get("player_id", ""))))
+    if action == "close":
+        return _guarded(handler, lambda: store.close(code, token))
+    if action == "reveal":
+        return _guarded(handler, lambda: store.reveal(code, token, round_id=payload.get("round")))
+    if action == "next":
+        return _guarded(handler, lambda: store.advance(code, token, round_id=payload.get("round")))
+    if action == "replay":
+        return _replay(handler, code, payload)
+    _fail(handler, "Not found", 404)
+
+
+def _get(handler, rest: str) -> None:
+    if rest in ("/", "/index.html"):
+        return handler._send(200, page_html().encode("utf-8"), content_type="text/html; charset=utf-8",
+                             extra_headers=_NO_CACHE)
+    if rest == "/health":
+        return _json(handler, {"status": "ok", "module": "smoothcast.superquiz", "version": questions.VERSION})
+    if rest == "/api/version":
+        return _json(handler, _version())
+    if rest == "/api/network":
+        return _json(handler, _network(handler))
+    if rest == "/api/lan":   # the original's own UDP discovery is not ported; SmoothCast's mesh finds computers
+        return _json(handler, {"enabled": False, "servers": []})
+    if rest == "/api/rooms":
+        return _json(handler, {"rooms": room_store().list_open()})
+    if rest == "/api/presence":
+        return _json(handler, {"players": presence_store().nearby()})
+    match = _ROOM.fullmatch(rest)
+    if match and match.group(2) in (None, "review"):
+        code = match.group(1)
+        ids = {"player_id": handler.headers.get("X-SuperQuiz-Player", ""),
+               "host_token": handler.headers.get("X-SuperQuiz-Host", "")}
+        if match.group(2) == "review":
+            return _guarded(handler, lambda: room_store().review(code, **ids))
+        return _guarded(handler, lambda: room_store().snapshot(code, **ids), forbidden_value_error=True)
+    _fail(handler, "Not found", 404)
+
+
+def _post(handler, rest: str) -> None:
+    if rest == "/api/questions":
+        return _questions(handler)
+    if rest == "/api/rooms":
+        return _create_room(handler)
+    if rest == "/api/presence":
+        payload = _body(handler)
+        if payload is None:
+            return
+        try:
+            return _json(handler, presence_store().heartbeat(
+                handler.headers.get("X-SuperQuiz-Presence", ""), payload.get("name"), payload.get("dismiss")))
+        except ValueError as exc:
+            return _fail(handler, str(exc), 400)
+    if rest == "/api/presence/leave":
+        presence_store().leave(handler.headers.get("X-SuperQuiz-Presence", ""))
+        return _json(handler, {"left": True})
+    match = _ROOM.fullmatch(rest)
+    if match and match.group(2):
+        return _room_post(handler, match.group(1), match.group(2))
+    _fail(handler, "Not found", 404)
+
+
+def route(handler, method: str, path: str) -> bool:
+    """Serve ``/superquiz`` and everything beneath it; False for any other path."""
+    if path == PREFIX:
+        if method != "GET":
+            return False
+        handler._send(308, b"", content_type="text/plain; charset=utf-8", extra_headers={"Location": PREFIX + "/"})
+        return True
+    if not path.startswith(PREFIX + "/"):
+        return False
+    rest = path[len(PREFIX):]
+    if method == "GET":
+        _get(handler, rest)
+    elif method == "POST":
+        _post(handler, rest)
+    else:
+        return False
+    return True

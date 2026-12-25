@@ -133,13 +133,18 @@ class ReceiverStatusMixin:
                     _record_failure()
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
+                youtube = native_youtube.video_id(event.item) is not None
+                # The TV's YouTube app autoplays its own pick unless the queue takes
+                # over, so a finished video always hands on to the queue.
                 following = receiver_watch.next_item(
-                    event.item, items, self.settings(),
+                    event.item, items, {**self.settings(), "autonext": True} if youtube else self.settings(),
                     successor=self.room.successors.after(event.item, items))
                 if following:
                     self._play(port, following)
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
+                    if youtube:
+                        getattr(port, "end_youtube", _ignore)()  # or it autoplays
                     self._send("stop")  # nothing plays now; the receiver stays ours
             else:
                 self.last_error = event.detail or "The receiver stopped playing."

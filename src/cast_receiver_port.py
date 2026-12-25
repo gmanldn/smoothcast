@@ -24,6 +24,7 @@ import castctl
 from cast_connect_retry import CONNECT_FAILED_MARK
 from cast_receiver_audio import CastReceiverAudioMixin
 from cast_receiver_external import CastReceiverExternalMixin
+from cast_receiver_subtitles import CastReceiverSubtitlesMixin
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
@@ -83,7 +84,8 @@ def _is_connection_failure(exc: BaseException) -> bool:
         code == "cast.command_failed" and CONNECT_FAILED_MARK in str(exc))
 
 
-class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverYouTubeMixin):
+class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastReceiverSubtitlesMixin,
+                       CastReceiverYouTubeMixin):
     # The mixins read these through the module so a patched module value still applies.
     def _settle_timeout(self) -> float: return LOAD_SETTLE_TIMEOUT  # noqa: E704
     def _transport_timeout(self) -> float: return TRANSPORT_TIMEOUT  # noqa: E704
@@ -445,7 +447,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             quality = self.pace.quality(media, low_end_policy.starting_quality(cfg, info))  # lighter once stepped down
             session.start_transcode(
                 info, start, device=device, quality=quality, audio_profile=cfg["audio"],
-                subs_file=None, burn_subs=False,
+                **self._subtitle_args(media, info, cfg),
                 title=str(getattr(info, "title", "") or "").strip() or pathlib.Path(media).stem,
                 device_ip=self.host, audio_gain_db=audio.gain, audio_loudness=audio.loudness,
                 music_autogain=audio.music_autogain, master_strip=audio, **cancel_kw)
