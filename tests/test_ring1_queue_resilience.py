@@ -29,7 +29,7 @@ class Receiver(FakeReceiver):
     def taken_over(self):
         return self.taken
 
-    def end_youtube(self):
+    def end_youtube(self, *_):
         self.closed += 1
 
 
@@ -116,7 +116,7 @@ def test_the_page_next_button_uses_the_successor_too():
 class YouTubePort(cast_receiver_youtube.CastReceiverYouTubeMixin):
     def __init__(self, info):
         self.info, self.quits, self._device, self._youtube_session = info, [], "tv", None
-        self._left_youtube = ("v" * 11, "receiver-1", "1")
+        self._left_youtube = (status()["content_id"], "receiver-1", "1")
         self._cast = self
         self._own_backend = lambda name: lambda device, timeout: self.info
 

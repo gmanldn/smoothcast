@@ -288,6 +288,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  window.scExpectLiveTone?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -1920,15 +1921,17 @@ function levelsStep(){
 function renderLevels(levels,status){
   if(levelsAnim){clearTimeout(levelsAnim.timer);levelsAnim=null}
   const l=levels&&typeof levels==="object"?levels:null;
-  paintLevels(l,true);
+  paintLevels(l,true,status?.levels_note);
   if(l&&Array.isArray(l.frames)&&l.frames.length&&l.frame_s>0&&status&&status.state==="PLAYING"){
     levelsAnim={levels:l,at:performance.now(),age:(Number(status.snapshot_age_ms)||0)/1000,rate:Number(status.rate)||1,index:-1};
     levelsStep();
   }
 }
-function paintLevels(l,say){
+function paintLevels(l,say,note){
   const box=$("masterLevels");if(!box)return;
-  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
+  const why=!l&&typeof note==="string"?note:""; // a source we can never meter says so
+  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor,why);
+  box.classList.toggle("unmeasurable",!!why);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
   const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
@@ -1941,7 +1944,7 @@ function paintLevels(l,say){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
 // App presence is separate from actual playback and never changes transport.
@@ -2682,6 +2685,7 @@ window.scSavePictureDefaults=async (entries)=>{
 function renderRoomIdentity(room){
   window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
+  if(!canRename)window.scExpectLiveTone?.(false);
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
@@ -5219,7 +5223,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
-      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete");
+      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

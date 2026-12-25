@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import threading
+import time
 from typing import Any, Callable
 
 import error_log
@@ -31,6 +33,14 @@ import task_runtime
 _LAN_NETS = (ipaddress.ip_network("10.0.0.0/8"),
              ipaddress.ip_network("172.16.0.0/12"),
              ipaddress.ip_network("192.168.0.0/16"))
+# #9360: ride out the gap between two queue items instead of announcing "stopped".
+PLAYING_HOLD_S = 5.0
+
+
+def room_is_playing(state: Any) -> bool:
+    """This room's own session only: another app on the TV (EXTERNAL) is not ours."""
+    return (isinstance(state, dict) and state.get("active") is True
+            and str(state.get("state", "")).upper() in {"PLAYING", "PAUSED", "BUFFERING"})
 
 
 def is_lan_address(bind_ip: str) -> bool:
@@ -117,6 +127,27 @@ class RoomPresence:
         self._info: Any = None
         self.peers: Any = None
         self.entry: Any = None
+        self._stop = threading.Event()
+
+    def _announce_playing(self, peers: Any, peek: Callable[[], Any], wait: Callable[[int, float], int]) -> None:
+        """Mirror the published room status into the peer advertisement, page open or not."""
+        version, announced, last_playing = -1, False, 0.0
+        while not self._stop.is_set():
+            try:
+                peeked = peek()
+                if peeked is not None:
+                    version = peeked[0]
+                now = time.monotonic()
+                if room_is_playing(peeked[1] if peeked is not None else None):
+                    last_playing, announced = now, True
+                elif announced and now - last_playing >= PLAYING_HOLD_S:
+                    announced = False
+                peers.set_playing(announced)
+                wait(version, 1.0)
+            except Exception:  # noqa: BLE001 - the flag is optional; the room runs without it
+                error_log.log_throttled("room.playing", "Room playing flag unavailable",
+                                        code="discovery.cleanup_failed")
+                self._stop.wait(5.0)
 
     def start(self) -> None:
         # Screens and invites read the live join URL, as on the desktop.
@@ -136,6 +167,13 @@ class RoomPresence:
             error_log.log("Room peer discovery unavailable", exc_info=True,
                           code="discovery.cleanup_failed")
         self.server.peer_directory = self.peers
+        peek = getattr(self.server, "status_peek", None)
+        wait = getattr(self.server, "status_wait", None)
+        if getattr(self.peers, "set_playing", None) and peek is not None and wait is not None:
+            peers, runtime = self.peers, task_runtime.shared()
+            runtime.spawn_daemon("room-playing", runtime.scope(),
+                                 lambda _scope: self._announce_playing(peers, peek, wait),
+                                 thread_name="smoothcast-room-playing")
         # /nodes lists these, as the desktop's activity loop feeds it view.peers (#3537).
         self.server.nodes_provider = getattr(self.peers, "snapshot", None)
         try:
@@ -153,6 +191,7 @@ class RoomPresence:
         return url if isinstance(url, str) and url else self.url
 
     def close(self) -> None:
+        self._stop.set()
         entry, self.entry = self.entry, None
         entry_closed = None
         if entry is not None:

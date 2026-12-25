@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 import paths
 import task_runtime
+import tracker_probe
 from store import Store
 
 MAX_BOOK = 100            # trackers kept at all times
@@ -179,6 +180,18 @@ def score(entry: dict, now: float) -> float:
     return liveness + fresh + used + proven + seen - 12.0 * entry["failures"]
 
 
+def measurable(url: str) -> bool:
+    """Whether the qualified egress can scrape it: HTTPS with an ``/announce`` path."""
+    return tracker_probe.scrape_url(url) is not None
+
+
+def _without_unmeasurable(url: str, row: dict) -> dict:
+    """Drop a probe result for a tracker that cannot be probed (older builds recorded them silent)."""
+    if not measurable(url):
+        row.update(probed=0.0, probe_ok=False, probe_peers=0, probe_ms=0)
+    return row
+
+
 def owner_score(entry: dict, now: float) -> float:
     """How useful one of the owner's trackers has measured, 0 to 100 (#9559).
 
@@ -222,7 +235,8 @@ class Book:
     def _rows(self, data: dict) -> dict[str, dict]:
         rows = data.get("trackers")
         rows = rows if isinstance(rows, dict) else {}
-        return {u: _entry(v) for u, v in rows.items() if isinstance(u, str) and canonical(u) == u}
+        return {u: _without_unmeasurable(u, _entry(v)) for u, v in rows.items()
+                if isinstance(u, str) and canonical(u) == u}
 
     def enabled(self) -> bool:
         return self.store.read().get("enabled", True) is True
@@ -271,7 +285,7 @@ class Book:
         managed = self._rows(data)
         rows = {}
         for url in owner:
-            row = _entry(kept.get(url))
+            row = _without_unmeasurable(url, _entry(kept.get(url)))
             if not row["probed"] and url in managed:
                 row = managed[url]
             rows[url] = row
@@ -489,14 +503,19 @@ class Book:
 
         self.store.update(update)
 
-    def owner_due_for_probe(self, owner, limit: int = MAX_OWNER, *, every: float = OWNER_PROBE_EVERY) -> list[str]:
-        """The owner's trackers to check now: never checked first, then the longest unchecked."""
-        urls = owner_list(owner)
+    def owner_due_for_probe(self, owner, limit: int = MAX_OWNER, *, every: float = OWNER_PROBE_EVERY,
+                            before: float | None = None) -> list[str]:
+        """The owner's trackers to check now: never checked first, then the longest unchecked.
+
+        ``before`` asks instead for every one not checked since that time.
+        """
+        urls = [url for url in owner_list(owner) if measurable(url)]
         now = self.clock()
         kept = self.store.read().get("owner")
         kept = kept if isinstance(kept, dict) else {}
         stale = [(_entry(kept.get(url))["probed"], index, url) for index, url in enumerate(urls)
-                 if now - _entry(kept.get(url))["probed"] >= every]
+                 if (now - _entry(kept.get(url))["probed"] >= every if before is None
+                     else _entry(kept.get(url))["probed"] < before)]
         return [url for _, _, url in sorted(stale)[:max(0, limit)]]
 
     def owner_snapshot(self, owner) -> list[dict]:
@@ -508,7 +527,7 @@ class Book:
         return [{"url": url, "rank": place, "health": health(rows[url], now),
                  "peers": rows[url]["probe_peers"], "probe_ms": rows[url]["probe_ms"],
                  "probed": rows[url]["probed"], "score": round(owner_score(rows[url], now), 1),
-                 "measurable": urlsplit(url).scheme in ("http", "https") and url.endswith("/announce")}
+                 "measurable": measurable(url)}
                 for place, url in enumerate(ranked, 1)]
 
     def due_for_probe(self, limit: int = 8, *, every: float = 6 * 3600) -> list[str]:
@@ -516,7 +535,7 @@ class Book:
         now = self.clock()
         rows = self._rows(self.store.read())
         stale = [(row["probed"], u) for u, row in rows.items()
-                 if now - row["probed"] >= every and self.ready(row, now)]
+                 if measurable(u) and now - row["probed"] >= every and self.ready(row, now)]
         return [u for _, u in sorted(stale)[:limit]]
 
     def record_failure(self, url: str) -> None:

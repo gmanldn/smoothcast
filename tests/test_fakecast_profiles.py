@@ -70,6 +70,20 @@ CASES = (
          "width": 3840, "height": 2160, "fps": 60},
     ),
     (
+        "nest-hub",
+        {"codec": "h264", "profile": "high", "level": "4.1",
+         "width": 1280, "height": 720, "fps": 60},
+        {"codec": "h264", "profile": "high", "level": "4.1",
+         "width": 1920, "height": 1080, "fps": 30},
+    ),
+    (
+        "nest-hub-max",
+        {"codec": "vp9", "profile": "0", "level": "4.0",
+         "width": 1280, "height": 720, "fps": 30},
+        {"codec": "vp9", "profile": "0", "level": "4.0",
+         "width": 1280, "height": 720, "fps": 60},
+    ),
+    (
         "google-tv-streamer",
         {"codec": "av1", "profile": "main", "level": "5.1",
          "width": 3840, "height": 2160, "fps": 60},

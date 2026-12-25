@@ -648,8 +648,9 @@ function addAbRepeat(){
   };
   markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
   row.after(box);
-  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active)&&!busy;
-    box.hidden=!shortcutState||!shortcutState.active;
+  // A host with no A-B state (the headless room, #9600) refuses every mark: offer none.
+  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy;
+    box.hidden=!shortcutState||!shortcutState.active;box.title=ab?"":"A–B loop is not available on this host";
     markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
     markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();

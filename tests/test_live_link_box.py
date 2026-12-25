@@ -163,3 +163,18 @@ def test_smart_subtitles_does_not_break_mid_word_on_the_narrowest_phone(room_pag
     }""")
     assert lines == [1, 1]
     assert page.evaluate("document.documentElement.scrollWidth") <= 320
+
+
+@pytest.mark.parametrize("width", [390, 320])
+def test_a_short_playback_state_is_a_chip_not_a_bar_on_a_phone(room_page, width):  # noqa: F811
+    page, _ = room_page
+    page.set_viewport_size({"width": width, "height": 900})
+    page.evaluate("location.hash = '#homePanel'")
+    page.locator("#state").wait_for(state="visible")
+    seen = page.evaluate("""() => {
+      document.getElementById('state').textContent = 'Playing';
+      const chip = document.getElementById('state').getBoundingClientRect();
+      const row = document.querySelector('#playback .room-heading').getBoundingClientRect();
+      return {width: chip.width, gap: row.right - chip.right};
+    }""")
+    assert seen["width"] < 120 and abs(seen["gap"]) < 2, seen

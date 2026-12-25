@@ -2,18 +2,24 @@
 from __future__ import annotations
 
 import find_extras_view
+import magnet_settings_guide
 import magnet_tracker_box
 import torrent_search_links_view
+import torznab_settings_view
 
 
 def panel_html() -> str:
-    return _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
+    panel = _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
+    panel = panel.replace("<!--SC_MAGNET_GUIDE-->", magnet_settings_guide.map_html()
+                          + torznab_settings_view.section_html(), 1)
+    return magnet_settings_guide.decorate(panel)
 
 
 _PANEL = """
 <section id="magnetSettingsPanel" class="preference-map" hidden aria-labelledby="magnetSettingsHeading">
 <h4 id="magnetSettingsHeading">Torrent sources &amp; trackers</h4>
-<p>Manage automatic catalogue searches, browser-only search links and peer discovery separately. Trackers locate peers for a known authorised torrent; they cannot search by title. These settings affect new requests on this computer. Save changes before leaving.</p>
+<p>Each part below does one job; press a name to go to it, or rest on it to read what it is for. Trackers locate peers for a known authorised torrent; they cannot search by title. These settings affect new requests on this computer. Save changes before leaving.</p>
+<!--SC_MAGNET_GUIDE-->
 <form id="magnetSettingsForm">
 <!--SC_SEARCH_LINKS-->
 <!--SC_FIND_EXTRAS-->
@@ -34,7 +40,7 @@ _PANEL = """
 <p id="magnetTrackerFeedback" class="field-hint" role="status" aria-live="polite"></p>
 <ul id="magnetTrackerProblems" class="tracker-problems" aria-label="Lines that cannot be used"></ul>
 <div class="tracker-heading"><h6>Order of use, as measured</h6><span id="magnetTrackerMeasured" class="field-hint"></span></div>
-<p class="field-hint">Best first: trackers that return peers, most peers and quickest answer on top; then those that answer; then those not measured; last, those not answering. All are still used. HTTPS is preferred; UDP needs a port and cannot be measured from this computer. Each tracker learns your IP address and the torrent you chose. Private addresses, sign-in details and address parameters are refused.</p>
+<p class="field-hint">Best first: trackers that return peers, most peers and quickest answer on top; then those that answer; then those not measured; last, those not answering. All are still used. Only HTTPS can be measured from this computer: plain HTTP and UDP (which needs a port) are used unmeasured. Each tracker learns your IP address and the torrent you chose. Private addresses, sign-in details and address parameters are refused.</p>
 <ul id="magnetTrackerRows" aria-label="My trackers in order of use"></ul>
 <label class="host-setting" for="magnetSettingHarvested"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox" aria-describedby="magnetHarvestedHelp"><span id="magnetHarvestedHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds a refreshed list of well-performing public trackers after yours, so more peers are found. <span id="magnetBookStatus"></span></span></label>
 <fieldset class="host-setting"><legend><strong>Published tracker lists to harvest</strong></legend><div id="magnetListRows"></div><span class="field-hint">Lists are cached and refreshed daily. Keep at least one on.</span></fieldset>
@@ -150,7 +156,7 @@ $("magnetSettingsRefresh").addEventListener("click",async()=>{
   finally{button.disabled=false;magnetSettingsLoading=false}
 });
 async function pollTrackerTest(session){
-  // The measuring runs on this computer in the background; show results as they land, for at most a minute.
+  // The measuring runs on this computer in the background for up to 150 s; show results as they land.
   if(session!==csrf||stalePage||lastRoom?.can_rename!==true||magnetTestPolls<=0)return;
   magnetTestPolls--;
   try{
@@ -159,7 +165,7 @@ async function pollTrackerTest(session){
     if(session!==csrf||!response.ok)return;
     if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}
     if(data.tracker_testing&&magnetTestPolls>0){setTimeout(()=>pollTrackerTest(session),2500);return}
-    magnetTestPolls=0;$("magnetTrackerFeedback").textContent="Measured. The order of use below follows the result.";
+    magnetTestPolls=0;$("magnetTrackerFeedback").textContent=trackerTestSummary(magnetOwnerReport,data.tracker_test_since,data.tracker_testing);
   }catch(_error){magnetTestPolls=0;$("magnetTrackerFeedback").textContent="Could not read the results; press Refresh status in a moment."}
 }
 $("magnetSettingsForm").addEventListener("submit",event=>{event.preventDefault();saveMagnetSettings(false)});
@@ -186,7 +192,7 @@ async function saveMagnetSettings(test){
     if(session===csrf&&lastRoom?.can_rename===true){
       renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer.";
       if(!test)$("magnetTrackerFeedback").textContent="";
-      else if(data.tracker_test_started||data.tracker_testing){$("magnetTrackerFeedback").textContent="Saved. Measuring your trackers now…";magnetTestPolls=24;setTimeout(()=>pollTrackerTest(session),1500)}
+      else if(data.tracker_test_started||data.tracker_testing){$("magnetTrackerFeedback").textContent="Saved. Measuring your trackers now…";magnetTestPolls=72;setTimeout(()=>pollTrackerTest(session),1500)}
       else $("magnetTrackerFeedback").textContent="Saved. Measuring is not available on this computer right now, so the order is unchanged.";
     }
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
