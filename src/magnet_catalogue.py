@@ -6,6 +6,7 @@ import re
 import sqlite3
 import time
 import threading
+import unicodedata
 from contextlib import closing
 from pathlib import Path
 
@@ -38,6 +39,28 @@ def identity(value: object) -> bytes | None:
     if re.fullmatch(r"[a-zA-Z2-7]{32}", value):
         return base64.b32decode(value.upper())
     return None
+
+
+def _alternate_title_expression(terms: list[str]) -> str:
+    """Bounded FTS alternatives, never raw query syntax or a relaxed OR of words."""
+    if not terms:
+        return ""
+    variants = []
+    if len(terms[-1]) >= 4 and terms[-1].isalpha():
+        variants.append(" AND ".join(f'"{word}"' for word in terms[:-1] + [terms[-1]]) + "*")
+    # One adjacent join (e.g. "star light" -> "starlight"), keeping every
+    # other term. A phrase makes the variant more specific than loose tokens.
+    for i, (left, right) in enumerate(zip(terms, terms[1:])):
+        if left.isalpha() and right.isalpha() and min(len(left), len(right)) >= 2 and len(left + right) >= 6:
+            words = terms[:i] + [left + right] + terms[i + 2:]
+            variants.append('"' + " ".join(words) + '"')
+            if len(variants) >= 7:
+                break
+    # A compact single title word may be two words in the publisher's title.
+    if len(terms) == 1 and terms[0].isalpha() and 6 <= len(terms[0]) <= 14:
+        word = terms[0]
+        variants.extend('"' + word[:i] + " " + word[i:] + '"' for i in range(3, len(word) - 2))
+    return " OR ".join("(" + variant + ")" for variant in dict.fromkeys(variants))
 
 
 class Catalogue:
@@ -140,7 +163,7 @@ class Catalogue:
         """Search retained public titles; historical metadata is not swarm evidence."""
         if not isinstance(query, str) or not 1 <= len(query) <= 200:
             return []
-        terms = re.findall(r"[^\W_]+", query.casefold())[:12]
+        terms = re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", query).casefold())[:12]
         fallback_terms = re.findall(r"[^\W_]+", search_query.normalise(query))[:12]
         allowed = tuple(sorted(_PROVIDERS if providers is None else _PROVIDERS.intersection(providers)))
         if not terms or not allowed or type(limit) is not int or not 1 <= limit <= 100:
@@ -179,6 +202,17 @@ class Catalogue:
                     rows = self._like_rows(db, fallback_terms, allowed)
                 else:
                     raise
+            # Exact hits always precede spelling/spacing alternatives. Do not
+            # start optional work on a cold index or grant a second time budget.
+            if index_ready and len({row["id"] for row in rows}) < limit and time.monotonic() < deadline:
+                alternative = _alternate_title_expression(terms)
+                if alternative:
+                    try:
+                        rows = [*rows, *self._fts_rows(db, alternative, allowed, limit, ranked=True)]
+                    except sqlite3.OperationalError as exc:
+                        if "interrupted" not in str(exc).casefold():
+                            raise
+                        # A slow optional search must never discard exact results.
             found = {}
             for row in rows:
                 result = dict(row)

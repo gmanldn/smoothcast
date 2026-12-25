@@ -59,7 +59,7 @@ def test_status_applies_the_levels_field_without_a_new_poll():
     # Source-text only: read the page directly so the node-slice drift guard does not treat
     # this slice as node-fed through the shared _script() helper.
     script = portal._HTML
-    assert "renderLevels(s.levels);" in script
+    assert "renderLevels(s.levels,s);" in script
     meter = script[script.index("function meterPercent"):script.index("function renderExternalCast")]
     assert "setInterval" not in meter and "fetch(" not in meter
 
@@ -108,3 +108,14 @@ process.stdout.write(JSON.stringify(out));
     assert out["nullText"] == "Metering unavailable" and out["nullLevel"] == "0%"
     assert out["silentText"] == "Left silent, right silent" and out["silentLevel"] == "0%"
     assert out["estimated"] == "Estimated source level · Left -12 dB, right -30 dB"
+
+
+def test_live_output_controls_use_full_width_and_keep_hidden_state():
+    from portal_page_finish_css import CSS
+    assert "#playback .np-control-deck #masterLevels{" in CSS
+    rule = CSS.split("#playback .np-control-deck #masterLevels{", 1)[1].split("}", 1)[0]
+    assert "grid-column:1/-1" in rule and "flex-wrap:wrap" in rule
+    assert "#playback .np-control-deck #masterLevels[hidden]," in CSS
+    assert "#playback .np-control-deck #levelsClip[hidden]{display:none}" in CSS
+    volume = CSS.split("#playback .np-control-deck .np-audio #volume{", 1)[1].split("}", 1)[0]
+    assert "min-height:44px" in volume and "min-width:0" in volume

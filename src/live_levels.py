@@ -17,6 +17,8 @@ PEAK_HOLD_S = 1.5   # how long the peak tick lingers before it decays to the lev
 CLIP_HOLD_S = 2.5   # how long a clipped sample keeps the clip mark
 CLIP_DB = -1.0      # a peak at or above this counts as a clip
 STALE_S = 3.0       # no fresh window for this long -> honest "no data" (must exceed CLIP_HOLD_S)
+FRAME_S = 0.1       # spacing of the look-ahead frames the page animates through
+FRAMES = 140        # 14 s: outlasts the 10 s status resend plus one publish period
 
 
 def _clamp(value: object, floor: float) -> float:
@@ -57,6 +59,33 @@ def compressor_stage(chain: object) -> dict | None:
         elif name != "alimiter":
             return None
     return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
+
+
+def reference_chain(chain: object) -> list[str] | None:
+    """``chain`` with its compressors and limiters bypassed, static makeup kept.
+
+    Comparing its level with the full chain's measures the real gain reduction of any
+    chain (multiband and EQ included). None when the chain has no compressor.
+    (``mcompand`` band makeup is not separable, so multiband reads slightly low.)
+    """
+    if not isinstance(chain, (list, tuple)):
+        return None
+    out, seen = [], False
+    for part in chain:
+        name, _, args = str(part).partition("=")
+        if name == "acompressor":
+            seen = True
+            options = dict(item.partition("=")[::2] for item in args.split(":"))
+            try:
+                makeup, mix = float(options.get("makeup", "1")), float(options.get("mix", "1"))
+            except ValueError:
+                return None
+            out.append(f"volume={mix * makeup + 1.0 - mix:.4f}")
+        elif name == "mcompand":
+            seen = True
+        elif name != "alimiter":
+            out.append(str(part))
+    return out if seen else None
 
 
 def _gain_reduction(net_db: float, stage: object) -> float | None:
@@ -129,6 +158,9 @@ class Meter:
                                   "net_gain_db": round(out_rms - in_rms, 1)}
                 self._dynamics["capabilities"] = {"net_gain_db": True, "gain_reduction_db": False}
                 reduction = _gain_reduction(out_rms - in_rms, stage)
+                ref = getattr(sample, "ref_rms", None)
+                if type(ref) in (int, float) and math.isfinite(ref):
+                    reduction = round(max(0.0, min(-FLOOR_DB, ref - out_rms)), 1)
                 if reduction is not None:
                     self._dynamics["gain_reduction_db"] = reduction
                     self._dynamics["capabilities"]["gain_reduction_db"] = True
@@ -224,8 +256,10 @@ class Sampler:
             self._factory = AudioMonitor
         try:
             monitor = self._factory()
+            reference = reference_chain(list(chain or []))
             monitor.start(path, list(chain or []), offset=offset,
-                          audio_track_index=audio_track_index)
+                          audio_track_index=audio_track_index,
+                          **({} if reference is None else {"reference": reference}))
         except (OSError, ValueError, RuntimeError):
             self.monitor, self._key = None, None
             return False
@@ -246,6 +280,31 @@ class Sampler:
                                      fence=fence, stage=self.stage)
         except (OSError, ValueError, OverflowError):
             return False
+
+    def frames(self, position: float) -> list[list]:
+        """Analysed windows from ``position`` on, one per ``FRAME_S``, for the page to play.
+
+        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None]``.
+        Stops at the first window not analysed yet: nothing is extrapolated.
+        """
+        series = getattr(self.monitor, "series", None)
+        if series is None:
+            return []
+        meter = Meter(floor=self.meter._floor, clock=lambda: 0.0)
+        out: list[list] = []
+        try:
+            samples = series(position, FRAME_S, FRAMES)
+        except (OSError, ValueError, OverflowError):
+            return []
+        for index, sample in enumerate(samples):
+            at = index * FRAME_S
+            meter.update(sample, at, stage=self.stage)
+            row = meter.payload(at)
+            dyn = row.get("dynamics", {})
+            out.append([row["l"], row["r"], row["peak_l"], row["peak_r"], int(row["clip"]),
+                        dyn.get("in_l"), dyn.get("in_r"), dyn.get("net_gain_db"),
+                        dyn.get("gain_reduction_db")])
+        return out
 
     def stop(self) -> None:
         monitor, self.monitor, self._key = self.monitor, None, None
@@ -281,7 +340,11 @@ class Levels:
         """Publish only a measured window at the current position."""
         if not self._sampler.sample(position, now):
             self.meter.reset()  # a gap must not retain another position's peak or clip
-        return self.meter.payload(now)
+        payload = self.meter.payload(now)
+        if payload is not None:
+            payload["frames"] = self._sampler.frames(float(position))
+            payload["frame_s"] = FRAME_S
+        return payload
 
     def resting(self, now: float | None = None) -> dict | None:
         """The paused payload: the floor for a metered source, else None.

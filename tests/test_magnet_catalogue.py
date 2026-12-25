@@ -392,3 +392,55 @@ def test_every_reviewed_provider_survives_fts_and_fallback(tmp_path, monkeypatch
     assert {r["id"] for r in db.search("open film", providers=providers, limit=4)} == expected
     assert len(db.search("open film", limit=2)) == 2
     assert all(r["seeders"] is None for r in db.search("open film"))
+
+
+def test_retained_title_variants_exact_first_and_policy(tmp_path):
+    cat = Catalogue(tmp_path / "catalogue.sqlite", clock=lambda: 100)
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    def row(n, title):
+        return {"id": f"{n:040x}", "title": title, "size": 42, "license": licence}
+
+    assert cat.observe("archive", [row(1, "Star light"), row(2, "Starlight"),
+                                   row(3, "Starlight documentary"), row(4, "Northern lights 2020"),
+                                   row(5, "Café noir"), row(6, "Star bright light")]) == 6
+    assert cat.observe("webtorrent", [row(2, "Starlight"), row(7, "Starlight special")]) == 2
+    joined = cat.search("star light", providers=("archive",), limit=8)
+    assert joined[0]["id"] == row(1, "")["id"]
+    assert {r["id"] for r in joined} >= {row(1, "")["id"], row(2, "")["id"]}
+    split = cat.search("starlight", providers=("archive",), limit=8)
+    assert split[0]["title"].startswith("Starlight")
+    assert "Star light" in {r["title"] for r in split}
+    assert "Star bright light" not in {r["title"] for r in split}
+    assert len({r["id"] for r in cat.search("starlight")}) == len(cat.search("starlight"))
+    assert cat.search("star light", limit=1)[0]["title"] in {"Star light", "Star bright light"}
+    assert [r["title"] for r in cat.search("northern ligh")] == ["Northern lights 2020"]
+    assert cat.search("northern lights 202") == []
+    assert [r["title"] for r in cat.search("Cafe\u0301 noir")] == ["Café noir"]
+    assert all(r["provider"] == "archive" and r["seeders"] is None for r in joined + split)
+    assert cat.search("star OR starlight") == []
+    assert cat.search("starlight", providers=()) == []
+
+
+def test_optional_title_variant_timeout_retains_exact_hits(tmp_path, monkeypatch):
+    import sqlite3
+
+    cat = Catalogue(tmp_path / "catalogue.sqlite", clock=lambda: 100)
+    row = {"id": "ab" * 20, "title": "Star light", "size": 42,
+           "license": "https://creativecommons.org/licenses/by/4.0/"}
+    assert cat.observe("archive", [row]) == 1
+    original = Catalogue._fts_rows
+    calls = []
+
+    def search(db, expression, allowed, limit, *, ranked):
+        calls.append(expression)
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("interrupted")
+        return original(db, expression, allowed, limit, ranked=ranked)
+
+    monkeypatch.setattr(Catalogue, "_fts_rows", staticmethod(search))
+    result = cat.search("star light")
+    assert [r["id"] for r in result] == [row["id"]]
+    assert len(calls) == 2
+    calls.clear()
+    assert cat.search("star light", limit=1)[0]["id"] == row["id"]
+    assert len(calls) == 1

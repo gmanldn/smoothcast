@@ -464,6 +464,11 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
         read = getattr(self._port, "youtube_captions", None)
         return read() if read is not None and self.own_playback() else None
 
+    def subtitle_view(self, media: str) -> dict | None:
+        """The loaded film's subtitle choices; None when there are none to offer."""
+        read = getattr(self._port, "subtitle_view", None)
+        return read(media) if read is not None and self.own_playback() else None
+
     def own_playback(self) -> bool:
         """The core holds the receiver: our media plays, pauses or is still loading."""
         state = self.room.snapshot()["playback"]
@@ -481,6 +486,14 @@ class HeadlessOwner(TakeoverMixin, ReceiverStatusMixin):
             shown = toggle() if mine and state["status"] != "idle" and toggle is not None else None
             return ({"accepted": False, "command": command, "reason": "captions_unavailable"}
                     if shown is None else {"accepted": True, "command": command, "captions": shown})
+        if command == "subtitles":
+            choose = getattr(port, "choose_subtitle", None)
+            position = getattr(port, "position", lambda: None)()
+            # Never restart at 0: without a confirmed position nothing is changed.
+            if (not mine or state["status"] == "idle" or choose is None or position is None
+                    or not choose(state["item"], **args)):
+                return _refuse("subtitles_unavailable", command)
+            return {**self._play(port, state["item"], start=position), "command": command}
         # Our finished item leaves the room core-owned but idle: that is not our playback.
         if (not (mine and state["status"] != "idle") and command in ("pause", "resume", "stop", "seek")
                 and self.external.active(getattr(port, "name", "") or "")):
