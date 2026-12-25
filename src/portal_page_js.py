@@ -3934,6 +3934,38 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   });
 })();
 
+// Preserve a visible result's viewport coordinate across a synchronous Find update.
+// Capture at delivery time, never when a request starts: the reader may have scrolled.
+function captureFindViewport(){
+  const pane=$("findPanel"),dash=$("dashboard"),scroll=document.scrollingElement;
+  if(!pane||!dash||!scroll||dash.dataset.roomBlade!=="findPanel"||scroll.scrollTop<=1)return ()=>{};
+  const top=Math.max(0,$("appBar")?.getBoundingClientRect().bottom||0);
+  const selector="[data-find-anchor],h2,h3,.find-group-head,.find-season-head";
+  const visible=el=>{
+    if(!el.getClientRects().length)return false;
+    const r=el.getBoundingClientRect();
+    return r.bottom>top&&r.top<window.innerHeight;
+  };
+  const before=[...pane.querySelectorAll(selector)].filter(visible).map(el=>({
+    el,key:el.dataset.findAnchor,top:el.getBoundingClientRect().top
+  })).sort((a,b)=>Math.abs(a.top-top)-Math.abs(b.top-top)).slice(0,12);
+  const oldTop=scroll.scrollTop;
+  return ()=>{
+    if(dash.dataset.roomBlade!=="findPanel")return;
+    const live=[...pane.querySelectorAll("[data-find-anchor]")];
+    for(const a of before){
+      const same=a.el.isConnected&&a.el.getClientRects().length?a.el:
+        a.key?live.find(el=>el.dataset.findAnchor===a.key&&el.getClientRects().length):null;
+      if(!same)continue;
+      const delta=same.getBoundingClientRect().top-a.top;
+      if(Math.abs(delta)>0.5)scroll.scrollTop+=delta;
+      return;
+    }
+    // The anchor was withdrawn: retain the previous absolute position, clamped by the browser.
+    if(Math.abs(scroll.scrollTop-oldTop)>0.5)scroll.scrollTop=oldTop;
+  };
+}
+globalThis.scCaptureFindViewport=captureFindViewport;
 (()=>{
   const input=$("findInput"),out=$("findResults"),status=$("findStatus");
   const empty=$("findEmpty"),reset=$("findReset");
@@ -4017,17 +4049,20 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
   function render(d,settled=false){
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
         if(availableOnly&&g.type!=="artists"&&g.type!=="albums"&&g.type!=="shows"&&!(it.copies||[]).some(c=>c.online))continue;
-        ul.append(item(it,g.type));n++}
+        const row=item(it,g.type);row.dataset.findAnchor="library:"+g.type+":"+String(it.id??it.name??it.title??"");ul.append(row);n++}
       if(ul.children.length)out.append(h,ul);
     }
     renderedCount=n;renderedPending=(d.pending_origins||[]).length;
     renderMeshStatus(d,n,settled);
+    }finally{restore()}
   }
   let renderedCount=0,renderedPending=0;
   function renderMeshStatus(d,n,settled=false){
@@ -4214,10 +4249,13 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     try{
       const response=await post("/api/search/youtube",{q});
       if(current!==generation||csrf!==session)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       const results=Array.isArray(response.results)?response.results.slice(0,10):[];
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id))continue;
         const row=document.createElement("li");row.className="queue-item";
+        row.dataset.findAnchor="youtube:"+result.id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         title.textContent=result.title||"YouTube video";meta.className="muted";
         meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
@@ -4248,6 +4286,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         actions.append(add);row.append(info,actions);out.append(row);
       }
       status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
+      }finally{restore()}
     }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
@@ -4272,7 +4311,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.after==="function")out.after(workBox);else if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof out.after==="function")out.after(workBox);else if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4419,7 +4458,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   }
   function makeRow(result,session){
     const entry={kind:groupKind(result)},alive=()=>rows.get(result.id)===entry&&csrf===session;
-    const row=document.createElement("li");row.className="queue-item";
+    const row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+result.id;
     const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
     title.textContent=result.title||"Open media";meta.className="muted";
     meta.textContent=metaText(result);
@@ -4511,13 +4550,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   function showWorks(works,coverage=null){
     const searched=coverage!==null&&typeof coverage==="object";
     const records=Array.isArray(works)?works:[];
-    if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    const signature=JSON.stringify([records,coverage]);
+    if(workBox&&signature===workBox._workSignature){applyWorkKind();return}
+    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
       workBox.setAttribute("aria-label","Recognised media");if(typeof out.after==="function")out.after(workBox);else out.before(workBox);
     }
-    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
+    const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
     const categories=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     // #8908: keep loaded posters across redraws; replies are no-store.
@@ -4526,13 +4567,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     for(const [kind,label] of categories){
       const entries=records.slice(0,80).filter(w=>w&&w.kind===kind&&typeof w.title==="string"&&w.title.trim()&&w.title.length<=200).slice(0,20);
       if(!entries.length&&!searched)continue;
+      const prior=previous.get(kind),observed=searched?coverage[kind]:null;
+      const groupSignature=JSON.stringify([entries,searched,observed]);
+      if(prior?.group._workSignature===groupSignature){sections.push(prior.group);continue}
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
-      const prior=previous.get(kind);
-      group.className="find-work-group";group.dataset.kind=kind;
+      group._workSignature=groupSignature;
+      group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed; the count stays on the summary.
       group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
-      const observed=searched?coverage[kind]:null;
       const note=observed==="searched"?(entries.length?"":" · no matches"):
         observed==="partial"?" · partial coverage":observed==="unavailable"?" · live lookup unavailable":searched?" · live lookup not checked":"";
       head.className="find-group-head";head.textContent=label+" · recognised works ("+entries.length+")"+note;
@@ -4553,7 +4596,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         details.className="find-work-details";
         // #9109: every card keeps its open state across redraws, with or without a catalogue id.
         const key=typeof work.identity_id==="string"&&work.identity_id.length<=80?work.identity_id:kind+":"+work.title+year;
-        details.dataset.workId=key;details.open=previousWorks.get(key)===true;
+        details.dataset.workId=key;item.dataset.findAnchor="work:"+kind+":"+key;details.open=previousWorks.get(key)===true;
         const creator=typeof work.artist==="string"?work.artist:typeof work.author==="string"?work.author:"";
         if(creator)title.textContent+=" · "+creator;
         if(person)title.textContent+=" · Featuring "+person;
@@ -4593,9 +4636,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       sections.push(group);
     }
     if(sections.length){
-      const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
+      const heading=workBox.children[0]?.tagName==="H3"?workBox.children[0]:document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
-    workBox.replaceChildren(...sections);applyWorkKind();
+    // Leave unchanged categories connected; a coverage update in Books must not
+    // detach a film card the reader is using. Keep the fallback for small DOM harnesses.
+    if(typeof workBox.insertBefore==="function"){
+      for(let i=0;i<sections.length;i++)if(workBox.children[i]!==sections[i])workBox.insertBefore(sections[i],workBox.children[i]||null);
+      while(workBox.children.length>sections.length)workBox.lastElementChild.remove();
+    }else workBox.replaceChildren(...sections);
+    workBox._workSignature=signature;applyWorkKind();
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
@@ -4615,10 +4664,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!workBox)return;
     let shown=false;
     for(const group of workBox.querySelectorAll("details[data-kind]")){
-      group.hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      const hidden=Boolean(kindFilter)&&group.dataset.kind!==kindFilter;
+      if(group.hidden!==hidden)group.hidden=hidden;
       shown=shown||!group.hidden;
     }
-    workBox.hidden=!shown;
+    if(workBox.hidden===shown)workBox.hidden=!shown;
   }
   function catalogueId(result){
     if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
@@ -4664,6 +4714,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       if(!s){
         const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),ul=document.createElement("ul");
         item.className="find-season";box.open=seasonOpen[label]!==false;ul.className="find-list";ul.setAttribute("aria-label",label);head.className="find-season-head";
+        head.dataset.findAnchor="magnet-season:"+label;
         box.addEventListener("toggle",()=>{seasonOpen[label]=box.open});
         box.append(head,ul);item.append(box);s={item,head,ul};seasonItems.set(label,s);
       }
@@ -4746,12 +4797,15 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     let data;
     try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
     if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     if(!watchBox){
       watchBox=document.createElement("div");watchBox.className="find-watch";
       watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
       (kindBox||status).after(watchBox);
     }
     watchLinks(watchBox,data.providers,false);
+    }finally{restore()}
   }
   function watchLinks(box,providers,named){
     for(const p of providers.slice(0,8)){
@@ -4778,8 +4832,12 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(!Array.isArray(providers)){delete box.dataset.asked;return}
         if(providers.length)cardWatch.set(q,providers);
       }
-      watchLinks(box,providers,true);
-      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      if(!details.isConnected)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
+        watchLinks(box,providers,true);
+        if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      }finally{restore()}
     });
   }
   function updateProgressRows(payload,current){
@@ -4794,10 +4852,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     for(const result of payload.results.slice(0,magnetResultLimit)){
       if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
+      if(rows.has(id))continue;
       let row=progressRows.get(id);
       if(!row){
         if(progressRows.size>=magnetResultLimit)continue;
-        row=document.createElement("li");row.className="queue-item";
+        row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
         link.type="text";link.readOnly=true;link.hidden=true;link.value="magnet:?xt=urn:btih:"+id;
@@ -4815,9 +4874,11 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         info.append(title,meta,link);row.append(info,actions);row._title=title;row._meta=meta;
         progressRows.set(id,row);progressBox.append(row);
       }
-      row._title.textContent=result.title||"Open media";
-      row._meta.textContent=metaText({...result,seed_clock:payload.seed_clock});
+      const title=result.title||"Open media",meta=metaText({...result,seed_clock:payload.seed_clock});
+      if(row._title.textContent!==title)row._title.textContent=title;
+      if(row._meta.textContent!==meta)row._meta.textContent=meta;
     }
+    progressBox.hidden=!progressRows.size;
   }
   async function drain(){
     if(busy||!pending)return;
@@ -4830,17 +4891,22 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       activeMagnetController=new AbortController();
       const showProgress=payload=>{
         if(!current()||!payload)return;
-        // #9237: these cards are this query's, so the final answer redraws them and keeps open state.
+        const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+        try{
+        // #9237: preserve query identity, disclosure state and visible anchor.
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
         searchNote=progressRows.size?progressRows.size+(progressRows.size===1?" result":" results")+" found; checking remaining sources…":"Searching SmoothCast’s known sources…";
         applyKind();
+        }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
         activeMagnetController.signal,showProgress);
       rejoinedFor="";
       if(!current())return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
       if(progressBox)progressBox.hidden=true;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
@@ -4859,7 +4925,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
-      worksHeld=false;  // the pointer may have left since progress; placeWorks checks again
+      // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
@@ -4883,7 +4949,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
           item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
-          head.className="find-group-head";
+          head.className="find-group-head";head.dataset.findAnchor="magnet-group:"+kind;
           const all=document.createElement("input"),name=document.createElement("span");
           all.type="checkbox";all.className="find-pick-all";all.setAttribute("aria-label","Select all "+heads[kind]);
           // The checkbox sits in the summary: stop it toggling the details.
@@ -4913,6 +4979,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
       status.textContent=lastStatus=matched+workSummary(response.work)+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
+      }finally{restore()}
     }catch(err){
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;

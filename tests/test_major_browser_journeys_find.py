@@ -610,6 +610,89 @@ def test_a_pasted_list_is_capped_at_twenty_titles_for_guests_only(host_client, t
         assert provider.queries == [] and added == []
 
 
+@pytest.mark.parametrize("viewport", [(320, 640), (1280, 900)])
+def test_progressive_find_keeps_the_visible_result_anchored(viewport):
+    """#9452: actual SSE waves and final reconciliation must not move the reader."""
+    import threading
+
+    class Waves(FixtureProvider):
+        def __init__(self):
+            super().__init__()
+            self.more = threading.Event()
+            self.finish = threading.Event()
+            self.rows = [_row(n, "Sintel", "film", None)
+                         for n in range(1, 41)]
+
+        def search_magnets(self, value, cancelled, on_source=None):
+            self.queries.append(value)
+            assert on_source is not None
+            on_source("archive", self.rows[:24])
+            assert self.more.wait(15), "fixture did not release the second wave"
+            if cancelled():
+                return []
+            on_source("archive_texts", self.rows[24:])
+            assert self.finish.wait(15), "fixture did not release the final answer"
+            return self.rows
+
+    provider = Waves()
+    room = Room([])
+    room.server.link_readiness_provider = provider
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    try:
+        with chromium() as browser:
+            guest = Guest(browser, room, "Ann", viewport)
+            guest.open("findPanel")
+            page = guest.page
+            page.locator("#findInput").fill("Sintel")
+            page.locator("#magnetSearch").click()
+            page.wait_for_function(
+                "() => document.querySelectorAll('.find-progress-results .queue-item').length === 24")
+            # Scroll away from the search field before the later providers answer.
+            # Select the visible row nearest the sticky masthead, as a reader would.
+            anchor = page.evaluate("""() => {
+                const top = document.getElementById('appBar').getBoundingClientRect().bottom;
+                const rows = [...document.querySelectorAll('.find-progress-results .queue-item')];
+                const target = rows[9];
+                window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - top - 8);
+                const candidates = rows.filter(el => {
+                    const r = el.getBoundingClientRect();
+                    return r.bottom > top && r.top < innerHeight;
+                }).sort((a,b) => Math.abs(a.getBoundingClientRect().top-top)
+                                 - Math.abs(b.getBoundingClientRect().top-top));
+                const row = candidates[0];
+                return {key: row.dataset.findAnchor, y: row.getBoundingClientRect().top};
+            }""")
+            assert anchor["key"].startswith("magnet:")
+            assert page.evaluate("window.scrollY") > 0
+
+            def position():
+                return page.evaluate("""key => new Promise(resolve =>
+                    requestAnimationFrame(() => requestAnimationFrame(() => {
+                        const row = [...document.querySelectorAll('[data-find-anchor]')]
+                            .find(el => el.dataset.findAnchor === key && el.getClientRects().length);
+                        resolve(row ? row.getBoundingClientRect().top : null);
+                    })))""", anchor["key"])
+
+            provider.more.set()
+            page.wait_for_function(
+                "() => document.querySelectorAll('.find-progress-results .queue-item').length === 40")
+            assert position() == pytest.approx(anchor["y"], abs=1)
+            provider.finish.set()
+            page.wait_for_function(
+                "() => document.querySelectorAll('#magnetResults .queue-item').length === 40")
+            assert page.locator(".find-progress-results").is_hidden()
+            assert position() == pytest.approx(anchor["y"], abs=1)
+            assert page.evaluate("window.scrollY") > 0
+            assert provider.queries == ["Sintel"]
+            assert room.app.queue == []
+            guest.assert_clean()
+    finally:
+        provider.more.set()
+        provider.finish.set()
+        room.close()
+
+
 @pytest.mark.parametrize("width", [320, 1280])
 def test_magnet_result_count_is_visible_and_manual_searches_are_not_results(width):
     from playwright.sync_api import expect
