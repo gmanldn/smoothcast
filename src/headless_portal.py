@@ -265,6 +265,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if youtube.get("duration"):
             self.owner.note_length(item, youtube["duration"])
         confirmed = self.owner.playback_duration(item) if active else 0.0
+        if confirmed > 0:  # the queue row shows the length Now Playing shows
+            self.queue_durations[item] = confirmed
         queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
