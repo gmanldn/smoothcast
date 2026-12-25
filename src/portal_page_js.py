@@ -2790,9 +2790,10 @@ function describe(event){const d=event.data||{},name=d.name||"Someone",q=d.title
 function ago(at){const s=Math.max(0,Date.now()/1000-Number(at));if(!Number.isFinite(s))return "";if(s<45)return "just now";if(s<3600)return Math.max(1,Math.round(s/60))+" min ago";return new Date(at*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
 function showShortcutHelp(){
   const dialog=$("shortcutsHelp"),list=$("shortcutsList");
-  if(!list.children.length)for(const entry of SHORTCUTS){
+  list.replaceChildren();
+  for(const entry of SHORTCUTS){
     const item=document.createElement("li"),description=document.createElement("span"),key=document.createElement("kbd");
-    description.textContent=entry.description;
+    description.textContent=entry.action==="seek_back"?"Skip back "+browserJumpSeconds("back")+" seconds":entry.action==="seek_forward"?"Skip forward "+browserJumpSeconds("forward")+" seconds":entry.description;
     key.textContent=entry.label==="space"?"Space":entry.label==="question"?"?":entry.label;
     item.append(description,key);
     list.append(item);
@@ -2801,13 +2802,14 @@ function showShortcutHelp(){
 }
 $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
-function shortcutCommand(action,state,seek,volume){
+function shortcutCommand(action,state,seek,volume,steps={back:10,forward:10}){
   if(!state||state.busy||!state.active)return null;
   // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
   if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
   if(action==="seek_back"||action==="seek_forward"||action==="seek_back30"||action==="seek_forward30"){
     if(!state.can_seek||!Number.isFinite(state.duration)||state.duration<=0)return null;
-    const delta=({seek_back:-10,seek_forward:10,seek_back30:-30,seek_forward30:30})[action];
+    const step=value=>[5,10,15,20,30,60].includes(value)?value:10;
+    const delta=({seek_back:-step(steps?.back),seek_forward:step(steps?.forward),seek_back30:-30,seek_forward30:30})[action];
     return {action:"seek",value:Math.max(0,Math.min(state.duration,seek+delta))};
   }
   if(action==="volume_up"||action==="volume_down"){
@@ -2821,12 +2823,12 @@ function shortcutCommand(action,state,seek,volume){
 
 const extraTransportClient="transport-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
 let extraTransportSequence=0;
-function extraTransportEnvelope(action,state,seek,volume){
+function extraTransportEnvelope(action,state,seek,volume,steps){
   if(!["seek_back","seek_forward","seek_back30","seek_forward30","mute"].includes(action)||!state||
     typeof state.session_id!=="string"||!/^[a-f0-9]{32}$/.test(state.session_id)||
     !Number.isSafeInteger(state.revision)||state.revision<0)return null;
   if(action!=="mute"&&!Number.isFinite(seek))return null;
-  const command=shortcutCommand(action,state,seek,volume);
+  const command=shortcutCommand(action,state,seek,volume,steps);
   if(!command)return null;
   return {action:command.action,client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
     expected_session_id:state.session_id,expected_revision:state.revision,
@@ -3007,7 +3009,7 @@ $("pictureDialog")?.addEventListener("change",event=>{
 for(const [id,action] of extraTransportControls){
   $(id)?.addEventListener("click",()=>{
     if(busy||stalePage||!csrf||editingControls.has("seek"))return;
-    const command=extraTransportEnvelope(action,shortcutState,Number($("seek").value),Number($("volume").value));
+    const command=extraTransportEnvelope(action,shortcutState,Number($("seek").value),Number($("volume").value),browserJumpSteps());
     if(!command)return;
     const {action:transportAction,...envelope}=command;
     void act(transportAction,undefined,envelope);
@@ -3024,7 +3026,7 @@ window.addEventListener("keydown",event=>{
   if(!shortcut)return;
   event.preventDefault();
   if(shortcut.action==="help"){showShortcutHelp();return;}
-  const command=shortcutCommand(shortcut.action,shortcutState,Number($("seek").value),Number($("volume").value));
+  const command=shortcutCommand(shortcut.action,shortcutState,Number($("seek").value),Number($("volume").value),browserJumpSteps());
   if(!command||stalePage||!csrf||busy){
     showError($("dashboard").hidden?"error":"errorDash","This shortcut is unavailable until the room and the TV or speaker are ready.");
     return;
@@ -3828,6 +3830,17 @@ $("scBootRetry")?.addEventListener("click",()=>{
 });
 
 const MEDIA={audio:null,owner:null};
+function browserJumpSeconds(direction){
+  if(direction!=="back"&&direction!=="forward")return 10;
+  try{
+    const n=Number(localStorage.getItem("sc_jump_"+direction));
+    return [5,10,15,20,30,60].includes(n)?n:10;
+  }catch(_){return 10}
+}
+function browserJumpSteps(){return {back:browserJumpSeconds("back"),forward:browserJumpSeconds("forward")}}
+function mediaSeekOffset(d,direction){
+  return Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:browserJumpSeconds(direction);
+}
 const mediaActions=["play","pause","nexttrack","previoustrack","seekto","seekbackward","seekforward"];
 function lockControlsOn(){try{return localStorage.getItem("sc_lockscreen")!=="0"}catch(_){return true}}
 function mediaSupported(){return typeof navigator!=="undefined"&&"mediaSession" in navigator&&typeof MediaMetadata==="function"}
@@ -3864,14 +3877,13 @@ function bindMediaSession(kind,key,video=null){
       try{video.currentTime=Math.min(video.duration,Math.max(0,t))}catch(_){}
     }};
     const move=id=>{if(local()){const button=$(id);if(button&&!button.disabled)button.click()}};
-    const offset=d=>Number.isFinite(d?.seekOffset)&&d.seekOffset>0?d.seekOffset:10;
     set("play",()=>{if(local()&&video.paused)void video.play().catch(()=>{})});
     set("pause",()=>{if(local()&&!video.paused)video.pause()});
     set("nexttrack",kind==="local"?()=>move("localPreviewNext"):null);
     set("previoustrack",kind==="local"?()=>move("localPreviewPrevious"):null);
     set("seekto",d=>seek(d?.seekTime));
-    set("seekbackward",d=>{if(local())seek(video.currentTime-offset(d))});
-    set("seekforward",d=>{if(local())seek(video.currentTime+offset(d))});
+    set("seekbackward",d=>{if(local())seek(video.currentTime-mediaSeekOffset(d,"back"))});
+    set("seekforward",d=>{if(local())seek(video.currentTime+mediaSeekOffset(d,"forward"))});
     return;
   }
   // Room callbacks are invalid once local playback, a new session or opt-out takes over.
@@ -3882,8 +3894,8 @@ function bindMediaSession(kind,key,video=null){
   set("nexttrack",()=>{if(ok("next"))act("next")});
   set("previoustrack",()=>{if(ok("previous"))act("previous")});
   set("seekto",d=>{if(ok("seek")&&d&&Number.isFinite(d.seekTime))act("seek",Math.max(0,d.seekTime))});
-  set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-((d&&d.seekOffset)||10)))});
-  set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+((d&&d.seekOffset)||10))});
+  set("seekbackward",d=>{if(ok("seek"))act("seek",Math.max(0,(Number(state().position)||0)-mediaSeekOffset(d,"back")))});
+  set("seekforward",d=>{if(ok("seek"))act("seek",(Number(state().position)||0)+mediaSeekOffset(d,"forward"))});
 }
 window.addEventListener("sc-local-preview-change",()=>syncMediaSession(shortcutState));
 window.addEventListener("sc-open-local-change",()=>syncMediaSession(shortcutState));
@@ -3925,6 +3937,31 @@ function syncMediaSession(s){
 }
 // Logout, expiry and update-notice paths revoke room ownership immediately; private files survive.
 window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}};
+(()=>{
+  const status=$("browserJumpStatus");
+  const repaint=()=>{
+    for(const [direction,id,sign,verb] of [["back","seekBackTen","\u2212","back"],["forward","seekForwardTen","+","forward"]]){
+      const button=$(id),n=browserJumpSeconds(direction);
+      if(!button)continue;
+      button.textContent=sign+n+" s";
+      button.setAttribute("aria-label","Seek "+verb+" "+n+" seconds");
+      button.title="Move playback "+n+" seconds "+(direction==="back"?"earlier":"later")+" when seeking is supported.";
+    }
+  };
+  for(const [direction,id] of [["back","browserJumpBack"],["forward","browserJumpForward"]]){
+    const field=$(id);if(!field)continue;
+    field.value=String(browserJumpSeconds(direction));
+    field.addEventListener("change",()=>{
+      const n=Number(field.value);
+      if([5,10,15,20,30,60].includes(n)){
+        try{localStorage.setItem("sc_jump_"+direction,String(n));if(status)status.textContent="Saved for this browser."}
+        catch(_){if(status)status.textContent="Browser storage is unavailable; the preference could not be saved."}
+      }
+      field.value=String(browserJumpSeconds(direction));repaint();
+    });
+  }
+  repaint();
+})();
 (()=>{
   const box=$("lockControls");if(!box)return;
   box.checked=lockControlsOn();
