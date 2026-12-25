@@ -97,6 +97,13 @@ class LinkError(ValueError):
         self.message = message
 
 
+class OversizedResponse(LinkError):
+    """The answer is over our own byte limit: ask for less; the source is not down."""
+
+    def __init__(self, message: str):
+        super().__init__(502, message)
+
+
 class MagnetSearchResults(list):
     """List-compatible discovery rows with advisory, reviewed source coverage."""
     cursor: object = None          # where a "keep searching" pass stopped (magnet_harvest)
@@ -683,7 +690,7 @@ def _needed_terms(count: int) -> int:
 def _archive_page(raw: bytes) -> tuple[list, int | None]:
     """Read one bounded page; missing or malformed counts never trigger pagination."""
     if len(raw) > SEARCH_OUTPUT_LIMIT:
-        raise LinkError(502, "Archive search returned too much data.")
+        raise OversizedResponse("Archive search returned too much data.")
     try:
         envelope = json.loads(raw)
         response = envelope["response"]
@@ -837,18 +844,20 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                     if time.monotonic() >= deadline:
                         raise LinkError(504, "Archive search timed out.")
                     if os.fstat(output.fileno()).st_size > limit:
-                        raise LinkError(502, "Archive response exceeded its size limit.")
+                        raise OversizedResponse("Archive response exceeded its size limit.")
                     time.sleep(0.05)
                 if cancelled():
                     raise LinkError(403, guest_messages.ACCESS_REMOVED)
                 if process.returncode == 28:
                     raise LinkError(504, "Archive search timed out.")
+                if process.returncode == 63:  # --max-filesize
+                    raise OversizedResponse("Archive response exceeded its size limit.")
                 if process.returncode:
                     raise LinkError(502, f"Archive source unavailable ({_curl_reason(process.returncode)}).")
                 output.seek(0)
                 data = output.read(limit + 1)
                 if len(data) > limit:
-                    raise LinkError(502, "Archive response exceeded its size limit.")
+                    raise OversizedResponse("Archive response exceeded its size limit.")
                 return data
             finally:
                 if process.poll() is None:
@@ -989,13 +998,17 @@ def _archive_candidate_deadline(deadline: float, remaining: int) -> float:
     return min(deadline, now + max(1.0, (deadline - now) / min(3, remaining)))
 
 
-def _archive_query_params(text: str, *, texts: bool = False) -> list[tuple[str, str]]:
-    """The reviewed Advanced Search query; empty when there are no search words."""
+def _archive_query_params(text: str, *, texts: bool = False, fuzzy: bool = False,
+                          fields: tuple = ("title", "creator", "subject", "description")) -> list[tuple[str, str]]:
+    """The reviewed Advanced Search query; empty when there are no search words.
+
+    Words are exact unless ``fuzzy``, the fallback for when exact finds nothing.
+    """
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
     if not terms:
         return []
-    fields = ("title", "creator", "subject", "description")
-    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) for field in fields) + ")"
+    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) if fuzzy else f'{field}:"{term}"'
+                                 for field in fields) + ")"
                for term in terms]
     scope = ('mediatype:texts AND licenseurl:* AND NOT access-restricted-item:true AND NOT collection:loggedin'
              if texts else 'mediatype:(movies OR audio) AND licenseurl:*')
@@ -1007,38 +1020,11 @@ def _archive_query_params(text: str, *, texts: bool = False) -> list[tuple[str, 
 
 def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
-    params = _archive_query_params(text)
-    if not params:
+    if not _archive_query_params(text):
         return []
-    raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
-                         SEARCH_OUTPUT_LIMIT, cancelled, deadline)
-    rows, total = _archive_page(raw)
-    partial = False
-    failure: LinkError | None = None
-    for page in range(2, ARCHIVE_MAX_PAGES + 1):
-        if total is None or total <= (page - 1) * ARCHIVE_PAGE_SIZE:
-            break
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if deadline - time.monotonic() < ARCHIVE_METADATA_RESERVE:
-            partial = True
-            break
-        try:
-            raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?"
-                                 + urlencode([*params, ("page", str(page))]),
-                                 SEARCH_OUTPUT_LIMIT, cancelled, deadline - ARCHIVE_METADATA_RESERVE)
-            more, _ = _archive_page(raw)
-        except LinkError as exc:
-            if exc.status not in (502, 503, 504):
-                raise
-            partial, failure = True, exc
-            break
-        if not more:
-            partial = True
-            break
-        rows.extend(more)
-    if total is not None and len(rows) < total:
-        partial = True
+    rows, partial, failure = magnet_harvest.first_listing(
+        sys.modules[__name__], launcher, curl, text, cancelled, deadline,
+        reserve=ARCHIVE_METADATA_RESERVE, pages=ARCHIVE_MAX_PAGES)
     results = []
     seen = set()
     candidates = _rank_archive_candidates(rows, text)
@@ -1053,6 +1039,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         try:
             candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
             data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
+        except OversizedResponse:
+            continue  # this one item is too big to read; the source is healthy
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
@@ -1085,38 +1073,11 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
     metadata is still authenticated per candidate, and one bounded document is
     selected; anything else is skipped without failing healthy providers.
     """
-    params = _archive_query_params(text, texts=True)
-    if not params:
+    if not _archive_query_params(text, texts=True):
         return []
-    raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(params),
-                         SEARCH_OUTPUT_LIMIT, cancelled, deadline)
-    rows, total = _archive_page(raw)
-    partial = False
-    failure: LinkError | None = None
-    for page in range(2, ARCHIVE_TEXT_MAX_PAGES + 1):
-        if total is None or total <= (page - 1) * ARCHIVE_PAGE_SIZE:
-            break
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if deadline - time.monotonic() < ARCHIVE_TEXT_METADATA_RESERVE:
-            partial = True
-            break
-        try:
-            raw = _archive_fetch(launcher, curl, "https://archive.org/advancedsearch.php?"
-                                 + urlencode([*params, ("page", str(page))]),
-                                 SEARCH_OUTPUT_LIMIT, cancelled, deadline - ARCHIVE_TEXT_METADATA_RESERVE)
-            more, _ = _archive_page(raw)
-        except LinkError as exc:
-            if exc.status not in (502, 503, 504):
-                raise
-            partial, failure = True, exc
-            break
-        if not more:
-            partial = True
-            break
-        rows.extend(more)
-    if total is not None and len(rows) < min(total, ARCHIVE_PAGE_SIZE * ARCHIVE_TEXT_MAX_PAGES):
-        partial = True
+    rows, partial, failure = magnet_harvest.first_listing(
+        sys.modules[__name__], launcher, curl, text, cancelled, deadline,
+        reserve=ARCHIVE_TEXT_METADATA_RESERVE, pages=ARCHIVE_TEXT_MAX_PAGES, texts=True)
     results = []
     seen = set()
     candidates = _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]
@@ -1131,6 +1092,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         try:
             candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
             data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
+        except OversizedResponse:
+            continue  # this one item is too big to read; the source is healthy
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
@@ -1326,7 +1289,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         if not unique and failure is not None:
             raise failure
         answer = MagnetSearchResults(
-            sorted(unique.values(), key=lambda row: -find_query.title_identity_rank(text, row.get("title")))[:cap],
+            sorted(unique.values(), key=lambda row: find_query.title_order(text, row.get("title")))[:cap],
             unavailable_sources=failures, partial_sources=partial_sources,
         )
         answer.indexer_coverage = indexer_coverage
@@ -1794,7 +1757,7 @@ class CommandProvider:
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        found.sort(key=lambda row: -find_query.title_identity_rank(text, row.get("title")))
+        found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
         if (not found.unavailable_sources and not found.partial_sources
                 and found.indexer_coverage in (None, "complete")):
             _MAGNET_CACHE.put(key, found)
