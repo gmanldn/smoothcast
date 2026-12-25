@@ -19,6 +19,7 @@ import superquiz_catalogue
 LENGTH = 10
 MAX_SCORE = LENGTH * 200
 MAX_ENTRIES = 30
+MAX_NAMES_PER_OWNER = 12   # a full table sharing one device
 FILE = "daily.json"
 
 
@@ -42,6 +43,7 @@ class Board:
         self._dir, self._today = directory, today
         self._lock = threading.Lock()
         self._days: dict[str, list[dict[str, object]]] = {}
+        self._names: dict[tuple[str, str], set[str]] = {}   # (day, device) -> names; never stored
         stored = self._store().read().get("days") if directory is not None else None
         if isinstance(stored, dict):
             self._days = {str(day): [e for e in entries if isinstance(e, dict)][:MAX_ENTRIES]
@@ -62,7 +64,8 @@ class Board:
         with self._lock:
             return [dict(entry) for entry in self._days.get(self.day(), [])]
 
-    def submit(self, name: object, score: object, correct: object) -> list[dict[str, object]]:
+    def submit(self, name: object, score: object, correct: object, *,
+               owner: str = "") -> list[dict[str, object]]:
         clean = " ".join(str(name or "").split())[:32]
         if not clean:
             raise ValueError("Enter a name for the daily board")
@@ -72,6 +75,13 @@ class Board:
             raise ValueError("correct is out of range")
         with self._lock:
             self._keep_locked()
+            if owner:
+                day = self.day()
+                self._names = {key: names for key, names in self._names.items() if key[0] == day}
+                names = self._names.setdefault((day, owner), set())
+                if clean.casefold() not in names and len(names) >= MAX_NAMES_PER_OWNER:
+                    raise ValueError("This device has added all its names to today's board")
+                names.add(clean.casefold())
             entries = self._days.setdefault(self.day(), [])
             mine = next((e for e in entries if str(e.get("name", "")).casefold() == clean.casefold()), None)
             if mine is None:
