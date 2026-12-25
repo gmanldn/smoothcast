@@ -104,19 +104,23 @@ def apply(body: dict, registry: Registry | None = None) -> dict:
     return snapshot(registry)
 
 
-def _failure(error: RequestFailed, port: int) -> tuple[str, str]:
+def _failure(error: RequestFailed, port: int, service: str = "") -> tuple[str, str]:
     if error.stage == "connect":
         return "unreachable", (f"Nothing answered on port {port} of this computer. "
                                "Check that the app is running and that the port is right.")
     if error.stage == "status" and error.status in (401, 403):
         return "key_refused", "The app refused the saved key. Use Change key and paste the current one."
+    if error.stage == "status" and error.status == 500 and service == "jackett":
+        return "wrong_indexer", ("Jackett has no indexer with that name. Copy the name again from "
+                                 "Copy Torznab Feed on the indexer.")
     if error.stage == "status" and error.status == 404:
         return "wrong_indexer", ("The app answered, but it has no indexer at this address. "
                                  "Check the indexer number or name.")
     if error.stage == "status":
         return "refused", (f"The app answered with status {error.status} and no Torznab reply. "
                            "Check the indexer and the key.")
-    return "slow", "The app did not finish answering in time. Try again; if it repeats, check the app."
+    return "slow", (f"The app did not answer within {TEST_SECONDS:g} seconds. Try again; if it repeats, "
+                    "open the app and check it is not busy or stuck.")
 
 
 def check(body: dict, registry: Registry | None = None, *, seconds: float = TEST_SECONDS,
@@ -138,7 +142,7 @@ def check(body: dict, registry: Registry | None = None, *, seconds: float = TEST
                                clock=clock)
         detail = torznab_caps.describe(raw)
     except RequestFailed as error:
-        state, message = _failure(error, port)
+        state, message = _failure(error, port, service)
         if state == "key_refused" and matches[0].api_key == "":
             message = "The app asked for a key and none is saved. Use Change key and paste it."
         return {**result, "state": state, "message": message}
@@ -147,11 +151,16 @@ def check(body: dict, registry: Registry | None = None, *, seconds: float = TEST
                 "message": "Something answered, but not with a Torznab capability reply. "
                            "Check the port and the name before /api."}
     if detail["kind"] == "error":
-        refused = 100 <= detail["code"] <= 199
-        return {**result, "state": "key_refused" if refused else "refused",
-                "message": ("The app refused the saved key. Use Change key and paste the current one."
-                            if refused else
-                            f"The app answered with Torznab error {detail['code']}. Check the indexer in the app.")}
+        code = detail["code"]
+        if 100 <= code <= 199:
+            return {**result, "state": "key_refused",
+                    "message": "The app refused the saved key. Use Change key and paste the current one."}
+        if code == 201:
+            return {**result, "state": "not_configured",
+                    "message": "The app knows this indexer but it is not set up there yet. "
+                               "Add and configure it in the app, then test again."}
+        return {**result, "state": "refused",
+                "message": f"The app answered with Torznab error {code}. Check the indexer in the app."}
     if not detail["text_search"]:
         return {**result, "state": "no_text_search", "detail": detail,
                 "message": "Reachable, but this indexer does not offer plain text search, "

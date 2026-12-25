@@ -87,7 +87,7 @@ class LocalEndpoint:
               connection=HTTPConnection):
         """Read one bounded response; never follow redirects or returned URLs."""
         target = self._target(params)
-        if type(max_bytes) is not int or not 1 <= max_bytes <= 256 * 1024:
+        if type(max_bytes) is not int or not 1 <= max_bytes <= 512 * 1024:
             raise ValueError("Invalid Torznab response limit")
 
         finished, aborted = threading.Event(), threading.Event()
@@ -120,7 +120,11 @@ class LocalEndpoint:
                     raise OSError("Torznab watcher refused")
             conn.request("GET", target, headers={"Accept": "application/xml", "Connection": "close"})
             if conn.sock is not None:
-                conn.sock.settimeout(remaining())
+                # An indexer app relays a live search before it answers, often for
+                # several seconds. Wait for the first line up to the caller's
+                # deadline; the watcher still enforces that deadline and revocation.
+                remaining()
+                conn.sock.settimeout(min(120.0, max(0.05, deadline - clock())))
             response = conn.getresponse()
             if response.status != 200:
                 stage, status = "status", response.status
