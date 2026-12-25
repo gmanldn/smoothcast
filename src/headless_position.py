@@ -175,6 +175,12 @@ class StreamClock:
             if (self._position is None or isinstance(encoded, bool)
                     or not isinstance(encoded, (int, float))):
                 return True
+            try:
+                encoded = float(encoded)
+            except OverflowError:
+                return True
+            if not math.isfinite(encoded) or encoded < 0:
+                return True
             played = (self._project(time.monotonic()) - self._offset) / self._speed
             return (self._position <= self._offset + 1 or self._display_state == "BUFFERING"
                     or encoded - played < STARVE_LEAD)
