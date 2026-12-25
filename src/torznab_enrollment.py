@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 from typing import TYPE_CHECKING
 
+import ipc_platform
 import paths
 from cache_privacy import ensure_private_directory, write_private_json_atomic
 
@@ -78,7 +79,7 @@ def _decode(raw):
 def _check_file(metadata):
     if not stat.S_ISREG(metadata.st_mode):
         raise OSError("Unsafe Torznab enrollment storage")
-    if os.name != "nt" and (metadata.st_uid != os.getuid()
+    if os.name != "nt" and (metadata.st_uid != ipc_platform.current_user()
                             or stat.S_IMODE(metadata.st_mode) != 0o600
                             or metadata.st_nlink != 1):
         raise OSError("Unsafe Torznab enrollment storage")
@@ -97,7 +98,7 @@ class Registry:
                 raise OSError("Unsafe Torznab enrollment storage")
             parent = self.path.parent.stat()
             if not stat.S_ISDIR(parent.st_mode) or (os.name != "nt" and
-                    (parent.st_uid != os.getuid() or stat.S_IMODE(parent.st_mode) != 0o700)):
+                    (parent.st_uid != ipc_platform.current_user() or stat.S_IMODE(parent.st_mode) != 0o700)):
                 raise OSError("Unsafe Torznab enrollment storage")
             flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                      | getattr(os, "O_BINARY", 0))
