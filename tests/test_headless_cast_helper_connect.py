@@ -16,6 +16,16 @@ def fake_pychromecast(build):
         HostServiceInfo=lambda *a: a, CastInfo=lambda *a: a))
 
 
+def app_ready():
+    """A cast whose default media receiver is already running (#9746)."""
+    from types import SimpleNamespace
+
+    import headless_cast_helper as h
+
+    return {"status": SimpleNamespace(app_id=h.DEFAULT_APP),
+            "socket_client": SimpleNamespace(app_namespaces=[h.MEDIA_NAMESPACE])}
+
+
 class Clock:
     def __init__(self):
         self.now = 0.0
@@ -268,6 +278,7 @@ def test_scoped_real_helper_checks_target_at_dispatch(monkeypatch, identities, e
             raise PermissionError("changed receiver")
 
     cast = SimpleNamespace(
+        **app_ready(),
         wait=lambda **kw: None,
         start_app=lambda *a: seen.append("app"),
         media_controller=SimpleNamespace(
@@ -334,6 +345,7 @@ def test_helper_fails_at_once_only_on_an_explicit_load_refusal(monkeypatch, repl
             callback_function(*reply)
 
     cast = SimpleNamespace(
+        **app_ready(),
         wait=lambda **kw: None,
         start_app=lambda *a: None,
         media_controller=SimpleNamespace(play_media=play_media,
@@ -364,6 +376,36 @@ def test_real_library_reply_from_fake_receiver_decides_exit_status(monkeypatch, 
         receiver.stop()
     assert rc == expected
     assert ("receiver refused the LOAD" in capsys.readouterr().err) is refused
+
+
+def test_load_survives_a_connection_drop_at_send(monkeypatch):
+    """#9746: a LOAD deferred to the socket thread was lost and the helper still exited 0."""
+    socket_client = pytest.importorskip("pychromecast.socket_client")
+    from pychromecast.error import NotConnected
+
+    import headless_cast_helper as h
+    from fakecast import FakeCastReceiver
+
+    send = socket_client.SocketClient.send_message
+    dropped = []
+
+    def drop_first_load(self, destination, namespace, data, *args, **kwargs):
+        if data.get("type") == "LOAD" and not dropped:
+            dropped.append(True)
+            raise NotConnected("Chromecast is connecting...")
+        return send(self, destination, namespace, data, *args, **kwargs)
+
+    monkeypatch.setattr(socket_client.SocketClient, "send_message", drop_first_load)
+    monkeypatch.setenv("SMOOTHCAST_TEST_CONTEXT", "1")
+    monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
+    receiver = FakeCastReceiver().start()
+    try:
+        rc = h.main([f"127.0.0.1:{receiver.port}", "-d", "TV", "cast",
+                     "http://127.0.0.1:9/movie.mp4"])
+        loads = [payload for _, payload in receiver.calls if payload.get("type") == "LOAD"]
+    finally:
+        receiver.stop()
+    assert dropped and rc == 0 and len(loads) == 1
 
 
 @pytest.mark.parametrize("port,cast_type", [(8009, "cast"), (8010, "group")])
