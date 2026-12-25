@@ -20,12 +20,12 @@ def test_live_pane_margin_reset_spares_dialogs():
 @pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
                     reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")
 def test_browser_live_pane_dialogs_open_centred():
-    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    api = pytest.importorskip("playwright.sync_api")
     markup = re.sub(r"<script\b.*?</script>", "", portal._HTML, flags=re.S)
-    with sync_playwright() as pw:
+    with api.sync_playwright() as pw:
         try:
             browser = pw.chromium.launch(headless=True)
-        except Exception as exc:  # noqa: BLE001
+        except api.Error as exc:
             pytest.skip(f"Chromium is not installed: {exc}")
         for width, height in ((1440, 900), (390, 844)):
             page = browser.new_page(viewport={"width": width, "height": height})
