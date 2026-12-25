@@ -4308,10 +4308,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const rows=new Map(),groupItems=new Map();let shownQuery="",shownSession="",searchNote="";
   const seasonItems=new Map(),seasonOpen={};  // #8070 season sections; declared with the other row maps
   let kindOverride="",kindSession="",kindBox=null,kindChip=null,kindMenu=null;
-  let workBox=null,worksHeld=false,workSignature=null;
+  let workBox=null,worksHeld=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;workSignature=null;if(workBox){workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof out.before==="function")out.before(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false)}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4546,9 +4546,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const searched=coverage!==null&&typeof coverage==="object";
     const records=Array.isArray(works)?works:[];
     const signature=JSON.stringify([records,coverage]);
-    if(signature===workSignature)return;
-    workSignature=signature;
-    if(!records.length&&!searched){if(workBox){workBox.replaceChildren();workBox.hidden=true}return}
+    if(workBox&&signature===workBox._workSignature)return;
+    if(!records.length&&!searched){if(workBox){workBox._workSignature=signature;workBox.replaceChildren();workBox.hidden=true}return}
     if(!workBox){
       if(typeof out.before!=="function")return;
       workBox=document.createElement("div");workBox.className="find-work-catalogue";
@@ -4565,7 +4564,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!entries.length&&!searched)continue;
       const group=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
       const prior=previous.get(kind);
-      group.className="find-work-group";group.dataset.kind=kind;
+      group.className="find-work-group";group.dataset.kind=kind;head.dataset.findAnchor="work-group:"+kind;
       group.dataset.hasWorks=String(Boolean(entries.length));
       // Long Music and Books lists start closed; the count stays on the summary.
       group.open=prior&&prior.hadWorks?prior.open:Boolean(entries.length)&&kind!=="music"&&kind!=="book";
@@ -4632,7 +4631,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(sections.length){
       const heading=document.createElement("h3");heading.textContent="Titles found online";sections.unshift(heading);
     }
-    workBox.replaceChildren(...sections);applyWorkKind();
+    workBox.replaceChildren(...sections);workBox._workSignature=signature;applyWorkKind();
   }
   function workCataloguePage(work){
     if(!work||typeof work.identity_id!=="string"||typeof work.catalogue_url!=="string"||work.catalogue_url.length>1024)return "";
@@ -4701,6 +4700,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!s){
         const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),ul=document.createElement("ul");
         item.className="find-season";box.open=seasonOpen[label]!==false;ul.className="find-list";ul.setAttribute("aria-label",label);head.className="find-season-head";
+        head.dataset.findAnchor="magnet-season:"+label;
         box.addEventListener("toggle",()=>{seasonOpen[label]=box.open});
         box.append(head,ul);item.append(box);s={item,head,ul};seasonItems.set(label,s);
       }
@@ -4783,12 +4783,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     let data;
     try{data=await post("/api/find/watch",{q:job.q,kind:c.kind})}catch(error){return}
     if(mine!==watchSeq||!current()||!data||!Array.isArray(data.providers))return;
+    const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+    try{
     if(!watchBox){
       watchBox=document.createElement("div");watchBox.className="find-watch";
       watchBox.setAttribute("role","group");watchBox.setAttribute("aria-label","Where to watch");
       (kindBox||status).after(watchBox);
     }
     watchLinks(watchBox,data.providers,false);
+    }finally{restore()}
   }
   function watchLinks(box,providers,named){
     for(const p of providers.slice(0,8)){
@@ -4815,8 +4818,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!Array.isArray(providers)){delete box.dataset.asked;return}
         if(providers.length)cardWatch.set(q,providers);
       }
-      watchLinks(box,providers,true);
-      if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      if(!details.isConnected)return;
+      const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
+      try{
+        watchLinks(box,providers,true);
+        if(!box.childElementCount){box.textContent="No streaming or rental listing found.";box.className="muted"}
+      }finally{restore()}
     });
   }
   async function drain(){
@@ -4832,7 +4839,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!current()||!payload)return;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
-        // #9237: these cards are this query's, so the final answer redraws them and keeps open state.
+        // #9237: preserve the query identity, disclosure state and visible anchor.
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         if(!progressBox){
@@ -4911,7 +4918,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         if(!group){
           const item=document.createElement("li"),box=document.createElement("details"),head=document.createElement("summary"),list=document.createElement("ul");
           item.className="find-group";item.dataset.kind=kind;box.open=groupOpen[kind]??(kind!=="related");list.className="find-list";list.setAttribute("aria-label",heads[kind]);
-          head.className="find-group-head";
+          head.className="find-group-head";head.dataset.findAnchor="magnet-group:"+kind;
           const all=document.createElement("input"),name=document.createElement("span");
           all.type="checkbox";all.className="find-pick-all";all.setAttribute("aria-label","Select all "+heads[kind]);
           // The checkbox sits in the summary: stop it toggling the details.
