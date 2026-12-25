@@ -3,7 +3,7 @@
 One loop, bound to the item and receiver port it was marked on. It is read, marked
 and followed only while that is still our own playback: never on another sender's
 cast. Our own restarts of the same item (a seek past the HLS window, an audio
-edit) keep it; Stop, another item or a lost receiver drop it. Receiver status
+edit) keep it; Stop, a new cast, another item or a lost receiver drop it. Receiver status
 arrives only on changes, so the boundary is watched with a short timer on the
 port's projected clock; the status feed and ``cast_session`` are untouched.
 """
@@ -18,13 +18,13 @@ import error_log
 _CORE = "core"
 POLL = 0.5  # longest wait between looks at the playhead
 END_SLACK = 1.0  # a B this close to the length is the end of the item
-MIN_REPLAY = 2.0  # shortest loop worth a fresh LOAD
+MIN_LOOP = 2.0  # shorter loops would seek, or restart the stream, without pause
 REFUSED = "A–B repeat stopped: the TV or speaker would not go back to A."
 
 
 class ABRepeatMixin:
     """Needs the owner's ``_lock``, ``_port``, ``_closing``, ``_load_idle``, ``_schedule``,
-    ``_play``, ``room``, ``external``, ``playback_display`` and ``playback_duration``."""
+    ``_play``, ``_clock``, ``room``, ``external``, ``playback_display``, ``playback_duration``."""
 
     if TYPE_CHECKING:
         _lock: Any
@@ -32,6 +32,7 @@ class ABRepeatMixin:
         _closing: bool
         _load_idle: Any
         _schedule: Callable
+        _clock: Callable[[], float]
         _play: Callable[..., dict]
         room: Any
         external: Any
@@ -44,11 +45,14 @@ class ABRepeatMixin:
         self._ab = ab_repeat.ABRepeat()
         self._ab_target: tuple[object, str] | None = None  # (port, item) it was marked on
         self._ab_cancel: Callable[[], None] | None = None
+        self._ab_returned = float("-inf")  # when we last went back to A
+        self._ab_replayed = False  # restarted after a finish, not yet seen playing on
 
     def _ab_clear(self) -> None:
         self._ab_disarm()
         self._ab.clear()
         self._ab_target = None
+        self._ab_returned, self._ab_replayed = float("-inf"), False
 
     def _ab_disarm(self) -> None:
         if self._ab_cancel is not None:
@@ -98,6 +102,11 @@ class ABRepeatMixin:
         display = self.playback_display(item)
         if not duration > 0 or display is None or display[2] not in ("PLAYING", "PAUSED"):
             return {"accepted": False, "reason": "not_seekable", "command": "ab_repeat"}
+        start, position = self._ab.start, display[0]
+        if (op == "mark_b" and start is not None and position is not None
+                and start < position < start + MIN_LOOP):
+            return {"accepted": False, "reason": "bad_mark", "command": "ab_repeat",
+                    "message": f"Mark B at least {MIN_LOOP:g} seconds after A"}
         outcome = ab_repeat_marks.apply(self._ab, op, display[0], duration)
         if not outcome.ok:
             return {"accepted": False, "reason": "bad_mark", "command": "ab_repeat",
@@ -121,21 +130,43 @@ class ABRepeatMixin:
             delay = POLL
             wait_loaded = getattr(port, "wait_loaded", None)
             if self._load_idle.is_set() and (wait_loaded is None or wait_loaded(0)):
-                display = self.playback_display(item)
-                end = self._ab.end
-                # Only a confirmed PLAYING: never while paused, buffering or in an advert.
-                if display is not None and display[2] == "PLAYING" and display[0] is not None and end:
-                    position, rate = display[0], display[1]
-                    if position < end:
-                        self._ab.manual_seek(position)  # away from A: the next B counts again
-                        delay = min(POLL, max(0.05, (end - position) / (rate or 1.0)))
-                    start = self._ab.boundary_target(position, playing=True)
-                    if start is not None:
-                        self._ab_go_back(port, item, start)
-                        changed = True
+                delay, changed = self._ab_follow(port, item)
             self._ab_arm(delay)
         if changed and self.on_change is not None:
             self.on_change()
+
+    def _ab_follow(self, port, item: str) -> tuple[float, bool]:
+        """One look at the playhead: (seconds until the next, whether we went back to A).
+        Only a confirmed PLAYING that the room agrees with: never while paused,
+        buffering or in an advert."""
+        display = self.playback_display(item)
+        first, end = self._ab.start, self._ab.end
+        if (display is None or display[2] != "PLAYING" or display[0] is None
+                or first is None or end is None
+                or self.room.snapshot()["playback"]["status"] != "playing"):
+            return POLL, False
+        position, rate = display[0], display[1]
+        delay = POLL
+        if position < end:
+            if first + 1.0 < position:
+                self._ab_replayed = False
+            self._ab.manual_seek(position)  # away from A: the next B counts again
+            delay = min(POLL, max(0.05, (end - position) / (rate or 1.0)))
+        elif self._clock() - self._ab_returned < MIN_LOOP or not self._ab_confirmed(port):
+            return POLL, False
+        start = self._ab.boundary_target(position, playing=True)
+        if start is None:
+            return delay, False
+        self._ab_returned = self._clock()
+        self._ab_go_back(port, item, start)
+        return delay, True
+
+    @staticmethod
+    def _ab_confirmed(port) -> bool:
+        """A fresh receiver read before a command nobody pressed: the projected clock can
+        still say PLAYING for a moment after another sender takes the TV."""
+        confirm = getattr(port, "still_ours", None)
+        return confirm is None or bool(confirm())
 
     def _ab_go_back(self, port, item: str, start: float) -> None:
         """The seek command's own route: restart the stream where A left the HLS window."""
@@ -156,11 +187,15 @@ class ABRepeatMixin:
         """B at the end: the item finished first, so start it again at A. Any other finish,
         including a Stop on the TV, drops the loop and sends nothing."""
         start, end = self._ab.start, self._ab.end
+        duration = self.playback_duration(item)
         replay = (not stopped_at_receiver and start is not None and end is not None
+                  and not self._ab_replayed  # ended again without playing: never LOAD-loop
                   and self._ab_live(port, item)
-                  and end >= self.playback_duration(item) - END_SLACK
-                  and end - start >= MIN_REPLAY)  # a receiver ending at once must not LOAD-loop
+                  and self.room.snapshot()["playback"]["status"] == "playing"
+                  and duration > 0 and end >= duration - END_SLACK)  # unknown length: no
         if not replay:
             self._ab_clear()
             return False
+        self._ab_replayed, self._ab_returned = True, self._clock()
+        self._ab.manual_seek(end)  # a fresh pass: B counts again
         return bool(self._play(port, item, start=start)["accepted"])

@@ -159,6 +159,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 return
             self._detaching = True
             port, self._port = self._port, None
+            self._ab_clear()
             self._cancel_preparing_load(port)
             self._load_dispatched = self._on_tv = False
             self._load_generation += 1
@@ -237,6 +238,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             self._queued_load = self._pending_status = None
             self._disarm()
             self._disarm_audio_locked()
+            self._ab_clear()
             self._clear_takeover_locked()
             self._cancel_preparing_load(self._port)
             if not self._load_dispatched and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -503,6 +505,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         state = self.room.snapshot()["playback"]
         mine = state["owner"] == OWNER_ID
         if command == "play":
+            self._ab_clear()  # a new cast, even of the same file, starts unmarked
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
@@ -551,6 +554,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             if position is not None:
                 return {**self._play(port, state["item"], start=position), "command": command}
         if command == "stop":
+            self._ab_clear()  # even a refused Stop must not be followed by a loop
             self._clear_takeover_locked()  # acknowledged or not, nothing returns after Stop
             # A refused STOP is not proof that playback ended. Preserve the
             # armed generation and its evidence until acknowledgement.
@@ -656,7 +660,10 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         stay_paused, self._stay_paused = self._stay_paused, False
         if self._closing:
             return _refuse("closing", "play")
-        self._ab_on_play(port, media)
+        if cast is None:
+            self._ab_on_play(port, media)
+        else:
+            self._ab_clear()  # someone's new cast, not a restart of the looped one
         _record("cast_start")
         if expected_revision is None:
             if self.room.snapshot()["playback"]["owner"] == OWNER_ID:
