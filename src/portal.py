@@ -1948,6 +1948,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return portal_find_watch.read_key(self)
 
+    def _get_torznab_settings(self) -> None:
+        if not self._authorized("/api/settings/torznab", "GET") or self._throttle("read"):
+            return
+        import torznab_settings
+        return torznab_settings.read(self)
+
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
         import base64
@@ -1996,6 +2002,7 @@ class _Handler(BaseHTTPRequestHandler):
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
+        "torznab_settings": lambda self, path: self._get_torznab_settings(),
         "find_links": lambda self, path: self._get_find_links(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
@@ -2209,7 +2216,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update", "torznab_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -3293,7 +3300,7 @@ __SC_PROJECT_PANEL__
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose subtitles for the current film"></select></div>
 <p class="field-hint">YouTube videos on the TV can turn captions on or off here. Live speech transcription is not available: this version has no speech-recognition engine. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
-<div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
+<div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button><button data-entry-action="true" id="captionsOn" type="button" hidden disabled>Captions on</button><button data-entry-action="true" id="captionsOff" type="button" hidden disabled>Captions off</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
 <p id="subtitleFeedback" role="status"></p>
@@ -3317,6 +3324,7 @@ __SC_PROJECT_PANEL__
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3338,7 +3346,8 @@ __SC_OPEN_LOCAL__
 <p id="sourceTabHint" class="field-hint" hidden><span id="sourceTabText"></span> <a id="sourceTabLink" href="/companion" target="_blank" rel="noopener">Show the real title, artwork and length</a></p>
 <!--SC_IDENTIFY--><details id="scrubPreview" hidden title="Open the frame preview when the current source supports it."><summary>Frame preview</summary><canvas id="scrubFrame" width="320" height="180" role="img" aria-label="Preview of the current video" hidden></canvas><p id="scrubPreviewStatus" role="status" aria-live="polite">Move the playback position to preview a frame.</p></details>
 </div>
-<div class="np-control-deck"><div class="actions np-transport" role="group" aria-label="Playback controls"><button data-entry-action="true" data-action="previous" data-entry-paint="persistent" title="Go to the previous item for everyone">Previous</button><button data-entry-action="true" data-action="play_pause" data-entry-paint="persistent" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button data-entry-action="true" data-action="next" data-entry-paint="persistent" title="Skip to the next item for everyone">Next</button><button data-entry-action="true" data-action="stop" data-entry-paint="persistent" title="Stop playing on the TV or speaker">Stop</button></div>
+<div class="np-control-deck"><div class="np-move"><div class="actions np-transport" role="group" aria-label="Playback controls"><button data-entry-action="true" data-action="previous" data-entry-paint="persistent" title="Go to the previous item for everyone">Previous</button><button data-entry-action="true" data-action="play_pause" data-entry-paint="persistent" title="Play or pause for everyone watching this TV or speaker">Play / pause</button><button data-entry-action="true" data-action="next" data-entry-paint="persistent" title="Skip to the next item for everyone">Next</button><button data-entry-action="true" data-action="stop" data-entry-paint="persistent" title="Stop playing on the TV or speaker">Stop</button></div>
+<div class="actions np-skip" role="group" aria-label="Skip ten seconds"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button></div></div>
 
 <div class="np-audio"><div class="row"><label for="volume">TV or speaker volume</label><p id="volumeText" class="muted" title="Volume reported by the TV or speaker; unavailable volume is shown as unknown, not zero.">—</p><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button></div><span class="field-hint" id="volumeHelp" hidden>Changes the volume on the TV or speaker, not this device.</span>
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
@@ -3347,7 +3356,7 @@ __SC_OPEN_LOCAL__
 __SC_LIVE_TONE__
 <div id="livePlaybackExtras" role="group" aria-label="Additional playback controls">
 __SC_LOCAL_PREVIEW__
-<details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, and fine seeking controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
+<details id="npFine" class="help np-fine"><summary title="A–B loop, 30 second skips, soundtrack, chapters, and picture controls.">Looper</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
 <details id="nowMore" class="help np-diagnostics np-more"><summary title="View media information, playback guidance and a link to Mesh diagnostics.">Media info &amp; help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <p class="quick-links"><a id="liveDiagnosticsLink" href="#meshStreamDiagnostics">Stream activity &amp; health in Mesh</a></p>
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>

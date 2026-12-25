@@ -1906,7 +1906,12 @@ class CommandProvider:
         """Re-harvest reviewed feeds without delaying search or room maintenance."""
         self.refresh_daily(active=active)
         book = tracker_book.Book()
-        if not active() or not book.enabled():
+        if not active():
+            return
+        owner = magnet_sources.Policy().read()["trackers"]
+        if book.owner_due_for_probe(owner, 1):   # re-measured every few hours, managed list on or off
+            self.test_trackers(owner, force=False, active=active)
+        if not book.enabled():
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
@@ -1921,9 +1926,6 @@ class CommandProvider:
                                   time.monotonic() + 8, etag=etag)
 
         tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
-        owner = magnet_sources.Policy().read()["trackers"]
-        if book.owner_due_for_probe(owner, 1):   # the owner's own list is re-measured every few hours
-            self.test_trackers(owner, force=False, active=active)
 
     def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
         """Measure the owner's own announce trackers in the background (#9559); True when started.

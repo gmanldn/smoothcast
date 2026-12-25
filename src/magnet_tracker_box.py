@@ -77,6 +77,13 @@ function mergeTrackerDraft(current, additions, limit){
   if(entries.length>limit)return {error:"Maximum "+limit+" distinct trackers. Remove an entry first.",entries:current};
   return {entries,error:null};
 }
+function trackerTestSummary(rows,since,running){
+  const can=rows.filter(row=>row.measurable!==false),done=can.filter(row=>row.probed>0&&row.probed>=since).length;
+  if(!can.length)return "None of these trackers can be measured from this computer. All are still used.";
+  if(running)return "Still measuring: "+done+" of "+can.length+" so far. Press Refresh status in a moment.";
+  if(done<can.length)return "Measured "+done+" of "+can.length+"; the rest were not reached. Press Save and test again to continue.";
+  return "Measured "+done+" of "+can.length+" that can be measured. The order of use below follows the result.";
+}
 function setTrackerDraft(entries){
   for(const value of entries){const url=trackerCandidate(value);if(url)magnetCatalogue.add(url)}
   $("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers();
@@ -86,7 +93,7 @@ function trackerMeasureText(row){
   if(row.health==="returning")return "Returning "+Number(row.peers).toLocaleString()+" peers · "+row.probe_ms+" ms"+when;
   if(row.health==="responding")return "Answering, no peers for the test torrent · "+row.probe_ms+" ms"+when;
   if(row.health==="silent")return "Not answering"+when;
-  if(row.measurable===false)return row.url.startsWith("udp:")?"Used · UDP cannot be measured from this computer":"Used · this address has no page to measure";
+  if(row.measurable===false)return row.url.startsWith("udp:")?"Used · UDP cannot be measured from this computer":row.url.startsWith("http:")?"Used · plain HTTP cannot be measured; only HTTPS can":"Used · this address has no page to measure";
   return "Not measured yet";
 }
 function paintMagnetTrackers(){

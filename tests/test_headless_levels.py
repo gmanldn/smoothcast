@@ -16,6 +16,9 @@ import pytest
 
 import test_headless_e2e_fakecast as daemon  # also puts scripts/ and setup/ on sys.path
 
+import cast_receiver_port
+import config_defaults
+import growing_http
 import session_meter
 
 
@@ -61,6 +64,80 @@ def test_a_meter_answers_only_for_its_session_and_stops_with_it():
     assert _Levels.made[0].stopped and meter.view(first, 1.0, paused=False) is None
     meter.stop(second)
     assert _Levels.made[1].stopped and meter.view(second, 1.0, paused=False) is None
+
+
+class _CastSession:
+    used_software_fallback = False
+    audio_chain: list = []
+    state = None
+
+    def start_transcode(self, info, start, **_kw):
+        self.state = SimpleNamespace(file=str(info.path), mode="transcode", offset=start,
+                                     audio_track_index=0, stream_url="", device="dev")
+
+    def stop(self, device, *, send_stop=True):
+        return True
+
+
+def _loaded_port(monkeypatch, info, tmp_path):
+    _Levels.made = []
+    port = cast_receiver_port.CastReceiverPort(
+        "127.0.0.1:1", cfg=dict(config_defaults.DEFAULTS), session_factory=_CastSession)
+    port._meter = session_meter.SessionMeter(_Levels)
+    monkeypatch.setattr(port, "_connect", lambda: "dev")
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", lambda path, **_kw: info)
+    monkeypatch.setattr(cast_receiver_port.error_log, "log", lambda *a, **k: None)
+    assert port.load(str(info.path))
+    return port
+
+
+def _info(path, **extra):
+    return SimpleNamespace(path=path, fps=30.0, is_audio_only=True, **extra)
+
+
+def test_an_arriving_upload_is_metered_through_its_loopback_url(monkeypatch, tmp_path):
+    media = tmp_path / "arriving.mkv"
+    media.write_bytes(b"x")
+    assert growing_http.register(media, growing_http.PartialFile(media, 10, lambda: (1, time.time())))
+    try:
+        port = _loaded_port(monkeypatch, _info(media), tmp_path)
+        started = _Levels.made[0].started[0]
+        assert started.startswith("http://127.0.0.1:") and started == growing_http.input_for(media)
+        assert port.levels_note(str(media)) is None
+    finally:
+        growing_http.shutdown()
+
+
+def test_unmeasurable_sources_say_why_instead_of_metering(monkeypatch, tmp_path):
+    media = tmp_path / "shared.mkv"
+    port = _loaded_port(monkeypatch, _info(media, browser_source=object()), tmp_path)
+    assert not _Levels.made and port.levels_note(str(media)) == session_meter.RELAY_NOTE
+    assert port.levels_note(str(tmp_path / "other.mkv")) is None
+    port._youtube_item = "https://youtu.be/dQw4w9WgXcQ"
+    assert port.levels_note(port._youtube_item) == session_meter.YOUTUBE_NOTE
+    port._loaded.clear()
+    assert port.levels_note(port._youtube_item) is None
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_meters_a_file_that_is_still_arriving(tmp_path):
+    data = _loud_and_quiet_wav(tmp_path / "whole.wav", 14.0).read_bytes()
+    media = tmp_path / "arriving.wav"
+    media.write_bytes(data[:len(data) // 4])
+    source = growing_http.PartialFile(media, len(data), lambda: (media.stat().st_size, time.time()))
+    assert growing_http.register(media, source)
+    meter, session = session_meter.SessionMeter(), _session([])
+    session.state.offset, session.state.audio_track_index = 0.0, 0
+    try:
+        meter.start(growing_http.input_for(media), session)
+        with media.open("ab") as out:
+            out.write(data[len(data) // 4:])
+        # 11 s is far past the quarter that had arrived when the meter started.
+        assert daemon.until(lambda: meter.view(session, 11.0, paused=False), 20.0, step=0.1)
+    finally:
+        meter.stop(session)
+        growing_http.shutdown()
 
 
 def _loud_and_quiet_wav(path, seconds: float, rate: int = 48000):

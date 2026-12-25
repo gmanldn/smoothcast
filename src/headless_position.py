@@ -12,6 +12,17 @@ STARVE_LEAD = 6.0  # encoded seconds ahead of playback below which the receiver 
 LENGTH_SLACK = 3.0  # receiver and catalogue lengths of one video differ by less than this
 
 
+def _valid_source_seconds(value: object) -> float | None:
+    """Source coordinates must be finite, nonnegative, and genuinely numeric."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds >= 0 else None
+
+
 class StreamClock:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -151,8 +162,8 @@ class StreamClock:
             if self._display_base is None:
                 return
             self._set_display_state(state)
+            position = _valid_source_seconds(position)
             if position is not None:
-                position = max(0.0, position)
                 # A native player's unconfirmed length may be an advert's: never clamp to it.
                 limit = self._known if self._provider else self._duration
                 if limit is not None:
@@ -175,6 +186,12 @@ class StreamClock:
             if (self._position is None or isinstance(encoded, bool)
                     or not isinstance(encoded, (int, float))):
                 return True
+            try:
+                encoded = float(encoded)
+            except OverflowError:
+                return True
+            if not math.isfinite(encoded) or encoded < 0:
+                return True
             played = (self._project(time.monotonic()) - self._offset) / self._speed
             return (self._position <= self._offset + 1 or self._display_state == "BUFFERING"
                     or encoded - played < STARVE_LEAD)
@@ -189,6 +206,9 @@ class StreamClock:
 
     def stream_time(self, source: float) -> float | None:
         """Receiver seconds for source second ``source``, if the HLS stream contains it."""
+        source = _valid_source_seconds(source)
+        if source is None:
+            return None
         with self._lock:
             elapsed = (source - self._offset) / self._speed
-        return elapsed if elapsed >= 0 else None
+        return elapsed if math.isfinite(elapsed) and elapsed >= 0 else None

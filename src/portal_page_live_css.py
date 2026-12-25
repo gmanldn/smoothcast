@@ -238,6 +238,7 @@ LIVE_CSS += r"""
 #playback .np-levels{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin-top:6px}
 #playback .np-levels-label{font-size:.85rem;color:var(--muted)}
 #playback .np-levels-pair{display:flex;flex-direction:column;gap:3px;flex:0 1 220px;min-width:96px}
+#playback .np-levels.unmeasurable .np-levels-pair{display:none}
 #playback .np-levels-track{position:relative;height:9px;border-radius:var(--sc-radius-pill);background:color-mix(in srgb,var(--media-surface) 30%,transparent);overflow:hidden}
 #playback .np-levels-fill{display:block;height:100%;width:var(--level,0%);border-radius:inherit;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--text)));transition:width 120ms linear}
 #playback .np-levels-fill:not(.live){background:var(--line)}
@@ -266,6 +267,18 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
   text-shadow:0 0 1px var(--scene-wordmark-halo),0 0 8px var(--scene-wordmark-halo),0 0 22px color-mix(in srgb,var(--scene-wordmark-halo) 55%,transparent)}
 @media(prefers-contrast:more),(forced-colors:active){
   #scBoot>strong,#scBoot>span,html[data-sc-reduce-motion] #scBoot>strong{color:var(--scene-text);animation:none;background:none;-webkit-text-fill-color:currentColor;filter:none;text-shadow:none}}
+#dashboard #homePanel #playback #liveLinkForm{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:var(--sc-space-sm);min-width:0;margin:0}
+#dashboard #homePanel #playback #liveLinkInput{min-width:0;width:100%;min-height:44px;margin:0;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input);color:var(--text);font-size:.9rem}
+#dashboard #homePanel #playback #liveLinkInput[aria-invalid="true"]{border-color:var(--danger)}
+#dashboard #homePanel #playback #liveLinkForm #liveLinkGo{width:auto;min-width:44px;min-height:44px;margin:0;background:var(--input);color:var(--text);border:var(--hair);border-radius:var(--sc-radius-sm);box-shadow:none;font-size:.9rem}
+#dashboard #homePanel #playback #subtitlesOpen.secondary[data-entry-action]{min-width:max-content;overflow-wrap:normal}
+#dashboard #homePanel #playback #liveLinkStatus{grid-column:1/-1;margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}#dashboard #homePanel #playback #liveLinkStatus[hidden]{display:none}
+#dashboard #homePanel #playback #liveLinkStatus[data-tone="error"]{color:var(--danger);font-weight:650}
+@media(min-width:761px){#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr) minmax(0,24rem)}#dashboard #homePanel #playback #quickCastCard>*{grid-column:1/-1}#dashboard #homePanel #playback #quickCastCard>#quickCastStatus{grid-column:1;grid-row:3}#dashboard #homePanel #playback #quickCastCard>#liveLinkForm{grid-column:2;grid-row:3}}
+#playback .np-control-deck .np-move{display:grid;gap:6px;min-width:0}#playback .np-control-deck .np-skip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
+#dashboard #homePanel #playback .np-skip button{min-width:0;min-height:44px;margin:0}
+#dashboard #homePanel #playback .np-timeline{padding:var(--sc-space-sm) var(--sc-space-md);border:2px solid var(--accent);border-radius:var(--r-md);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 28%,transparent)}
+#playback .np-fine .help-body{display:grid;gap:6px;padding-bottom:6px}#playback .np-fine .help-body>*,#playback .np-fine #abRepeatRow:not([hidden]){margin:0}
 """
 
 # Compact lower Live disclosures; keep a single column on narrow displays.

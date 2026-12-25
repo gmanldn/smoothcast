@@ -25,7 +25,7 @@ def _read_key():
         return getpass("Local indexer API key (hidden): ")
 
 
-def _change(entries, action, target):
+def change(entries, action, target):
     matches = [entry for entry in entries if _identity(entry.endpoint) == _identity(target)]
     if action == "enrol":
         if matches:
@@ -47,8 +47,8 @@ def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
     commands.add_parser("list", help="Show enrolled endpoints without credentials.")
     for action in ("enrol", "rotate", "enable", "disable", "remove"):
         command = commands.add_parser(action)
-        command.add_argument("service", choices=("jackett", "prowlarr"))
-        command.add_argument("indexer", help="Explicit Jackett slug or Prowlarr numeric ID.")
+        command.add_argument("service", choices=("jackett", "prowlarr", "torznab"))
+        command.add_argument("indexer", help="Jackett slug, Prowlarr numeric ID, or for torznab the name before /api.")
         command.add_argument("port", type=int, help="Local loopback service port.")
     args = parser.parse_args(argv)
     registry = registry if registry is not None else Registry()
@@ -61,7 +61,7 @@ def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
             target = LocalEndpoint(args.service, args.indexer, args.port, "0" * 16)
             if args.action in ("enrol", "rotate"):
                 target = LocalEndpoint(args.service, args.indexer, args.port, read_key())
-            registry.edit(lambda current: _change(current, args.action, target))
+            registry.edit(lambda current: change(current, args.action, target))
         print(json.dumps(registry.summary(), indent=2), file=out)
         return 0
     except (KeyboardInterrupt, EOFError, GetPassWarning):

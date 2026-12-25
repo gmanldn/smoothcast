@@ -398,6 +398,8 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
         assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
     # The queued-playback disclosure lives in the strip below the controls (#9392).
     assert doc.nodes[doc.one(id="localPreview")]["parent"] == doc.one(id="livePlaybackExtras")
+    assert surface not in doc.ancestors(doc.one(id="localPreview"))
+    assert doc.one(**{"class": "np-control-deck"}) < doc.one(id="localPreview") < doc.one(id="npFine")
     assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
     timeline = doc.one(**{"class": "np-timeline"})
     assert surface not in doc.ancestors(timeline)
@@ -411,9 +413,10 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 _LIVE_ACTION_GROUPS = (
     # Owner order: Add to Up Next precedes the TV destination (#9406).
     ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
-                             "homeChooseScreen", "identifyExternal")),
+                             "homeChooseScreen", "identifyExternal", "liveLinkGo")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
-    ("actions np-secondary", "id", ("seekBackTen", "seekForwardTen", "pictureOpen")),
+    ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
+    ("actions np-secondary", "id", ("pictureOpen",)),
     ("np-audio", "id", ("toggleMute",)),  # in view beside the volume slider (#9539)
 )
 _LIVE_BUTTON_PALETTE = {

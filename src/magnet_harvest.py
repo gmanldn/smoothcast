@@ -17,6 +17,8 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from urllib.parse import quote, urlencode
@@ -374,6 +376,56 @@ def _position(session: Session) -> tuple:
         for c in session.cursors.values()))
 
 
+@contextmanager
+def _indexers(links, text: str, cancelled):
+    """Ask the enrolled indexers alongside one pass; yields collect() -> (rows, coverage).
+
+    Currency is judged against the stored policy, not the pass policy: a source
+    which has nothing left to read is not a change of authority.
+    """
+    registry = links.torznab_enrollment.Registry()
+    try:
+        enrolled, unread = registry.active(), None
+    except (OSError, ValueError):
+        enrolled, unread = (), "unavailable"
+    if not enrolled:
+        yield lambda: ((), unread)
+        return
+    runtime = links.task_runtime.shared()
+    scope = runtime.scope(deadline=links.SEARCH_SECONDS)
+    deadline = time.monotonic() + links.SEARCH_SECONDS
+    read_policy = links.magnet_sources.Policy().read
+    stored = read_policy()
+
+    def work(worker):
+        catalogue = links.magnet_catalogue.Catalogue(
+            links.paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
+        return links.torznab_search.search_enrolled_catalogues(
+            text, registry, enrolled, catalogue, read_policy,
+            lambda: worker.cancelled or cancelled(), deadline)
+
+    future = runtime.submit("catalogue", scope, work)
+
+    def collect():
+        if future is None or not wait((future,), max(0.0, deadline - time.monotonic())).done:
+            return (), "unavailable"
+        try:
+            outcome = None if future.cancelled() else future.result()
+            if registry.active() != enrolled or read_policy() != stored:
+                return (), "not_checked"
+        except (OSError, ValueError):
+            return (), "unavailable"
+        if not isinstance(outcome, links.torznab_search.ReviewedResult):
+            return (), "unavailable"
+        return outcome.rows, ("complete" if outcome.complete else
+                              "incomplete" if outcome.attempted else "not_checked")
+
+    try:
+        yield collect
+    finally:
+        scope.cancel()
+
+
 def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, registry,
         on_source=None, measure=None):
     """One further pass; returns every row collected so far plus per-source state.
@@ -410,19 +462,24 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
     # that was never contacted must not be reported as not answering.
     resting = {name for name in ("webtorrent", *ARCHIVES)
                if registry is not None and live.get(name) and not registry.ready(name)}
-    if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
-        try:
-            found = links._archive_search_command(
-                launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
-                on_source=on_source, result_cap=MAX_ROWS, continuation=True,
-                adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
-            unavailable, partial_sources = found.unavailable_sources, found.partial_sources
-        except links.LinkError as exc:
-            if exc.status not in (429, 502, 503, 504) or not session.rows:
-                raise
-            busy = exc.status == 429
-            if not busy:
-                unavailable = tuple(name for name in ARCHIVES if live.get(name))
+    with _indexers(links, text, cancelled) as indexed:
+        if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
+            try:
+                found = links._archive_search_command(
+                    launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
+                    on_source=on_source, result_cap=MAX_ROWS, continuation=True,
+                    adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
+                unavailable, partial_sources = found.unavailable_sources, found.partial_sources
+            except links.LinkError as exc:
+                if exc.status not in (429, 502, 503, 504) or not session.rows:
+                    raise
+                busy = exc.status == 429
+                if not busy:
+                    unavailable = tuple(name for name in ARCHIVES if live.get(name))
+        indexer_rows, indexer_coverage = indexed()
+    if cancelled():
+        raise links.LinkError(403, guest_messages.ACCESS_REMOVED)
+    commit(session, "torznab", indexer_rows)
     with _LOCK:
         fresh = [row for ident, row in session.rows.items() if ident not in known]
     if measure is not None and fresh:
@@ -445,6 +502,7 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
         too_large = sum(cursor.too_large for cursor in session.cursors.values())
     rows.sort(key=lambda row: find_query.title_order(text, row.get("title")))
     result = links.MagnetSearchResults(rows, unavailable, partial_sources)
+    result.indexer_coverage = indexer_coverage
     result.harvest = {"sources": states, "progress": progress, "too_large": too_large,
                       "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
     return result

@@ -268,4 +268,5 @@ def settings_snapshot() -> dict:
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
             "tracker_limit": MAX_TRACKERS, "tracker_book": book,
             "owner_trackers": ledger.owner_snapshot(policy["trackers"]),
-            "tracker_testing": owner_trackers.running()}
+            "tracker_testing": owner_trackers.running(),
+            "tracker_test_since": owner_trackers.started_at()}
