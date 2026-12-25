@@ -145,3 +145,61 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
     worker.start()
     worker.join(timeout)
     return not failed
+
+
+END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
+SLACK = 3.0
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e9:
+        return None
+    return float(value)
+
+
+class Playhead:
+    """Where our own video has got to, to tell the app's up-next from a person's pick.
+
+    The app reports an advert under the video's own id with the advert's length,
+    and may first report the previous video's length."""
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self.length = self.position = self._seen = None
+        self._at, self._playing = 0.0, False
+
+    def _now_at(self) -> float | None:
+        if self.position is None or not self._playing:
+            return self.position
+        return self.position + max(0.0, self.clock() - self._at)
+
+    def observe(self, info: dict) -> None:
+        length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
+        state = info.get("player_state")
+        stamp = info.get("status_stamp")
+        if stamp is not None:  # a redelivered status says nothing new
+            if (stamp, position, state) == self._seen:
+                return
+            self._seen = (stamp, position, state)
+        if position is not None:
+            if length is not None and position > length + SLACK:
+                length = None
+            if self.length is not None and position > self.length + SLACK and length is None:
+                self.length = None
+        reached = self._now_at()
+        if (length is not None and self.length is not None and length < self.length - SLACK
+                and reached is not None and reached > length + SLACK):
+            self.position, self._playing = reached, False  # mid-roll: the video is waiting
+            return
+        self.length = length or self.length
+        self.position = reached if position is None else position
+        self._at, self._playing = self.clock(), state == "PLAYING"
+
+    def advert(self, info: dict) -> bool:
+        """This status's length is not the video's."""
+        length = _seconds(info.get("duration"))
+        return bool(length and self.length and length < self.length - SLACK)
+
+    def ended(self) -> bool:
+        reached = self._now_at()
+        return bool(self.length and reached is not None and reached >= self.length - END_WINDOW)
