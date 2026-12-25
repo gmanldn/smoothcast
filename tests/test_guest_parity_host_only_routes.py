@@ -26,6 +26,8 @@ HOST_ONLY = {
     ("/api/settings/magnets", "post"): "host tracker policy; split from shared media controls pending (#7615)",
     ("/api/settings/tmdb", "get"): "optional TMDB key: write-only credential, only its yes/no state is readable",
     ("/api/settings/tmdb", "post"): "optional TMDB key: write-only credential set by the host",
+    ("/api/settings/torznab", "get"): "owner's own indexer setup: machine administration",
+    ("/api/settings/torznab", "post"): "write-only indexer credential and its connection test (#9585)",
     ("/api/flows", "get"): "peer addresses of recent media flows",
     ("/api/survey", "post"): "host survey submission for this machine",
 }
