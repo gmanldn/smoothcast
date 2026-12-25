@@ -4241,6 +4241,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         }catch(_){status.textContent="Search completion could not be read. Try again."}
         stop();
       });
+      stream.addEventListener("off",()=>{
+        if(!current()||source!==stream)return;
+        status.textContent="House search is off on the SmoothCast computer, so shared libraries were not searched.";stop();
+      });
       stream.onerror=()=>{if(current()&&source===stream){status.textContent="Search connection interrupted. Change the query or filter to retry.";stop()}};
       return;
     }
