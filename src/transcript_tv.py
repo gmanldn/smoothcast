@@ -3,14 +3,15 @@
 The cues so far become a subtitle file, burned in through the ordinary subtitle
 restart. A restart is visible, so there is one when the transcript is ``LEAD``
 seconds ahead or complete, and another only when the captions on the TV are about
-to run out. It is driven by the room page's status polls, and only those of whoever asked (or
-of the host). The opt-in belongs to one cast: a Stop or another cast ends it.
+to run out. It is driven by the status polls of the
+host's room page. The opt-in belongs to one cast: a Stop or another cast ends it.
 """
 from __future__ import annotations
 
 import hashlib
 import pathlib
 import threading
+import time
 
 import error_log
 import paths
@@ -18,11 +19,15 @@ import store
 
 LEAD = 600.0  # seconds of captions a restart must add before the transcript is complete
 EDGE = 15.0  # refresh this close to the end of what the TV was given
+REREAD = 10.0  # seconds before asking a TV that was not playing our stream's picture again
 UNSUPPORTED = "This stream cannot have captions burned into it."
 CHANGED = "The TV's subtitles are no longer the generated ones, so SmoothCast stopped updating them."
 RECHOSEN = "You changed the subtitles, so SmoothCast will not put the generated ones on the TV."
 STOPPED = "The transcript stopped early, so SmoothCast will not update the TV's captions."
 NOTHING = "No speech was recognised, so nothing was sent to the TV."
+TAKEN = "The TV is no longer playing this film from SmoothCast, so no captions were sent to it."
+BURN_FAILED = "The captions could not be added to the picture, so the film carries on without them."
+WAITING = "Waiting for the TV to be playing this film before adding captions."
 NEW_CAST = "That cast has ended, so SmoothCast will not update the TV's captions."
 
 
@@ -73,8 +78,9 @@ def sweep() -> None:
 
 
 class _Job:
-    def __init__(self, item: str, session: int, who: str | None) -> None:
-        self.item, self.session, self.who = item, session, who
+    def __init__(self, item: str, session: int) -> None:
+        self.item, self.session = item, session
+        self.read_after = 0.0  # monotonic time of the next allowed TV read
         self.given: float | None = None  # film time the TV's latest file reaches
         self.chosen: object = None  # the subtitles showing when asked
 
@@ -114,7 +120,7 @@ class TvCaptions:
     def _end(self, note: str) -> None:
         self._job, self._note = None, note
 
-    def request(self, w, engine, item: str | None, position: float | None, who: str | None) -> str:
+    def request(self, w, engine, item: str | None, position: float | None) -> str:
         """Opt in; returns "" or why not. Nothing restarts until a later poll."""
         _cues, _covered, finished, running = engine.transcript()
         if item is None or position is None:
@@ -123,20 +129,18 @@ class TvCaptions:
             return "Start the transcript first."
         if not w.owner.offer_generated_subtitles(item, None):
             return UNSUPPORTED
-        self._job, self._note = _Job(item, w.owner.cast_session, who), ""
+        self._job, self._note = _Job(item, w.owner.cast_session), ""
         self._job.chosen = (w.owner.subtitle_view(item) or {}).get("selected")
         engine.read_whole_film()
         return ""
 
-    def tick(self, w, engine, item: str | None, position: float | None,
-             who: str | None, host: bool) -> dict:
+    def tick(self, w, engine, item: str | None, position: float | None, host: bool) -> dict:
         """Act if a restart is due, and say truthfully where the TV's captions stand."""
         if self._busy.acquire(blocking=False):
             try:
                 self.expire(w.owner.cast_session)
                 job = self._job
-                if (job is not None and job.item == item and position is not None
-                        and (host or who == job.who)):
+                if host and job is not None and job.item == item and position is not None:
                     self._step(w, engine, job, position)
             except Exception:  # noqa: BLE001 - captions must never break the status poll
                 error_log.log("Showing generated captions failed", exc_info=True,
@@ -152,6 +156,9 @@ class TvCaptions:
         from cast_receiver_subtitles import GENERATED  # first use: it loads the whole streamer
         view = w.owner.subtitle_view(job.item)
         showing = view is not None and view["selected"] == GENERATED
+        if (view is not None and not showing and job.given is not None
+                and getattr(w.owner.bound_port(), "captions_failed", False)):
+            return self._end(BURN_FAILED)
         if view is not None and not showing and (job.given is not None
                                                  or job.chosen not in (None, view["selected"])):
             return self._end(CHANGED if job.given is not None else RECHOSEN)
@@ -173,6 +180,8 @@ class TvCaptions:
             return None  # a restart would unpause a paused film
         if not cues:
             return self._end(NOTHING) if finished else None
+        if not self._on_our_stream(w, job):
+            return None
         self._path = write(cues, job.item)
         if not w.owner.offer_generated_subtitles(job.item, self._path):
             return self._end(UNSUPPORTED)
@@ -183,3 +192,20 @@ class TvCaptions:
         self._note = f"Restarting the picture with captions up to {_clock(covered)}."
         w._publish_portal_status()
         return None
+
+    def _on_our_stream(self, w, job: _Job) -> bool:
+        """A fresh TV read: cached status lags a remote's pause and another app's cast."""
+        if time.monotonic() < job.read_after:
+            return False
+        read = getattr(w.owner.bound_port(), "live_state", None)
+        live = read(job.item) if read is not None else None
+        if self._job is not job or w.owner.cast_session != job.session:
+            return False  # stopped or replaced while the TV was being read
+        if live == "PLAYING" and w.owner.room.snapshot()["playback"]["status"] == "playing":
+            return True
+        if live == "":
+            self._end(TAKEN)
+        else:  # paused, or the TV could not be read
+            job.read_after = time.monotonic() + REREAD
+            self._note = WAITING
+        return False

@@ -54,7 +54,8 @@ class Room:
         film.write_bytes(b"x")
         self.media, self.position, self.status, self.loading = str(film), 100.0, "playing", False
         self.info = SimpleNamespace(path=film, subtitle_tracks=[], is_audio_only=False, browser_source=None)
-        self.port, self.restarts = Port(), []
+        self.port, self.restarts, self.live = Port(), [], "PLAYING"
+        self.port.live_state = lambda media: self.live
         self.args = self.port._subtitle_args(self.media, self.info, {"subs": "auto"})
         model = tmp_path / "model"
         model.mkdir()
@@ -69,7 +70,7 @@ class Room:
             playback_display=lambda item: None if self.loading else (self.position, 7200.0),
             playback_duration=lambda item: 7200.0, subtitle_view=self.port.subtitle_view,
             offer_generated_subtitles=self.port.offer_generated, handle=self.handle,
-            cast_session=0, _port=self.port)
+            cast_session=0, _port=self.port, bound_port=lambda: self.port)
 
     def snapshot(self):
         idle = self.status == "idle"
@@ -86,7 +87,7 @@ class Room:
     def _publish_portal_status(self):
         pass
 
-    def ask(self, op="status", who="guest", host=False):
+    def ask(self, op="status", who="host", host=True):
         return portal_transcript.apply(self, {"op": op, "_portal_auth_key": who, "_portal_host": host})
 
     def new_cast(self):
@@ -290,13 +291,58 @@ def test_tv_off_puts_the_look_ahead_limit_back(room, monkeypatch):
     subtitle_transcribe.run(None, "film", 500.0, "ffmpeg", lines)
 
 
-def test_only_whoever_asked_or_the_host_drives_restarts(room):
+def test_guests_read_the_text_but_control_nothing(room):
+    for op in ("start", "stop", "tv_on", "tv_off", "install"):
+        with pytest.raises(PortalRequestError) as refused:
+            room.ask(op, who="guest", host=False)
+        assert refused.value.status == 403
+    assert room.speech.item == room.media
     room.ask("tv_on")
     room.heard(110, 800)
-    room.ask(who="another guest")
-    assert room.restarts == []
-    room.ask(who="the host", host=True)
+    seen = room.ask(who="guest", host=False)
+    assert seen["can_control"] is False and seen["cues"] == 1 and room.restarts == []
+    room.ask()
     assert room.restarts == [100.0]
+
+
+@pytest.mark.parametrize("live", ["PAUSED", None, ""])
+def test_captions_never_reload_a_tv_that_is_not_playing_our_stream(room, live):
+    room.live = live  # the cached status still says playing
+    room.ask("tv_on")
+    room.heard(110, 800)
+    view = room.ask()
+    assert room.restarts == [] and view["tv_wanted"] is (live != "")
+    room.live = "PLAYING"
+    room.ask()
+    assert room.restarts == []  # backed off, or stood down: no read on every poll
+
+
+def test_a_held_restart_happens_once_the_tv_plays_again(room, monkeypatch):
+    monkeypatch.setattr(transcript_tv, "REREAD", 0.0)
+    room.live = "PAUSED"
+    room.ask("tv_on")
+    room.heard(110, 800)
+    room.ask()
+    room.live = "PLAYING"
+    room.ask()
+    assert room.restarts == [100.0]
+
+
+def test_captions_that_will_not_burn_in_are_reported_truthfully(room):
+    room.ask("tv_on")
+    room.heard(110, 800)
+    room.ask()
+    assert room.port._drop_failed_subtitles(room.media, None) is True
+    room.port._subtitle_args(room.media, room.info, {"subs": "auto"})
+    view = room.ask()
+    assert view["tv_wanted"] is False and view["tv_note"] == transcript_tv.BURN_FAILED
+
+
+def test_low_memory_stops_the_transcript(room):
+    room.speech._free = lambda: 1
+    room.child.say(done=110)
+    settle(lambda: not room.speech.transcript()[3])
+    assert room.ask()["error"] == subtitle_engine.LOW_MEMORY
 
 
 def test_the_films_saved_subtitle_delay_is_kept(room):
@@ -310,14 +356,18 @@ def test_the_films_saved_subtitle_delay_is_kept(room):
 
 
 def test_the_host_flag_comes_from_the_session_never_the_request():
-    sent = []
+    sent, refused = [], []
     for capabilities in ({"room:write"}, {"room:write", "room:host"}):
         server = SimpleNamespace(session_participant=lambda t: "p", _session_key=lambda t: "k",
                                  session_key_has_capability=lambda key, cap, held=capabilities: cap in held,
                                  dispatch=lambda _op, payload: sent.append(payload) or {})
-        handler = SimpleNamespace(server=server, _cookie_token=lambda: "t", _send=lambda *a: None)
-        portal_transcript.respond(handler, {"op": "tv_on", "_portal_host": True, "_portal_auth_key": "x"})
-    assert [(p["_portal_auth_key"], p["_portal_host"]) for p in sent] == [("k", False), ("k", True)]
+        handler = SimpleNamespace(server=server, _cookie_token=lambda: "t", _send=lambda *a: None,
+                                  _error=lambda *a: refused.append(a))
+        for op in ("tv_on", "status"):
+            portal_transcript.respond(handler, {"op": op, "_portal_host": True, "_portal_auth_key": "x"})
+    assert refused == [(403, portal_transcript.HOST_ONLY)]
+    assert [(p["op"], p["_portal_auth_key"], p["_portal_host"]) for p in sent] == [
+        ("status", "k", False), ("tv_on", "k", True), ("status", "k", True)]
 
 
 def test_caption_files_left_by_a_killed_run_are_swept(tmp_path, monkeypatch):

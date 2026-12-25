@@ -13,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cast_receiver_port
+import cast_receiver_subtitles as subtitles
 import streamer
 
 OLD = "http://host:1/old.m3u8"
@@ -147,3 +148,47 @@ def test_a_session_that_cannot_be_built_still_stops_the_replaced_item(rig, monke
     monkeypatch.setattr(rig.port, "_session_factory", fail)
     assert rig.load("new.mp4") is False
     assert rig.stops == [("dev", "stop")]
+
+
+@pytest.mark.parametrize("captioned", [True, False])
+def test_a_load_that_fails_on_its_captions_is_tried_once_without_them(rig, monkeypatch, captioned):
+    """#8530: a failed caption restart must not end the film."""
+    starts = []
+
+    def subtitle_args(media, info, cfg):
+        off = rig.port._subtitle_choice[1] == subtitles.OFF
+        rig.port._subtitle_loaded = {"media": media, "delay": 0, "selected":
+                                     subtitles.OFF if off or not captioned else 0}
+        return {}
+
+    def start(session, info, start_at, **kwargs):
+        starts.append(start_at)
+        fail()
+
+    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
+    monkeypatch.setattr(Session, "start_transcode", start)
+    rig.port.begin_load()
+    assert rig.port.load("new.mp4", start=40.0) is False
+    assert starts == ([40.0, 40.0] if captioned else [40.0])
+
+
+def test_the_retry_without_captions_casts_the_film(rig, monkeypatch):
+    attempts = []
+    started = Session.start_transcode
+
+    def subtitle_args(media, info, cfg):
+        off = rig.port._subtitle_choice[1] == subtitles.OFF
+        rig.port._subtitle_loaded = {"media": media, "delay": 0,
+                                     "selected": subtitles.OFF if off else 0}
+        return {}
+
+    def start(session, info, start_at, **kwargs):
+        attempts.append(start_at)
+        if len(attempts) == 1:
+            fail()
+        started(session, info, start_at, **kwargs)
+
+    monkeypatch.setattr(rig.port, "_subtitle_args", subtitle_args)
+    monkeypatch.setattr(Session, "start_transcode", start)
+    assert rig.load("new.mp4")
+    assert len(attempts) == 2 and rig.stops == [] and rig.port._session is not None

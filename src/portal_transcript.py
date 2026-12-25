@@ -6,8 +6,10 @@ import contextlib
 import error_log
 from portal_errors import PortalRequestError
 
-OPS = {"status": "room:write", "start": "room:write", "stop": "room:write", "install": "room:host",
-       "tv_on": "room:write", "tv_off": "room:write"}
+# Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
+OPS = {"status": "room:write", "start": "room:host", "stop": "room:host", "install": "room:host",
+       "tv_on": "room:host", "tv_off": "room:host"}
+HOST_ONLY = "Only the host computer can control the live transcript"
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
 
 
@@ -57,10 +59,12 @@ def apply(w, payload: dict) -> dict:
     engine = getattr(w, "speech", None)
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
-    op = payload.get("op")
-    with _owner_settled(w.owner, 1.0):
-        item = _current_item(w, engine)
-    who, host = payload.get("_portal_auth_key"), payload.get("_portal_host") is True
+    op, host = payload.get("op"), payload.get("_portal_host") is True
+    if op != "status" and not host:
+        raise PortalRequestError(403, HOST_ONLY)
+    with _owner_settled(w.owner, 1.0) as settled:
+        # Mid-change the room may look idle; a poll must not discard the job for that.
+        item = _current_item(w, engine) if settled else engine.item or None
     display = w.owner.playback_display(item) if item else None
     position = display[0] if display else None
     if op == "install":
@@ -74,14 +78,14 @@ def apply(w, payload: dict) -> dict:
         if reason:
             raise PortalRequestError(409, reason)
     elif op == "tv_on":
-        reason = engine.tv.request(w, engine, item, position, who)
+        reason = engine.tv.request(w, engine, item, position)
         if reason:
             raise PortalRequestError(409, reason)
     elif op == "tv_off":
         engine.tv.cancel()
     view = engine.view(item, position)
-    tv = engine.tv.tick(w, engine, item, position, who, host)
-    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"]}
+    tv = engine.tv.tick(w, engine, item, position, host)
+    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
 def respond(handler, body: dict) -> None:
@@ -97,7 +101,8 @@ def respond(handler, body: dict) -> None:
         return
     if not server.session_key_has_capability(key, capability):
         handler._error(403, "Only the host computer can install speech recognition"
-                       if capability == "room:host" else "This needs room control")
+                       if body.get("op") == "install" else
+                       HOST_ONLY if capability == "room:host" else "This needs room control")
         return
     try:
         result = server.dispatch("transcript", {
@@ -121,9 +126,9 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">Speech recognition runs on the host computer and shows its text on this page. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
+<p class="field-hint">Speech recognition runs on the host computer and shows its text on this page; only the host can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
-<button type="button" data-entry-action="true" id="transcriptStart" disabled>Start transcript</button>
+<button type="button" data-entry-action="true" id="transcriptStart" hidden disabled>Start transcript</button>
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
 <button type="button" data-entry-action="true" id="transcriptTvOn" hidden>Show on TV</button>
 <button type="button" data-entry-action="true" id="transcriptTvOff" hidden>Stop updating TV captions</button></div>
@@ -141,13 +146,14 @@ function show(d){
   running=d.state==="running";follow=!!d.follow;
   const line=get("transcriptLine");
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
-  get("transcriptInstall").hidden=d.state!=="missing";
-  get("transcriptStart").hidden=running;
+  const host=!!d.can_control;
+  get("transcriptInstall").hidden=!host||d.state!=="missing";
+  get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
-  get("transcriptStop").hidden=!running;
+  get("transcriptStop").hidden=!host||!running;
   get("transcriptStatus").textContent=d.error||words[d.state]||"";
-  get("transcriptTvOn").hidden=!!d.tv_wanted||!(running||d.state==="finished");
-  get("transcriptTvOff").hidden=!d.tv_wanted;
+  get("transcriptTvOn").hidden=!host||!!d.tv_wanted||!(running||d.state==="finished");
+  get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";
 }
 async function ask(op){

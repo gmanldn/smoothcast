@@ -58,6 +58,7 @@ class CastReceiverSubtitlesMixin:
     _subtitle_choice: tuple[str, int | None, int | None] = ("", None, None)  # media, index, delay
     _subtitle_loaded: dict | None = None
     _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
+    captions_failed = False  # this cast lost its generated captions to a failed LOAD
 
     def offer_generated(self, media: str, path: pathlib.Path | None) -> bool:
         """Add a generated subtitle file to a film that can burn one in. Selects nothing.
@@ -69,13 +70,13 @@ class CastReceiverSubtitlesMixin:
             return True
         if not _stageable(path):
             return False
-        self._generated = (media, path)
+        self._generated, self.captions_failed = (media, path), False
         loaded["generated"] = path
         return True
 
     def forget_generated(self) -> None:
         """A new cast session: an earlier viewer's captions are never burned into it."""
-        self._generated = None
+        self._generated, self.captions_failed = None, False
         media, index, delay = self._subtitle_choice
         if index == GENERATED:
             self._subtitle_choice = (media, None, delay)
@@ -136,11 +137,16 @@ class CastReceiverSubtitlesMixin:
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
 
-    def _drop_failed_subtitles(self, media: str, cancel) -> None:
-        """The encoder refused a LOAD that had captions: the next try casts without them."""
+    def _drop_failed_subtitles(self, media: str, cancel) -> bool:
+        """The encoder refused a LOAD that had captions: turn them off. True when the
+        caller should try once more without them, so the film is not ended by captions."""
         loaded = self._subtitle_loaded
-        if (cancel is None or not cancel.is_set()) and loaded and loaded["selected"] != OFF:
-            self._subtitle_choice = (media, OFF, loaded["delay"])
+        if (cancel is not None and cancel.is_set()) or not loaded or loaded["selected"] == OFF:
+            return False
+        self.captions_failed = loaded["selected"] == GENERATED
+        self._subtitle_choice = (media, OFF, loaded["delay"])
+        self._subtitle_loaded = None
+        return True
 
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""

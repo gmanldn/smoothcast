@@ -436,6 +436,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         if cancel is not None and cancel.is_set():
             return False
         session = None
+        retry = False
+        self._subtitle_loaded = None  # only this LOAD's captions may be blamed for its failure
         try:
             session = self._session_factory()
             if recovery_guard is not None:
@@ -459,7 +461,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 error_log.log("Headless receiver load failed", exc_info=True,
                               code="cast.backend_failure")
-                self._drop_failed_subtitles(media, cancel)
+                retry = self._drop_failed_subtitles(media, cancel) and recovery_guard is None
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
@@ -468,6 +470,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
+            if retry:  # same position, no captions; the choice is now off, so only once
+                return self._load(media, start, mesh_source=mesh_source, attempt=attempt)
             return False  # the LOAD entry point records the failed attempt
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)

@@ -24,6 +24,8 @@ import task_runtime
 PACKAGE = "faster-whisper>=1.0,<2"
 CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
 MIN_FREE_BYTES = 700 * 1024 * 1024
+LOW_FREE_BYTES = 300 * 1024 * 1024  # while running: playback needs what is left
+LOW_MEMORY = "The transcript stopped because this computer is running low on memory."
 SHOW_AFTER_END = 1.5
 LOG_TAIL = 2000
 FAILURES = {"no_audio": "This film has no audio track to transcribe.",
@@ -200,6 +202,9 @@ class SpeechEngine:
                     self._finished = self._finished or bool(row.get("finished"))
                     if "done" in row:
                         self._covered = max(self._covered, float(row["done"]))
+                        if self._free() < LOW_FREE_BYTES:
+                            self._child, self._error = None, LOW_MEMORY
+                            child.kill()
                     if "failed" in row:
                         self._error = FAILURES.get(row["failed"], FAILURES["extract"])
                         if row["failed"] != "no_audio":  # a silent film is not our fault

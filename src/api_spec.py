@@ -54,7 +54,7 @@ PATHS: dict[str, dict] = {
                                       csrf=True, method_body="RoomName")},
     "/api/receivers": {"post": _op("List, select or scan shared receivers; manual addresses and private diagnostics require host access",
                                     csrf=True, method_body="HostReceiver")},
-    "/api/transcript": {"post": _op("Read, start or stop the local speech transcript; installing is host only",
+    "/api/transcript": {"post": _op("Read the local speech transcript; starting, stopping, TV captions and installing are host only",
                                     csrf=True, method_body="Transcript")},
     "/api/room/access": {"post": _op("Remove one guest or sign everyone out, from the host computer",
                                       csrf=True, method_body="RoomAccess")},
