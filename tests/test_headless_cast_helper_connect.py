@@ -442,3 +442,80 @@ def test_pychromecast_13_gets_its_own_host_service_shape():
     (info, zconf), options = built[0]
     assert info[0] == [("host", ("127.0.0.1", 8009))] and info[6] == "cast" and zconf is None
     assert options == {"tries": 1, "retry_wait": 0.2, "timeout": h.CONNECT_WAIT_S}
+
+
+class DeferringCast:
+    """PyChromecast 13.1.0 as the helper sees it, whatever version is installed (#9746).
+
+    ``start_app`` returns before the app is up. A LOAD sent in that window is deferred
+    to the socket thread, where the reconnect's NotConnected is only logged.
+    """
+
+    def __init__(self):
+        from types import SimpleNamespace
+
+        import headless_cast_helper as h
+
+        self.app_id, self.namespace = h.DEFAULT_APP, h.MEDIA_NAMESPACE
+        self.socket_client = SimpleNamespace(app_namespaces=[])
+        self.media_controller = SimpleNamespace(play_media=self._play_media,
+                                                block_until_active=lambda **kw: None)
+        self.polls, self.sent, self.lost = 0, [], []
+        self.dropped = False
+
+    def wait(self, **_kwargs):
+        pass
+
+    def start_app(self, *_args):
+        pass  # asynchronous: nothing is ready yet
+
+    @property
+    def status(self):
+        from types import SimpleNamespace
+
+        self.polls += 1
+        if self.polls > 1:
+            self._app_up()
+        return SimpleNamespace(app_id=self.app_id if self._ready() else None)
+
+    def _ready(self):
+        return self.namespace in self.socket_client.app_namespaces
+
+    def _app_up(self):
+        if not self._ready():
+            self.socket_client.app_namespaces.append(self.namespace)
+
+    def _send(self, url, callback_function):
+        if not self.dropped:  # the connection drops once, at the first send
+            self.dropped = True
+            raise Down("Chromecast is connecting...")
+        self.sent.append(url)
+        callback_function(True, {"type": "MEDIA_STATUS"})
+
+    def _play_media(self, url, *_args, callback_function, **_kwargs):
+        if self._ready():
+            self._send(url, callback_function)  # caller's thread: the error reaches it
+            return
+        self._app_up()  # socket thread, once the launch is answered
+        try:
+            self._send(url, callback_function)
+        except Down:
+            self.lost.append(url)  # logged there; no callback, no exception
+
+
+def test_load_is_not_deferred_to_the_socket_thread(monkeypatch):
+    """#9746: library-independent, so it fails without the fix on 13.1.0 and 14.x alike."""
+    from types import SimpleNamespace
+    import sys
+    import cast_connect_retry
+    import headless_cast_helper as h
+
+    cast = DeferringCast()
+    monkeypatch.delenv(h.paths.MEDIA_WORKER_ENV, raising=False)
+    monkeypatch.setattr(cast_connect_retry, "LOAD_REPLY_TIMEOUT", 0.01)
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pychromecast(
+        lambda *a, **kw: cast))
+    monkeypatch.setitem(sys.modules, "pychromecast.error", SimpleNamespace(NotConnected=Down))
+    url = "http://host/movie.mp4"
+    rc = h.main(["127.0.0.1:8009", "-d", "TV", "cast", url])
+    assert (rc, cast.sent, cast.lost) == (0, [url], [])
