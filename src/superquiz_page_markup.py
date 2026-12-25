@@ -232,6 +232,11 @@ details.fold>summary::-webkit-details-marker{display:none}
 .code-big{font-size:clamp(2.4rem,13vw,4rem);font-weight:900;letter-spacing:.18em;text-align:center;font-variant-numeric:tabular-nums;
   background:linear-gradient(90deg,var(--accent),var(--blue));-webkit-background-clip:text;background-clip:text;color:transparent;user-select:all}
 .share{display:grid;gap:14px;align-items:center}
+.reacts{display:flex;justify-content:space-between;gap:4px;margin:6px 0}
+.react{flex:1;min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:1.3rem;cursor:pointer;padding:0}
+.react.sent{animation:reactSent .5s}
+@keyframes reactSent{30%{transform:translateY(-10px) scale(1.25)}}
+.addr{display:block;padding:8px 10px;border-radius:10px;background:var(--bg-deep);border:1px solid var(--line);font-size:.82rem;overflow-wrap:anywhere}
 @media(min-width:560px){.share{grid-template-columns:150px 1fr}}
 .qr{width:150px;height:150px;border-radius:16px;background:#fff;padding:8px;margin:0 auto}
 .qr svg{width:100%;height:100%;display:block}
