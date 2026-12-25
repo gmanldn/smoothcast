@@ -94,9 +94,10 @@ def test_a_new_load_ends_the_watch(monkeypatch):
 
 
 def test_play_again_after_stop_is_not_closed_by_the_old_watch(monkeypatch):
-    owner, _, tv, quits = _stopped_before_buffering(monkeypatch)
+    owner, port, tv, quits = _stopped_before_buffering(monkeypatch)
     assert owner.handle("play", {"media": yt.item(VIDEO)})["accepted"]
+    _until(lambda: port._youtube_sent is not None)  # the old watch is over by the send
     tv[0] = _info("PLAYING")
-    _until(lambda: owner.snapshot()["playback"]["status"] == "playing")
+    _until(lambda: not owner.loading())
     _settle()
     assert quits == []
