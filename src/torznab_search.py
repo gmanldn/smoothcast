@@ -1,0 +1,112 @@
+"""Bounded Torznab query client for independently authorised catalogue hashes.
+
+The caller owns the enrolled endpoint, credentials and qualified transport.
+Index responses are untrusted observations, never licence or download authority.
+"""
+from dataclasses import dataclass
+import re
+import time
+from xml.etree import ElementTree
+
+import torznab_caps
+
+NS = "{http://torznab.com/schemas/2015/feed}"
+MAX_BYTES = 256 * 1024
+MAX_ELEMENTS = 4096
+PAGE_SIZE = 50
+MAX_PAGES = 3
+_HASH = re.compile(r"[0-9a-fA-F]{40}")
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    hashes: tuple[str, ...]
+    complete: bool
+
+
+def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
+    """Read only v1 hash observations; never follow returned links or trust seeds."""
+    if not isinstance(raw, bytes) or not raw or len(raw) > MAX_BYTES:
+        raise ValueError("Invalid Torznab response size")
+    try:
+        text = raw.decode("utf-8-sig")
+        if "\x00" in text or "<!DOCTYPE" in text or "<!ENTITY" in text:
+            raise ValueError("Unsupported Torznab XML declaration")
+        root = ElementTree.fromstring(text)
+    except (UnicodeError, ElementTree.ParseError) as exc:
+        raise ValueError("Invalid Torznab response XML") from exc
+    channels = root.findall("channel")
+    if root.tag != "rss" or len(channels) != 1 or sum(1 for _ in root.iter()) > MAX_ELEMENTS:
+        raise ValueError("Invalid Torznab feed")
+    channel = channels[0]
+    items = channel.findall("item")
+    if len(items) > PAGE_SIZE:
+        raise ValueError("Oversized Torznab page")
+    hashes = []
+    for item in items:
+        values = [attr.get("value", "") for attr in item.findall(NS + "attr")
+                  if attr.get("name", "").casefold() == "infohash"]
+        if values and all(_HASH.fullmatch(value) for value in values):
+            unique = {value.lower() for value in values}
+            if len(unique) == 1:
+                hashes.append(unique.pop())
+    responses = channel.findall(NS + "response")
+    if len(responses) > 1:
+        raise ValueError("Ambiguous Torznab pagination")
+    if not responses:
+        return tuple(hashes), len(items) < PAGE_SIZE
+    actual, total = (responses[0].get(key, "") for key in ("offset", "total"))
+    if (not re.fullmatch(r"[0-9]{1,12}", actual) or not re.fullmatch(r"[0-9]{1,12}", total)
+            or int(actual) != offset or (items and int(total) < offset + len(items))):
+        raise ValueError("Invalid Torznab pagination")
+    if not items and int(total) > offset:
+        raise ValueError("Inconsistent empty Torznab page")
+    complete = offset + len(items) >= int(total)
+    if not complete and len(items) != PAGE_SIZE:
+        raise ValueError("Short non-terminal Torznab page")
+    return tuple(hashes), complete
+
+
+def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic):
+    """Search via an injected enrolled transport; return approved hashes only.
+
+    fetch(params, max_bytes, cancelled, deadline) is responsible for origin,
+    authentication, byte/time limits and redaction. approved is an independent
+    set of verified, authorised hashes, not a set derived from index replies.
+    """
+    if (not isinstance(query, str) or not 3 <= len(query.strip()) <= 200
+            or not query.isprintable()):
+        raise ValueError("Invalid Torznab query")
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    if stopped():
+        return SearchResult((), False)
+    try:
+        caps = torznab_caps.parse(fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, deadline))
+    except (OSError, ValueError):
+        return SearchResult((), False)
+    if not caps.supports("search", "q") or stopped():
+        return SearchResult((), False)
+    found = {}
+    complete = False
+    for page in range(MAX_PAGES):
+        if stopped():
+            break
+        offset = page * PAGE_SIZE
+        params = {"t": "search", "q": query.strip(), "limit": str(PAGE_SIZE), "offset": str(offset)}
+        try:
+            hashes, page_complete = parse_page(fetch(params, MAX_BYTES, stopped, deadline), offset)
+        except (OSError, ValueError):
+            break
+        if stopped():
+            break
+        complete = page_complete
+        for digest in hashes:
+            if digest in approved:
+                found.setdefault(digest, None)
+        if complete:
+            break
+    if cancelled():
+        return SearchResult((), False)
+    return SearchResult(tuple(found), complete and not stopped())
