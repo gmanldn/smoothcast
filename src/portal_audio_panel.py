@@ -314,7 +314,7 @@ WHY = {
     "subtitle_boost_db": "Try +3 dB to lift dialogue while subtitles are on; 0 leaves it unchanged.",
     "audio_sync_ms": "Use a positive value when sound arrives before the picture; 0 adds no delay.",
     "ducking_db": "Try -12 dB for clear dialogue over music; 0 turns ducking off.",
-    "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
+    "strip_mode": "Autogain leaves the tone controls off; setting Bass, Mid, Top or Trim away from 0 switches to Manual.",
     "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
     "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
     "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",

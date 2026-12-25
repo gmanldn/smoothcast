@@ -460,7 +460,8 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         try:
             port.stop_cutoff = self._stop_cutoff
             port.stop_unconfirmed = self._report_unconfirmed_stop
-            ok = port.stop()
+            # A user's Stop also closes our video the TV was still buffering (#9699).
+            ok = port.stop() or getattr(port, "stop_buffering_youtube", lambda: False)()
         except Exception:  # noqa: BLE001 - report an unconfirmed Stop instead of losing the worker
             error_log.log("Stop after a withdrawn load failed", exc_info=True)
             ok = False
@@ -494,7 +495,9 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             if not 0 <= index < len(items):
                 return _refuse("no_such_item", command)
             wait_loaded = getattr(port, "wait_loaded", None)
-            if not self._load_idle.is_set() or (wait_loaded is not None and not wait_loaded(0)):
+            buffering = getattr(port, "youtube_buffering", None)
+            if ((not self._load_idle.is_set() or (wait_loaded is not None and not wait_loaded(0)))
+                    and not (buffering is not None and buffering())):  # a long wait never traps Next
                 return _refuse("loading", command)
             # Same async LOAD, ownership and failure/recovery path as play.
             return {**self._play(port, items[index]), "command": command}

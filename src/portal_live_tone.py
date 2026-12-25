@@ -36,7 +36,7 @@ def panel_html(why) -> str:
         '<span class="live-tone-timing">Next cast / restart</span></div>'
         '<div class="live-tone-bands">' + "".join(knobs) + '</div>'
         '<div class="live-tone-mode"><label for="liveToneMode">Tone mode</label>'
-        '<select id="liveToneMode" disabled title="Manual applies the three saved gains on the next filtered cast. Autogain bypasses manual tone; loudness normalisation is separate.">'
+        '<select id="liveToneMode" disabled title="Manual applies the three saved gains on the next filtered cast. Autogain bypasses manual tone until you turn a knob; loudness normalisation is separate.">'
         '<option value="autogain">Autogain</option><option value="manual">Manual</option></select>'
         '<button id="liveToneAdvanced" class="secondary" type="button" title="Open Audio for parametric EQ, trim, compression and precise controls.">Audio…</button></div>'
         '<small id="liveToneStatus" role="status" aria-live="polite">Waiting for the SmoothCast computer\'s audio settings.</small></section>')
@@ -73,6 +73,8 @@ LIVE_TONE_STYLE = r"""<style>
 #audioMasterTrim .live-tone-band input{left:auto;right:0;top:0;transform:none}
 #audioMasterTrim .live-tone-band[data-active=true] output{color:var(--entry-outline)}
 @media(max-width:480px){#playback #liveToneStrip{grid-template-columns:minmax(0,1fr)}#playback .live-tone-mode{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}}
+/* At 320px the label, list and button cannot share a row: the list showed only "Autog". */
+@media(max-width:379px){#playback .live-tone-mode{grid-template-columns:minmax(0,1fr) auto}#playback .live-tone-mode label{grid-column:1/-1}}
 @media(forced-colors:active){:is(#playback,#audioMasterTrim) .live-tone-pointer{stroke:Highlight}:is(#playback,#audioMasterTrim) .live-tone-rim,:is(#playback,#audioMasterTrim) .live-tone-face{stroke:CanvasText}}
 </style>"""
 
@@ -92,8 +94,8 @@ LIVE_TONE_SCRIPT = r"""<script>
   }));
   const finite=value=>value!==""&&Number.isFinite(Number(value));
   const bounded=value=>Math.min(12,Math.max(-12,Math.round(value*2)/2));
-  const manual=scope=>ready("strip_mode",scope)&&source("strip_mode").value==="manual";
-  const allowed=b=>manual(b.scope)&&ready(b.key,b.scope)&&finite(source(b.key).value);
+  // Usable in either mode: saving a non-zero gain switches the host to Manual.
+  const allowed=b=>ready("strip_mode",b.scope)&&ready(b.key,b.scope)&&finite(source(b.key).value);
   function paint(b, value){
     const valid=finite(value),n=valid?bounded(Number(value)):0,disabled=!allowed(b);
     b.input.disabled=disabled;
@@ -124,7 +126,7 @@ LIVE_TONE_SCRIPT = r"""<script>
       paint(b,b.drag?b.input.value:value);
     }
     const message=mode.disabled?"Waiting for the SmoothCast computer's audio settings.":mode.value!=="manual"?
-      "Autogain: manual EQ bypassed. Select Manual to edit.":"Drag knobs or use arrow keys · double-click resets.";
+      "Autogain: saved tone is off. Turn a knob to switch to Manual.":"Drag knobs or use arrow keys · double-click resets.";
     const saved=(get("hostSettingsStatus")?.textContent||"").trim();
     // A failed load repeats its long reason in Settings; one short line here keeps the card still.
     const next=saved.endsWith("Retrying shortly…")?"Audio settings unavailable · retrying…":

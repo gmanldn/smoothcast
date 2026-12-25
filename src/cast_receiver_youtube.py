@@ -105,18 +105,45 @@ class CastReceiverYouTubeMixin:
 
     def taken_over(self) -> bool:
         """After a refused LOAD: the TV left the app session our video was in."""
-        left = self._left_youtube
-        if left is None:
+        left, seen = self._left_youtube, self._youtube_buffering
+        if left is None and seen is None:
             return False
         try:
             info = self._own_backend("info")(self._device, timeout=2) or {}
         except Exception:  # noqa: BLE001 - an unreadable TV is not proof it is free
             return True
         app = info.get("app_id")
-        return app is not None and (app != native_youtube.APP
-                                    or info.get("receiver_session_id") != left[1])
+        if app is None or app != native_youtube.APP:
+            return app is not None
+        if seen is None:  # otherwise our video was on its way, and another one since is not ours
+            return info.get("receiver_session_id") != left[1]
+        return (info.get("receiver_session_id") != seen[1]
+                or native_youtube.shown_video(info) not in ("", seen[0]))
 
     _youtube_attempt: str | None = None  # sent to the TV, not yet confirmed
+    _youtube_buffering: tuple[str, str, str] | None = None  # that attempt, seen loading
+
+    def youtube_buffering(self) -> bool:
+        """A LOAD is waiting on the TV to finish buffering our video: it may be replaced."""
+        return self._youtube_buffering is not None and not self._loaded.is_set()
+
+    def stop_buffering_youtube(self) -> bool:
+        """Stop during that wait: close only the app session seen loading our video."""
+        seen = self._youtube_buffering
+        if seen is None:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+            current = native_youtube.session(info)
+            if current is None or current[:2] != seen[:2]:
+                return False
+            self._cast.quit_app()
+            self._youtube_buffering = None
+            return True
+        except Exception:  # noqa: BLE001 - an unconfirmed Stop, never a daemon crash
+            error_log.log("YouTube could not be stopped while loading", exc_info=True,
+                          code="cast.backend_failure")
+            return False
 
     def end_youtube(self, up_next: bool = False) -> bool:
         """Nothing more will play: close the app before its up-next does. Never while it
@@ -153,9 +180,16 @@ class CastReceiverYouTubeMixin:
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
             self._youtube_attempt = video
+            self._youtube_buffering = None
+            reads = 0
 
             def read():
-                return self._own_backend("info")(device, timeout=2)
+                nonlocal reads
+                info = self._own_backend("info")(device, timeout=2)
+                reads += 1
+                if reads > 1 and native_youtube.loading(video, info):  # the first is the baseline
+                    self._youtube_buffering = native_youtube.session(info)
+                return info
 
             self._late.cancel()  # about to be sent: no late STOP may follow into it
             info = native_youtube.launch(self._cast, video, read, cancel)
@@ -174,7 +208,7 @@ class CastReceiverYouTubeMixin:
             runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
-                self._left_youtube = self._youtube_attempt = None
+                self._left_youtube = self._youtube_attempt = self._youtube_buffering = None
                 self._native_unconfirmed = False
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)

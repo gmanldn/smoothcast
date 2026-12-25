@@ -2046,7 +2046,7 @@ function applyStatus(d){
     $("subtitlesToggle").disabled=!s.can_toggle_subtitles;
     // #9530: the TV's caption state is unknown, so YouTube gets explicit on and off, never a toggle.
     $("subtitlesToggle").hidden=Boolean(s.can_set_captions);
-    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=$(id).disabled=!s.can_set_captions}
+    for(const id of ["captionsOn","captionsOff"]){$(id).hidden=!s.can_set_captions;$(id).disabled=!s.can_set_captions||Boolean(s.starting)}
     document.querySelectorAll("[data-subtitle-delay]").forEach(b=>b.disabled=!s.can_delay_subtitles);
     document.querySelectorAll("[data-action]").forEach(b=>{
       const action=b.dataset.action;
@@ -3113,7 +3113,7 @@ function smartSubtitleState(state){
   const active=Boolean(state&&state.active);
   const valid=active&&typeof state.session_id==="string"&&/^[a-f0-9]{32}$/.test(state.session_id)&&
     Number.isSafeInteger(state.revision)&&state.revision>=0;
-  const available=valid&&!state.busy&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
+  const available=valid&&!state.busy&&!state.starting&&(state.can_toggle_subtitles||state.can_delay_subtitles||state.can_select_subtitle_track);
   return {active,available:Boolean(available),session:valid?state.session_id:null};
 }
 function renderSmartSubtitles(state){
@@ -3121,7 +3121,9 @@ function renderSmartSubtitles(state){
   if(!button||!dialog||!hint)return;
   const view=smartSubtitleState(state);
   button.hidden=!view.active;button.disabled=false;
-  hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
+  const restarting=view.active&&Boolean(state.starting);
+  hint.textContent=restarting?"Playback is restarting. Caption controls come back when it is ready.":
+    view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
   const ours=dialog.commandPending||view.session===subtitleSession||(view.session&&view.session===dialog.commandFrom);
@@ -4391,7 +4393,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
     if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
-      status.textContent=$("youtubeAvailability").textContent;
+      status.textContent="YouTube search is off: see the note under the YouTube button.";
       return;
     }
     pending={q,session,current,offset:0,seen:new Set()};
@@ -4493,15 +4495,18 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // only when a pass finds nothing left or makes no progress (cooldown), and on any new search.
   const harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
   const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
+  const harvestPassLimit=1000;  // generous: over two hours of passes for one search
   let shownResults=[];
   function harvestOn(job,response){
     const harvest=response.harvest;
     const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
-    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit)return false;
-    setTimeout(()=>{
+    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit||job.pass>=harvestPassLimit)return false;
+    const next=()=>{
       if(job.generation!==generation||csrf!==job.session||busy||pending)return;
+      if(document.hidden){setTimeout(next,harvestPauseMs);return}  // nobody is looking: wait, do not crawl
       pending={...job,pass:(job.pass||0)+1,idle};void drain();
-    },idle?harvestRetryMs:harvestPauseMs);
+    };
+    setTimeout(next,idle?harvestRetryMs:harvestPauseMs);
     return true;
   }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.

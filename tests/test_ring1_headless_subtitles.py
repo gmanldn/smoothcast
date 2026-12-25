@@ -73,7 +73,7 @@ class Host(HeadlessSubtitlesMixin):
         self.cfg, self.saved, self.calls, self.accepted = {}, [], [], accepted
         room = SimpleNamespace(snapshot=lambda: {"playback": {"item": media}})
         self.owner = SimpleNamespace(room=room, _load_generation=3, subtitle_view=port.subtitle_view,
-                                     handle=self._handle)
+                                     handle=self._handle, loading=lambda: False)
 
     def _handle(self, command, args, **_kw):
         self.calls.append((command, args))
@@ -229,3 +229,14 @@ def test_picker_stays_locked_while_the_same_film_restarts(tmp_path):
     assert host._subtitle_status("/other.mkv") == {}
     loading[0] = False
     assert host._subtitle_status(media) == {}
+
+
+def test_picker_is_locked_while_loading_even_before_the_old_view_goes(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    port._subtitle_args(media, info, {"subs": "auto"})
+    host = Host(port, media)
+    host.owner.loading = lambda: True
+    status = host._subtitle_status(media)
+    assert status["subtitle_tracks"] and not status["can_select_subtitle_track"]
+    assert not status["can_delay_subtitles"] and not status["can_toggle_subtitles"]
