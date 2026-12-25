@@ -19,11 +19,10 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
-# The accepted socket's timeout bounds one blocking send, and Python applies it
-# to a whole ``sendall``. Write small slices through a small send buffer so the
-# read wait bounds a reader that stopped, not one that is merely slower than
-# CHUNK per wait (low-bitrate media under ``-readrate``) (#3042).
-SEND_SLICE = 64 * 1024
+# The accepted socket's timeout bounds one blocking call, and Python applies it
+# to a whole ``sendall``. Send the body with ``send`` through a small send buffer
+# so every accepted byte restarts the read wait: it bounds a reader that stopped,
+# not one that is merely slow (low-bitrate media under ``-readrate``) (#3042).
 SEND_BUFFER = 128 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
@@ -123,8 +122,8 @@ class _Handler(BaseHTTPRequestHandler):
                     self.close_connection = True
                     return
                 view = memoryview(data)
-                for at in range(0, len(view), SEND_SLICE):
-                    self.wfile.write(view[at:at + SEND_SLICE])
+                while view:  # headers are already flushed: wfile is unbuffered
+                    view = view[self.connection.send(view):]
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
             # Short body with a fixed Content-Length: the client sees a clean
