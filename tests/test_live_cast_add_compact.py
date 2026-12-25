@@ -30,7 +30,8 @@ def _player() -> str:
 
 def _rule(selector: str) -> str:
     """Declarations of the first (top-level, not media-scoped) rule for exactly ``selector``."""
-    found = re.findall(r"(?:^|[}\n])" + re.escape(selector) + r"\{([^}]*)\}", CSS)
+    top = re.sub(r"@media[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}", "", CSS)
+    found = re.findall(r"(?:^|[}\n])" + re.escape(selector) + r"\{([^}]*)\}", top)
     assert found, selector
     return found[0]
 

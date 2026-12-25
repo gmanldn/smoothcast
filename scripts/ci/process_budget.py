@@ -370,14 +370,15 @@ class _Ticket:
     removed by whoever finds it; no waiter can be blocked behind a dead one.
     """
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, since: int | None = None):
+        """*since* (ns) keeps the FIFO place of a waiter that arrived earlier and stepped out."""
         # Between open() and the lock a new ticket looks exactly like a dead waiter's, so a
         # concurrent is_head() may lock it and unlink it (#3598). Losing that race either
         # fails our lock (the reaper holds it) or leaves us holding an unlinked file; both
         # only mean "take a fresh ticket". Never queue on a file nobody else can see.
         with _ticket_namespace(root):
             for _ in range(_TICKET_ATTEMPTS):
-                path = root / f"q-{time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
+                path = root / f"q-{since or time.time_ns():020d}-{os.getpid()}-{random.randrange(10**6):06d}"
                 handle = open(path, "a+b")
                 if not _try_lock(handle):
                     handle.close()
