@@ -85,7 +85,7 @@ def search_titles(text, key, http_get, cancelled, deadline):
         released = hit.get("release_date")
         if (type(ident) is not int or ident <= 0 or ident in seen or not name
                 or not isinstance(released, str)
-                or not re.fullmatch(r"(?:18|19|20|21)\\d{2}-\\d{2}-\\d{2}", released)
+                or not re.fullmatch(r"(?:18|19|20|21)\d{2}-\d{2}-\d{2}", released)
                 or not external_identify.find_query.title_relevance_rank(title, name)):
             continue
         made = int(released[:4])
@@ -156,7 +156,7 @@ class FilmDetails:
         wait([future for future in futures if future is not None], timeout=budget)
         with self._lock:
             found = {ident: self._cached(ident) for ident, _ in wanted}
-        return [{**work, **details} if (details := found.get(_ident(work))) else work for work in works]
+        return [{**work, **details} if (details := found.get(_ident(work) or ())) else work for work in works]
 
 
 class Receipts:
