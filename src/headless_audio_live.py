@@ -28,6 +28,7 @@ class AudioLiveMixin:
         _play: Callable[..., dict]
         room: Any
         settings: Any
+        _owner_id: str
 
     _cancel_audio: Callable[[], None] | None = None
 
@@ -51,12 +52,10 @@ class AudioLiveMixin:
         return stale is not None and bool(stale(item, self.settings))
 
     def _apply_audio(self, attempts: int) -> None:
-        from headless_owner import OWNER_ID  # the owner imports this module
-
         with self._lock:
             port = self._port
             state = self.room.snapshot()["playback"]
-            if (self._closing or port is None or state["owner"] != OWNER_ID
+            if (self._closing or port is None or state["owner"] != self._owner_id
                     or state["status"] != "playing"):
                 return  # paused applies on resume; the next LOAD reads the new settings anyway
             if not self._load_idle.is_set():  # that LOAD may have read the old settings

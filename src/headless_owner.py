@@ -93,6 +93,8 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     """``spawn`` runs ``port.load`` off the caller: a slow LOAD (encoder start, HLS
     verification) must not hold the owner scheduler. Without it, play is synchronous."""
 
+    _owner_id = OWNER_ID
+
     def __init__(self, room: RoomService | None = None, port: ReceiverPort | None = None,
                  spawn: Callable[[Callable[[], None]], bool | None] | None = None, *,
                  status: Callable[[Callable[[object], None]], object] | None = None,
