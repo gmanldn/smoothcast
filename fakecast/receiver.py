@@ -471,6 +471,11 @@ class FakeCastReceiver:
         with self._lock:
             if self._stopped.is_set():
                 return
+            if message_type == "SET_VOLUME" and data.get("mediaSessionId") != self._media_session_id:
+                # Real receivers refuse a media command that names no live media session.
+                self._send(client, request, NS_MEDIA, {"type": "INVALID_REQUEST",
+                                                       "reason": "INVALID_MEDIA_SESSION_ID"})
+                return
             if message_type == "LOAD":
                 self._fetch_cancelled.set()
                 self._fetch_cancelled = threading.Event()

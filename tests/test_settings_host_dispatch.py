@@ -434,3 +434,65 @@ def test_sleep_fade_seconds_is_a_bounded_writable_web_control():
         settings_catalog.host_controls_html())
     assert key not in settings_catalog.HOST_LOCAL_ONLY
     assert "Sleep timer fade" not in settings_catalog.host_local_html()
+
+
+def test_guest_writes_every_audio_control_and_nothing_else():
+    window = _window(is_host=False)
+    key = "a" * 64
+    values = window._portal_handle("settings_update", {
+        "_portal_auth_key": key, "key": "eq_bypass", "value": True,
+    })
+    assert window.saved[-1]["eq_bypass"] is True
+    # The reply must not hand a guest the host's ports, update or mesh settings.
+    assert set(values) <= settings_catalog.AUDIO_KEYS and "eq_bypass" in values
+
+    writes = len(window.saved)
+    for operation, payload in (
+            ("settings_update", {"key": "autonext", "value": True}),
+            ("settings_update", {"key": "portal_port", "value": 9000}),
+            ("settings_update", {"settings": {"mix": {}, "subtitle": {}}, "key": "eq_bypass"}),
+            ("settings_read", {}), ("room_rename", {"name": "Mine"})):
+        with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+            window._portal_handle(operation, {"_portal_auth_key": key, **payload})
+        assert refused.value.status == 403, (operation, payload)
+    assert len(window.saved) == writes
+
+
+def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_them_all():
+    import re
+
+    import portal_page_js
+    # Exact: a new Audio-group setting must not widen guest rights without a decision.
+    assert settings_catalog.AUDIO_KEYS == {
+        "audio",
+        "audio_gain",
+        "audio_loudness",
+        "audio_sync_ms",
+        "compressor_attack_ms",
+        "compressor_knee_db",
+        "compressor_makeup_db",
+        "compressor_mix",
+        "compressor_output_gain_db",
+        "compressor_preset",
+        "compressor_ratio",
+        "compressor_release_ms",
+        "compressor_threshold_db",
+        "ducking_db",
+        "eq_bands",
+        "eq_bypass",
+        "eq_preset",
+        "language_overrides",
+        "music_autogain",
+        "preferred_audio_languages",
+        "strip_bass",
+        "strip_mid",
+        "strip_mode",
+        "strip_top",
+        "strip_trim",
+        "subtitle_boost_db",
+    }
+    assert not settings_catalog.AUDIO_KEYS & settings_catalog.HOST_ADMIN_KEYS
+    source = portal_page_js.__file__
+    with open(source, encoding="utf-8") as handle:
+        pattern = re.compile(re.search(r"const GUEST_AUDIO_KEY=/(.*)/;", handle.read()).group(1))
+    assert {key for key in settings_catalog.HOST_CONTROLS if pattern.match(key)} == settings_catalog.AUDIO_KEYS

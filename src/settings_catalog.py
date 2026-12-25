@@ -693,6 +693,9 @@ HOST_ADMIN_KEYS: frozenset[str] = frozenset({
     "external_title_duration_lookup", "prefetch_next_item",
 })
 SHARED_MEDIA_KEYS: frozenset[str] = frozenset(HOST_CONTROLS) - HOST_ADMIN_KEYS
+# The sound controls guests may also change (owner 2026-12-25). Nothing else is writable by a guest.
+AUDIO_KEYS: frozenset[str] = frozenset(
+    key for key in SHARED_MEDIA_KEYS if HOST_CONTROLS[key]["group"] == "Audio")
 
 
 # Desktop Preferences that cannot cross the browser boundary because they name a

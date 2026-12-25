@@ -99,7 +99,8 @@ def test_stream_volume_on_the_media_namespace_sets_the_reported_volume():
     client = RecordingClient()
     receiver._media_command(
         client, request(NS_MEDIA, "SET_VOLUME"),
-        {"type": "SET_VOLUME", "volume": {"level": 0.25}},
+        {"type": "SET_VOLUME", "mediaSessionId": receiver._media_session_id,
+         "volume": {"level": 0.25}},
     )
     assert receiver._volume == 0.25
     assert responses(client)[-1]["status"][0]["volume"]["level"] == 0.25

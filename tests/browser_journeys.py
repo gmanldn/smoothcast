@@ -160,6 +160,12 @@ class RoomHost(PortalQueueMixin):
             self.actions.append(action)
             if action == "upload_target":
                 return self._portal_upload_target()
+            if action == "settings_shared_read":
+                return {k: v for k, v in self.settings.items() if k in portal.settings_catalog.SHARED_MEDIA_KEYS}
+            guest_keys = None
+            if action in ("settings_read", "settings_update"):  # the production host gate
+                guest_keys = portal_host_ops.authorise_settings(
+                    self.server, payload.get("_portal_auth_key"), action, payload)
             if action == "settings_read":
                 return dict(self.settings)
             if action == "settings_update":
@@ -169,7 +175,7 @@ class RoomHost(PortalQueueMixin):
                 if key == "color_scheme":
                     self.settings["auto_theme"] = False
                 self._changed()
-                return dict(self.settings)
+                return {k: v for k, v in self.settings.items() if guest_keys is None or k in guest_keys}
             if action == "host_playback" and payload.get("op") in (None, "state"):
                 return portal_host_playback.state({})
             if action == "host_folders" and payload.get("op") in (None, "state"):

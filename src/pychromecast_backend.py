@@ -129,16 +129,32 @@ def _metadata_summary(metadata: object) -> dict:
     return summary
 
 
-def _stream_volume(media: Any, volume: dict) -> bool:
-    """Set this stream's own volume (media namespace SET_VOLUME), leaving the receiver's
-    master volume alone. False when there is no live media session that supports it."""
+def _stream_volume(media: Any, volume: dict, timeout: float) -> bool:
+    """Set this stream's own volume or mute (media namespace SET_VOLUME), leaving the
+    receiver's master alone. False, so the caller uses the master, when there is no live
+    media session that supports it or the receiver refuses the request.
+
+    The request must name the media session, and only the receiver's reply shows that it
+    was taken: an unanswered one raises and is reported as a failed command."""
     status = getattr(media, "status", None)
-    if status is None or getattr(status, "media_session_id", None) is None:
+    session = getattr(status, "media_session_id", None)
+    supported = "supports_stream_mute" if "muted" in volume else "supports_stream_volume"
+    if session is None or not getattr(status, supported, False):
         return False
-    if not getattr(status, "supports_stream_volume", False):
-        return False
-    media.send_message({"type": "SET_VOLUME", "volume": volume}, inc_session_id=True)
-    return True
+    done = threading.Event()
+    replies: list = []
+
+    def answered(*result: Any) -> None:  # 14 passes (sent, reply); 13 passes the reply alone
+        reply = result[-1] if result and isinstance(result[-1], dict) else {}
+        replies.append((result[0] is not False if result else False, reply))
+        done.set()
+
+    media.send_message({"type": "SET_VOLUME", "mediaSessionId": session, "volume": volume},
+                       inc_session_id=True, callback_function=answered)
+    if not done.wait(timeout):
+        raise TimeoutError("receiver did not answer SET_VOLUME")
+    sent, reply = replies[0]
+    return sent and reply.get("type") == "MEDIA_STATUS"
 
 
 def _cast_options(args: tuple[str, ...]) -> tuple[str, str, str]:
@@ -611,11 +627,11 @@ class PyChromecastBackend:
                 _media_call(media.seek, float(args[1]), timeout=timeout)
             elif action == "volume" and len(args) > 1:
                 level = max(0.0, min(1.0, float(args[1]) / 100.0))
-                if not _stream_volume(media, {"level": level}):
+                if not _stream_volume(media, {"level": level}, timeout):
                     _media_call(cast.set_volume, level, timeout=timeout)  # receiver master fallback
             elif action == "volumemute" and len(args) > 1:
                 muted = args[1].lower() == "true"
-                if not _stream_volume(media, {"muted": muted}):
+                if not _stream_volume(media, {"muted": muted}, timeout):
                     _media_call(cast.set_volume_muted, muted, timeout=timeout)
             elif action == "subs":
                 if len(args) > 1 and args[1] == "-n":

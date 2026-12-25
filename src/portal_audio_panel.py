@@ -702,8 +702,7 @@ def panel_html() -> str:
         f'<section class="audio-later" aria-labelledby="audioLaterHeading"><h3 id="audioLaterHeading">Not in the browser yet</h3>'
         f'<p>Built into SmoothCast, but without a control on this page so far.</p><ul>{later}</ul></section>'
         '</details>'
-        '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are set on the SmoothCast computer. '
-        'Open this page there to change them.</p>'
+        '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are loading from the SmoothCast computer.</p>'
         '<small id="audioShapingStatus" class="audio-status" role="status" aria-live="polite"></small>'
         '</section>') + SCRIPT)
 
@@ -736,6 +735,8 @@ SCRIPT = r"""<script>
   const shaping=get("audioShaping"),guest=get("audioShapingGuest"),status=get("audioShapingStatus");
   const text=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value};
   const flag=(node,name,value)=>{if(node&&node[name]!==value)node[name]=value};
+  // Guests share the sound controls while the rest of host settings stays hidden.
+  const audioOpen=gate=>!!gate&&(!gate.hidden||gate.dataset?.guestAudio==="1");
   const usable=node=>!!node&&!node.disabled&&!node.closest("[hidden]");
   function fire(node,type){node.dispatchEvent(new Event(type,{bubbles:true}))}
   function sync(){
@@ -777,7 +778,7 @@ SCRIPT = r"""<script>
     meter.dataset.state=!metered?"unavailable":silent?"silent":"live";
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?(silent?"Silence":reading):"No level reading yet");
-    const host=get("hostSettingsControls"),open=!!host&&!host.hidden;
+    const host=get("hostSettingsControls"),open=audioOpen(host);
     flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(get("audioShapingAdvanced"),"hidden",!open);flag(guest,"hidden",open);
     if(open){
       for(const mine of mirrors){
@@ -808,7 +809,7 @@ SCRIPT = r"""<script>
       text(power,on?"EQ on":"EQ off");
     }
     for(const node of panel.querySelectorAll("[data-tip]")){
-      const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?"no live stream or source yet.":"only the SmoothCast computer can change this."):base;
+      const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?"no live stream or source yet.":"waiting for the SmoothCast computer."):base;
       if(node.title!==want)node.title=want;
     }
     syncTone();
@@ -994,7 +995,7 @@ SCRIPT = r"""<script>
   function eqEditable(){
     const host=get("hostSettingsControls"),realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
     const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
-    return shown()&&!eqSnapshotBusy&&!!host&&!host.hidden&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
+    return shown()&&!eqSnapshotBusy&&audioOpen(host)&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
       !!pick&&!pick.disabled&&!!box&&!box.disabled&&!shaping.hidden;
   }
   function syncEqEditor(){
@@ -1260,7 +1261,7 @@ SCRIPT = r"""<script>
   }
   function presetUsable(){
     const host=get("hostSettingsControls"),profile=get("hostSetting-audio"),preset=get("hostSetting-compressor_preset");
-    return shown()&&!!host&&!host.hidden&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
+    return shown()&&audioOpen(host)&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
   }
   function choosePreset(value){
     const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
@@ -1421,7 +1422,7 @@ SCRIPT = r"""<script>
   for(const range of ranges){
     const box=()=>get(range.dataset.audioRange),knob=get(range.dataset.audioRange+"-knob");
     const real=()=>get(box()?.dataset.audioMirror);
-    const authorized=()=>shown()&&!!get("hostSettingsControls")&&!get("hostSettingsControls").hidden&&
+    const authorized=()=>shown()&&audioOpen(get("hostSettingsControls"))&&
       !!box()&&!box().disabled&&!!real()&&!real().disabled;
     // Dragging previews the number; only letting go saves, so one drag is one write.
     range.addEventListener("input",()=>{const b=box();if(b&&!b.disabled)b.value=range.value;rotaries.get(range)?.paint()});
@@ -1487,7 +1488,7 @@ SCRIPT = r"""<script>
     request();
   });
   for(const mine of mirrors)mine.addEventListener("change",()=>{
-    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!host||host.hidden||!theirs||theirs.disabled)return;
+    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!audioOpen(host)||!theirs||theirs.disabled)return;
     if(mine.type==="checkbox")theirs.checked=mine.checked;else theirs.value=mine.value;
     fire(theirs,"change");request();
   });

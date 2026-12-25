@@ -1148,21 +1148,41 @@ def test_explicitly_disconnected_receiver_rejects_commands_until_reconnect():
         backend.close()
 
 
-def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+def _stream_receiver(reply):
     cast = FakeCast()
     cast.status = SimpleNamespace(volume_level=0.9, volume_muted=False, app_id="CC1AD845")
-    cast.media_controller.status.supports_stream_volume = True
+    status = cast.media_controller.status
+    status.media_session_id, status.supports_stream_volume, status.supports_stream_mute = 7, True, True
     sent = []
-    cast.media_controller.send_message = lambda data, **kw: sent.append((data, kw))
+
+    def send_message(data, *, inc_session_id=False, callback_function=None):
+        sent.append(data)
+        callback_function(True, reply)
+
+    cast.media_controller.send_message = send_message
     backend, _browser = discovered_backend([cast])
     backend.scan(timeout=0)
+    return cast, backend, sent
+
+
+def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+    cast, backend, sent = _stream_receiver({"type": "MEDIA_STATUS"})
     assert backend.command("Living Room", "volume", "25") == (True, "")
     assert backend.command("Living Room", "volumemute", "true") == (True, "")
-    assert sent == [({"type": "SET_VOLUME", "volume": {"level": 0.25}}, {"inc_session_id": True}),
-                    ({"type": "SET_VOLUME", "volume": {"muted": True}}, {"inc_session_id": True})]
+    # A receiver ignores a media command that does not name the media session.
+    assert sent == [{"type": "SET_VOLUME", "mediaSessionId": 7, "volume": {"level": 0.25}},
+                    {"type": "SET_VOLUME", "mediaSessionId": 7, "volume": {"muted": True}}]
     assert cast.volume_calls == []                      # receiver master untouched
     info = backend.info("Living Room")
     assert info["volume_level"] == 0.6 and info["master_volume_level"] == 0.9
+
+
+def test_volume_and_mute_refused_on_the_stream_still_reach_the_receiver():
+    cast, backend, _sent = _stream_receiver({"type": "INVALID_REQUEST"})
+    assert backend.command("Living Room", "volume", "25") == (True, "")
+    assert backend.command("Living Room", "volumemute", "true") == (True, "")
+    assert cast.volume_calls[0][0] == 0.25
+    assert cast.volume_calls[1][:2] == ("mute", True)
 
 
 def test_volume_falls_back_to_receiver_without_stream_volume():

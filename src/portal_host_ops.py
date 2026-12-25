@@ -51,6 +51,19 @@ def require_host(server: object, session_key: object, message: str) -> None:
         raise PortalRequestError(403, message)
 
 
+def authorise_settings(server: object, session_key: object, operation: str,
+                       payload: dict) -> frozenset[str] | None:
+    """None for the host. A guest may write one audio control and nothing else; the
+    result then names the only keys the reply may carry back to them."""
+    check = getattr(server, "session_key_is_host", None)
+    if (operation == "settings_update" and session_key is not None and check is not None
+            and not check(session_key) and "settings" not in payload
+            and isinstance(payload.get("key"), str) and payload["key"] in settings_catalog.AUDIO_KEYS):
+        return settings_catalog.AUDIO_KEYS
+    require_host(server, session_key, HOST_ONLY_SETTINGS)
+    return None
+
+
 def settings_read(cfg: dict) -> dict[str, object]:
     return settings_catalog.host_setting_values(cfg)
 
