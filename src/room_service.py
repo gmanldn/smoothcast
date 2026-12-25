@@ -249,6 +249,12 @@ class RoomService:
                 return self._reject("unknown_kind")
         return {"ok": result.ok, "reason": result.reason, "duplicate": result.duplicate, "revision": revision}
 
+    def forget_successor(self, item: str) -> None:
+        """A new cast of a removed item starts afresh: its old neighbour does not follow."""
+        with self._lock:
+            if item not in self._queue_paths():
+                self.successors.forget(item)
+
     def submit_queue(self, command_id: str, kind: str, *args,
                      expected_revision: int | None = None) -> tuple:
         """Submit a queue edit through the authoritative room backend."""
