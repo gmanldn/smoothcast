@@ -20,7 +20,7 @@ def registry(tmp_path):
 
 
 def raw_record(reg, data):
-    reg.path.parent.mkdir(parents=True, exist_ok=True)
+    reg.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     reg.path.write_bytes(data)
     if os.name != "nt":
         reg.path.chmod(0o600)
@@ -104,6 +104,11 @@ def test_untrusted_record_cannot_grant_endpoint_authority(tmp_path, field, value
 def test_private_storage_refuses_permissions_and_links(tmp_path):
     reg = registry(tmp_path)
     reg.replace((entry(),))
+    reg.path.parent.chmod(0o755)
+    assert not reg.still_enrolled(entry().endpoint)
+    with pytest.raises(OSError):
+        reg.replace(())
+    reg.path.parent.chmod(0o700)
     reg.path.chmod(0o644)
     assert not reg.still_enrolled(entry().endpoint)
     with pytest.raises(OSError):
