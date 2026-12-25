@@ -79,6 +79,17 @@ def started_since(video: str, info: dict | None, baseline: dict | None) -> bool:
                 and (current != session(baseline) or (baseline or {}).get("player_state") not in busy))
 
 
+def ours_to_close(info: dict, video: str, baseline: dict | None, seen) -> bool | None:
+    """For a Stop after the send: True close the app, False someone else's, None not yet."""
+    shown = shown_video(info) if info.get("app_id") == APP else ""
+    if shown and shown not in (video, shown_video(baseline or {})):
+        return False  # someone else's video
+    if not started_since(video, info, baseline):
+        return None
+    # Seen loading: only that app session.
+    return seen is None or session(info)[:2] == seen[:2]
+
+
 def _send(cast, video: str) -> None:
     from pychromecast.quick_play import quick_play
 

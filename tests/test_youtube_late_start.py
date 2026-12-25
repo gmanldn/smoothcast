@@ -45,6 +45,9 @@ def _stopped_before_buffering(monkeypatch, before=None):
     def silent(cast, video):
         send(cast, video)
         tv[0] = before
+        port.silent_sends.append(video)
+
+    port.silent_sends = []
 
     monkeypatch.setattr(yt, "launch", functools.partial(yt.launch.func, send=silent))
     tv[0] = before
@@ -96,7 +99,7 @@ def test_a_new_load_ends_the_watch(monkeypatch):
 def test_play_again_after_stop_is_not_closed_by_the_old_watch(monkeypatch):
     owner, port, tv, quits = _stopped_before_buffering(monkeypatch)
     assert owner.handle("play", {"media": yt.item(VIDEO)})["accepted"]
-    _until(lambda: port._youtube_sent is not None)  # the old watch is over by the send
+    _until(lambda: len(port.silent_sends) == 2)  # the old watch is over by the send
     tv[0] = _info("PLAYING")
     _until(lambda: not owner.loading())
     _settle()
