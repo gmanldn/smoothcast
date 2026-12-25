@@ -1248,6 +1248,18 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                       field.bottom<=submit.top+1);
                 }""")
                 link.fill("https://youtu.be/abcdefghijk")
+                dismiss = page.locator("#linkDismiss")
+                expect(dismiss).to_be_visible()
+                assert dismiss.bounding_box()["height"] >= 44
+                dismiss.click()
+                expect(page.locator("#linkAcquisition")).to_be_hidden()
+                expect(opener).to_be_focused()
+                assert page.evaluate("location.hash") == "#queuePanel"
+                expect(page.locator("#openLinkAcquisition")).to_have_attribute("aria-expanded", "false")
+                opener.click()
+                page.locator("#openLinkAcquisition").click()
+                expect(link).to_be_visible()
+                expect(link).to_have_value("https://youtu.be/abcdefghijk")
                 picker = page.locator("#videoFile")
                 picker.set_input_files({"name": "draft.mp4", "mimeType": "video/mp4",
                                         "buffer": b"review only"})

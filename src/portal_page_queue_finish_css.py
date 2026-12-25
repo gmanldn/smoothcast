@@ -175,3 +175,16 @@ CSS += r"""
   #queueAddDialog #queueAddCancel{display:block;width:auto;min-width:8rem;margin-left:auto}
 }
 """
+
+# Owner #9376: reversible, draft-preserving disclosure.
+CSS += r"""
+#queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:minmax(0,1fr) auto}
+#queuePanel #linkAcquisition>#linkHeading{grid-column:1;grid-row:1}
+#queuePanel #linkAcquisition>#linkDismiss{grid-column:2;grid-row:1;min-width:44px;min-height:44px;margin:0;padding:var(--sc-space-xs) var(--sc-space-sm)}
+#queuePanel #linkAcquisition>#linkAvailability{grid-column:1/-1;grid-row:2}
+@container queue-pane (min-width:820px) and (min-width:52rem){
+  #queuePanel #queueContribution>#linkAcquisition:not([hidden]){grid-template-columns:auto minmax(0,1fr) auto}
+  #queuePanel #linkAcquisition>#linkAvailability{grid-column:2;grid-row:1}
+  #queuePanel #linkAcquisition>#linkDismiss{grid-column:3}
+}
+"""

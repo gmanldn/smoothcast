@@ -224,7 +224,10 @@ def test_stream_health_is_wired_to_the_primary_player():
     page = PORTAL.read_text(encoding="utf-8")
     assert page.index('id="playback"') < page.index('id="quickCastCard"') < page.index('id="streamHealth"')
     player = page[page.index('id="playback"'):page.index("</section>", page.index('id="playback"'))]
-    assert 'id="streamHealth"' in player and 'id="quickCastCard"' in player
+    assert 'id="streamHealth"' not in player and 'id="quickCastCard"' in player
+    mesh = page[page.index('<section id="meshPanel"'):]
+    assert mesh.count('id="streamHealth"') == 1
+    assert 'href="#meshStreamDiagnostics"' in player
     script = portal_page_js.JS
     assert "renderStreamHealth(s.stream_health);" in script
     for ident in ("healthThroughput", "healthLatency", "healthDecoder", "healthSegments",

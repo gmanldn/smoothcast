@@ -86,6 +86,42 @@ def test_single_pane_ownership_across_widths_route_history_and_resize():
                         f"() => document.getElementById('dashboard').getAttribute('data-room-blade') === '{pane}'")
                     _assert_owns(page, pane, label)
 
+            # Owner #9386: the lower Live controls reflow without duplicating
+            # diagnostics. The same status nodes remain reachable via Mesh.
+            for width in (390, 1280):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.locator('#dashboard > nav a[href="#homePanel"]').click()
+                page.wait_for_function(
+                    "() => document.getElementById('dashboard').dataset.roomBlade === 'homePanel'")
+                footer = page.locator("#homeFooter")
+                cards = footer.locator(":scope > details")
+                assert cards.count() == 3
+                boxes = [card.bounding_box() for card in cards.all()]
+                assert all(box and box["height"] <= 60 for box in boxes), boxes
+                if width == 1280:
+                    assert abs(boxes[0]["y"] - boxes[2]["y"]) <= 1, boxes
+                else:
+                    assert boxes[0]["y"] < boxes[2]["y"], boxes
+                assert page.locator("#streamHealth").is_hidden()
+                assert page.locator("#activityLog").is_hidden()
+                page.locator("#nowMore > summary").click()
+                page.locator("#liveDiagnosticsLink").click()
+                page.wait_for_function(
+                    "() => document.getElementById('dashboard').dataset.roomBlade === 'meshPanel'")
+                _assert_owns(page, "meshPanel", f"diagnostics {width}")
+                assert page.locator("#meshStreamDiagnostics").is_visible()
+                page.locator("#streamHealth > summary").click()
+                assert page.locator("#healthThroughput").is_visible()
+                assert page.locator("#healthRecoveries").is_visible()
+                page.locator("#meshPlaybackActivity > summary").click()
+                assert page.locator("#meshPlaybackActivity").evaluate("el => el.open")
+                assert page.locator("#activityLog").count() == 1
+                page.locator("#streamHealth > summary").click()
+                page.locator("#meshPlaybackActivity > summary").click()
+                page.locator('#dashboard > nav a[href="#homePanel"]').click()
+                if page.locator("#nowMore").evaluate("el => el.open"):
+                    page.locator("#nowMore > summary").click()
+
             # Hash route, then browser back/forward, then an unknown hash falls back to Home.
             page.set_viewport_size({"width": 1280, "height": 900})
             page.evaluate("location.hash = '#meshPanel'")
