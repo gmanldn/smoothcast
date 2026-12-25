@@ -65,7 +65,7 @@ def render() -> str:
         rows.append("| " + label + " | " + " | ".join(verdicts) + " |")
     rows.extend([
         "",
-        "Generated from 48 synthetic sources and 6 fake receiver profiles.",
+        f"Generated from {len(media_matrix.SHAPES)} synthetic sources and {len(names)-1} fake receiver profiles.",
         "Regenerate: `python3 scripts/ci/render_playback_matrix.py --write`.",
         "Verify: `python3 scripts/ci/render_playback_matrix.py --check`.",
         "",
