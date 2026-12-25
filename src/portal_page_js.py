@@ -1022,7 +1022,9 @@ function renderQueue(items,revision=queueRevision){
       renderQueue(queueState,queueRevision);
       const total=Math.max(queueState.length,queueTotal);
       const shown=Math.min(queueLimit,queueState.length);
-      const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+      // The playing item stays listed but is not waiting for its turn.
+      const waiting=total-(queueState.some(item=>String(item.id)===queuePlayingId)?1:0);
+      const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
       $("queueCount").textContent=countText;
       queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
@@ -1853,7 +1855,9 @@ function renderSharedQueue(s){
   const total=Number.isSafeInteger(s.queue_total)?Math.max(rows.length,s.queue_total):rows.length;
   queueTotal=total;
   const shown=Math.min(typeof queueLimit==="number"?queueLimit:100,rows.length);
-  const text=rows.length?(shown<total?`${shown} of ${total} shown`:`${total} waiting`):"";
+  // The playing item stays listed but is not waiting for its turn.
+  const waiting=total-(rows.some(item=>String(item.id)===queuePlayingId)?1:0);
+  const text=rows.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
   const count=$("queueCount"),clear=$("clearQueue");
   if(count&&count.textContent!==text)count.textContent=text;
   const empty=!rows.length;
@@ -2348,9 +2352,10 @@ function renderGlance(room){
 }
 function renderGlanceQueue(items,total){
   const link=$("glanceQueue");if(!link)return;
-  const rows=Array.isArray(items)?items:[],first=rows[0];
+  const all=Array.isArray(items)?items:[],playing=typeof queuePlayingId==="string"?queuePlayingId:null;
+  const rows=all.filter(item=>playing===null||String(item?.id)!==playing),first=rows[0];
   const title=first&&typeof first.title==="string"&&first.title.trim()?first.title.trim():"Media";
-  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,rows.length):rows.length)-1);
+  const more=Math.max(0,(Number.isSafeInteger(total)?Math.max(total,all.length):all.length)-(all.length-rows.length)-1);
   const text=rows.length?(title+(more?` · +${more} more`:"")):"Nothing waiting";
   const label=rows.length?`Up Next: ${title}${more?`, ${more} more waiting`:""}. Open queue`:"Up Next is empty. Open queue";
   if(link.textContent!==text)link.textContent=text;
