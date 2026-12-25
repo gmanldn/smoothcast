@@ -27,7 +27,7 @@ _GROUPS = {
                "link_jobs_playback", "link_jobs_inspect", "pool", "pool_action", "network",
                "share_create", "share_pull", "share_pull_pause", "share_pull_status",
                "survey", "survey_prefs", "settings", "settings_shared", "settings_update", "magnet_settings",
-               "magnet_settings_update", "find_watch", "find_suggest", "find_links", "tmdb_settings", "tmdb_settings_update", "state_import",
+               "magnet_settings_update", "find_watch", "find_suggest", "find_links", "tmdb_settings", "tmdb_settings_update", "torznab_settings", "torznab_settings_update", "state_import",
                "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",
                "screen_delete", "sender", "sender_session", "external_identify",

@@ -25,7 +25,7 @@ def _read_key():
         return getpass("Local indexer API key (hidden): ")
 
 
-def _change(entries, action, target):
+def change(entries, action, target):
     matches = [entry for entry in entries if _identity(entry.endpoint) == _identity(target)]
     if action == "enrol":
         if matches:
@@ -61,7 +61,7 @@ def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
             target = LocalEndpoint(args.service, args.indexer, args.port, "0" * 16)
             if args.action in ("enrol", "rotate"):
                 target = LocalEndpoint(args.service, args.indexer, args.port, read_key())
-            registry.edit(lambda current: _change(current, args.action, target))
+            registry.edit(lambda current: change(current, args.action, target))
         print(json.dumps(registry.summary(), indent=2), file=out)
         return 0
     except (KeyboardInterrupt, EOFError, GetPassWarning):
