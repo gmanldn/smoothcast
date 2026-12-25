@@ -15,13 +15,13 @@ import portal_video_guide as guide
 
 STYLE = r"""<style>
 #videoPanel .video-jump{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center;margin:0 0 var(--sc-space-sm);padding:var(--sc-space-xs) 0;background:var(--bg)}
-#videoPanel .video-jump button{min-height:36px;padding:0 var(--sc-space-sm);border-radius:var(--sc-radius-pill);font-size:.8rem}
-#videoPanel .video-jump input{flex:1 1 9rem;min-width:0;min-height:36px;margin:0}
+#videoPanel .video-jump button{min-height:44px;padding:0 var(--sc-space-sm);border-radius:var(--sc-radius-pill);font-size:.8rem}
+#videoPanel .video-jump input{flex:1 1 9rem;min-width:0;min-height:44px;margin:0}
 #videoPanel .video-group{min-width:0;margin:0 0 var(--sc-space-sm);padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md);background:var(--card)}
 #videoPanel .video-group>.video-group-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--sc-space-xs) var(--sc-space-sm);margin-bottom:var(--sc-space-xs)}
 #videoPanel .video-group-head h3{margin:0;font-size:1rem}
 #videoPanel .video-group-head p{flex:1 1 12rem;margin:0;color:var(--muted);font-size:.78rem}
-#videoPanel .video-fold{min-height:32px;min-width:32px;padding:0 var(--sc-space-xs);font-size:.78rem}
+#videoPanel .video-fold{min-height:44px;min-width:44px;padding:0 var(--sc-space-xs);font-size:.78rem}
 #videoPanel .video-group[data-folded]>:not(.video-group-head){display:none}
 #videoPanel .video-group .video-card,#videoPanel .video-group .video-adjustments{margin:0;padding:0;border:0;background:none}
 #videoPanel .video-group .video-groups{columns:auto;margin:0}
