@@ -466,6 +466,8 @@ const document={createElement:()=>new Element(),activeElement:null};
 const input=$("findInput"),search=$("magnetSearch"),panel=$("magnetResultsPanel"),status=$("magnetSearchStatus"),out=$("magnetResults");
 let csrf="paired",linkCapabilities={magnet_search:true,magnet:true},linkStorageAvailable=true,calls=[],fail=true,refreshes=0;
 const clock=()=>"90 seconds",groupOpen={},kindFilter="",lastStatus="",staleNote="";
+// Harvest follow-ups (#9183) wait up to minutes: record them so a test fires them itself.
+const timers=[],setTimeout=(fn,ms)=>timers.push({fn,ms}),clearTimeout=()=>{};
 async function refresh(){refreshes++}
 async function post(url,body){calls.push({url,body});if(fail){fail=false;throw Error("response lost")}return {message:"Download accepted; Up Next updates when ready"}}
 async function postMagnetStream(){return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}}
@@ -521,6 +523,26 @@ async function rejoinForSearch(){rejoined++;csrf="rejoined";return true}
   assert.equal(rejoined,1);assert.equal(sent,2);
   assert.equal(out.querySelectorAll(".queue-item").length,1);
   assert.doesNotMatch(status.textContent,/Rejoining|Session expired/);
+})().catch(error=>{console.error(error);process.exitCode=1});
+""")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
+def test_automatic_further_passes_end_when_the_server_reports_no_harvest():
+    """#9631: one submission must stop asking by itself, and keep its rows."""
+    _run_find(r"""
+let sent=0;
+postMagnetStream=async()=>{sent++;
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
+//SOURCE
+(async()=>{
+  const settle=async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve))};
+  search.listeners.click[0]();await settle();
+  const waits=[];
+  while(timers.length&&waits.length<30){const next=timers.shift();waits.push(next.ms);next.fn();await settle()}
+  assert.deepEqual(waits,[8000,30000,30000,30000,30000]);
+  assert.equal(sent,6);assert.equal(timers.length,0,"nothing left scheduled");
+  assert.equal(out.querySelectorAll(".queue-item").length,1);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """)
 
