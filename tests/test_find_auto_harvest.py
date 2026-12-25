@@ -23,9 +23,15 @@ harvestOn(job,{});run();                       // the first answer always asks o
 assert.equal(pending.pass,1);assert.equal(drains,1);
 const more={harvest:{more:true,progress:true}};
 pending=null;harvestOn({...job,pass:1},more);run();assert.equal(pending.pass,2);
-for(const harvest of [{more:false,progress:true},{more:true,progress:false}])harvestOn({...job,pass:2},{harvest});
+harvestOn({...job,pass:2},{harvest:{more:false,progress:true}});
 harvestOn({...job,pass:harvestPassLimit},more);
-assert.equal(timers.length,0);                 // exhausted, cooling down or at the limit
+assert.equal(timers.length,0);                 // exhausted or at the limit
+// A cooldown (no progress) or a refused pass (no harvest at all) is retried, a bounded number of times.
+for(const response of [{harvest:{more:true,progress:false}},{}]){
+  let next={...job,pass:1},tries=0;
+  for(;;){pending=null;if(!harvestOn(next,response))break;run();next=pending;tries++}
+  assert.equal(tries,harvestRetryLimit);
+}
 pending=null;harvestOn(job,{});generation=2;run();assert.equal(pending,null);  // a new search wins
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)
@@ -49,6 +55,23 @@ const fetch=async(url,options)=>{bodies.push(JSON.parse(options.body));
   await postMagnetStream({q:"open film"},undefined,()=>{},true);
   assert.deepEqual(bodies,[{q:"open film"},{q:"open film",more:true}]);
 })().catch(error=>{console.error(error);process.exitCode=1});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_the_coverage_note_says_resting_and_counts_oversize_torrents():
+    js = portal_page_js.JS
+    start = js.index("  function coverageNote(response){")
+    helper = js[start:js.index("  // #8070: identified-kind chip", start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+""" + helper + r"""
+const note=coverageNote({unavailable_sources:["archive"],harvest:{sources:{archive:"cooling"},too_large:2}});
+assert.match(note,/Internet Archive resting after errors/);
+assert.doesNotMatch(note,/unavailable/);
+assert.match(note,/2 torrents over the 2 GiB download limit/);
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr

@@ -4406,14 +4406,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // #9183: one submission keeps checking the reviewed sources by itself. Bounded;
   // stops when a pass finds nothing left or makes no progress (cooldown), and on any new search.
   const harvestPassLimit=20,harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
+  const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
   let shownResults=[];
   function harvestOn(job,response){
     const harvest=response.harvest;
-    if((job.pass||0)>=harvestPassLimit||(job.pass&&!(harvest?.more&&harvest.progress)))return;
+    const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
+    if((job.pass&&harvest&&!harvest.more)||(job.pass||0)>=harvestPassLimit||idle>harvestRetryLimit)return false;
     setTimeout(()=>{
       if(job.generation!==generation||csrf!==job.session||busy||pending)return;
-      pending={...job,pass:(job.pass||0)+1};void drain();
-    },harvestPauseMs);
+      pending={...job,pass:(job.pass||0)+1,idle};void drain();
+    },idle?harvestRetryMs:harvestPauseMs);
+    return true;
   }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
@@ -4863,7 +4866,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
     const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
-    const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
+    const cooling=id=>response.harvest?.sources?.[id]==="cooling";
+    const resting=sources.filter(([id])=>cooling(id)).map(([,name])=>name);
+    const oversize=response.harvest?.too_large>0?response.harvest.too_large:0;
+    const names=sources.filter(([id])=>unavailable.includes(id)&&!cooling(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
@@ -4874,6 +4880,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
+      resting.length?"Incomplete search: "+resting.join(" and ")+" resting after errors. Other sources may have more results.":"",
+      oversize?oversize+(oversize===1?" torrent":" torrents")+" over the 2 GiB download limit not listed.":"",
       limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
       response.indexer_coverage==="unavailable"?"Enrolled local indexer checks unavailable.":
         response.indexer_coverage==="incomplete"?"Enrolled local indexer checks incomplete.":
@@ -5127,7 +5135,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }finally{restore()}
     }catch(err){
       if(job.pass&&err?.status!==401){  // the rows already found stay; say that checking stopped
-        if(current()){searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+" Further checking stopped: "+(err.message||"search unavailable.");applyKind()}
+        if(current()){const again=[429,502,503,504].includes(err?.status)&&harvestOn(job,{});searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+(again?" Further checking will retry: ":" Further checking stopped: ")+(err.message||"search unavailable.");applyKind()}
         return;
       }
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){

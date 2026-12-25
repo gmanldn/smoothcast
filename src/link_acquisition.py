@@ -83,6 +83,40 @@ _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
 _MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
+# A continuation pass holds that slot without anybody waiting on it, so a new
+# search asks it to finish early instead of being refused.
+_SLOT_HELD_BY_CONTINUATION = threading.Event()
+_SEARCH_WAITING = threading.Event()
+SEARCH_YIELD_SECONDS = 6  # one sandboxed fetch; stays inside the mesh bridge's bound
+
+
+def search_waiting() -> bool:
+    return _SEARCH_WAITING.is_set()
+
+
+def _take_search_slot(continuation: bool, cancelled=lambda: False) -> None:
+    taken = _MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    if not taken and not continuation and _SLOT_HELD_BY_CONTINUATION.is_set():
+        _SEARCH_WAITING.set()
+        try:
+            until = time.monotonic() + SEARCH_YIELD_SECONDS
+            while not taken and not cancelled() and time.monotonic() < until:
+                taken = _MAGNET_SEARCH_SLOT.acquire(timeout=0.1)
+        finally:
+            _SEARCH_WAITING.clear()
+    if not taken:
+        raise LinkError(429, "Magnet search is busy. Try again shortly.")
+    if continuation:
+        _SLOT_HELD_BY_CONTINUATION.set()
+    else:
+        _SLOT_HELD_BY_CONTINUATION.clear()
+
+
+def _release_search_slot() -> None:
+    _SLOT_HELD_BY_CONTINUATION.clear()
+    _MAGNET_SEARCH_SLOT.release()
+
+
 _MAGNET_CACHE = magnet_cache.Cache()
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
@@ -1145,10 +1179,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None, *, observe=None, cached=None,
                             on_source=None, adapters=None, result_cap=None,
-                            indexer_registry=None) -> list[dict]:
+                            indexer_registry=None, continuation=False) -> list[dict]:
     """Search concurrently, optionally reporting bounded rows on the request thread."""
-    if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
-        raise LinkError(429, "Magnet search is busy. Try again shortly.")
+    _take_search_slot(continuation, cancelled)
     scope = None
     futures = {}
     try:
@@ -1325,7 +1358,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         # worker has actually stopped. Callbacks also cover queued cancellation.
         outstanding = list(futures.values())
         if not outstanding:
-            _MAGNET_SEARCH_SLOT.release()
+            _release_search_slot()
         else:
             release_lock = threading.Lock()
             remaining_workers = len(outstanding)
@@ -1335,7 +1368,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 with release_lock:
                     remaining_workers -= 1
                     if remaining_workers == 0:
-                        _MAGNET_SEARCH_SLOT.release()
+                        _release_search_slot()
 
             for future in outstanding:
                 future.cancel()
