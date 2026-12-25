@@ -436,3 +436,73 @@ def test_an_indexer_only_row_comes_through_the_real_find_search_and_http(monkeyp
             server.shutdown()
     assert [row["id"] for row in rows] == [A]
     assert asked[1]["cat"] == ["2000"] and asked[1]["q"] == ["open film"]
+
+
+def _hanging_pair(monkeypatch):
+    """A healthy indexer and one which, when told to, holds a request past our budget."""
+    import torznab_search as a
+    from torznab_transport import LocalEndpoint, RequestFailed
+
+    monkeypatch.setattr(a, "_cooling", {})
+    hung, good = (LocalEndpoint("prowlarr", n, 9696, "x" * 32) for n in ("1", "2"))
+    state = {"now": 0.0, "hang": True, "cancel": False, "cancelled": False, "calls": []}
+
+    class Registry:
+        def active(self):
+            return hung, good
+
+    class Catalogue:
+        def search(self, query, **_):
+            return [{"id": A, "provider": "archive", "title": "Open film"}]
+
+    def fetch(self, params, max_bytes, cancelled, deadline):
+        state["calls"].append(self.indexer)
+        if self == hung and state["hang"]:
+            state["now"], state["cancelled"] = deadline, state["cancel"]
+            raise RequestFailed("request")
+        return CAPS if params["t"] == "caps" else feed([item(A)])
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+
+    def ask(at, budget=20):
+        state.update(now=at, cancelled=False)
+        state["calls"].clear()
+        result = a.search_enrolled_catalogues(
+            "Open film", Registry(), (hung, good), Catalogue(), lambda: {"archive": True, "result_limit": 8},
+            lambda: state["cancelled"], at + budget, clock=lambda: state["now"])
+        return result, "1" in state["calls"]
+
+    return state, ask
+
+
+def test_an_indexer_which_keeps_outrunning_our_budget_is_rested(monkeypatch):
+    _, ask = _hanging_pair(monkeypatch)
+    assert ask(0)[1]
+    result, asked = ask(100)  # one overrun alone does not rest it
+    assert asked and result.rows
+    result, asked = ask(120)  # two in a row do; the healthy one still answers
+    assert not asked and result.rows and not result.complete
+    assert ask(160)[1]  # asked again after the rest
+    assert not ask(229)[1]  # still hanging: rested again, and for longer (60s, not 30s)
+
+
+def test_an_answer_between_overruns_starts_the_count_again(monkeypatch):
+    state, ask = _hanging_pair(monkeypatch)
+    ask(0)
+    state["hang"] = False
+    ask(100)
+    state["hang"] = True
+    ask(200)
+    assert ask(220)[1]
+
+
+def test_cancelled_or_unfairly_short_requests_are_not_overruns(monkeypatch):
+    state, ask = _hanging_pair(monkeypatch)
+    state["cancel"] = True
+    ask(0)
+    ask(100)
+    assert ask(120)[1]
+    state["cancel"] = False
+    ask(200, budget=2)  # each indexer's share is too small to judge it by
+    ask(300, budget=2)
+    assert ask(320)[1]
