@@ -17,8 +17,12 @@ import settings_catalog
 
 
 class _HostServer:
-    def __init__(self, is_host=True):
+    def __init__(self, is_host=True, capabilities=("room:write",)):
         self.is_host = is_host
+        self.capabilities = set(capabilities)
+
+    def session_key_has_capability(self, _key, capability):
+        return capability in self.capabilities
 
     @staticmethod
     def session_key_active(_key):
@@ -456,6 +460,20 @@ def test_guest_writes_every_audio_control_and_nothing_else():
             window._portal_handle(operation, {"_portal_auth_key": key, **payload})
         assert refused.value.status == 403, (operation, payload)
     assert len(window.saved) == writes
+
+
+@pytest.mark.parametrize("server", [
+    _HostServer(False, capabilities=("room:read",)),
+    SimpleNamespace(session_key_active=lambda _key: True, session_key_is_host=lambda _key: False),
+], ids=["without-room-write", "cannot-check-capability"])
+def test_guest_audio_write_needs_room_write(server):
+    window = _window(is_host=False)
+    window._portal = SimpleNamespace(server=server)
+    with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+        window._portal_handle("settings_update", {
+            "_portal_auth_key": "a" * 64, "key": "eq_bypass", "value": True,
+        })
+    assert refused.value.status == 403 and not window.saved
 
 
 def test_the_guest_audio_keys_are_exactly_the_audio_group_and_the_page_knows_them_all():

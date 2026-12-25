@@ -1757,8 +1757,7 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             self.connection.settimeout(previous)
 
-    def _authorized(self, path: str, method: str, *, csrf: bool = False,
-                    capability: str | None = None) -> bool:
+    def _authorized(self, path: str, method: str, *, csrf: bool = False) -> bool:
         """Authorize a request against the route's declared capability.
 
         Combines authentication (session cookie + CSRF when required) with the
@@ -1770,7 +1769,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authenticated(csrf=csrf):
             self._session_rejected(csrf)
             return False
-        capability = capability or api_spec.required_capability(path, method)
+        capability = api_spec.required_capability(path, method)
         if capability is not None:
             participant = self.server.session_participant(self._cookie_token())
             if participant is None:
@@ -2215,9 +2214,7 @@ class _Handler(BaseHTTPRequestHandler):
         # token is refused (403) before it can spend the host's mutation budget (#3148).
         delegated_guards = {"screen_create", "screen_command"}
         if route.auth and handler_name not in delegated_guards:
-            # A guest may write one audio control (#9361); the settings branch holds every other key to the host.
-            needed = "room:write" if handler_name == "settings_update" else None
-            if not self._authorized(path, "POST", csrf=route.csrf, capability=needed):
+            if not self._authorized(path, "POST", csrf=route.csrf):
                 return
         if route.throttle and handler_name not in portal_routing.BODY_THROTTLED and self._throttle(route.throttle):
             return
@@ -2553,6 +2550,9 @@ class _Handler(BaseHTTPRequestHandler):
                     or self.server.session_is_host(self._cookie_token())):
                 return self._error(403, "This action requires the room:host capability",
                                    code="portal.missing_capability")
+            # Dicts are for the owner boundary; from a browser they skip the text cap and can break round trips.
+            if name == "language_overrides" and isinstance(body.get("value"), dict):
+                return self._error(400, "Enter overrides like: some show: audio=fr; subs=en")
             try:
                 key, value = settings_catalog.validate_host_setting(
                     body.get("key"), body.get("value"))

@@ -3142,3 +3142,35 @@ def test_guest_may_write_audio_controls_over_http_and_nothing_else(rig, monkeypa
                                        cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
         assert status == expected, key
     assert seen == [("settings_update", "eq_bypass")]
+
+
+def test_language_overrides_dict_is_refused_over_http_and_text_still_reaches_the_owner(rig, monkeypatch):
+    """#9361: a dict can name a series the text form cannot round-trip, so only text is taken."""
+    import portal_host_ops
+
+    status, data, cookie = login(rig)
+    assert status == 200
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append(payload["value"]) or {})
+    for value, expected in (({"a|b": {"audio": ["fr"]}}, 400), ("show: audio=fr", 200)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": "language_overrides", "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, str(value)[:40]
+    assert seen == [{"show": {"audio": ["fra"]}}]
+    cfg = {}
+    portal_host_ops.settings_update(cfg, {"key": "language_overrides", "value": seen[0]}, save=lambda _c: None)
+    assert cfg["language_overrides"] == seen[0]  # the owner accepts the normalised form
+
+
+def test_guest_audio_write_needs_a_live_session(rig):
+    """#9361: a key that is merely not the host's (expired, revoked, unknown) writes nothing."""
+    import portal_host_ops
+
+    token, _csrf, _ = rig.server.create_session("Guest", is_host=False)
+    payload = {"key": "eq_bypass", "value": True}
+    live = rig.server._session_key(token)
+    assert portal_host_ops.authorise_settings(rig.server, live, "settings_update", payload)
+    with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+        portal_host_ops.authorise_settings(rig.server, "a" * 64, "settings_update", payload)
+    assert refused.value.status == 403
