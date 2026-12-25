@@ -313,6 +313,16 @@ MAX_UNVERIFIED = 50
 UNVERIFIED_REUSE_SECONDS = 60   # a repeated search is answered without asking again
 _recent: dict = {}
 _recent_lock = threading.Lock()
+_recent_epoch = 0   # moves on each enrolment change, so a late search stores nothing
+_unverified_busy = threading.Lock()   # one search on the wire at a time
+
+
+def forget_unverified() -> None:
+    """Drop remembered answers: their keys hold each endpoint's API key."""
+    global _recent_epoch
+    with _recent_lock:
+        _recent_epoch += 1
+        _recent.clear()
 
 
 def _media_only(item) -> bool:
@@ -348,16 +358,35 @@ def search_unverified(query, endpoints, cancelled, deadline, *, clock=time.monot
     """One page from each enrolled endpoint; returns ``(rows, complete)``.
 
     The caller owns the owner's opt-in and host-only admission. Shares the
-    verified search's cooldowns, and asks for one page only.
+    verified search's cooldowns, and asks for one page only. While one search
+    runs another is answered ``((), False)`` unless it is already remembered.
     """
-    import torznab_caps
-
     text = query.strip()
     key = (text.casefold(), tuple(endpoints))
     with _recent_lock:
-        held = _recent.get(key)
+        for stale in [old for old in _recent if old[1] != key[1]]:
+            del _recent[stale]
+        held, epoch = _recent.get(key), _recent_epoch
     if held and clock() - held[0] < UNVERIFIED_REUSE_SECONDS:
         return held[1], True
+    if not _unverified_busy.acquire(blocking=False):
+        return (), False
+    try:
+        result, complete = _ask_unverified(text, endpoints, cancelled, deadline, clock)
+    finally:
+        _unverified_busy.release()
+    if complete and not cancelled():
+        with _recent_lock:
+            if epoch == _recent_epoch:
+                if len(_recent) >= 16:
+                    _recent.clear()
+                _recent[key] = clock(), result
+    return result, complete
+
+
+def _ask_unverified(text, endpoints, cancelled, deadline, clock):
+    import torznab_caps
+
     ready = _rested(endpoints, clock())
     complete = len(ready) == len(endpoints)
     rows: dict = {}
@@ -383,14 +412,10 @@ def search_unverified(query, endpoints, cancelled, deadline, *, clock=time.monot
             complete = False
             if not stopped():
                 _note(endpoint, getattr(exc, "retry_after", 0), clock())
+            elif not cancelled() and budget - now >= MIN_OVERRUN_SECONDS:
+                _note_overrun(endpoint, clock())
             continue
         _note(endpoint, None, clock())
         for row in found:
             rows.setdefault(row["id"], row)
-    result = tuple(rows.values())[:MAX_UNVERIFIED]
-    if complete and not cancelled():
-        with _recent_lock:
-            if len(_recent) >= 16:
-                _recent.clear()
-            _recent[key] = clock(), result
-    return result, complete
+    return tuple(rows.values())[:MAX_UNVERIFIED], complete

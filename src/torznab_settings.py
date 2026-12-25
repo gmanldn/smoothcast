@@ -107,6 +107,7 @@ def apply(body: dict, registry: Registry | None = None) -> dict:
         return torznab_enrollment.change(changed, "disable", target) if action == "enrol" else changed
 
     registry.edit(change)
+    torznab_search.forget_unverified()
     return snapshot(registry)
 
 
@@ -181,6 +182,7 @@ def set_unverified(body: dict, registry: Registry | None = None) -> dict:
     if not set(body) <= {"action", "enabled"} or type(body.get("enabled")) is not bool:
         raise ValueError("Choose whether to show unverified results. Nothing was saved.")
     registry.set_show_unverified(body["enabled"])
+    torznab_search.forget_unverified()
     return snapshot(registry)
 
 

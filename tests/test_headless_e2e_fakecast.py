@@ -1058,10 +1058,14 @@ def test_failure_report_names_daemon_state_and_live_sandbox_processes(tmp_path):
 def test_leftover_ffmpeg_report_names_pid_parent_age_and_executable(tmp_path):
     fake = tmp_path / "ffmpeg"
     code = "import sys; sys.stdin.read()"
-    child = subprocess.Popen([str(fake), "-c", code, str(tmp_path)], executable=sys.executable,
-                             stdin=subprocess.PIPE)
+    # The running interpreter image, not sys.executable: a macOS framework python is a
+    # launcher that re-execs and overwrites argv[0], so the stand-in loses its name.
+    child = subprocess.Popen([str(fake), "-c", code, str(tmp_path)],
+                             executable=psutil.Process().exe(), stdin=subprocess.PIPE)
     try:
-        assert until(lambda: own_processes(tmp_path, "ffmpeg")), "stand-in never appeared"
+        assert until(lambda: own_processes(tmp_path, "ffmpeg")), (
+            f"stand-in never appeared: status={child.poll()} "
+            f"cmdline={psutil.Process(child.pid).cmdline()}")
         with pytest.raises(AssertionError) as red:
             assert_no_ffmpeg(tmp_path, wait=0.0)
         for fact in (f"pid={child.pid} ", f"parent=[{os.getpid()} ", "age=", "exe=", "argv="):
