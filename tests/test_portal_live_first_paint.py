@@ -35,8 +35,8 @@ class El{constructor(id){this.id=id;this.textContent="";this.hidden=false;this.t
   setAttribute(k,v){this.attrs[k]=String(v)}getAttribute(k){return k in this.attrs?this.attrs[k]:null}}
 const els={};const $=id=>els[id]||(els[id]=new El(id));
 const buttons=["previous","play_pause","next","stop"].map(a=>{const b=new El(a);b.dataset.action=a;return b});
-const posterCalls=[];
-globalThis.window={scLivePoster:{update:(...a)=>posterCalls.push(a)}};
+const posterCalls=[],floatCalls=[];
+globalThis.window={scFloatBar:s=>floatCalls.push(s),scLivePoster:{update:(...a)=>posterCalls.push(a)}};
 globalThis.document={createElement:tag=>new El(tag),querySelector:sel=>buttons.find(b=>sel.includes('"'+b.dataset.action+'"'))||null,
   querySelectorAll:sel=>sel==="[data-action]"?buttons:[]};
 const LIVE_SNAPSHOT_MAX_AGE_MS=86400000;
@@ -70,6 +70,8 @@ assert.equal($("seek").hidden,false);assert.equal($("progress").hidden,true);ass
 assert.equal($("seekHelp").hidden,true);assert.equal($("idleHint").hidden,true);
 assert.equal($("volume").disabled,true);assert.equal($("volumeText").textContent,"35%");
 for(const b of buttons)assert.equal(b.disabled,true,"no control is sent from a stale card");
+assert.equal(floatCalls.at(-1).state,"PLAYING");assert.equal(floatCalls.at(-1).room.can_manage_receivers,true,"the quick-control row is reserved");
+assert.equal(liveSnapshotOf({...status,room:{can_manage_receivers:false}},0).quick_controls,false);
 assert.equal(buttons[1].textContent,"Pause");
 assert.equal(posterCalls.length,1);assert.equal(posterCalls[0][1],null,"no session token reaches the poster while stale");
 assert.deepEqual(levelCalls,[null],"the output-meter row is reserved before the first status");
@@ -200,6 +202,8 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             assert page.locator("#title").text_content() == "Big Buck Bunny"
             assert page.locator("#state").text_content().startswith("Last known")
             assert page.locator('[data-action="play_pause"]').is_disabled()
+            assert page.locator("#floatBar").is_visible(), "the quick-control row is reserved by the snapshot"
+            assert page.locator('[data-float="stop"]').is_disabled()
             before = page.locator("#playback").bounding_box()
             heading_before = page.locator("#playback .room-heading").bounding_box()
             assert page.locator("#timelineStart").text_content() == "0:00"
@@ -214,6 +218,11 @@ def test_browser_live_renders_snapshot_then_reconciles_without_layout_shift():
             heading_after = page.locator("#playback .room-heading").bounding_box()
             assert abs(heading_after["height"] - heading_before["height"]) < 2, (heading_before, heading_after)
             assert abs(after["height"] - before["height"]) < 2, (before, after)
+            # Nothing above the card may appear or resize late either (#9787).
+            page.locator("#updateBtn").wait_for(state="visible", timeout=10000)
+            settled = page.locator("#playback").bounding_box()
+            assert abs(settled["y"] - before["y"]) < 2, (before, settled)
+            assert abs(settled["height"] - before["height"]) < 2, (before, settled)
             assert page.locator("#timelineStart").text_content() == "0:00"
             assert not errors, errors
             browser.close()

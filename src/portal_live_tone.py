@@ -64,6 +64,7 @@ LIVE_TONE_STYLE = r"""<style>
 #playback .live-tone-mode label{font-size:.75rem;color:var(--muted);margin:0}
 #playback .live-tone-mode select,#playback .live-tone-mode button{min-height:44px;margin:0;min-width:0;width:100%}
 #playback #liveToneStatus{grid-column:1/-1;overflow-wrap:anywhere}
+@media(max-width:480px){#playback #liveToneStatus{line-height:1.35;min-height:2.7em}}
 #audioPanel #audioMasterTrim[hidden]{display:none!important}
 #audioPanel #audioMasterTrim{margin-inline-start:auto;display:inline-flex;align-items:center;min-width:0}
 #audioMasterTrim .live-tone-band{grid-template-columns:auto auto;gap:0 var(--sc-space-xs);font-size:.72rem;text-align:right}

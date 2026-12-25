@@ -2172,7 +2172,8 @@ function liveSnapshotOf(s,position){
     cover_year:Number.isInteger(s.cover_year)&&s.cover_year>=1920&&s.cover_year<=2049?s.cover_year:null,
     external_provenance:str(s.external_provenance,16),
     active:!!s.active,preparing:!!s.preparing,can_seek:!!s.can_seek,position:num(position),duration:num(s.duration),source_start:sourceResumeStart(s),
-    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null}
+    volume:typeof s.volume==="number"&&s.volume>=0&&s.volume<=100?Math.round(s.volume):null,
+    quick_controls:s.room?s.room.can_manage_receivers!==false:s.quick_controls!==false}
 }
 // localStorage is client-controlled: validate every field and fall back to nothing.
 function readLiveSnapshot(raw,now){
@@ -2209,6 +2210,7 @@ function paintLiveSnapshot(s){
   renderPlaybackToggle(s.state);
   renderLevels(null); // reserve the output-meter row so the first status never shifts the card
   document.querySelectorAll("[data-action]").forEach(b=>b.disabled=true);
+  window.scFloatBar?.({active:s.active,state:s.state,room:{can_manage_receivers:s.quick_controls}}); // its row sits above the card
   window.scLivePoster&&window.scLivePoster.update({active:s.active,title:s.title,external:s.external_view},null,{});
   window.scLocalPreview?.reset();
   return true;
