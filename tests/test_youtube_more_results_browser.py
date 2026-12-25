@@ -158,6 +158,9 @@ def test_video_rows_stay_one_compact_line_on_phone_and_desktop(size, monkeypatch
             thumb = row.locator(".yt-thumb").bounding_box()
             button, box = row.locator("button").bounding_box(), row.bounding_box()
             assert box["height"] <= 90, box
+            assert button["width"] >= 44 and button["height"] >= 44, button
+            if size[0] <= 520:
+                assert box["height"] <= 56, box
             assert thumb["x"] < button["x"] and button["x"] + button["width"] <= box["x"] + box["width"]
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             guest.assert_clean()
