@@ -139,3 +139,93 @@ def test_a_restart_keeps_the_cast_session_and_a_stop_ends_it():
     assert seen == [True] and owner._restarting is False and owner.cast_session == 0
     owner._new_cast_session()
     assert owner.cast_session == 1 and forgotten == [True]
+
+
+class Restartable:
+    """A receiver that autoplays every LOAD, like the real one."""
+    name = "tv"
+
+    def __init__(self):
+        self.playing, self.observed = False, None
+
+    def load(self, media, start=0.0):
+        self.playing = True
+        return True
+
+    def pause(self):
+        self.playing = False
+        return True
+
+    def resume(self):
+        self.playing = True
+        return True
+
+    def position(self):
+        return 40.0
+
+    def playback_display(self, media):
+        return None if self.observed is None else (40.0, 1.0, self.observed)
+
+    def reload_at_seek(self, position):
+        return True
+
+    def choose_subtitle(self, media, **kwargs):
+        return True
+
+
+@pytest.mark.parametrize("command,args", [("subtitles", {"index": 0}), ("seek", {"position": 90.0})])
+@pytest.mark.parametrize("worker", [False, True])  # inline LOAD, and the daemon's load worker
+def test_a_restart_of_a_paused_film_stays_paused(command, args, worker):
+    from headless_owner import HeadlessOwner
+    from room_service import RoomService
+
+    queued, port = [], Restartable()
+    owner = HeadlessOwner(RoomService(), spawn=queued.append if worker else None)
+    owner.attach(port)
+
+    def run(name, arguments):
+        assert owner.handle(name, arguments)["accepted"]
+        while queued:
+            queued.pop(0)()
+
+    run("play", {"media": "/a.mkv"})
+    run(command, args)
+    assert port.playing  # playing stays playing
+    run("pause", {})
+    run(command, args)
+    assert not port.playing and owner.room.snapshot()["playback"]["status"] == "paused"
+    run("resume", {})
+    assert port.playing
+    port.playing, port.observed = False, "PAUSED"  # paused with the TV's own remote
+    run(command, args)
+    assert not port.playing
+
+def test_off_by_track_id_turns_captions_off_once(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    port._subtitle_args(media, info, {"subs": "auto"})
+    host = Host(port, media)
+    host._subtitle_command("subtitle_track", {"track_id": "off"})
+    assert host.calls == [("subtitles", {"index": subs.OFF})]
+    port._subtitle_args(media, info, {"subs": "off"})
+    assert "already off" in host._subtitle_command("subtitle_track", {"track_id": "off"})
+    assert len(host.calls) == 1
+
+
+def test_picker_stays_locked_while_the_same_film_restarts(tmp_path):
+    info, port = film(tmp_path), Port()
+    media = str(info.path)
+    port._subtitle_args(media, info, {"subs": "auto"})
+    host = Host(port, media)
+    loading = [False]
+    host.owner.loading = lambda: loading[0]
+    before = host._subtitle_status(media)
+    host._subtitle_command("subtitle_track", {"track_id": "off"})
+    host.owner.subtitle_view, loading[0] = (lambda _media: None), True
+    during = host._subtitle_status(media)
+    assert during["subtitle_tracks"] == before["subtitle_tracks"]
+    assert during["selected_subtitle_track"] == before["subtitle_tracks"][0]["id"]
+    assert not during["can_select_subtitle_track"] and not during["can_delay_subtitles"]
+    assert host._subtitle_status("/other.mkv") == {}
+    loading[0] = False
+    assert host._subtitle_status(media) == {}

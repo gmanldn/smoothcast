@@ -27,7 +27,7 @@ def pick(position=0.0, **extra):
 
 NEAR_END = [at(1), at(595)]
 UP_NEXT = {
-    "finished": [status("IDLE", idle_reason="FINISHED")],
+    "finished": [at(600, state="IDLE", idle_reason="FINISHED")],
     "autoplay without idle": [pick()],
     "autoplay buffering": [status("BUFFERING", video=OTHER, media=2)],
     "same app session, same media session": [status(video=OTHER)],
@@ -73,10 +73,17 @@ class Room:
         return [media for name, media in self.receiver.calls if name == "load"]
 
 
+# Catalogue length: exact, unknown (oEmbed gives none), or a little off either way.
+LENGTHS = [FILM, None, FILM + 20, FILM - 20]
+
+
+@pytest.mark.parametrize("length", LENGTHS)
 @pytest.mark.parametrize("autonext", [True, False])
 @pytest.mark.parametrize("ending", UP_NEXT.values(), ids=UP_NEXT)
-def test_the_queue_follows_our_video_exactly_once(ending, autonext):
-    room = Room([ITEM, SECOND, "local.mkv"], autonext)
+def test_the_queue_follows_our_video_exactly_once(ending, autonext, length, request):
+    if length is None and ending in (UP_NEXT["replayed by the app"],):
+        pytest.skip("a replay of the same video is only recognised with a catalogue length")
+    room = Room([ITEM, SECOND, "local.mkv"], autonext, length)
     room.feed(*NEAR_END, *ending)
     assert room.loads == [ITEM, SECOND] and room.playing == SECOND and not room.ended
 
@@ -92,8 +99,9 @@ def test_an_empty_queue_closes_the_app_instead_of_autoplaying(ending):
     pick(), status("PLAYING", video=OTHER), at(300, media=2),
     {"app_id": "CC1AD845", "player_state": "UNKNOWN"},
 ], ids=["video picked on the phone", "same session", "new media session", "another app"])
-def test_something_started_mid_video_is_left_alone(deliberate):
-    room = Room([ITEM, SECOND], True)
+@pytest.mark.parametrize("length", LENGTHS)
+def test_something_started_mid_video_is_left_alone(deliberate, length):
+    room = Room([ITEM, SECOND], True, length)
     room.feed(at(1), at(300), deliberate)
     assert room.loads == [ITEM] and room.playing is None and not room.ended
 
@@ -119,8 +127,9 @@ ADVERTS = {
 
 
 @pytest.mark.parametrize("samples", ADVERTS.values(), ids=ADVERTS)
-def test_adverts_never_advance_or_lose_the_video(samples):
-    room = Room([ITEM, SECOND], True)
+@pytest.mark.parametrize("length", LENGTHS)
+def test_adverts_never_advance_or_lose_the_video(samples, length):
+    room = Room([ITEM, SECOND], True, length)
     # A media session renewed by an advert is still our video (#9465): never an advance.
     room.feed(*samples)
     assert room.loads == [ITEM] and room.playing == ITEM and not room.ended
@@ -129,11 +138,35 @@ def test_adverts_never_advance_or_lose_the_video(samples):
 @pytest.mark.parametrize("ending, loads", [
     ([at(600, state="IDLE", idle_reason="FINISHED")], [ITEM, SECOND]),
     ([pick()], [ITEM]),
-], ids=["finished still advances", "a changed video stays unconfirmed"])
+], ids=["finished still advances", "a video changed mid-way stays unconfirmed"])
 def test_without_a_catalogue_length_only_a_finish_advances(ending, loads):
     room = Room([ITEM, SECOND], False, length=None)
-    room.feed(*NEAR_END, *ending)
+    room.feed(at(1), at(300), *ending)
     assert room.loads == loads
+
+
+def test_a_video_picked_during_an_advert_of_unknown_length_is_left_alone():
+    room = Room([ITEM, SECOND], True, length=None)
+    room.feed(at(0, 15), at(13, 15), pick())
+    assert room.loads == [ITEM] and room.playing is None
+
+
+def test_an_advert_in_a_new_session_keeps_the_video_of_unknown_length():
+    room = Room([ITEM, SECOND], True, length=None)
+    room.feed(at(0, 15), at(14, 15), at(15, 15, "IDLE", idle_reason="FINISHED"), at(1, media=2))
+    assert room.loads == [ITEM] and room.playing == ITEM
+    room.feed(at(595, media=2), status(video=OTHER, media=3, current_time=0.0, duration=200.0))
+    assert room.loads == [ITEM, SECOND]
+
+
+@pytest.mark.parametrize("length", LENGTHS)
+def test_a_catalogue_length_arriving_late_still_follows_the_queue(length):
+    room = Room([ITEM, SECOND], True, length=None)
+    room.feed(at(1), at(300))
+    if length:
+        room.owner.note_length(ITEM, length)
+    room.feed(at(595), pick())
+    assert room.loads == [ITEM, SECOND]
 
 
 def test_late_status_of_the_previous_video_does_not_disturb_the_next():

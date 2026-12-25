@@ -51,6 +51,7 @@ import torrent_frontier
 import mp4_index
 import bencode_lite
 import magnet_cache
+import owner_trackers
 import tracker_book
 import tracker_probe
 import task_runtime
@@ -1915,6 +1916,29 @@ class CommandProvider:
                                   time.monotonic() + 8, etag=etag)
 
         tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
+        owner = magnet_sources.Policy().read()["trackers"]
+        if book.owner_due_for_probe(owner, 1):   # the owner's own list is re-measured every few hours
+            self.test_trackers(owner, force=False, active=active)
+
+    def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
+        """Measure the owner's own announce trackers in the background (#9559); True when started.
+
+        Uses the same qualified curl and the same harmless scrape as the managed check.
+        Nothing is measured when the egress tool is not verified.
+        """
+        if not active() or not self._read_only_verified("curl", self.archive_curl):
+            return False
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def enabled():
+            return active() and self.launcher == launcher and str(self.archive_curl) == curl
+
+        def fetch(url: str, limit: int) -> bytes:
+            if not enabled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(), time.monotonic() + 6)
+
+        return owner_trackers.test_in_background(fetch, owner, force=force, active=enabled)
 
     def refresh_daily(self, *, active=lambda: True) -> None:
         """Start the day's source check through the qualified curl, or not at all."""
@@ -2056,7 +2080,7 @@ class CommandProvider:
             # Use bundled endpoints immediately and refresh only via qualified curl.
             if book.enabled() and self._read_only_verified("curl", self.archive_curl):
                 self._refresh_trackers()
-            ranked = book.ordered(policy["trackers"]) if book.enabled() else list(policy["trackers"])
+            ranked = book.ordered(policy["trackers"]) if book.enabled() else book.owner_ranked(policy["trackers"])
             book.record_use([u for u in ranked if u not in policy["trackers"]])
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",

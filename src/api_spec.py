@@ -501,8 +501,8 @@ SCHEMAS = {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "archive_texts": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
-            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"},
+            "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
+            "use_harvested_trackers": {"type": "boolean"}, "test_trackers": {"type": "boolean"},
             "search_links": {"type": "array", "maxItems": 24, "items": {
                 "type": "object", "additionalProperties": False, "required": ["name", "url", "on"],
                 "properties": {"name": {"type": "string", "maxLength": 60},

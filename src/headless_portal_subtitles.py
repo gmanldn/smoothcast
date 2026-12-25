@@ -27,6 +27,8 @@ class HeadlessSubtitlesMixin:
     def speech_ffmpeg(self) -> str:
         return str(media_tools.resolve_media_tool("ffmpeg"))
 
+    _subtitle_shown: tuple[str, dict] | None = None  # item, last published picker
+
     def _subtitle_choices(self, item: str | None) -> tuple[dict, list[dict]] | None:
         """The port's cached view and its opaque picker rows, bound to this LOAD."""
         view = self.owner.subtitle_view(item) if item else None
@@ -40,6 +42,12 @@ class HeadlessSubtitlesMixin:
     def _subtitle_status(self, item: str | None) -> dict:
         choices = self._subtitle_choices(item)
         if choices is None:
+            shown = self._subtitle_shown
+            if shown is not None and shown[0] == item and self.owner.loading():
+                # A restart of the same film: the picker stays, locked until it settles.
+                return {**shown[1], "can_select_subtitle_track": False,
+                        "can_delay_subtitles": False, "can_toggle_subtitles": False}
+            self._subtitle_shown = None
             return {}
         view, rows = choices
         generation = getattr(self.owner, "_load_generation", 0)
@@ -48,9 +56,11 @@ class HeadlessSubtitlesMixin:
                                            selected={"subtitle": selected})["subtitle"]
         from cast_receiver_subtitles import GENERATED, OFF  # first use: it loads the whole streamer
         showing = view["selected"] != OFF
-        return {"subtitle_tracks": published, "selected_subtitle_track": selected,
-                "subtitle_explicit_off": True, "can_select_subtitle_track": True,
-                "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
+        status = {"subtitle_tracks": published, "selected_subtitle_track": selected,
+                  "subtitle_explicit_off": True, "can_select_subtitle_track": True,
+                  "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
+        self._subtitle_shown = (item, status)
+        return status
 
     def _subtitle_command(self, operation: str, payload: dict) -> str:
         item = self.owner.room.snapshot()["playback"]["item"]
@@ -64,6 +74,11 @@ class HeadlessSubtitlesMixin:
             generation = getattr(self.owner, "_load_generation", 0)
             index, reason = track_choices.resolve(item, generation, rows, "subtitle",
                                                   payload.get("track_id"), True)
+            if index is None and payload.get("track_id") == "off":
+                from cast_receiver_subtitles import OFF
+                if view["selected"] == OFF:
+                    return "Subtitles are already off."
+                index = OFF
             if index is None or index == -1:
                 raise PortalRequestError(409, reason or "Choose a subtitle track from the list.")
             args = {"index": index}
@@ -75,7 +90,13 @@ class HeadlessSubtitlesMixin:
             if delay == view["delay_ms"]:
                 return f"Subtitle delay is already {subtitle_delay.label(delay)}."
             args = {"delay_ms": delay}
+        shown = self._subtitle_shown
         reply = self.owner.handle("subtitles", args, load_wait=2.5)
+        if reply.get("accepted") and "index" in args and shown is not None:
+            # While it restarts, the locked picker shows the new choice, not the old one.
+            chosen = next(at for at, row in enumerate(rows) if row["index"] == args["index"])
+            shown[1]["selected_subtitle_track"] = shown[1]["subtitle_tracks"][chosen]["id"]
+            self._subtitle_shown = shown
         self._publish_portal_status()
         if not reply.get("accepted"):
             raise PortalRequestError(409, "The TV or speaker is still starting this. Try again in a moment."

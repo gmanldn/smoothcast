@@ -687,7 +687,9 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room.expire_inactive(self.clock())
 
     def host_allowed(self, host: str) -> bool:
-        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host))
+        import superquiz_name  # first use: keep it off the start-up import path
+        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host)
+                               or superquiz_name.is_superquiz_host(host))
 
     def origin_allowed(self, origin: str, host: str) -> bool:
         try:
@@ -1194,7 +1196,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not lan_guard.is_lan_address(self.client_address[0]):
             self.send_error(403)
             return False
-        return True
+        import superquiz_name
+        return superquiz_name.admit(self)
 
     def handle_one_request(self) -> None:
         import portal_route_label
@@ -2538,13 +2541,19 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "survey_prefs":
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
+            test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
-                magnet_sources.save_settings(body)
+                saved = magnet_sources.save_settings(body)
             except ValueError as exc:
                 return self._error(400, str(exc))
             except OSError:
                 return self._error(503, "Could not save magnet discovery settings.")
-            return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
+            started = False
+            if test:   # the owner asked to measure their own trackers now; off the request path
+                measure = getattr(getattr(self.server, "link_readiness_provider", None), "test_trackers", None)
+                started = bool(callable(measure) and measure(saved["trackers"]))
+            return self._send(200, {"ok": True, **magnet_sources.settings_snapshot(),
+                                    **({"tracker_test_started": started} if test else {})})
         if handler_name in portal_find_suggest.HANDLERS:
             return portal_find_suggest.dispatch(self, handler_name, body)
         if handler_name == "state_import":
