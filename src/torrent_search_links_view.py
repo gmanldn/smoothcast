@@ -106,7 +106,7 @@ function paintTrackerTicks(){
   for(const url of magnetCatalogue){
     let box=magnetTickBoxes.get(url);
     if(!box){
-      const made=magnetTickRow(url);box=made.box;magnetTickBoxes.set(url,box);list.append(made.row);
+      const made=magnetTickRow(url);box=made.box;box.title="Why use it: prioritise this public announce endpoint for authorised downloads.";magnetTickBoxes.set(url,box);list.append(made.row);
       box.addEventListener("change",()=>tickTracker(url,box));
     }
     box.checked=ticked.has(url);
