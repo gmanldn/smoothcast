@@ -78,7 +78,6 @@ import portal_update_http
 import portal_pwa
 import portal_host_welcome
 import portal_accents
-import portal_float_transport
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -108,9 +107,6 @@ import portal_identify_panel
 import portal_sender_http
 import sender_companion_files
 import portal_uploads
-import link_acquisition
-import youtube_order
-import magnet_sources
 import shortcut_map
 import version
 
@@ -1930,6 +1926,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "settings": result})
 
     def _get_magnet_settings(self) -> None:
+        import magnet_sources
         if not self._authorized("/api/settings/magnets", "GET") or self._throttle("read"):
             return
         refresh = getattr(getattr(self.server, "link_readiness_provider", None), "refresh_daily", None)
@@ -1938,6 +1935,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
 
     def _get_find_links(self) -> None:
+        import magnet_sources
         if not self._authorized("/api/find/links", "GET") or self._throttle("read"):
             return
         return self._send(200, {"ok": True, **magnet_sources.shared_snapshot()})
@@ -2026,6 +2024,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._authorized(path, "GET") or self._throttle("read"):
             return
         owner = self.server._session_key(self._cookie_token() or "")
+        import link_acquisition
         try:
             fields = parse_qs(urlsplit(self.path).query, max_num_fields=4, keep_blank_values=True)
             ids, queued = fields.get("id", []), fields.get("queue_id", [])
@@ -2056,6 +2055,7 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(303, b"", extra_headers={"Location": source.url})
 
     def _queue_native_youtube(self, body: dict) -> None:
+        import link_acquisition
         native = getattr(self.server, "youtube_queue_enabled", None)
         if not callable(native) or not native():
             return self._error(409, "Select a compatible Cast TV and enable YouTube in room settings.")
@@ -2181,6 +2181,7 @@ class _Handler(BaseHTTPRequestHandler):
         return lambda: self._send(200, {"ok": True, "room": room})
 
     def do_POST(self) -> None:  # noqa: N802
+        import magnet_sources
         # The companion extension has its own origin rule; see portal_sender_http.
         import upload_probe
         import find_lookup
@@ -2563,6 +2564,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._error(503, "Host appearance setting could not be saved")
             return self._send(200, {"ok": True, "settings": values})
         if handler_name in {"search_magnets", "search_magnets_stream", "search_youtube"}:
+            import link_acquisition
+            import youtube_order
             jobs = self.server.link_jobs
             provider = getattr(self.server, "link_readiness_provider", None)
             owner = self.server._session_key(self._cookie_token() or "")
@@ -2676,6 +2679,7 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "link_jobs_playback":
             return self._queue_native_youtube(body)
         if handler_name in {"link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove"}:
+            import link_acquisition
             jobs = self.server.link_jobs
             if jobs is None:
                 return self._error(503, guest_messages.LINK_DOWNLOADS_OFF)
@@ -3007,6 +3011,7 @@ class Portal:
         self.port = int(self.server.server_address[1])
         self.server.pin_rotated = lambda value: setattr(self, "pin", value)
         self.server.status_peek = status_peek
+        import link_acquisition
         provider = link_acquisition.CommandProvider(link_sources)
         self.server.link_readiness_provider = provider
         if any(provider.capabilities().values()):
@@ -3512,6 +3517,8 @@ def _page_template() -> str:
     if _HTML_BUILT is None:
         with _HTML_LOCK:
             if _HTML_BUILT is None:
+                import magnet_sources
+                import portal_float_transport
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
@@ -3553,4 +3560,6 @@ portal_page_template.register(_page_template)
 def __getattr__(name: str):
     if name == "_HTML":
         return _page_template()
+    if name in ("link_acquisition", "magnet_sources", "portal_float_transport", "youtube_order"):
+        return __import__(name)  # deferred (#9517), still readable as portal.<name>
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
