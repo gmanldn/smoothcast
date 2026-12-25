@@ -1857,21 +1857,26 @@ function meterPaint(id,percent){
 }
 // The status feed is sparse (at most every 10 s while nothing changes), so each
 // reading carries the analysed windows that follow it; step through those in time
-// with playback. Measured audio only: past the last frame the meter holds still.
+// with playback. Measured audio only: past the last frame the meter becomes unavailable.
 let levelsAnim=null;
 function levelsFrame(l,row){
-  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction]=row;
-  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,clip_l:!!clip&&peakLeft>=-1,clip_r:!!clip&&peakRight>=-1};
-  if(l.dynamics&&net!==null){
-    out.dynamics={...l.dynamics,in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net};
-    if(reduction!==null)out.dynamics.gain_reduction_db=reduction;
+  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction,clipL,clipR]=row;
+  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,
+    clip_l:clipL===undefined?!!clip&&peakLeft>=-1:!!clipL,
+    clip_r:clipR===undefined?!!clip&&peakRight>=-1:!!clipR};
+  delete out.dynamics;
+  if([inL,inR,left,right,net].every(Number.isFinite)){
+    const hasReduction=Number.isFinite(reduction);
+    out.dynamics={in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net,
+      capabilities:{net_gain_db:true,gain_reduction_db:hasReduction}};
+    if(hasReduction)out.dynamics.gain_reduction_db=reduction;
   }
   return out;
 }
 function levelsStep(){
   const a=levelsAnim;if(!a)return;
   const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
-  if(index>=a.levels.frames.length)return;
+  if(index>=a.levels.frames.length){levelsAnim=null;paintLevels(null,true);return;}
   if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index]),say)}
   a.timer=setTimeout(levelsStep,50);
 }
