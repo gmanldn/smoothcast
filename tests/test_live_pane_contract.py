@@ -393,14 +393,12 @@ def test_live_output_strip_uses_available_width_without_overflow(pane, width, sc
     page = pane.page
     page.set_viewport_size({"width": width, "height": 900})
     page.emulate_media(color_scheme=scheme)
-    # Only the fixture DOM is changed, not the receiver or playback transport.
-    page.evaluate("""() => {
-      const meter = document.getElementById('masterLevels');
-      meter.hidden=false;
-      document.getElementById('levelsClip').hidden=true;
-      document.getElementById('levelsText').textContent='Metering unavailable';
-    }""")
-    measure = """() => {
+    # Apply fixture state and measure synchronously, so a status poll cannot
+    # overwrite the sample between mutation and measurement.
+    measure = """state => {
+      document.getElementById('masterLevels').hidden=state.hidden;
+      document.getElementById('levelsClip').hidden=!state.clip;
+      document.getElementById('levelsText').textContent=state.text;
       const box = id => {
         const el = document.querySelector(id), r=el.getBoundingClientRect();
         return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,
@@ -411,20 +409,17 @@ def test_live_output_strip_uses_available_width_without_overflow(pane, width, sc
               clip:box('#levelsClip'), text:box('#levelsText'),
               scroll:document.documentElement.scrollWidth,client:document.documentElement.clientWidth};
     }"""
-    m = page.evaluate(measure)
+    m = page.evaluate(measure, {"hidden": False, "clip": False, "text": "Metering unavailable"})
     assert abs(m["meter"]["w"] - m["deck"]["w"]) <= 1
     assert m["volume"]["h"] >= 44
     assert m["clip"]["h"] == 0
     assert m["pair"]["w"] > 0
     assert m["scroll"] <= m["client"] + 1
-    page.evaluate("""() => {
-      document.getElementById('levelsClip').hidden=false;
-      document.getElementById('levelsText').textContent='Estimated source level · Left -12 dB, right -30 dB · clipping';
-    }""")
-    m = page.evaluate(measure)
+    m = page.evaluate(measure, {"hidden": False, "clip": True,
+                                "text": "Estimated source level · Left -12 dB, right -30 dB · clipping"})
     assert m["clip"]["h"] > 0
     assert m["text"]["overflow"] <= 1
     assert m["text"]["right"] <= m["meter"]["right"] + 1
     assert m["scroll"] <= m["client"] + 1
-    page.evaluate("document.getElementById('masterLevels').hidden=true")
-    assert page.locator("#masterLevels").is_hidden()
+    m = page.evaluate(measure, {"hidden": True, "clip": False, "text": "Metering unavailable"})
+    assert m["meter"]["h"] == 0
