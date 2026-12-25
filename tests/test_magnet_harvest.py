@@ -177,3 +177,97 @@ def test_portal_search_passes_more_through_link_jobs():
     jobs.owner_active = lambda owner: True
     jobs.search_magnets("o", "night", more=True)
     assert seen == {"more": True}
+
+
+class Heavy:
+    """An Archive which honours rows/page and refuses pages over the real byte limit."""
+
+    def __init__(self, count=70, giant=(), huge=(), exact=True, described=()):
+        self.ids = [f"film{n:04}" for n in range(count)]
+        self.giant, self.huge, self.exact = set(giant), set(huge), exact
+        self.described = set(described)  # match only through their description
+        self.queries = []
+
+    def fetch(self, launcher, curl, url, limit, cancelled, deadline, **_):
+        if "advancedsearch" not in url:
+            return url.split("/download/")[1].split("/")[0].encode()
+        query = parse_qs(urlsplit(url).query)
+        self.queries.append(query["q"][0])
+        found = self.ids if "mediatype:texts" not in query["q"][0] else []
+        if "~1" not in query["q"][0] and not self.exact:
+            found = []
+        size, page = int(query["rows"][0]), int(query.get("page", ["1"])[0])
+        docs = []
+        for ident in found[(page - 1) * size:page * size]:
+            doc = {"identifier": ident, "title": f"night {ident}", "licenseurl": LICENSE}
+            if "description" in query["fl[]"]:
+                doc["description"] = "x" * (600_000 if ident in self.giant else 100)
+                if ident in self.described:
+                    doc["title"], doc["description"] = "other", "night"
+            elif ident in self.described:
+                doc["title"] = "other"
+            if ident in self.huge:  # too big even without a description
+                doc["subject"] = "y" * 600_000
+            docs.append(doc)
+        raw = json.dumps({"response": {"docs": docs, "numFound": len(found)}}).encode()
+        if len(raw) > limit:
+            raise links.OversizedResponse("Archive response exceeded its size limit.")
+        return raw
+
+
+def heavy(archive, monkeypatch, **kwargs):
+    fake = Heavy(**kwargs)
+    monkeypatch.setattr(links, "_archive_fetch", fake.fetch)
+    return fake
+
+
+def test_oversized_pages_are_read_in_smaller_pieces_without_losing_items(archive, monkeypatch):
+    fake = heavy(archive, monkeypatch, giant={"film0000", "film0041"}, described={"film0002"})
+
+    found = keep_searching(archive)
+
+    assert sorted(row["archive_id"] for row in found) == fake.ids
+    assert found.harvest["sources"]["archive"] == "exhausted" and not found.harvest["more"]
+    assert archive.registry.ready("archive")
+    assert not any("~1" in q for q in fake.queries)  # one source had exact hits: no fuzzy at all
+    assert len(fake.queries) < 60  # small pages only around the heavy items
+
+
+def test_an_item_too_big_to_list_is_skipped_and_reported_not_an_outage(archive, monkeypatch):
+    fake = heavy(archive, monkeypatch, count=40, huge={"film0002"})
+
+    found = keep_searching(archive)
+
+    assert sorted(row["archive_id"] for row in found) == [i for i in fake.ids if i != "film0002"]
+    assert found.harvest["sources"]["archive"] == "incomplete"
+    assert archive.registry.ready("archive")
+
+
+def test_a_first_answer_survives_oversized_pages_and_later_searches_run(archive, monkeypatch):
+    heavy(archive, monkeypatch, giant={"film0000"})
+
+    for _ in range(2):  # a second query must not meet a cooldown
+        found = links._archive_search_command("l", "c", "night", lambda: False, registry=archive.registry)
+        assert len(found) == links.ARCHIVE_RESULT_LIMIT and not found.unavailable_sources
+    assert archive.registry.ready("archive")
+
+
+def test_fuzzy_words_are_only_the_fallback_when_exact_finds_nothing(archive, monkeypatch):
+    fake = heavy(archive, monkeypatch, count=5, exact=False)
+
+    first = links._archive_search_results("l", "c", "night", lambda: False, time.monotonic() + 20)
+    assert len(first) == 5
+    assert "~1" not in fake.queries[0] and "~1" in fake.queries[-1]
+    fake.queries.clear()
+    found = keep_searching(archive)
+    assert len(found) == 5 and found.harvest["sources"]["archive"] == "exhausted"
+    assert fake.queries[0].count("title:") == 1 and "creator:" not in fake.queries[0]  # titles first
+
+
+def test_curl_size_refusal_is_its_own_error_not_an_outage(tmp_path):
+    import sys
+    script = tmp_path / "curl.py"
+    script.write_text("raise SystemExit(63)\n")
+    with pytest.raises(links.OversizedResponse):
+        links._archive_fetch(sys.executable, str(script), "https://archive.org/x", 1000, lambda: False,
+                             time.monotonic() + 5)
