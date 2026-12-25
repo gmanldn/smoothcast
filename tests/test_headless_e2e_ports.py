@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import headless_e2e as e2e  # noqa: E402
+import headless_e2e as e2e
 
 
 def test_ports_stay_below_every_ephemeral_range():
