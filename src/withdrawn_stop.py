@@ -50,6 +50,21 @@ class LateWatch:
                              lambda scope: self._run(device, ours, guard, unconfirmed, scope),
                              thread_name="sc-late-landing")
 
+    def follow(self, step: Callable[[], bool]) -> None:
+        """Run ``step`` until it says it has finished; same lock, ``cancel`` and bound."""
+        self.cancel()
+        runtime = task_runtime.shared()
+        self._scope = runtime.scope(LATE)
+        runtime.spawn_daemon("late-landing", self._scope,
+                             lambda scope: self._follow(step, scope),
+                             thread_name="sc-late-landing")
+
+    def _follow(self, step, scope: task_runtime.Scope) -> None:
+        while not scope.wait(LATE_POLL):
+            with self._lock:
+                if scope.cancelled or step():
+                    return
+
     def _run(self, device, ours: dict, guard, unconfirmed, scope: task_runtime.Scope) -> None:
         refused = False  # our film was last seen playing and its STOP was not accepted
         while not scope.wait(LATE_POLL):

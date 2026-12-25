@@ -17,7 +17,8 @@ VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
-BUFFERING_SECONDS = 60.0  # the whole wait while the TV is still loading our video
+BUFFERING_SECONDS = 600.0  # the whole wait while the TV is still loading our video (#9727)
+SILENCE_SECONDS = 60.0  # ...and how long of it may pass without the TV answering
 
 
 def item(video: str) -> str:
@@ -70,6 +71,14 @@ def loading(video: str, info: dict | None) -> bool:
     return bool(current and current[0] == video and (info or {}).get("player_state") == "BUFFERING")
 
 
+def started_since(video: str, info: dict | None, baseline: dict | None) -> bool:
+    """Our video on its way or playing, and not what was already there before the send."""
+    current = session(info)
+    busy = PLAYING | {"BUFFERING"}
+    return bool(current and current[0] == video and (info or {}).get("player_state") in busy
+                and (current != session(baseline) or (baseline or {}).get("player_state") not in busy))
+
+
 def _send(cast, video: str) -> None:
     from pychromecast.quick_play import quick_play
 
@@ -77,7 +86,7 @@ def _send(cast, video: str) -> None:
 
 
 def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.monotonic,
-           wait=None) -> dict | None:
+           wait=None, sent=None) -> dict | None:
     """Request the native app and wait for fresh matching playback, not app launch."""
     item(video)
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
@@ -89,8 +98,10 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
     baseline = dict(initial) if initial is not None else None
     if event.is_set():
         return None
+    if sent is not None:
+        sent(baseline)  # before the send: one that raises may still have arrived
     (send or _send)(cast, video)
-    started = clock()
+    started = heard = clock()
     wait = wait or event.wait
     buffering = False
     while not event.is_set():
@@ -105,9 +116,12 @@ def launch(cast, video: str, read, cancelled=None, *, send=None, clock=time.mono
         # A TV still buffering our video is not a refusal: giving up loads over it (#9699).
         # A dropped status read is not one either: keep what the TV last said.
         if (info or {}).get("app_id") is not None:
+            heard = clock()
             buffering = loading(video, info)
         limit = BUFFERING_SECONDS if buffering else CONFIRM_SECONDS
         left = started + limit - clock()
+        if buffering:
+            left = min(left, heard + SILENCE_SECONDS - clock())
         if left <= 0 or wait(min(0.25, left)):
             break
     return None
