@@ -207,3 +207,12 @@ def test_the_restart_uses_the_playhead_not_the_last_report(cast, monkeypatch):
     edit(cast, audio_gain=12.0)
     cast.settle()
     assert [start for start, _ in cast.loads] == [0.0, 30.0]
+
+
+@pytest.mark.parametrize("stale", [600.0, 599.0, 700.0])
+def test_a_stale_report_at_the_end_restarts_safely_short_of_it(cast, monkeypatch, stale):
+    monkeypatch.setattr(cast.port, "position", lambda: stale)
+    monkeypatch.setattr(cast.port, "playback_display", lambda media: (stale, 1.0, "PLAYING"))
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    assert cast.loads[-1][0] == 600.0 - headless_audio_live.END_MARGIN

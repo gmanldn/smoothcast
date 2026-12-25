@@ -29,6 +29,8 @@ from headless_recovery import UNREACHABLE
 OWNER_ID = "core"
 # Longest a transport command waits for a pending LOAD when its caller sets no budget.
 LOAD_WAIT = 60.0
+EXIT_BUDGET = 5.0  # assumed until stop_for_shutdown names its own
+EXIT_MARGIN = 1.0  # left of the exit budget for the last receiver read and STOP
 EXTERNAL_COMMANDS = frozenset({"pause", "resume", "stop", "seek", "volume", "mute"})
 
 
@@ -117,6 +119,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         self._pending_status = None
         self._detaching = False
         self._closing = False
+        self._exit_by: float | None = None  # set once closing
         self._load_dispatched = False
         # Stop while a LOAD is pending: the receiver is stopped by the load worker, once it settles.
         self._owed_stop: ReceiverPort | None = None
@@ -237,6 +240,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             if self._closing:
                 return
             self._closing = True
+            self._exit_by = time.monotonic() + EXIT_BUDGET - EXIT_MARGIN
             self._load_generation += 1
             self._queued_load = self._pending_status = None
             self._disarm()
@@ -249,6 +253,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
 
     def stop_for_shutdown(self, timeout: float) -> bool:
         """Stop only after LOAD settles; never issue STOP for an unstarted play."""
+        self._exit_by = time.monotonic() + timeout - EXIT_MARGIN
         if not self._load_idle.wait(timeout):
             return False
         with self._lock:
@@ -257,6 +262,8 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             if not self._load_dispatched:
                 self._send("release")
                 return True
+            if self._port is not None:
+                self._port.stop_cutoff = self._stop_cutoff
             return bool(self._port is not None and
                         self._receiver_command(self._port, "stop", {})["accepted"])
 
@@ -443,15 +450,21 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 return None
             return {"accepted": True, "command": "stop"}
 
+    def _stop_cutoff(self) -> float | None:
+        """When a Stop still watching for a withdrawn LOAD must give up: now once a newer
+        LOAD waits for the worker (it replaces that stream), else by the exit budget."""
+        return 0.0 if self._queued_load is not None else self._exit_by
+
     def _send_owed_stop(self, port: ReceiverPort) -> None:
         """On the load worker, after a withdrawn LOAD settled."""
         try:
+            port.stop_cutoff = self._stop_cutoff
             ok = port.stop()
         except Exception:  # noqa: BLE001 - report an unconfirmed Stop instead of losing the worker
             error_log.log("Stop after a withdrawn load failed", exc_info=True)
             ok = False
         with self._lock:
-            if not ok and self._on_tv:  # a refused STOP is not proof that playback ended
+            if not ok and self._on_tv and self._queued_load is None:  # a refused STOP is not proof that playback ended
                 self.last_error = "The TV or speaker did not confirm Stop. Check the TV."
             self._on_tv = False
 
