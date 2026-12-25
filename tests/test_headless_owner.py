@@ -670,3 +670,58 @@ def test_confirmed_relinquishment_cannot_offer_retry_before_external_observation
         assert ("load", "b") not in r.calls and ("stop",) not in r.calls
         assert r.calls.count(("retire",)) == 1
         assert w.feed(sample) is None
+
+
+def _loading_owner():
+    class Audio(FakeReceiver):
+        muted = False
+
+        def set_muted(self, muted):
+            self.muted = muted
+            return self._do("muted", muted)
+
+        def refresh_audio(self):
+            return {"muted": self.muted}
+
+    work, r = [], Audio()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    assert o.handle("play", {"media": "a"})["accepted"]  # LOAD queued, not yet run
+    return o, r, work
+
+
+def test_volume_and_mute_during_a_load_are_held_and_the_latest_applies_after_it():
+    """#9579: an EQ or compressor restream must not answer "still starting this"."""
+    o, r, work = _loading_owner()
+    for level in (0.2, 0.3, 0.4):
+        assert o.handle("volume", {"level": level}) == {"accepted": True, "command": "volume"}
+    assert o.handle("mute", {"muted": None}) == {"accepted": True, "command": "mute"}
+    assert r.calls == []  # nothing races the LOAD
+    work.pop()()
+    assert r.calls == [("load", "a"), ("volume", 0.4), ("muted", True)]
+    assert not o.loading()
+
+
+def test_two_mute_toggles_during_a_load_cancel_and_a_value_then_toggle_inverts():
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": None})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a")]
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": True})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", False)]
+
+
+def test_a_held_volume_is_dropped_on_detach_and_a_refusal_is_reported():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    o.detach()
+    work.pop()()
+    assert not [call for call in r.calls if call[0] == "volume"]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    r.set_volume = lambda level: False
+    work.pop()()
+    assert "volume change" in o.last_error and not o.loading()
