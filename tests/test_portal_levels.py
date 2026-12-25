@@ -59,7 +59,7 @@ def test_status_applies_the_levels_field_without_a_new_poll():
     # Source-text only: read the page directly so the node-slice drift guard does not treat
     # this slice as node-fed through the shared _script() helper.
     script = portal._HTML
-    assert "renderLevels(s.levels);" in script
+    assert "renderLevels(s.levels,s);" in script
     meter = script[script.index("function meterPercent"):script.index("function renderExternalCast")]
     assert "setInterval" not in meter and "fetch(" not in meter
 

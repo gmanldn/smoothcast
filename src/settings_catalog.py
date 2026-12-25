@@ -374,7 +374,7 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "eq_preset": {
         "group": "Audio",
         "title": "Channel EQ preset",
-        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the exact filter response including headroom. Applied to Cast encodes.",
+        "description": "Saved parametric EQ curve (flat, speech, warm vocal and others). The plot shows the filter response; a safety limiter stops boosts clipping. Applied to Cast encodes.",
         "kind": "choice", "default": parametric_eq.DEFAULT, "web_only": True,
         "choices": (*((label, name) for name, (label, _bands) in parametric_eq.PRESETS.items()),
                     ("Custom", parametric_eq.CUSTOM)),
