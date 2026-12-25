@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import permutations, product
 from pathlib import Path, PurePosixPath
 import sys
+import time
 from types import SimpleNamespace
 from threading import Lock, RLock
 
@@ -16,6 +17,7 @@ from cast_agent_port import RealAgentReceiverPort
 import cast_agent_protocol as agent_proto
 import early_cast_policy
 from federated_search import FederatedSearch, merge
+import find_lookup
 import find_query
 import find_schema as fs
 import link_acquisition as links
@@ -156,6 +158,22 @@ def test_find_title_evidence_and_swarm_evidence_are_distinct():
         "fresh", "zero", "stale", "unmeasured"]
     assert [row.availability for row in rows] == ["unknown", "available", "stale", "unavailable"]
     assert rows[0].seeders is None
+
+
+@pytest.mark.parametrize("apple_up,film", [(True, "partial"), (False, "unavailable")])
+def test_find_wholly_unreadable_reply_is_a_failed_source(apple_up, film):
+    """#9062: a well-shaped reply nobody can read must not count as a successful search."""
+    def fetch(url):
+        if "action=query" in url:
+            return {"query": {"pages": {"1": {"entityterms": ["not", "an", "object"]}}}}
+        if url.startswith("https://api.tvmaze.com/"):
+            return []
+        if apple_up and url.startswith("https://itunes.apple.com/"):
+            return {"results": []}
+        raise OSError("down")
+
+    found = find_lookup.live_candidates("jaws", fetch, lambda: False, time.monotonic() + 8)
+    assert found.coverage["film"] == film and found.coverage["show"] == "searched"
 
 
 def test_find_cache_is_policy_scoped_isolated_and_expires_at_boundary():

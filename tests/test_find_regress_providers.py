@@ -212,6 +212,7 @@ def test_adult_titles_are_filtered_from_near_spellings_too():
 
 
 def test_a_garbled_wikidata_reply_only_marks_films_unavailable():
+    # #9062: only the both-down case pins #9039; its Ring1 guard is in test_ring1_core_functionality.py.
     def search(apple_up):
         def fetch(url):
             catalogue_https.endpoint(url)
