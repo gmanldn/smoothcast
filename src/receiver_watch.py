@@ -319,7 +319,12 @@ class ReceiverWatch(HeldEndMixin):
         identity = native_youtube.session(info)
         item = self._item
         if self._youtube_held:
-            return self._after_held_end(identity, info, state)
+            change = self._held_change(identity, info, state)
+            if change == "autoplay":  # that is our video ending, so the queue takes over
+                event = self._idle_event({"idle_reason": "FINISHED"})
+                return replace(event, ran_out=True) if event.kind == FINISHED else event
+            return (WatchEvent(LOST, item, "The TV moved on from the finished video.", allow_recovery=False)
+                    if change else None)
         if self._youtube_session is None:
             if state == "IDLE":
                 self._idle_since_arm = True
