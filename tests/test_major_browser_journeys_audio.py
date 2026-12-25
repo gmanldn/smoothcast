@@ -17,7 +17,8 @@ SONGS = ["/private/audio/song0.mp3"]
 VOLUME = "() => ({text: document.getElementById('audioVolumeText').textContent.trim(), slider: document.getElementById('audioVolume').value})"
 
 
-def test_idle_audio_pane_shows_host_volume_and_offers_mute_but_no_track_switch():
+# The name predates #9361 and is kept for test retention: mute is now offered, track switch is not.
+def test_idle_audio_pane_shows_host_volume_and_offers_no_mute_or_track_switch():
     room = Room(SONGS)
     try:
         with chromium() as browser:
