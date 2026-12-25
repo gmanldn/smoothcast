@@ -249,22 +249,23 @@ def test_ngosang_total_outage_keeps_last_good_book(tmp_path):
 
 def test_probe_results_decide_each_trackers_health(tmp_path):
     book, now = _probe_book(tmp_path)
-    urls = [e["url"] for e in book.snapshot()["entries"]][:3]
+    urls = sorted((e["url"] for e in book.snapshot()["entries"]), key=lambda u: not tb.measurable(u))[:2]
     assert {e["health"] for e in book.snapshot()["entries"]} == {"unchecked"}
     book.record_probe(urls[0], ok=True, peers=12, millis=80)
     book.record_probe(urls[1], ok=True, peers=0, millis=90)
-    book.record_probe(urls[2], ok=False)
     health = {e["url"]: e for e in book.snapshot()["entries"]}
-    assert [health[u]["health"] for u in urls] == ["returning", "responding", "silent"]
+    assert [health[u]["health"] for u in urls] == ["returning", "responding"]
     assert health[urls[0]]["peers"] == 12 and health[urls[0]]["probe_ms"] == 80
     assert book.snapshot()["returning"] == 1
+    book.record_probe(urls[1], ok=False)
+    assert {e["url"]: e["health"] for e in book.snapshot()["entries"]}[urls[1]] == "silent"
     now[0] += tb.STALE_SECONDS + 1  # an old check proves nothing
-    assert book.snapshot()["entries"][0]["health"] == "unchecked"
+    assert {e["health"] for e in book.snapshot()["entries"]} == {"unchecked"}
 
 
 def test_due_for_probe_is_oldest_first_and_skips_backed_off_trackers(tmp_path):
     book, now = _probe_book(tmp_path)
-    urls = [e["url"] for e in book.snapshot()["entries"]]
+    urls = [e["url"] for e in book.snapshot()["entries"] if tb.measurable(e["url"])]
     book.record_probe(urls[0], ok=True, peers=1)
     now[0] += 60
     assert urls[0] not in book.due_for_probe(limit=50)
