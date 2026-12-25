@@ -4,7 +4,9 @@ Split from ``headless_portal`` as a mixin; portal and MPRIS share ``_transport``
 """
 from __future__ import annotations
 
+from guest_messages import GUEST_VOLUME_LIMITED
 from portal_errors import PortalRequestError
+import volume_ceiling
 
 NO_RECEIVER_REASON = "No receiver is attached to SmoothCast yet. Ask the host to select a TV or speaker."
 # These commands run on the room owner thread and a request is answered busy after 4 s. Waiting
@@ -42,6 +44,20 @@ class HeadlessTransportMixin:
         return (f"Asked the TV to turn YouTube captions {word}."
                 + (" If none appear, this video may have none." if wanted else ""))
 
+    def _guest_level(self, value: int) -> int:
+        current = None
+        if value > volume_ceiling.GUEST_LIMIT:  # only lowering may pass: that needs a fresh read
+            port = self.owner.bound_port()
+            refresh = getattr(port, "refresh_audio", None)
+            if port is None:
+                current = (self.owner.external.snapshot() or {}).get("volume")
+            elif refresh is not None and self.owner._load_idle.is_set():  # a read would wait for a LOAD
+                current = refresh().get("volume")
+        level = volume_ceiling.guest_percent(value, current)
+        if level is None:
+            raise PortalRequestError(409, GUEST_VOLUME_LIMITED)
+        return level
+
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
         if operation == "subtitle_toggle":
@@ -60,6 +76,8 @@ class HeadlessTransportMixin:
             value = payload.get("value")
             if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
                 raise PortalRequestError(400, "Volume must be from 0 to 100")
+            if payload.get("guest"):  # set by the server from the session, never by the browser
+                value = self._guest_level(value)
             command, args = "volume", {"level": value / 100}
         elif operation == "mute":
             muted = payload.get("value")  # absent: toggle from a fresh receiver read

@@ -7,7 +7,7 @@ and are dispatched onto the GTK main context by the application layer.
 from __future__ import annotations
 
 from collections import OrderedDict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as with_fields
 from functools import lru_cache, partial, wraps
 from http.server import BaseHTTPRequestHandler
 import guest_messages
@@ -36,6 +36,7 @@ import cast_first_paint
 import portal_upload_reuse
 import portal_command_ack
 import portal_commands
+import volume_ceiling
 import room_policy
 from portal_errors import PortalError as PortalError, PortalRequestError as PortalRequestError
 import command_trace
@@ -1378,6 +1379,7 @@ class _Handler(BaseHTTPRequestHandler):
         state["queue"] = merged
         if not host:  # other receivers' activity is owner-local (#8567)
             state.pop("external_devices", None)
+            state["volume_limit"] = volume_ceiling.GUEST_LIMIT
         uploads = self.server.uploads
         state["room_transfers"] = uploads.room_transfers() if uploads is not None else []
         receipts = uploads.room_queue_receipts(live_ids) if uploads is not None else {}
@@ -2846,6 +2848,8 @@ class _Handler(BaseHTTPRequestHandler):
                     envelope = portal_commands.legacy_envelope(
                         body, self.server.fence,
                         client_id="legacy-" + self.server._session_key(token)[:40])
+                if envelope.action == "volume" and not self.server.session_is_host(self._cookie_token()):
+                    envelope = with_fields(envelope, payload={**envelope.payload, "guest": True})
                 receipt = self.server.commands.execute(envelope, participant_key=participant_id)
             except portal_commands.CommandError as exc:
                 if envelope is not None and participant_id is not None:
