@@ -2547,6 +2547,14 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "state_import":
             return self._post_state_import(body)
         if handler_name == "settings_update":
+            name = body.get("key")
+            if not (isinstance(name, str) and name in settings_catalog.AUDIO_KEYS
+                    or self.server.session_is_host(self._cookie_token())):
+                return self._error(403, "This action requires the room:host capability",
+                                   code="portal.missing_capability")
+            # Dicts are for the owner boundary; from a browser they skip the text cap and can break round trips.
+            if name == "language_overrides" and isinstance(body.get("value"), dict):
+                return self._error(400, "Enter overrides like: some show: audio=fr; subs=en")
             try:
                 key, value = settings_catalog.validate_host_setting(
                     body.get("key"), body.get("value"))
