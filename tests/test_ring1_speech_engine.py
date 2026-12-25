@@ -155,3 +155,66 @@ def test_the_page_keeps_following_until_playback_passes_the_last_cue(tmp_path):
     assert speech.view(str(film), 14.0)["follow"] is False
     script = portal_transcript.panel_html()
     assert "!probed||running||follow||" in script and "asking=false;probed=true" in script
+
+
+def segment(start, end, text):
+    return SimpleNamespace(start=start, end=end, text=text, avg_logprob=-0.1)
+
+
+def test_long_segments_are_split_and_keep_every_word():
+    text = " ".join(f"w{n}" for n in range(40))
+    rows = list(subtitle_transcribe.cues([segment(0.0, 29.0, text)], 100.0, "en"))
+    assert " ".join(row["text"] for row in rows) == text
+    assert all(row["end"] - row["start"] <= 7.0 for row in rows)
+    assert rows[0]["start"] == 100.0 and rows[-1]["end"] == pytest.approx(129.0)
+
+
+def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
+    numpy = pytest.importorskip("numpy")
+    audio = numpy.ones(20 * 16000, dtype=numpy.float32)
+    audio[17 * 16000:17 * 16000 + 1600] = 0.0
+    starts, heard = [], []
+    monkeypatch.setattr(subtitle_transcribe, "extract",
+                        lambda _f, _s, start, _t: starts.append(start) or len(starts) == 1)
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: audio)
+    model = SimpleNamespace(transcribe=lambda samples, **_kw: heard.append(len(samples)) or (
+        [], SimpleNamespace(language="en", language_probability=1.0)))
+    subtitle_transcribe.run(model, "film", 0.0, "ffmpeg", queue.Queue())
+    assert starts == [0.0, 17.05] and heard == [int(17.05 * 16000)]
+
+
+def test_playback_moving_while_the_model_loads_skips_nothing(monkeypatch, capsys):
+    starts = []
+    monkeypatch.setattr(subtitle_transcribe, "extract",
+                        lambda _f, _s, start, _t: bool(starts.append(start)))
+    waited: queue.Queue = queue.Queue()
+    waited.put(58.0)
+    subtitle_transcribe.run(None, "film", 50.0, "ffmpeg", waited)
+    assert starts == [50.0]
+
+
+@pytest.mark.parametrize("stderr,reason", [(b"Stream map '' matches no streams.", "no audio track"),
+                                           (b"Invalid data found", "could not be read")])
+def test_failed_extraction_is_never_a_complete_transcript(tmp_path, monkeypatch, capsys, stderr, reason):
+    monkeypatch.setattr(subtitle_transcribe.subprocess, "run",
+                        lambda command, **_kw: subprocess.CompletedProcess(command, 1, stderr=stderr))
+    subtitle_transcribe.run(None, "film", 0.0, "ffmpeg", queue.Queue())
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda *_a, **_kw: None)
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, _child = engine(tmp_path, rows=rows)
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    view = speech.view(str(film), 1.0)
+    assert view["state"] != "finished" and reason in view["error"]
+
+
+def test_the_hub_cache_stays_in_the_data_directory(tmp_path, monkeypatch):
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE"):
+        monkeypatch.setenv(name, "/elsewhere")
+    subtitle_transcribe.keep_cache_beside(str(tmp_path / "speech-model-tiny"))
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE"):
+        assert subtitle_transcribe.os.environ[name].startswith(str(tmp_path / "speech-hub"))

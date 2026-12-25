@@ -23,6 +23,11 @@ import task_runtime
 
 MODEL = "tiny"
 CHUNK = 20.0
+RATE = 16000
+CUT_WINDOW = 6.0  # a full chunk ends at its quietest tenth of a second in this tail
+SEEK = 30.0  # further ahead than this after loading is a seek, not the load itself
+CUE_SECONDS = 7.0
+CUE_CHARS = 90
 AHEAD = 90.0
 IDLE_EXIT = 30.0
 
@@ -32,14 +37,19 @@ def emit(**row) -> None:
 
 
 def extract(ffmpeg: str, source: str, start: float, target: str) -> bool:
-    """One chunk of the first audio stream as 16 kHz mono; False at the end of the film."""
+    """One chunk of the first audio stream as 16 kHz mono; False at the end of the film.
+
+    Raises ``subprocess.CalledProcessError`` when ffmpeg fails, which includes a
+    file with no audio stream: neither is a completed transcript.
+    """
     done = subprocess.run(
         [ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{CHUNK:g}",
          "-i", source, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
          "-f", "wav", target],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         timeout=120, check=False)
-    return done.returncode == 0 and os.path.getsize(target) > 3200  # over 0.1 s of samples
+    done.check_returncode()
+    return os.path.getsize(target) > 3200  # over 0.1 s of samples
 
 
 def load(path: str):
@@ -69,15 +79,34 @@ def check(model) -> None:
 
 
 def cues(segments, offset: float, language: str):
+    """Recognised segments in film time, long ones split at words so none is cut off."""
     for segment in segments:
-        start = offset + float(segment.start)
-        yield {"start": start, "end": min(offset + float(segment.end), start + 14.9),
-               "text": segment.text.strip(), "language": language,
-               "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
+        start, end = offset + float(segment.start), offset + float(segment.end)
+        words = segment.text.split()
+        wanted = max(math.ceil((end - start) / CUE_SECONDS),
+                     math.ceil(len(segment.text.strip()) / CUE_CHARS))
+        parts = max(1, min(wanted, len(words)))
+        step = (end - start) / parts
+        for part in range(parts):
+            at = start + part * step
+            yield {"start": at, "end": min(at + step, at + 14.9),
+                   "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
+                   "language": language,
+                   "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
+
+
+def silence_cut(samples) -> int:
+    """Where to end a full chunk so that the boundary does not fall inside a word."""
+    frame = RATE // 10
+    first = len(samples) - int(CUT_WINDOW * RATE)
+    tail = samples[first:first + (len(samples) - first) // frame * frame].reshape(-1, frame)
+    energy = (tail ** 2).mean(axis=1)
+    quietest = len(energy) - 1 - int(energy[::-1].argmin())  # the latest of equals
+    return first + quietest * frame + frame // 2
 
 
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]") -> None:
-    position, language = start, None
+    position, language, loading = start, None, True
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
         at = start
@@ -90,17 +119,29 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 if latest is None:
                     return
                 position = latest
-            at = max(at, position)  # a seek forward skips what nobody will hear
-            if not extract(ffmpeg, source, at, wav):
-                emit(finished=True)
+            if not loading or position - at > SEEK:
+                at = max(at, position)  # a seek forward skips what nobody will hear
+            loading = False
+            try:
+                if not extract(ffmpeg, source, at, wav):
+                    emit(finished=True)
+                    return
+            except subprocess.CalledProcessError as exc:
+                detail = (exc.stderr or b"").decode("utf-8", "replace")
+                emit(failed="no_audio" if "matches no streams" in detail else "extract",
+                     detail=detail[-2000:])
                 return
-            segments, info = model.transcribe(load(wav), language=language, vad_filter=True, beam_size=1,
+            samples, length = load(wav), CHUNK
+            if len(samples) >= (CHUNK - 0.5) * RATE:  # not the short last chunk
+                end = silence_cut(samples)
+                samples, length = samples[:end], end / RATE
+            segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
                                               condition_on_previous_text=False)
             if language is None and info.language_probability >= 0.5:
                 language = info.language
             for cue in cues(segments, at, info.language):
                 emit(cue=cue)
-            at += CHUNK
+            at += length
             emit(done=at)
 
 
@@ -115,8 +156,19 @@ def _read_positions(positions: "queue.Queue[float | None]") -> None:
     positions.put(None)
 
 
+def keep_cache_beside(folder: str) -> None:
+    """Hub downloads, locks and chunks stay in SmoothCast's data directory.
+
+    Must run before ``faster_whisper`` is imported: the hub reads these then.
+    """
+    cache = pathlib.Path(folder).resolve().parent / "speech-hub"
+    os.environ.update(HF_HOME=str(cache), HF_HUB_CACHE=str(cache / "hub"),
+                      HF_XET_CACHE=str(cache / "xet"))
+
+
 def main(argv: list[str]) -> int:
     try:
+        keep_cache_beside(argv[1])
         if argv[:1] == ["--download"]:
             from faster_whisper import download_model
             download_model(MODEL, output_dir=argv[1])

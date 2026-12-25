@@ -24,6 +24,8 @@ CHILD = str(pathlib.Path(__file__).with_name("subtitle_transcribe.py"))
 MIN_FREE_BYTES = 700 * 1024 * 1024
 SHOW_AFTER_END = 1.5
 LOG_TAIL = 2000
+FAILURES = {"no_audio": "This film has no audio track to transcribe.",
+            "extract": "The film's audio could not be read, so the transcript stopped."}
 
 
 def _tail(data: bytes | str | None) -> str:
@@ -138,6 +140,10 @@ class SpeechEngine:
                     if "cue" in row:
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
                     self._finished = self._finished or bool(row.get("finished"))
+                    if "failed" in row:
+                        self._error = FAILURES.get(row["failed"], FAILURES["extract"])
+                        error_log.log(f"Speech audio extraction failed: {_tail(row.get('detail'))}",
+                                      code="cast.backend_failure")
             except (ValueError, TypeError, AttributeError):
                 continue  # a library's stray print is not a cue
         status = child.wait()
