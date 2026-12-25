@@ -255,3 +255,58 @@ def test_seed_observations_expire_independently_of_the_cached_answer():
     expired = {"id": "a" * 40, "seeders": None, "seeders_observed_at": None, "seed_provenance": "unknown"}
     assert cache.get(("q",)) == [expired, rows[1]]
     assert cache.lookup("a" * 40) == expired
+
+
+def test_streamed_repeat_emits_cached_rows_before_live_refresh(monkeypatch):
+    import link_acquisition as la
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
+    monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
+    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
+    monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: None)
+    policy = dict(la.magnet_sources.DEFAULT_POLICY)
+    monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(policy))
+    old = {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+    new = {**old, "id": "b" * 40}
+    calls, events = [], []
+
+    def search(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return la.MagnetSearchResults([old])
+        callback = kwargs["on_source"]
+        if callback is not None:
+            callback("archive", [new])
+        return la.MagnetSearchResults([new])
+
+    monkeypatch.setattr(la, "_archive_search_command", search)
+    assert provider.search_magnets("Sintel", lambda: False) == [old]
+    assert provider.search_magnets("SINTEL", lambda: False) == [old]
+    refreshed = provider.search_magnets(
+        "Sintel", lambda: False, on_source=lambda source, rows: events.append((source, rows)))
+    assert len(calls) == 2
+    assert events == [("retained", [old]), ("archive", [new])]
+    assert refreshed == [new]
+    assert provider.search_magnets("Sintel", lambda: False) == [new]
+    assert len(calls) == 2
+
+    # Revocation during the retained event prevents a new live request.
+    import pytest
+    stopped = [False]
+    with pytest.raises(la.LinkError) as exc:
+        provider.search_magnets(
+            "Sintel", lambda: stopped[0],
+            on_source=lambda *_: stopped.__setitem__(0, True))
+    assert exc.value.status == 403
+    assert len(calls) == 2
+
+    # A changed source policy must not expose a previous policy's cached rows.
+    policy["webtorrent"] = not policy["webtorrent"]
+    events.clear()
+    provider.search_magnets(
+        "Sintel", lambda: False, on_source=lambda source, rows: events.append((source, rows)))
+    assert events == [("archive", [new])]
+    assert len(calls) == 3
