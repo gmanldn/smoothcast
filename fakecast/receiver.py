@@ -79,6 +79,7 @@ class FakeCastReceiver:
         self._media_session_id = 1
         self._media_state = "IDLE"
         self._current_time = 0.0
+        self._ended_while_paused = False
         self._volume = 0.5
         self._muted = False
         self._stream_volume = 1.0  # the media session's own, separate from the TV's
@@ -483,13 +484,14 @@ class FakeCastReceiver:
                 self._fetch_cancelled = threading.Event()
                 self._stream_volume, self._stream_muted = 1.0, False  # a new session
                 self._media_state = "BUFFERING" if fetch_hls else "PLAYING"
+                self._ended_while_paused = False
                 self._current_time = 0.0
                 if isinstance(media, dict):
                     self._content_id = str(media.get("contentId", self._content_id))
                     self._content_type = str(media.get("contentType", self._content_type))
                     self._duration = float(media.get("duration", self._duration))
             elif message_type == "PLAY":
-                self._media_state = "PLAYING"
+                self._media_state = "IDLE" if self._ended_while_paused else "PLAYING"
             elif message_type == "PAUSE":
                 self._media_state = "PAUSED"
             elif message_type == "STOP":
@@ -523,6 +525,9 @@ class FakeCastReceiver:
             }
             if message_type == "SEEK" and self.unsupported_seek:
                 status["idleReason"] = "ERROR"
+            elif message_type == "PLAY" and self._ended_while_paused:
+                status["idleReason"] = "FINISHED"
+                self._ended_while_paused = False
             # Serialize status publication with accepted LOAD/STOP transitions.
             # The fake's client sockets have a bounded timeout.
             self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
@@ -567,8 +572,13 @@ class FakeCastReceiver:
                 if not self._fetch_is_current(cancelled):
                     return
                 self.media_fetch_results.append(result)
-                self._media_state = "IDLE" if result.ended else "PLAYING"
-                status = self._media_status("FINISHED" if result.ended else None)
+                # A paused receiver stays paused; the end is reported once it resumes.
+                paused = self._media_state == "PAUSED"
+                if paused:
+                    self._ended_while_paused = result.ended
+                else:
+                    self._media_state = "IDLE" if result.ended else "PLAYING"
+                status = self._media_status("FINISHED" if result.ended and not paused else None)
                 self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
                 self._broadcast_media_status(client, status)
         finally:
@@ -587,8 +597,9 @@ class FakeCastReceiver:
         with self._lock:
             if not self._fetch_is_current(cancelled):
                 return
-            self._current_time = duration
-            self._media_state = "PLAYING"
+            if self._media_state != "PAUSED":  # an acknowledged PAUSE holds the position
+                self._current_time = duration
+                self._media_state = "PLAYING"
             status = self._media_status()
             self._send(client, request, NS_MEDIA, {"type": "MEDIA_STATUS", "status": [status]})
             self._broadcast_media_status(client, status)
