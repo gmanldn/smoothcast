@@ -14,6 +14,23 @@ import native_youtube
 class CastReceiverYouTubeMixin:
     """Native YouTube LOAD on the receiver."""
 
+    def end_youtube(self) -> bool:
+        """Our video ended with nothing queued: close the app before its up-next plays."""
+        session = self._youtube_session
+        if session is None:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+            if (info.get("app_id") != native_youtube.APP
+                    or info.get("receiver_session_id") != session[1]):
+                return False  # another app or app session is someone else's
+            self._cast.quit_app()
+            return True
+        except Exception:  # noqa: BLE001 - the room still goes idle
+            error_log.log("YouTube could not be closed after the queue ended", exc_info=True,
+                          code="cast.backend_failure")
+            return False
+
     def _load_youtube(self, media: str, video: str, start: float, cancel) -> bool:
         # Do not feed provider identities to ffprobe/FFmpeg. The native YouTube
         # application handles playback, availability, authentication and adverts.
