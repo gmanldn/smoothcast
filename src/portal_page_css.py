@@ -664,6 +664,7 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 .help{margin-top:14px;padding-top:var(--sc-space-xs);border-top:var(--hair)}
 /* Live pane. */
 #homePanel>*{margin:0}
+#homePanel>dialog{margin:auto}
 #homePanel>.room-heading{margin:10px 2px 0;align-items:baseline}
 #dashboard #homePanel #glance{grid-template-columns:repeat(2,minmax(0,1fr));gap:0;margin:0;overflow:hidden;border:var(--hair);border-radius:var(--r-md);background:var(--card)}
 #dashboard #homePanel #glance .glance-tile{margin:-1px 0 0 -1px;padding:var(--sc-space-md) var(--sc-space-lg);border:0;border-top:var(--hair);border-left:var(--hair);border-radius:0;background:transparent}

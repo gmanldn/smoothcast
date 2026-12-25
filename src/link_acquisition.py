@@ -2188,7 +2188,8 @@ class CommandProvider:
                 arrival(payload, selected)
             watch = None
             if frontier is not None or metadata is not None:
-                control = payload / (str(selected.relative) + ".aria2")
+                # aria2 names it after the torrent's top directory, not the selected file.
+                control = payload / (selected.relative.parts[0] + ".aria2")
                 next_probe = 0.0
                 reported = False
 
@@ -2237,7 +2238,8 @@ class CommandProvider:
 # pieces first bring the first seconds and the container index (MP4 moov at the end, MKV Cues)
 # in before the bulk; true sequential streaming is #2364's next slice.
 TAIL_PROBE_BYTES = 8 * 1024 * 1024  # matches the tail window prioritised below
-BT_STREAM_ORDER = ("--bt-prioritize-piece=head=8M,tail=8M",)
+# The control file is how the verified prefix is seen, and aria2 saves it every 60 s by default.
+BT_STREAM_ORDER = ("--bt-prioritize-piece=head=8M,tail=8M", "--auto-save-interval=1")
 
 
 def bt_download_args(common: list[str], payload: Path, file_index: int, torrent: str) -> list[str]:
