@@ -1,17 +1,25 @@
-"""Follow our queued YouTube video again after a restart, without a LOAD (#9575).
+"""What a restarted daemon may do with the TV (#9575): follow our queued YouTube video
+without a LOAD, or resume a guest cast only on a TV proven free. Unsure: send nothing.
 
 Mixins for ``ReceiverStatusMixin`` and ``ReceiverWatch``; same ``self`` contracts.
 """
 from __future__ import annotations
 
-import time
 
 import castctl
 import native_youtube
 import youtube_playhead
 
-# The app's autoplay follows an end within seconds; later, a new video is a person's.
-HELD_AUTOPLAY_WINDOW = 30.0
+
+def _tv_free(info: object) -> bool:
+    """A status proving nobody else is using the TV. A renderer with no apps (DLNA)
+    has to say it is idle; anything unreadable is not proof."""
+    import idle_slate  # deferred: only a restart asks
+    if not isinstance(info, dict):
+        return False
+    if "app_id" in info:
+        return idle_slate.receiver_is_free(info)
+    return castctl.player_state(info) == "IDLE"
 
 
 class YouTubeReattachMixin:
@@ -51,6 +59,19 @@ class YouTubeReattachMixin:
                 self._send("pause")
         return True
 
+    def resume_cast(self, media: str, start: float) -> bool:
+        """After a restart: LOAD the saved guest cast only on a TV that a fresh read shows
+        free, and never over a play made meanwhile. False: nothing was sent."""
+        port, generation = self._port, self._load_generation
+        read = getattr(port, "external_info", None)
+        if read is None or not self._unclaimed() or not _tv_free(read()):  # read outside the lock
+            return False
+        with self._lock:
+            if port is not self._port or generation != self._load_generation or not self._unclaimed():
+                return False
+            reply = self._receiver_command(port, "play", {"media": media, "start": start})
+        return bool(reply.get("accepted"))
+
     def _recall_followers(self, item: str, followers) -> None:
         """Our video is not in the restored queue: keep Next and auto-advance going."""
         items = [entry["item"] for entry in self.room.snapshot()["queue"]["items"]]
@@ -76,10 +97,3 @@ class HeldEndMixin:
             if (identity and identity[0] == native_youtube.video_id(self._item)
                     and castctl.player_state(info) == "IDLE" and info.get("idle_reason") == "FINISHED"):
                 self._youtube_session, self._youtube_held = identity, True
-                self._youtube_held_at = time.monotonic()
-
-    def _held_change(self, identity: tuple | None, info: dict | None, state: str) -> str:
-        """``youtube_playhead.after_end``, with autoplay believed only soon after the hold."""
-        change = youtube_playhead.after_end(self._youtube_session, identity, info or {}, state)
-        late = time.monotonic() - self._youtube_held_at > HELD_AUTOPLAY_WINDOW
-        return "moved" if change == "autoplay" and late else change
