@@ -37,8 +37,8 @@ class SessionMeter:
                                    audio_track_index=track if type(track) is int and track >= 0 else 0,
                                    stage=live_levels.compressor_stage(chain))
         except Exception:  # noqa: BLE001 - a meter is decoration: it must never refuse a LOAD
-            error_log.log("Receiver level meter did not start", exc_info=True,
-                          code="runtime.background_job_failed")
+            error_log.log(error_log.site_tag("level_meter") + "Receiver level meter did not start",
+                          exc_info=True, code="runtime.background_job_failed")
             return
         if started:
             with self._lock:
