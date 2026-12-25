@@ -576,7 +576,8 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
               failed.dataset.expanded = 'true';
               queue.prepend(failed, probe);
               try {
-                const normal = queue.querySelector('.queue-item:not(.pinned)');
+                // #9367: with nothing playing, the first waiting row carries the next-up tint.
+                const [nextUp, normal] = queue.querySelectorAll('.queue-item:not(.pinned)');
                 const colour = el => getComputedStyle(el).backgroundColor;
                 const expected = percent => {
                   probe.style.backgroundColor = 'color-mix(in srgb,var(--info) ' + percent + '%,var(--input))';
@@ -585,6 +586,7 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
                 const expanded = normal.dataset.expanded === 'true';
                 return {
                   // #7780: accepted compact rows use 34/38%; pinned failures retain 30%.
+                  nextUp: colour(nextUp) === expected(16),
                   normal: colour(normal) === expected(expanded ? 38 : 34),
                   failed: colour(failed) === expected(30),
                   brighter: colour(failed) !== expected(17),
@@ -595,7 +597,7 @@ def test_queue_rectangle_fill_uses_lighter_brand_blue():
                 probe.remove();
               }
             }""")
-            assert result == {"normal": True, "failed": True, "brighter": True, "distinct": True}, result
+            assert result == {"nextUp": True, "normal": True, "failed": True, "brighter": True, "distinct": True}, result
             ann.assert_clean()
     finally:
         room.close()
