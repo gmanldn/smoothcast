@@ -141,6 +141,8 @@ def build(host: StatusHost, *, title: str) -> dict:
         # not HLS segment timestamps or a browser-side playback guess.
         "rate": host.tracker.rate if 0.05 <= host.tracker.rate <= 4.0 else 1.0,
         "volume": castctl.volume_percent(host.device_info),
+        "muted": (castctl.volume_muted(host.device_info)
+                  if "volume_muted" in (host.device_info or {}) else None),
         "queue": queue, "queue_total": len(host.queue),
         "queue_revision": host._portal_observe_queue(),
         "queue_playing_id": playing_queue_id(host.queue, host.now_playing) if active else None,

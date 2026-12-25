@@ -2948,6 +2948,15 @@ function renderExtraTransport(state){
     const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
     if(button&&button.disabled!==disabled)button.disabled=disabled;
   }
+  paintMute(state?.muted);
+}
+// #9823: say what the TV or speaker reports; unknown claims neither way.
+function paintMute(muted){
+  const button=$("toggleMute");if(!button)return;
+  const label=muted===true?"Muted":"Mute";
+  if(button.textContent!==label)button.textContent=label;
+  if(typeof muted!=="boolean")button.removeAttribute("aria-pressed");
+  else if(button.getAttribute("aria-pressed")!==String(muted))button.setAttribute("aria-pressed",String(muted));
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
