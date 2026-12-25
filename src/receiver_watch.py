@@ -131,6 +131,7 @@ class ReceiverWatch(HeldEndMixin):
         self._youtube_session: tuple[str, str, str] | None = None
         self._head = youtube_playhead.Playhead()
         self._youtube_advert = False  # our latest status was an advert's
+        self._short_since: float | None = None  # a short clip finished: advert or our video?
         self._youtube_held = False  # it had ended before we looked (restart)
         self._youtube_replaced: set[tuple[str, str, str]] = set()
         self._idle_since_arm = (self._baseline is None
@@ -330,6 +331,9 @@ class ReceiverWatch(HeldEndMixin):
                 self._youtube_session = identity
                 self._observe_youtube(info)
             return None
+        held, event = self._short_end(video, identity, info or {}, state)
+        if held:
+            return event
         if self._renewed(identity, info, state):
             self._youtube_replaced.add(self._youtube_session)
             self._youtube_session = identity

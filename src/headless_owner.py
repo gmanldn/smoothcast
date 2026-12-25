@@ -487,6 +487,8 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             state = snap["playback"]
             if state["owner"] != OWNER_ID or state["status"] == "idle":
                 return _refuse("not_playing", command)
+            if delta > 0 and self.just_advanced():
+                return {"accepted": True, "command": command}  # it has moved on already
             items = [entry["item"] for entry in snap["queue"]["items"]]
             index = items.index(state["item"]) + delta if state["item"] in items else -1
             if delta > 0 and state["item"] not in items:  # removed while playing (#5990)
