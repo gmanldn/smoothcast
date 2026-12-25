@@ -462,6 +462,11 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .torznab-test[data-ok="false"]{color:var(--danger)}
 #magnetSettingsPanel .torznab-rotate{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center}
 #magnetSettingsPanel .torznab-rotate input{flex:1 1 14rem;min-width:0}
+#magnetSettingsPanel .torznab-paste{display:grid;gap:var(--sc-space-xs);margin-bottom:var(--sc-space-sm)}
+#magnetSettingsPanel .torznab-paste input{width:100%;max-width:none;box-sizing:border-box}
+#magnetSettingsPanel .torznab-manager small.field-hint{font-size:.78rem}
+#magnetSettingsPanel #torznabPasteNote[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel #torznabPasteNote[data-ok="false"]{color:var(--danger)}
 #magnetSettingsPanel .torznab-facts{font-size:.84rem;line-height:1.45}
 #magnetSettingsPanel [id^="magnetGuide"]{scroll-margin-top:6rem}
 #magnetSettingsPanel [id^="magnetGuide"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
