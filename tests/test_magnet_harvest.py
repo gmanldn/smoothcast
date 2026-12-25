@@ -1,5 +1,6 @@
 """Keep searching walks every page of every reviewed source (Refs #9183). Fake paged sources only."""
 import json
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -271,3 +272,93 @@ def test_curl_size_refusal_is_its_own_error_not_an_outage(tmp_path):
     with pytest.raises(links.OversizedResponse):
         links._archive_fetch(sys.executable, str(script), "https://archive.org/x", 1000, lambda: False,
                              time.monotonic() + 5)
+
+
+def test_a_source_skipped_for_cooldown_is_not_called_unreachable(archive):
+    archive.items = Archive(media=3, texts=3).items
+    expired = []
+
+    class Resting:
+        def ready(self, provider):
+            return provider != "archive" or bool(expired)
+
+        def record(self, provider, *, success):
+            expired.append(provider)  # the cooldown ends while the pass is running
+            return True
+
+    found = magnet_harvest.run(links, "l", "c", "night", lambda: False, magnet_sources.DEFAULT_POLICY,
+                               registry=Resting())
+
+    assert found.harvest["sources"]["archive"] == "cooling" and expired
+    assert any("mediatype%3Atexts" in url for url in archive.reads)
+    assert not any("mediatype%3Amovies" in url for url in archive.reads)
+
+
+def test_torrents_over_the_download_limit_are_counted_and_stay_reported(archive, monkeypatch):
+    archive.items = Archive(media=8).items
+    row = archive.row
+
+    def sized(candidate, data):
+        if data in (b"film0002", b"film0005"):
+            raise links.LinkError(413, "too big")
+        return row(candidate, data)
+
+    monkeypatch.setattr(links, "archive_torrent_result", sized)
+
+    assert keep_searching(archive).harvest["too_large"] == 2
+    assert keep_searching(archive).harvest["too_large"] == 2  # already seen, still reported
+
+
+def test_a_pass_stops_early_for_a_waiting_search_but_still_advances(archive):
+    archive.items = Archive(media=20).items
+    session = magnet_harvest.Session(0)
+    links._SEARCH_WAITING.set()
+    try:
+        found = magnet_harvest.archive_pass(links, session, "archive", "l", "c", "night", lambda: False,
+                                            time.monotonic() + 60)
+    finally:
+        links._SEARCH_WAITING.clear()
+
+    assert found.cursor.state == "more" and found.cursor.offset and len(found) < 20
+
+
+def test_a_new_search_waits_for_a_continuation_but_not_for_another_search(monkeypatch):
+    monkeypatch.setattr(links, "SEARCH_YIELD_SECONDS", 5)
+    links._take_search_slot(True)
+    seen = []
+
+    def finish_when_asked():
+        seen.append(links._SEARCH_WAITING.wait(5))
+        links._MAGNET_SEARCH_SLOT.release()
+
+    holder = threading.Thread(target=finish_when_asked)
+    holder.start()
+    links._take_search_slot(False)
+    holder.join(5)
+    try:
+        assert seen == [True] and not links.search_waiting()
+        with pytest.raises(links.LinkError) as busy:
+            links._take_search_slot(False)
+        assert busy.value.status == 429
+    finally:
+        links._MAGNET_SEARCH_SLOT.release()
+
+
+def test_a_page_size_found_to_fit_is_kept_for_the_following_pages():
+    cursor = magnet_harvest.Cursor(rows=5, fit=5)
+    for _ in range(8):
+        magnet_harvest._advance(cursor, cursor.rows)
+        assert cursor.rows == 5
+
+
+def test_a_busy_slot_asks_to_be_tried_again_without_blaming_a_source(archive):
+    archive.items = Archive(media=200).items
+    first = keep_searching(archive, passes=1)
+    links._take_search_slot(False)
+    try:
+        found = keep_searching(archive, passes=1)
+    finally:
+        links._release_search_slot()
+
+    assert len(found) == len(first) and found.harvest["progress"] and found.harvest["more"]
+    assert "unavailable" not in found.harvest["sources"].values()
