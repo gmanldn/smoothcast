@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent  # noqa: E402
+import agent_dispatch
 
 SKIP_LABELS = {
     "awaiting-verification": "fix already landed; verify it, do not rebuild",
@@ -39,7 +40,7 @@ _PRIORITY = re.compile(r"\bP([0-3])\b")
 
 def landed_numbers(log_text: str) -> set[int]:
     """Issue numbers that recent develop commits say they fix/close."""
-    return {int(n) for n in _LANDED.findall(log_text or "")}
+    return {int(m[1]) for m in agent_dispatch.closing_matches(_LANDED, log_text or "")}
 
 
 def priority(issue: dict) -> int:

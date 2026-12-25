@@ -3112,6 +3112,8 @@ def commit_private_slice(a: argparse.Namespace) -> int:
     if not message:
         print("--message must be nonempty")
         return 2
+    if closing_text_refused({"--message": message}, commits=False):
+        return 2
     if not re.search(rf"(?<!\d)#{number}(?!\d)", message):
         message += f" (Refs #{number})"
     committed = subprocess.run(["git", "commit", "-m", message], cwd=ROOT,
@@ -3645,6 +3647,12 @@ def resume_queued_shipment(task: dict) -> int:
                     return 7
                 number = rows[0].get("number")
             else:
+                title = git("log", "-1", "--format=%s", source).strip()[:240]
+                body = (f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
+                        f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
+                        "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                if closing_text_refused({"PR title": title, "PR body": body}):
+                    return 2
                 expected = receipt.get("remote_sha")
                 if not isinstance(expected, str) or (expected and not re.fullmatch(r"[0-9a-f]{40}", expected)):
                     return 7
@@ -3662,12 +3670,8 @@ def resume_queued_shipment(task: dict) -> int:
                          "origin", f"{source}:refs/heads/{branch}"], cwd=ROOT)
                     if push.returncode:
                         return 7
-                title = git("log", "-1", "--format=%s", source).strip()[:240]
                 created = gh_cli("pr", "create", "--repo", REPO, "--head", branch, "--base", "develop",
-                                 "--title", title, "--label", QUEUE_LABEL, "--body",
-                                 f"Refs #{task['issue']}\n\nQueued source SHA: {source}\n"
-                                 f"Source checks: {receipt.get('verification', 'not run (unverified)')}\n"
-                                 "Serial coordinator owns PATCH allocation; integrated tree unverified.")
+                                 "--title", title, "--label", QUEUE_LABEL, "--body", body)
                 if created.returncode:
                     return 7
                 suffix = created.stdout.strip().rsplit("/", 1)[-1]
@@ -3681,7 +3685,7 @@ def resume_queued_shipment(task: dict) -> int:
             return 7
         row = queue_json("pr", "view", str(number), "--json",
                          "number,headRefName,headRefOid,baseRefName,isCrossRepository,"
-                         "isDraft,state,labels,autoMergeRequest,mergeCommit")
+                         "isDraft,state,labels,autoMergeRequest,mergeCommit,title,body")
         if (not isinstance(row, dict) or row.get("number") != number
                 or row.get("headRefName") != branch or row.get("baseRefName") != "develop"
                 or row.get("isCrossRepository") is not False or row.get("isDraft") is not False):
@@ -3703,6 +3707,8 @@ def resume_queued_shipment(task: dict) -> int:
             if (local_head == source != pr_head and receipt.get("remote_sha") == pr_head
                     and _ancestor(pr_head, source)):
                 # Our checked follow-up on top of the PR head: a plain push, never forced.
+                if closing_text_refused({"PR title": row.get("title"), "PR body": row.get("body")}):
+                    return 2
                 if not ensure_live_task_claim(task, branch_diff()):
                     return 7
                 push = agent_network.remote_command(
@@ -4143,6 +4149,8 @@ def _cmd_ship(a: argparse.Namespace) -> int:
                       "git merge origin/develop (keep develop's src/version.py) and agent.py ship.")
             return 6
         ship_telemetry.mark("guards")
+        if closing_text_refused():
+            return 2
         rebased = git("rev-parse", "HEAD").strip() != before
         # Mandatory even with --skip-checks: a concurrent agent must never
         # regress, skip or silently overwrite a canonical version increment.
@@ -4342,8 +4350,28 @@ def foreign_lane_commits(number: int, rng: str) -> set[str]:
 def closing_commits(number: int, rng: str) -> set[str]:
     """Commits in *rng* whose message closes #N (Closes/Fixes/Resolves): always the ticket's own."""
     expression = f"(close[sd]?|fix(e[sd])?|resolve[sd]?):? *#{number}([^0-9]|$)"
-    return set(git("log", "-i", "--extended-regexp", f"--grep={expression}",
-                   "--format=%H", rng, check=False).split())
+    raw = git("log", "-i", "--extended-regexp", f"--grep={expression}",
+              "--format=%H%x1f%B%x1e", rng, check=False)
+    pattern = re.compile(expression, re.IGNORECASE | re.MULTILINE)
+    records = (r.strip().partition("\x1f") for r in raw.split("\x1e"))
+    return {sha for sha, _, body in records if agent_dispatch.closing_matches(pattern, body)}
+
+
+def closing_text_refused(extra: dict[str, str] | None = None, commits: bool = True) -> bool:
+    """Refuse text GitHub would act on to close a ticket, before it is published (#9357)."""
+    texts = dict(extra or {})
+    if commits:
+        raw = git("log", "--format=%h%x1f%B%x1e", "origin/develop..HEAD", check=False)
+        for record in raw.split("\x1e"):
+            sha, found, body = record.strip().partition("\x1f")
+            if found:
+                texts[f"commit {sha}"] = body
+    hits = agent_dispatch.closing_text_hits(texts)
+    if hits:
+        print("CLOSING KEYWORD; refusing to ship. GitHub closes the ticket even in a negated sentence.\n  "
+              + "\n  ".join(hits[:8])
+              + "\n  Write 'Refs #N' (finish/reconcile own closure); reword an unpublished commit first.")
+    return bool(hits)
 
 
 def latest_ticket_commits(numbers: list[int], revision: str) -> dict[int, str]:
