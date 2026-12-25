@@ -171,6 +171,10 @@ def _until(done):
     return done()
 
 
+def _watch_ended():
+    return _until(lambda: not any(t.name == "sc-late-landing" for t in threading.enumerate()))
+
+
 def _given_up_before_the_load_landed(rig):
     rig.playing()
     rig.withdraw()
@@ -200,7 +204,7 @@ def test_a_later_load_or_close_ends_the_late_watch(rig, end):
     else:
         rig.port.close_idle()
     rig.tv.content = NEW  # even our own late URL is no longer ours to stop
-    time.sleep(0.1)
+    assert _watch_ended()
     assert rig.tv.stops == [OLD] and rig.tv.content == NEW
 
 
@@ -237,7 +241,7 @@ def test_a_play_after_stop_is_not_held_by_the_watch_nor_stopped_by_it(rig, monke
     assert owner.handle("play", {"media": "/tmp/c.mkv"})["accepted"]
     assert owner._load_idle.wait(5.0)
     rig.tv.content = later
-    time.sleep(0.1)  # several late-watch polls
+    assert _watch_ended()
     assert rig.tv.stops == [OLD] and rig.tv.content == later
 
 
