@@ -288,6 +288,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  window.scExpectLiveTone?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -2682,6 +2683,7 @@ window.scSavePictureDefaults=async (entries)=>{
 function renderRoomIdentity(room){
   window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
+  if(!canRename)window.scExpectLiveTone?.(false);
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
