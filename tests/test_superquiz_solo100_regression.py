@@ -1,6 +1,8 @@
 """HTTP regressions for Solo 100 and the last-opening cookie (Refs #9485)."""
-from test_superquiz import call, rig  # noqa: F401 - shared pytest fixture
 import superquiz_questions as questions
+import test_superquiz
+
+call, rig = test_superquiz.call, test_superquiz.rig  # assigned, so fixture parameters are not F811
 
 
 def test_two_complete_solo_100_decks_without_seen_repeats(rig):
