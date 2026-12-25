@@ -14,6 +14,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, cast
 from urllib.parse import unquote, urlsplit
@@ -704,6 +705,9 @@ class PyChromecastBackend:
                 value = getattr(media_status, field, None)
                 if value is not None:
                     status[field] = value
+            applied = getattr(media_status, "last_updated", None)
+            if isinstance(applied, datetime):
+                status["status_stamp"] = applied.timestamp()  # equal on redelivery
             metadata = getattr(media_status, "media_metadata", {}) or {}
             title = metadata.get("title") if isinstance(metadata, dict) else None
             if title:
