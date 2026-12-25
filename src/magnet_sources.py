@@ -7,6 +7,7 @@ import time
 
 import find_extras
 import magnet_provider_defs
+import owner_trackers
 import paths
 import tracker_book
 from store import Store
@@ -99,8 +100,8 @@ class Registry:
 
 # Owner configuration is distinct from advisory provider health. Only reviewed
 # catalogue IDs are enabled here; user tracker URLs never become search URLs.
-MAX_TRACKERS = 32
-SETTINGS_MAX_BODY = 32 * 1024  # 32 trackers of 256 bytes and 24 search links of 572, plus JSON
+MAX_TRACKERS = tracker_book.MAX_OWNER   # every one the owner enters is used (#9559)
+SETTINGS_MAX_BODY = 64 * 1024  # 100 trackers of 256 bytes and 24 search links of 572, plus JSON
 MAX_RESULTS = 50
 # Operator publishes this public endpoint; also present in ngosang's HTTPS list
 # on 2026-12-02. Availability is not a qualification or an observed seed count.
@@ -138,7 +139,7 @@ def validate_policy(value: object) -> dict:
         raise ValueError(f"Result limit must be between 1 and {MAX_RESULTS}.")
     raw = value["trackers"]
     if not isinstance(raw, list) or len(raw) > MAX_TRACKERS:
-        raise ValueError("Supply no more than 32 owner-entered announce trackers.")
+        raise ValueError(f"Supply no more than {MAX_TRACKERS} of your own announce trackers.")
     trackers = []
     for item in raw:
         canon = tracker_book.canonical(item)
@@ -188,6 +189,8 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None,
     if not isinstance(body, dict):
         raise ValueError("Supply all magnet discovery settings.")
     body = dict(body)
+    if type(body.pop("test_trackers", False)) is not bool:   # an action for the caller, not a setting
+        raise ValueError("Testing trackers must be on or off.")
     harvested = body.pop("use_harvested_trackers", None)
     if harvested is not None and type(harvested) is not bool:
         raise ValueError("Harvested trackers must be on or off.")
@@ -230,15 +233,15 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None,
     return clean
 
 
+def tracker_list(policy: dict, harvested=()) -> list[str]:
+    """One download's trackers in order of use; see ``owner_trackers.download_list``."""
+    return owner_trackers.download_list(validate_policy(policy)["trackers"], harvested)
+
+
 def tracker_options(policy: dict, harvested=()) -> list[str]:
-    """Owner trackers first, then ``harvested`` in priority order; worker must be qualified."""
+    """Worker options for ``tracker_list``; the worker must be qualified."""
     clean = validate_policy(policy)
-    trackers = list(clean["trackers"])
-    for url in harvested:
-        if len(trackers) >= tracker_book.MAX_ACTIVE:
-            break
-        if tracker_book.canonical(url) == url and url not in trackers:
-            trackers.append(url)
+    trackers = tracker_list(clean, harvested)
     options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
     if trackers:
         options += ["--bt-tracker=" + ",".join(trackers),
@@ -255,11 +258,14 @@ def settings_snapshot() -> dict:
         health[provider] = {"origin": origin, "last_success": row["last_success"],
                             "last_failure": row["last_failure"], "failures": row["failures"],
                             "ready": registry.ready(provider)}
-    policy, book = Policy().read(), tracker_book.Book().snapshot()
+    ledger = tracker_book.Book()
+    policy, book = Policy().read(), ledger.snapshot()
     return {"policy": policy, "health": health,
             "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "search_links": SearchLinks().read(), "search_link_limit": MAX_SEARCH_LINKS,
             "tracker_catalogue": tracker_catalogue(policy["trackers"],
                                                    [row["url"] for row in book["entries"]]),
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
-            "tracker_limit": MAX_TRACKERS, "tracker_book": book}
+            "tracker_limit": MAX_TRACKERS, "tracker_book": book,
+            "owner_trackers": ledger.owner_snapshot(policy["trackers"]),
+            "tracker_testing": owner_trackers.running()}
