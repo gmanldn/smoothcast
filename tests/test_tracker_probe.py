@@ -36,7 +36,7 @@ def test_probe_never_raises_and_reports_peers(tmp_path):
     assert tp.probe(dead, "udp://a.example.org:80/announce") == (False, 0, 0)
 
 
-def test_probe_due_records_health_and_skips_udp_and_plain_http(tmp_path):
+def test_probe_due_records_health_and_skips_udp(tmp_path):
     now = [1_800_000_000.0]
     book = tb.Book(tmp_path / "b.json", clock=lambda: now[0])
     book.snapshot()
