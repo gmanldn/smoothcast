@@ -24,7 +24,7 @@ from typing import cast
 import settings_catalog
 import dialogue_compressor
 import parametric_eq
-from portal_live_tone import LIVE_TONE_STYLE, LIVE_TONE_SCRIPT, panel_html as _live_tone_html
+from portal_live_tone import LIVE_TONE_STYLE, LIVE_TONE_SCRIPT, panel_html as _live_tone_html, trim_html as _master_trim_html
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -697,7 +697,8 @@ def panel_html() -> str:
         '<div class="audio-workspace">'
         f'<div id="audioShaping" hidden>{_cards()}</div>'
         '<section class="audio-console" aria-labelledby="audioNowHeading"><h3 id="audioNowHeading"><span>Master</span>'
-        '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
+        '<span class="audio-when now" id="audioNowHint">Volume now</span>'
+        f'{_master_trim_html(why)}</h3>'
         '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
         '<output id="audioVolumeText" for="audioVolume" role="status" aria-live="polite">Volume unavailable</output></label>'
         '<input id="audioVolume" title="Volume of the TV or speaker playing now. Changes straight away." type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
