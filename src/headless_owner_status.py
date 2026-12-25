@@ -56,6 +56,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
         self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
         self._advanced_at = float("-inf")  # when the queue last moved on by itself
+        self._advanced_load = 0  # the LOAD generation that move made
+        self._stop_asked: int | None = None  # LOAD a person stopped, acknowledged or not (#9806)
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -159,10 +161,13 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                 youtube = native_youtube.video_id(event.item) is not None
                 # The TV's YouTube app autoplays its own pick unless the queue takes
                 # over, so a finished video always hands on to the queue.
-                following = receiver_watch.next_item(
-                    event.item, items, {**self.settings(), "autonext": True} if youtube else self.settings(),
-                    successor=self.room.successors.after(event.item, items))
-                if following:
+                config = {**self.settings(), "autonext": True} if youtube else self.settings()
+                successor = self.room.successors.after(event.item, items)
+                if (successor is None and items and config.get("loop_all")
+                        and self.room.successors.removed(event.item)):
+                    successor = items[0]  # the removed item was last: repeat all wraps
+                following = receiver_watch.next_item(event.item, items, config, successor=successor)
+                if following and self._stop_asked != generation:  # Stop means nothing follows
                     if youtube and native_youtube.video_id(following) is None:
                         getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays meanwhile
                     self._advance_locked(port, following, 0)
@@ -198,13 +203,15 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
 
     def _advance_locked(self, port, media: str, failures: int) -> None:
         self._auto_load = (self._load_generation + 1, failures)
+        self._advanced_load = self._load_generation + 1
         if media != self.room.snapshot()["playback"]["item"]:  # repeat-one moves nowhere
             self._advanced_at = time.monotonic()  # before the room names the new item
         self._play(port, media)
 
     def just_advanced(self) -> bool:
         """A Next now was aimed at the item the queue has only just left."""
-        return time.monotonic() - self._advanced_at < ADVANCE_GRACE
+        return (time.monotonic() - self._advanced_at < ADVANCE_GRACE
+                and self._load_generation <= self._advanced_load)  # no newer cast since
 
     def _skip_failed_locked(self, port, media: str) -> bool:
         """A LOAD the queue chose was refused: play what follows it, bounded. True when
