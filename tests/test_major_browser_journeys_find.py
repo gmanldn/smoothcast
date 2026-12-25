@@ -620,7 +620,7 @@ def test_progressive_find_keeps_the_visible_result_anchored(viewport):
             super().__init__()
             self.more = threading.Event()
             self.finish = threading.Event()
-            self.rows = [_row(n, f"Sintel fixture {n:02d}", "film", None)
+            self.rows = [_row(n, "Sintel", "film", None)
                          for n in range(1, 41)]
 
         def search_magnets(self, value, cancelled, on_source=None):
