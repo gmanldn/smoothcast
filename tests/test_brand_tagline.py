@@ -394,8 +394,10 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
     for identity in ("title", "nowSummary", "nowTech", "nowFilename", "nowApp",
                      "receiver", "nowDetails", "nowLinks", "idleHint"):
         assert description in doc.ancestors(doc.one(id=identity)), identity
-    for identity in ("livePoster", "nowArt", "localPreview"):
+    for identity in ("livePoster", "nowArt"):
         assert doc.nodes[doc.one(id=identity)]["parent"] == surface, identity
+    # The queued-playback disclosure lives in the strip below the controls (#9392).
+    assert doc.nodes[doc.one(id="localPreview")]["parent"] == doc.one(id="livePlaybackExtras")
     assert doc.one(id="localPreview") in doc.ancestors(doc.one(id="localPreviewVideo"))
     timeline = doc.one(**{"class": "np-timeline"})
     assert surface not in doc.ancestors(timeline)
