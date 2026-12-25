@@ -1,6 +1,8 @@
 {
  "note": "Settings pane inventory captured from develop before the grouped-navigation layout (#3148). Every id must still render; add, never remove.",
  "controls": [
+  "browserJumpBack",
+  "browserJumpForward",
   "displayName",
   "hostActivityClear",
   "hostBenchmarkRun",
