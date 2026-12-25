@@ -622,10 +622,13 @@ def youtube_results(raw: bytes, *, limit: int = SEARCH_OUTPUT_LIMIT) -> list[dic
 
 
 class SearchWalk:
-    """One query's append-only result list: YouTube re-ranks every deeper search,
-    so a page is cut from what was already collected, never from a fresh ranking."""
+    """One query's result list: YouTube re-ranks every deeper search, so a page is
+    cut from what was already collected, never from a fresh ranking. Served rows
+    stay put; the rest are ordered with every collected row as context (#9678)."""
 
-    def __init__(self) -> None:
+    def __init__(self, query: str = "") -> None:
+        self.query = query
+        self.found: list[dict] = []  # YouTube's own order
         self.rows: list[dict] = []
         self.seen: set[str] = set()
         self.ends: dict[int, int] = {}  # where each served page stopped
@@ -646,7 +649,11 @@ class SearchWalk:
         for row in found:
             if row["id"] not in self.seen:
                 self.seen.add(row["id"])
-                self.rows.append(row)
+                self.found.append(row)
+        import youtube_order
+        served = max(self.ends.values(), default=0)
+        shown = {row["id"] for row in self.rows[:served]}
+        self.rows[served:] = [row for row in youtube_order.ranked(self.query, self.found) if row["id"] not in shown]
         self.depth = max(self.depth, depth)
         self.ended = ranked < depth
 
@@ -1754,7 +1761,7 @@ class CommandProvider:
         with self._walk_lock:
             walk = self._walks.pop(key, None)
             if walk is None or (not offset and time.monotonic() - walk.born > SEARCH_WALK_TTL):
-                walk = SearchWalk()
+                walk = SearchWalk(text)
             depth = walk.wanted(offset)
         if depth:
             found = _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled,

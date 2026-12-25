@@ -11,7 +11,7 @@ import portal_page_js
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_further_passes_are_automatic_bounded_and_cancelled_by_a_new_search():
     js = portal_page_js.JS
-    start = js.index("  const harvestPassLimit=")
+    start = js.index("  const harvestPauseMs=")
     helper = js[start:js.index("  const magnetResultLimit=", start)]
     harness = r"""
 const assert=require("node:assert/strict");
@@ -25,8 +25,8 @@ assert.equal(pending.pass,1);assert.equal(drains,1);
 const more={harvest:{more:true,progress:true}};
 pending=null;harvestOn({...job,pass:1},more);run();assert.equal(pending.pass,2);
 harvestOn({...job,pass:2},{harvest:{more:false,progress:true}});
-harvestOn({...job,pass:harvestPassLimit},more);
-assert.equal(timers.length,0);                 // exhausted or at the limit
+assert.equal(timers.length,0);                 // exhausted
+pending=null;harvestOn({...job,pass:500},more);run();assert.equal(pending.pass,501);  // no page cap
 // A cooldown (no progress) or a refused pass (no harvest at all) is retried, a bounded number of times.
 for(const response of [{harvest:{more:true,progress:false}},{}]){
   let next={...job,pass:1},tries=0;

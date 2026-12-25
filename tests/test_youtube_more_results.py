@@ -9,6 +9,7 @@ import pytest
 import link_acquisition as acquisition
 import mesh_acquisition_app as app
 import mesh_acquisition_bridge as bridge_mod
+import youtube_order
 from test_mesh_acquisition_app import VIDEO, WORKER, make
 
 
@@ -92,6 +93,22 @@ def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap(monkeypa
     deep, asked = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
     assert deep(90) == (list(range(91, 101)), False)
     assert asked == ["ytsearch100:song"]
+
+
+def test_unshown_rows_are_ordered_against_the_whole_walk_and_shown_rows_stay():
+    def row(n, title, channel="Fan"):
+        return {"id": f"video{n:06d}", "title": title, "channel": channel, "duration": 200}
+
+    walk = acquisition.SearchWalk("band song")
+    first = [row(n, f"Band song take {n}") for n in range(9)] + [row(9, "Band - Song", "Band - Topic")]
+    walk.add(first, 10, 10)
+    shown = walk.page(0)
+    assert shown[0]["id"] == "video000009"
+    walk.add(first + [row(10, "Band - Song", "someone"), row(11, "Band song demo")], 30, 12)
+    later = walk.page(10)
+    assert [item["id"] for item in later] == ["video000011", "video000010"]  # the repeat sinks
+    assert youtube_order.ranked("band song", later) == later  # the portal's per-page pass agrees
+    assert walk.page(0) == shown
 
 
 @pytest.mark.parametrize("offset", [-10, 5, 100, "10", True, 10.0])

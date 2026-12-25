@@ -3,7 +3,8 @@
 The receiver keeps playing the replaced stream until the new LOAD lands, and may
 start the new one after Stop was pressed. STOP goes only to a receiver reporting
 one of our exact URLs; any other content is another sender's and is left alone. A LOAD
-not seen by then is watched for a while longer, until the next LOAD or close.
+not seen by then (or whose STOP was refused) is watched for a while longer, until
+the next LOAD is offered to the receiver, or close.
 """
 from __future__ import annotations
 
@@ -40,37 +41,47 @@ class LateWatch:
         with self._lock:  # and none still in flight
             pass
 
-    def start(self, device: str, ours: dict, guard: Callable[[], None]) -> None:
+    def start(self, device: str, ours: dict, guard: Callable[[], None],
+              unconfirmed: Callable[[], None] = lambda: None) -> None:
         self.cancel()
         runtime = task_runtime.shared()
         self._scope = runtime.scope(LATE)  # ends it: cancel, shutdown or the deadline
         runtime.spawn_daemon("late-landing", self._scope,
-                             lambda scope: self._run(device, ours, guard, scope),
+                             lambda scope: self._run(device, ours, guard, unconfirmed, scope),
                              thread_name="sc-late-landing")
 
-    def _run(self, device, ours: dict, guard, scope: task_runtime.Scope) -> None:
+    def _run(self, device, ours: dict, guard, unconfirmed, scope: task_runtime.Scope) -> None:
+        refused = False  # our film was last seen playing and its STOP was not accepted
         while not scope.wait(LATE_POLL):
             with self._lock:
                 if scope.cancelled:
-                    return
+                    break
                 content = _playing(device, 2.0)
                 if content in ours:
                     try:
                         guard()
                     except Exception:  # noqa: BLE001 - unknown target identity never authorises transport
-                        return
-                    ours[content].stop_owned_hls(device, content)
+                        refused = True
+                        break
+                    refused = not ours[content].stop_owned_hls(device, content)
+                elif content is not None:  # an unreadable TV proves nothing
+                    refused = False
+        # Outside the lock: the owner may hold its own while it waits in ``cancel``.
+        if refused and not scope.revoked:
+            unconfirmed()
 
 
-def _playing(device: str, timeout: float) -> str:
-    """The content the receiver reports as playing, or ""."""
+def _playing(device: str, timeout: float) -> str | None:
+    """The content the receiver reports as playing, "" for none, None when unreadable."""
     try:
         info = castctl.info(device, timeout=timeout)
     except Exception as exc:  # noqa: BLE001 - an unreadable TV is asked again until the deadline
         castctl.log_backend_failure(f"Withdrawn Cast status failed: {exc}")
-        return ""
+        return None
+    if not info:
+        return None
     playing = castctl.player_state(info) in playback_state.PLAYING_STATES
-    return str((info or {}).get("content_id") or "") if playing else ""
+    return str(info.get("content_id") or "") if playing else ""
 
 
 def track(session: Any, offered: list) -> None:
@@ -88,7 +99,8 @@ def _offer(session, forward, offered: list, url: str) -> bool:
 
 def stop(device: str, retired: tuple[Any, str] | None, offered: list,
          cutoff: Callable[[], float | None] = lambda: None,
-         late: LateWatch | None = None, guard: Callable[[], None] = lambda: None) -> bool:
+         late: LateWatch | None = None, guard: Callable[[], None] = lambda: None,
+         unconfirmed: Callable[[], None] = lambda: None) -> bool:
     """True once a STOP for one of our URLs was accepted and nothing of ours came after.
 
     ``cutoff`` is asked on every pass: a monotonic time to give up by (a newer LOAD
@@ -109,12 +121,14 @@ def stop(device: str, retired: tuple[Any, str] | None, offered: list,
             if content not in ours:
                 break
             if content not in sent:
-                sent.add(content)
                 accepted = ours[content].stop_owned_hls(device, content)  # the latest verdict counts
-        if newest is None or newest in sent or time.monotonic() >= limit:
+                if accepted:  # a refused one is asked again
+                    sent.add(content)
+        refused = bool(content) and content not in sent
+        if time.monotonic() >= limit or (not refused and (newest is None or newest in sent)):
             break
         time.sleep(POLL)
     unseen = {url: session for session, url in offered if url not in sent}
     if late is not None and newest in unseen:
-        late.start(device, unseen, guard)
+        late.start(device, unseen, guard, unconfirmed)
     return accepted

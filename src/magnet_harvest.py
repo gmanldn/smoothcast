@@ -36,6 +36,7 @@ PASS_PAGES = 3           # page reads per source in one pass
 MAX_FAILED_IN_A_ROW = 3  # stop a pass rather than hammer a failing source
 ATTEMPTS = 2             # reads of one torrent before it is counted as unreadable
 RESERVE = 7.0            # never start a read which the pass deadline would cut short
+TORRENT_READS = 3        # torrents read side by side per source; the runtime lane holds both sources
 ARCHIVES = ("archive", "archive_texts")
 PAGE_SIZES = (30, 15, 5, 1)  # each divides the one before, so an offset stays on a page boundary
 STAGES = (("title", ("title",), False), ("all", None, False), ("fuzzy", None, True))
@@ -201,6 +202,35 @@ def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, 
     return rows, partial, failure
 
 
+def read_torrents(links, launcher, curl, batch, cancelled, limit) -> list[tuple]:
+    """Read one small batch side by side: (candidate, data, error) in batch order.
+
+    Every read has finished before this returns, so none outlives the search slot.
+    """
+    runtime = links.task_runtime.shared()
+    scope = runtime.scope(deadline=links.SEARCH_SECONDS)
+
+    def read(candidate, worker):
+        name = quote(candidate["archive_id"], safe="")
+        try:
+            return links._archive_fetch(
+                launcher, curl, f"https://archive.org/download/{name}/{name}_archive.torrent",
+                2 * 1024**2, lambda: worker.cancelled or cancelled(), limit), None
+        except Exception as exc:  # noqa: BLE001 - re-raised or classified in batch order
+            return None, exc
+
+    try:
+        futures = [runtime.submit("archive_reads", scope, partial(read, candidate)) for candidate in batch]
+        outcomes = []
+        for candidate, future in zip(batch, futures):
+            answer = None if future is None else future.result()
+            data, error = answer or (None, links.LinkError(503, "Magnet search worker unavailable."))
+            outcomes.append((candidate, data, error))
+        return outcomes
+    finally:
+        scope.cancel()
+
+
 def archive_pass(links, session: Session, provider: str, launcher: str, curl: str, text: str,
                  cancelled, limit: float):
     """Verify as many further candidates of one Archive catalogue as fit before ``limit``.
@@ -312,37 +342,40 @@ def archive_pass(links, session: Session, provider: str, launcher: str, curl: st
                 cursor.total = cursor.offset
                 cursor.failed += 1
             continue
-        candidate = cursor.pending.pop(0)
-        ident = candidate["archive_id"]
-        if ident in cursor.seen:
-            continue
-        name = quote(ident, safe="")
-        try:
-            data = links._archive_fetch(
-                launcher, curl, f"https://archive.org/download/{name}/{name}_archive.torrent",
-                2 * 1024**2, cancelled, limit)
-            row = verify(candidate, data)
-        except links.LinkError as exc:
-            if exc.status in (413, 422) or isinstance(exc, links.OversizedResponse):  # refused for good
-                cursor.seen.add(ident)
-                cursor.too_large += exc.status == 413
-                progressed = True
+        batch: dict[str, dict] = {}
+        # Never more side by side than the failures still allowed, so a dead source is not hammered.
+        while cursor.pending and len(batch) < min(TORRENT_READS, MAX_FAILED_IN_A_ROW - failed_in_a_row):
+            candidate = cursor.pending.pop(0)
+            if candidate["archive_id"] not in cursor.seen:
+                batch[candidate["archive_id"]] = candidate
+        for candidate, data, error in read_torrents(
+                links, launcher, curl, list(batch.values()), cancelled, limit):
+            ident = candidate["archive_id"]
+            try:
+                if error is not None:
+                    raise error
+                row = verify(candidate, data)
+            except links.LinkError as exc:
+                if exc.status in (413, 422) or isinstance(exc, links.OversizedResponse):  # refused for good
+                    cursor.seen.add(ident)
+                    cursor.too_large += exc.status == 413
+                    progressed = True
+                    continue
+                if exc.status not in (502, 503, 504):
+                    raise
+                failure = exc
+                failed_in_a_row += 1
+                cursor.retries[ident] = cursor.retries.get(ident, 0) + 1
+                if cursor.retries[ident] < ATTEMPTS:
+                    cursor.pending.append(candidate)
+                else:
+                    cursor.seen.add(ident)
+                    cursor.failed += 1
                 continue
-            if exc.status not in (502, 503, 504):
-                raise
-            failure = exc
-            failed_in_a_row += 1
-            cursor.retries[ident] = cursor.retries.get(ident, 0) + 1
-            if cursor.retries[ident] < ATTEMPTS:
-                cursor.pending.append(candidate)
-            else:
-                cursor.seen.add(ident)
-                cursor.failed += 1
-            continue
-        failed_in_a_row = 0
-        progressed = True
-        cursor.seen.add(ident)
-        rows.append(row)
+            failed_in_a_row = 0
+            progressed = True
+            cursor.seen.add(ident)
+            rows.append(row)
     if cursor.state == "more" and not cursor.pending and listed_all() and next_stage() is False:
         cursor.state = "incomplete" if cursor.failed else "exhausted"
     if failure is not None and not progressed:

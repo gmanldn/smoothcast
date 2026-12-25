@@ -552,7 +552,8 @@ class HostedPortal:
         flush_config()
 
 
-def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
+def serve(owner: HeadlessOwner, env: Mapping[str, str],
+          names: Mapping[str, str] | None = None) -> HostedPortal | None:
     """Host the portal over *owner* when the env asks for it (else touch nothing)."""
     address = bind_address(env)
     if address is None:
@@ -563,6 +564,7 @@ def serve(owner: HeadlessOwner, env: Mapping[str, str]) -> HostedPortal | None:
     hermetic = env.get("SMOOTHCAST_TEST_CONTEXT") == "1"
     host = HeadlessPortalHost(owner, scan_source=headless_discovery.scan_source_from_env(env),
                               observer_factory=(lambda _kind, _device: None) if hermetic else None)
+    host._portal_queue_display_names = dict(names or {})  # before the first publish (#9687)
     if not hermetic:
         from media_knowledge import MediaKnowledge
         subtitle_engine.sweep_captions()

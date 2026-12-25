@@ -8,6 +8,7 @@ tear everything down. Nothing here opens a receiver connection itself.
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import app_supervisor
@@ -122,10 +123,20 @@ class ProfileCheckpoint:
         return self.inner.offer if self.owned else None
 
     def restore(self) -> dict | None:
-        return self.inner.restore() if self.owned else None
+        if not self.owned:
+            return None
+        offer = self.inner.restore()
+        # Until the portal binds, a save must keep the restored labels, not write none (#9687).
+        self.inner._names_source = SimpleNamespace(_portal_queue_display_names=self.restored_names)
+        return offer
 
     def resume_playback(self) -> bool:
         return self.inner.resume_playback() if self.owned else False
+
+    @property
+    def restored_names(self) -> dict[str, str]:
+        """Labels of restored uploads; the portal needs them before its first publish."""
+        return dict(self.inner._recovered_names) if self.owned else {}
 
     def save(self) -> bool:
         """The inner durability result; a core that does not own the profile owes no save."""

@@ -67,7 +67,7 @@ def run(path: Path | None = None, stop: daemon_service.StopFlag | threading.Even
         if owner.has_receiver:
             owner.spawn_resume(checkpoint.resume_playback)  # a receiver bound before the restore
         try:
-            portal_host = headless_portal.serve(owner, os.environ)
+            portal_host = headless_portal.serve(owner, os.environ, checkpoint.restored_names)
             if portal_host is not None:
                 hosted.append(portal_host)
                 if owner_fd is not None:

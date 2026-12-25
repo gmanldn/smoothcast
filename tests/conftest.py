@@ -10,6 +10,7 @@ and it supplies its own disposable Xvfb session and credentials.
 from __future__ import annotations
 
 import atexit
+import importlib
 import os
 import shutil
 import tempfile
@@ -315,10 +316,20 @@ def pytest_sessionfinish(session, exitstatus):
         session.exitstatus = 1
 
 
+def loaded_module(name: str):
+    """An already-imported module, fully initialised, or None; never a first import.
+
+    A thread left running by an earlier test can be halfway through importing it, so
+    ``sys.modules`` alone may hand back a module still missing its globals (#9690).
+    ``import_module`` waits on that import's lock.
+    """
+    return importlib.import_module(name) if name in sys.modules else None
+
+
 @pytest.fixture(autouse=True)
 def _magnet_answer_cache_forgotten():
     """The ten-minute magnet answer cache is per-process; one test's search must not feed the next (#8137)."""
-    module = sys.modules.get("link_acquisition")
+    module = loaded_module("link_acquisition")
     if module is not None:
         module._MAGNET_CACHE.clear()
         module.magnet_harvest.clear()
