@@ -48,11 +48,9 @@ class HeadlessTransportMixin:
         current = None
         if value > volume_ceiling.GUEST_LIMIT:  # only lowering may pass: that needs a fresh read
             port = self.owner.bound_port()
-            refresh = getattr(port, "refresh_audio", None)
-            if port is None:
-                current = (self.owner.external.snapshot() or {}).get("volume")
-            elif refresh is not None and self.owner._load_idle.is_set():  # a read would wait for a LOAD
-                current = refresh().get("volume")
+            read = getattr(port, "fresh_volume", None)  # never the cache; no port: unknown
+            if read is not None and self.owner._load_idle.is_set():  # a read would wait for a LOAD
+                current = read()
         level = volume_ceiling.guest_percent(value, current)
         if level is None:
             raise PortalRequestError(409, GUEST_VOLUME_LIMITED)

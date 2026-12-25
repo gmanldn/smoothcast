@@ -27,6 +27,9 @@ import threading
 import time
 from typing import Callable
 
+import guest_messages
+import volume_ceiling
+
 MAX_SCREENS = 8
 SCREEN_TTL = 30.0          # seconds without any poll/report before removal
 STALE_AFTER = 12.0         # seconds without contact before "not ready"
@@ -194,6 +197,8 @@ class Screen:
     mode: str = ""                  # direct/transcode of the loaded item
     error: str = ""
     volume: int = 100
+    volume_known: bool = False   # reported or ordered, not just the default
+    volume_seq: int = 0          # last volume order; older reports predate it
     follow: bool = False            # advance through the shared queue
     seq: int = 0                    # last order issued
     play_seq: int = 0               # seq of the last "play" order
@@ -434,8 +439,9 @@ class ScreenRegistry:
                     screen.duration = duration
                 volume = report.get("volume")
                 if (isinstance(volume, int) and not isinstance(volume, bool)
-                        and 0 <= volume <= 100):
-                    screen.volume = volume
+                        and 0 <= volume <= 100
+                        and screen.ack >= screen.volume_seq):
+                    screen.volume, screen.volume_known = volume, True
                 error = report.get("error")
                 screen.error = clean_text(error, 120) if state == "error" else ""
                 screen.state = state
@@ -449,7 +455,7 @@ class ScreenRegistry:
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
                 follow: bool = False, start: float = 0.0,
-                expected_play_seq: int | None = None) -> dict:
+                expected_play_seq: int | None = None, guest: bool = False) -> dict:
         """Issue one fenced order to a screen; identical retries are idempotent."""
         if action not in ACTIONS:
             raise ScreenError(400, "Unsupported screen action")
@@ -502,6 +508,11 @@ class ScreenRegistry:
                 if (isinstance(value, bool) or not isinstance(value, int)
                         or not 0 <= value <= 100):
                     raise ScreenError(400, "Volume must be from 0 to 100")
+                if guest:  # under the lock, after replay: a retry keeps its receipt
+                    value = volume_ceiling.guest_percent(
+                        value, screen.volume if screen.volume_known else None)
+                    if value is None:
+                        raise ScreenError(409, guest_messages.GUEST_VOLUME_LIMITED)
                 order["value"] = value
             elif action in {"pause", "resume"} and not screen.item:
                 raise ScreenError(409, "Nothing is playing on that screen")
@@ -526,6 +537,9 @@ class ScreenRegistry:
                 screen.position = screen.duration = 0.0
             if action in {"play", "stop"}:
                 screen.anchor = dict(order)
+            elif action == "volume":
+                screen.volume, screen.volume_known = order["value"], True
+                screen.volume_seq = screen.seq
             screen.orders.append(order)
             receipt = {"ok": True, "seq": screen.seq, "screen": screen.id}
             if command_id is not None:
