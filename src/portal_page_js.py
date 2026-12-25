@@ -1317,7 +1317,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues. A host who turns on unverified indexer results also sees those, marked unverified.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;

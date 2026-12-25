@@ -6,8 +6,10 @@ module persists it to the same ``room-checkpoint.json`` the desktop writes
 ``queue_core.save_checkpoint`` and ``room_checkpoint`` atomic private writer, so a
 restart (or a switch between the desktop and the daemon) keeps the queue.
 Like the desktop's ``RoomCheckpointController.offer_recovery`` the saved queue
-is restored without prompting and playback is never resumed; ``offer`` reports
-what was recovered so the status can show it.
+is restored without prompting and restoring never starts playback; ``offer``
+reports what was recovered so the status can show it. ``resume_playback`` is the
+separate step, run when a receiver binds: it follows a YouTube video still on the
+TV, or else resumes a recent cast of a queued local file once, if the room is idle.
 """
 from __future__ import annotations
 
