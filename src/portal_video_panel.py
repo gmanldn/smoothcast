@@ -1,24 +1,30 @@
-"""Compact Video tab built from validated host settings (#6343).
+"""Compact Video tab built from validated host settings (#6343, regrouped in #9493).
 
 The pane mirrors existing host controls. It owns no settings state and routes
 changes through the same authorization, validation and save path as Settings.
+Six groups: two for this screen (picture, inspect and capture) and four for the
+Cast (picture, shape, quality, engine). Tools added in #9493 live in
+``portal_video_tools``; every tooltip's use case comes from ``portal_video_guide``.
 """
 from __future__ import annotations
 
 from html import escape
 from typing import cast
 
+import portal_video_guide as guide
+import portal_video_tools as tools
 import settings_catalog
 
 ADJUSTMENT_KEYS = ("picture_brightness", "picture_contrast", "picture_saturation", "picture_hue")
 AUTO_KEYS = ("auto_crop", "auto_deinterlace")
+CLEAN_KEYS = ("picture_enhancement",)
+# Group id (see portal_video_guide.GROUPS) -> the Cast settings it holds.
 VIDEO_GROUPS = (
-    ("Picture quality", ("quality_auto", "quality", "picture_enhancement")),
-    ("Picture geometry", ("rotation", "aspect_override")),
-    ("Playback and compatibility", ("direct", "keep_streaming")),
-    ("Encoder and streaming resources", ("lower_ffmpeg_priority", "cache_cap_mb", "hls_port")),
+    ("videoGroupShape", ("rotation", "aspect_override")),
+    ("videoGroupQuality", ("quality_auto", "quality", "direct", "keep_streaming")),
+    ("videoGroupEngine", ("lower_ffmpeg_priority", "cache_cap_mb", "hls_port")),
 )
-VIDEO_KEYS = (*ADJUSTMENT_KEYS, *AUTO_KEYS, *(key for _, keys in VIDEO_GROUPS for key in keys))
+VIDEO_KEYS = (*ADJUSTMENT_KEYS, *AUTO_KEYS, *CLEAN_KEYS, *(key for _, keys in VIDEO_GROUPS for key in keys))
 VIDEO_DESCRIPTIONS = {
     "picture_brightness": "Brightens or darkens the image. Zero keeps the source unchanged.",
     "picture_contrast": "Separates highlights from shadows. One keeps the source unchanged.",
@@ -107,7 +113,9 @@ def _help(key: str, item: settings_catalog.HostControl) -> str:
         description = "Send a compatible file unchanged; sound filters and rotation may require conversion."
         reason = "Disable to force conversion when a TV or speaker cannot play an otherwise compatible file."
     text = f'{description} Default: {item["default"]}. {item["apply_timing"]}'
-    return f"{text} {reason}" if reason else text
+    text = f"{text} {reason}" if reason else text
+    use = guide.use_text(key)
+    return f"{text} {use}" if use else text
 
 
 def _adjustment(key: str) -> str:
@@ -160,9 +168,8 @@ def _row(key: str) -> str:
     )
 
 
-def _card(title: str, keys: tuple[str, ...]) -> str:
-    return (f'<section class="video-card" aria-label="{escape(title)}"><h3>{escape(title)}</h3>'
-            + "".join(_row(key) for key in keys) + "</section>")
+def _group(gid: str, keys: tuple[str, ...]) -> str:
+    return tools.group_open(gid) + "".join(_row(key) for key in keys) + "</section>"
 
 
 # Presets are conservative local looks, not scene analysis or HDR conversion.
@@ -178,75 +185,87 @@ def _local_console() -> str:
     sliders = "".join(
         f'<label for="videoLocal{name}">{name}<input id="videoLocal{name}" type="range" '
         f'data-video-local="localPicture{name}" min="{low}" max="{high}" step="{step}" value="{neutral}" '
-        f'title="{escape(help_text, quote=True)}" disabled><output id="videoLocal{name}Value">{neutral}</output>'
+        f'title="{escape(guide.LOCAL_TIPS["videoLocal" + name], quote=True)}" disabled>'
+        f'<output id="videoLocal{name}Value">{neutral}</output>'
         f'<small>{escape(help_text)}</small></label>'
         for name, low, high, step, neutral, help_text in LOCAL_FIELDS
     )
-    return (
-        '<section class="video-card video-local" aria-labelledby="videoLocalHeading">'
-        '<h3 id="videoLocalHeading">Adjustments · local picture &amp; diagnostics</h3>'
-        '<p id="videoLocalStats" class="video-status">Start Play Locally in Live to enable picture controls.</p>'
-        '<div class="video-signal" aria-label="Local playback measurements">'
-        '<span title="Current playback condition on this device">State <strong id="videoLocalState">Unavailable</strong></span>'
-        '<span title="Current position in the local media timeline">Position <strong id="videoLocalPosition">Unavailable</strong></span>'
-        '<span title="Duration reported by the local player; indefinite streams have no finite end">Duration <strong id="videoLocalDuration">Unavailable</strong></span>'
-        '<span title="Continuous downloaded media ahead of the playhead; gaps are excluded">Buffered ahead <strong id="videoLocalBuffer">Unavailable</strong></span>'
-        '<span title="Seekable interval containing the current position; gaps and other intervals are excluded">Seek window <strong id="videoLocalSeekWindow">Unavailable</strong></span>'
-        '<span title="Share of browser-reported video frames dropped since the current media load; not source frame rate">Frame loss <strong id="videoLocalFrameLoss">Unavailable</strong></span></div>'
-        '<div class="video-tools" aria-label="Local picture presets">'
-        '<button type="button" data-video-look="neutral" disabled title="Restore original colour values">Original</button>'
-        '<button type="button" data-video-look="cinema" disabled title="Slightly lower saturation and lift contrast for films">Cinema</button>'
-        '<button type="button" data-video-look="vivid" disabled title="Increase colour and contrast moderately for muted footage">Vivid</button>'
-        '<button type="button" data-video-look="night" disabled title="Reduce brightness and contrast for dark rooms">Night</button>'
-        '<button type="button" data-video-look="mono" disabled title="Remove colour for monochrome viewing">Mono</button></div>'
+    def tip(element: str) -> str:
+        return escape(guide.LOCAL_TIPS[element], quote=True)
+
+    def signal(label: str, element: str, what: str, use: str) -> str:
+        return (f'<span title="{escape(guide.tip(what, use), quote=True)}">{label} '
+                f'<strong id="{element}">Unavailable</strong></span>')
+
+    looks = "".join(
+        f'<button type="button" data-video-look="{key}" disabled title="{escape(guide.LOOK_TIPS[key], quote=True)}">{label}</button>'
+        for key, label in (("neutral", "Original"), ("cinema", "Cinema"), ("vivid", "Vivid"), ("night", "Night"), ("mono", "Mono")))
+    screen = (
+        tools.group_open("videoGroupScreen", "videoLocalHeading") + tools.monitor_html()
+        + '<p id="videoLocalStats" class="video-status">Start Play Locally in Live to enable picture controls.</p>'
+        '<div class="video-tools" aria-label="Local picture presets">' + looks + '</div>'
         f'<div class="video-local-grid">{sliders}'
-        '<label for="videoLocalFit">Image fit<select id="videoLocalFit" data-video-local="localPictureFit" disabled '
-        'title="Fit preserves the picture; fill crops edges; stretch distorts proportions.">'
+        f'<label for="videoLocalFit">Image fit<select id="videoLocalFit" data-video-local="localPictureFit" disabled '
+        f'title="{tip("videoLocalFit")}">'
         '<option value="contain">Fit entire picture</option><option value="cover">Crop to fill</option>'
         '<option value="fill">Stretch</option></select></label>'
-        '<label for="videoLocalAspect">Viewport<select id="videoLocalAspect" data-video-local="localPictureAspect" disabled '
-        'title="Changes the local frame shape, useful for classic or cinema footage.">'
+        f'<label for="videoLocalAspect">Viewport<select id="videoLocalAspect" data-video-local="localPictureAspect" disabled '
+        f'title="{tip("videoLocalAspect")}">'
         '<option value="16:9">16:9</option><option value="4:3">4:3</option>'
         '<option value="21:9">21:9</option></select></label></div>'
         '<div class="video-tools" aria-label="Local picture reset">'
-        '<button id="videoLocalReset" type="button" class="secondary" disabled '
-        'title="Restore local colour, image fit and viewport; the TV is unchanged.">Reset local picture</button></div>'
-        '<h4>Local playback inspection</h4>'
+        f'<button id="videoLocalReset" type="button" class="secondary" disabled title="{tip("videoLocalReset")}">'
+        'Reset local picture</button></div>'
+        + tools.view_tools_html() + '</section>')
+    inspect = (
+        tools.group_open("videoGroupInspect")
+        + '<div class="video-signal" aria-label="Local playback measurements">'
+        + signal("State", "videoLocalState", "What the player on this device is doing right now.",
+                 "the film has stopped and you want to know whether it is paused, loading or has failed.")
+        + signal("Position", "videoLocalPosition", "Where you are in the film, in seconds.",
+                 "you need an exact time to note or to share.")
+        + signal("Duration", "videoLocalDuration", "How long the player says the film is; live streams have no end.",
+                 "the time bar looks wrong and you want to check the length.")
+        + signal("Buffered ahead", "videoLocalBuffer", "How much film is already downloaded ahead of where you are; gaps are not counted.",
+                 "playback keeps pausing: a number near zero means the network or the conversion cannot keep up.")
+        + signal("Seek window", "videoLocalSeekWindow", "The stretch of the film you can jump within right now.",
+                 "jumping forward does nothing: you can only jump inside this range until more has loaded.")
+        + signal("Frame loss", "videoLocalFrameLoss", "The share of frames this device skipped since the film loaded.",
+                 "movement looks jerky: a few percent or more means this device is struggling; try a lower quality.")
+        + '</div><h4>Local playback inspection</h4>'
         '<div class="video-tools" aria-label="Local playback inspection">'
-        '<button id="videoLocalBack" type="button" class="secondary" disabled '
-        'title="Seek back 10 seconds on this device only.">−10 s</button>'
-        '<button id="videoLocalFramePrev" type="button" class="secondary" disabled '
-        'title="Pause and seek back 33 milliseconds; not an exact source frame.">−33 ms</button>'
-        '<button id="videoLocalFrameNext" type="button" class="secondary" disabled '
-        'title="Pause and seek forward 33 milliseconds; not an exact source frame.">+33 ms</button>'
-        '<button id="videoLocalForward" type="button" class="secondary" disabled '
-        'title="Seek forward 10 seconds on this device only.">+10 s</button></div>'
+        f'<button id="videoLocalBack" type="button" class="secondary" disabled title="{tip("videoLocalBack")}">−10 s</button>'
+        f'<button id="videoLocalFramePrev" type="button" class="secondary" disabled title="{tip("videoLocalFramePrev")}">−33 ms</button>'
+        f'<button id="videoLocalFrameNext" type="button" class="secondary" disabled title="{tip("videoLocalFrameNext")}">+33 ms</button>'
+        f'<button id="videoLocalForward" type="button" class="secondary" disabled title="{tip("videoLocalForward")}">+10 s</button></div>'
         '<div class="video-local-grid"><label for="videoLocalRate">Playback speed'
-        '<select id="videoLocalRate" disabled title="Change local playback speed only; slower speeds help inspect motion.">'
-        '</select></label></div></section>'
-    )
+        f'<select id="videoLocalRate" disabled title="{tip("videoLocalRate")}">'
+        '</select></label></div>' + tools.capture_tools_html() + '</section>')
+    return screen + inspect
 
 
 def panel_html() -> str:
     """Render Video controls from the host catalogue, with one real source of truth."""
-    return STYLE + (
+    return STYLE + tools.STYLE + (
         '<section id="videoPanel" aria-labelledby="videoHeading">'
         '<div class="room-heading"><h2 id="videoHeading" class="pane-title" tabindex="-1">Video</h2></div>'
-        '<p class="section-desc">Local picture tools and video delivery settings.</p>'
-        + _local_console() +
-        '<section class="video-adjustments" aria-labelledby="videoAdjustmentsHeading">'
-        '<div class="video-adjustments-head"><h3 id="videoAdjustmentsHeading">Cast adjustments</h3>'
-        '<p>Neutral values preserve the source picture.</p>'
+        '<p class="section-desc">Picture tools for this screen, then everything that shapes the Cast. '
+        'Rest on any control to see what it does and when to use it.</p>'
+        + tools.jump_html() + _local_console()
+        + tools.group_open("videoGroupCast", "videoAdjustmentsHeading")
+        + '<section class="video-adjustments" aria-label="Cast colour">'
+        '<div class="video-adjustments-head"><p>Neutral values preserve the source picture.</p>'
         '<button id="videoReset" class="secondary video-reset" type="button" disabled '
-        'title="Restore brightness, contrast, saturation and hue to neutral">Reset picture</button></div>'
-        f'<div class="video-adjustment-grid">{"".join(_adjustment(key) for key in ADJUSTMENT_KEYS)}</div>'
+        'title="Puts brightness, contrast, saturation and hue for the Cast back to neutral. '
+        'Use it when a film looks wrong and you suspect an old adjustment.">Reset picture</button></div>'
+        + tools.cast_looks_html()
+        + f'<div class="video-adjustment-grid">{"".join(_adjustment(key) for key in ADJUSTMENT_KEYS)}</div>'
         '<h4>Filters and automatic processing</h4>'
-        f'<div class="video-auto-grid">{"".join(_row(key) for key in AUTO_KEYS)}</div></section>'
-        '<div class="video-groups">'
-        + "".join(_card(title, keys) for title, keys in VIDEO_GROUPS)
-        + '</div><small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
+        f'<div class="video-auto-grid">{"".join(_row(key) for key in (*AUTO_KEYS, *CLEAN_KEYS))}</div></section></section>'
+        + "".join(_group(gid, keys) for gid, keys in VIDEO_GROUPS)
+        + '<small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
         'Open this page on the SmoothCast computer to change video settings.</small></section>'
-    ) + SCRIPT
+    ) + SCRIPT + tools.SCRIPT
 
 
 SCRIPT = r"""<script>
