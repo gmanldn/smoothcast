@@ -241,6 +241,11 @@ class Sampler:
         self.generation = 0
         self.stage: dict | None = None
 
+    def fence(self, position: float) -> dict:
+        """Names the analysed source and generation a reading belongs to."""
+        return {"source": hashlib.sha1(repr(self._key).encode()).hexdigest()[:12],
+                "position": round(float(position), 2), "generation": self.generation}
+
     def ensure(self, path: object, chain: Iterable[Any] | None, *, offset: float = 0.0,
                audio_track_index: int = 0, stage: dict | None = None) -> bool:
         """Start (or keep) the monitor for this exact source; False if it cannot."""
@@ -273,11 +278,8 @@ class Sampler:
                 or not 0 <= position < math.inf):
             return False
         try:
-            source = hashlib.sha1(repr(self._key).encode()).hexdigest()[:12]
-            fence = {"source": source, "position": round(float(position), 2),
-                     "generation": self.generation}
             return self.meter.update(self.monitor.sample_at(float(position)), now,
-                                     fence=fence, stage=self.stage)
+                                     fence=self.fence(position), stage=self.stage)
         except (OSError, ValueError, OverflowError):
             return False
 
@@ -346,6 +348,7 @@ class Levels:
         payload = self.meter.payload(now)
         # A payload survives only a numeric position; the check restates that for the type gate.
         if payload is not None and isinstance(position, (int, float)):
+            payload["fence"] = self._sampler.fence(float(position))  # covers every frame
             payload["frames"] = self._sampler.frames(float(position))
             payload["frame_s"] = FRAME_S
         return payload

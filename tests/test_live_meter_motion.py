@@ -70,6 +70,8 @@ renderLevels(%s,{state:"PLAYING",rate:1,snapshot_age_ms:0});
 const seen=[];
 while(clock<3000){
   seen.push([parseInt(els.levelsL.style["--level"]),dynamics&&dynamics.gain_reduction_db]);
+  // The page's reduction meter drops any frame that does not name its source (#9382).
+  if(dynamics&&!(dynamics.source&&Number.isInteger(dynamics.generation)&&dynamics.position>=0))process.exit(3);
   clock+=100;
   for(const item of queue.splice(0))if(item[0]<=clock)item[1]();else queue.push(item);
 }
