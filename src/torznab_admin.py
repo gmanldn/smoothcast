@@ -47,8 +47,8 @@ def main(argv=None, *, registry=None, read_key=None, out=None, err=None):
     commands.add_parser("list", help="Show enrolled endpoints without credentials.")
     for action in ("enrol", "rotate", "enable", "disable", "remove"):
         command = commands.add_parser(action)
-        command.add_argument("service", choices=("jackett", "prowlarr"))
-        command.add_argument("indexer", help="Explicit Jackett slug or Prowlarr numeric ID.")
+        command.add_argument("service", choices=("jackett", "prowlarr", "torznab"))
+        command.add_argument("indexer", help="Jackett slug, Prowlarr numeric ID, or for torznab the name before /api.")
         command.add_argument("port", type=int, help="Local loopback service port.")
     args = parser.parse_args(argv)
     registry = registry if registry is not None else Registry()

@@ -882,7 +882,8 @@
           "service": {
             "enum": [
               "prowlarr",
-              "jackett"
+              "jackett",
+              "torznab"
             ],
             "type": "string"
           }

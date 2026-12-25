@@ -169,7 +169,7 @@ def test_nothing_the_page_is_given_ever_holds_a_key(registry):
 
 
 @pytest.mark.parametrize("change,words", [
-    ({"service": "bitmagnet"}, "Choose Prowlarr or Jackett"),
+    ({"service": "bitmagnet"}, "Choose Prowlarr, Jackett or another Torznab app"),
     ({"port": 80}, "1024 to 65535"), ({"port": "9696"}, "1024 to 65535"), ({"port": True}, "1024 to 65535"),
     ({"indexer": "abc"}, "For Prowlarr, give the indexer's number"), ({"indexer": "0"}, "For Prowlarr"),
     ({"indexer": ""}, "For Prowlarr"), ({"indexer": None}, "For Prowlarr"),
@@ -334,7 +334,7 @@ def test_the_key_box_is_write_only_and_the_section_says_what_the_indexer_may_do(
     assert 'type="password"' in key_box and 'autocomplete="off"' in key_box and "value=" not in key_box
     assert "do not add other titles" in SECTION and "searching never downloads anything" in SECTION
     assert "Only this computer is contacted" in SECTION and "its links are never followed" in SECTION
-    assert "Nothing is contacted when you save" in SECTION
+    assert "then ask the app straight away" in SECTION and "the indexer stays saved" in SECTION
 
 
 def test_every_button_and_box_in_the_section_carries_a_why_tooltip():
@@ -390,7 +390,7 @@ def test_existing_sections_and_their_controls_are_all_still_present():
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
 def test_the_page_script_parses_and_words_a_test_result(tmp_path):
     script = re.search(r'<script type="text/javascript">(.*?)</script>', SECTION, re.S).group(1)
-    assert "innerHTML" not in script and "apikey" not in script and "localStorage" not in script
+    assert "innerHTML" not in script and "apikey=" not in script and "localStorage" not in script   # reads a pasted key, never writes one into an address
     words = script[script.index("function testWords"):script.index("function button")]
     harness = ('const MODES={"search":"text","tv-search":"TV","movie-search":"film","audio-search":"music","book-search":"book"};'
                + words + 'console.log(testWords({message:"Ready.",detail:{server:"Prowlarr",version:"1.2",'
@@ -402,3 +402,175 @@ def test_the_page_script_parses_and_words_a_test_result(tmp_path):
     whole = tmp_path / "section.js"
     whole.write_text(script)
     assert subprocess.run(["node", "--check", str(whole)], capture_output=True, text=True, timeout=30).stderr == ""
+
+
+# ------------------------------------------------- other Torznab apps (Refs #9593)
+
+@pytest.fixture
+def other_app():
+    """A stand-in for an app that publishes Torznab at /torznab/api, with or without a key."""
+    state = {"key": "", "paths": []}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            state["paths"].append(self.path)
+            ok = self.path.startswith("/torznab/api?") and (not state["key"] or "apikey=" + state["key"] in self.path)
+            body = CAPS.replace(b"Prowlarr", b"bitmagnet") if ok else b""
+            self.send_response(200 if ok else 401 if self.path.startswith("/torznab/api?") else 404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    state["port"] = server.server_address[1]
+    yield state
+    server.shutdown()
+    server.server_close()
+    thread.join(5)
+
+
+def test_another_torznab_app_is_asked_at_its_name_then_api_with_or_without_a_key():
+    keyless = LocalEndpoint("torznab", "torznab", 3333, "")
+    assert keyless._target({"t": "caps"}) == "/torznab/api?t=caps"
+    assert LocalEndpoint("torznab", "hydra_2", 5076, KEY)._target({"t": "caps"}) == f"/hydra_2/api?t=caps&apikey={KEY}"
+    search = keyless._target({"t": "search", "q": "open film", "limit": "50", "offset": "0"})
+    assert search == "/torznab/api?t=search&q=open+film&limit=50&offset=0" and "apikey" not in search
+
+
+@pytest.mark.parametrize("service,indexer,key", [
+    ("prowlarr", "3", ""), ("jackett", "fixture", ""),                 # only another app may be keyless
+    ("torznab", "", ""), ("torznab", "a/b", ""), ("torznab", "../x", ""), ("torznab", "Upper", ""),
+    ("torznab", "x?y=1", ""), ("torznab", "torznab", "short"), ("torznab", "torznab", "bad key " + KEY),
+    ("torznab", "a" * 65, ""), ("newznab", "torznab", ""),
+])
+def test_another_torznab_app_still_fails_closed_on_anything_odd(service, indexer, key):
+    with pytest.raises(ValueError, match="Invalid local Torznab enrollment"):
+        LocalEndpoint(service, indexer, 3333, key)
+
+
+def test_a_keyless_app_survives_a_restart_in_the_private_list(registry):
+    ts.apply(body(service="torznab", indexer="torznab", port=3333, api_key=""), registry)
+    ts.apply(body(service="torznab", indexer="hydra", port=5076, api_key=KEY), registry)
+    again = Registry(registry.path).read()
+    assert [(e.endpoint.service, e.endpoint.indexer, e.endpoint.port, e.endpoint.api_key) for e in again] == [
+        ("torznab", "torznab", 3333, ""), ("torznab", "hydra", 5076, KEY)]
+    assert ts.snapshot(registry)["endpoints"][0] == {"service": "torznab", "indexer": "torznab", "port": 3333, "enabled": True}
+    ts.apply(body("rotate", service="torznab", indexer="hydra", port=5076, api_key=""), registry)   # the app dropped its key
+    assert Registry(registry.path).read()[1].endpoint.api_key == ""
+
+
+@pytest.mark.parametrize("change,words", [
+    ({"indexer": "Tor Znab"}, "For another Torznab app, give the name that comes just before /api"),
+    ({"indexer": ""}, "For another Torznab app"), ({"indexer": "a/b"}, "For another Torznab app"),
+    ({"api_key": "short"}, "16 to 128 letters and digits"), ({"api_key": "   x  "}, "16 to 128"),
+    ({"api_key": 5}, "16 to 128"),
+])
+def test_another_torznab_app_names_each_wrong_field(registry, change, words):
+    with pytest.raises(ValueError, match=re.escape(words)):
+        ts.apply({**body(service="torznab", indexer="torznab", port=3333, api_key=""), **change}, registry)
+    assert registry.read() == ()
+
+
+def test_prowlarr_and_jackett_still_need_a_key(registry):
+    for service, indexer in (("prowlarr", "3"), ("jackett", "fixture")):
+        for missing in ("", None):
+            with pytest.raises(ValueError, match="16 to 128"):
+                ts.apply(body(service=service, indexer=indexer, api_key=missing), registry)
+    assert registry.read() == ()
+
+
+def test_connection_test_of_a_keyless_app_and_of_one_that_wants_a_key(registry, other_app):
+    port = other_app["port"]
+    ts.apply(body(service="torznab", indexer="torznab", port=port, api_key=""), registry)
+    result = ts.check(body("test", service="torznab", indexer="torznab", port=port), registry)
+    assert result["ok"] is True and result["detail"]["server"] == "bitmagnet"
+    assert other_app["paths"] == ["/torznab/api?t=caps"]                                # no key was invented
+    other_app["key"] = KEY
+    wanted = ts.check(body("test", service="torznab", indexer="torznab", port=port), registry)
+    assert wanted["state"] == "key_refused" and "asked for a key and none is saved" in wanted["message"]
+    ts.apply(body("rotate", service="torznab", indexer="torznab", port=port, api_key=KEY), registry)
+    assert ts.check(body("test", service="torznab", indexer="torznab", port=port), registry)["ok"] is True
+    ts.apply(body(service="torznab", indexer="elsewhere", port=port, api_key=""), registry)
+    assert ts.check(body("test", service="torznab", indexer="elsewhere", port=port), registry)["state"] == "wrong_indexer"
+
+
+def test_the_terminal_command_accepts_the_same_third_app(registry):
+    import io
+    import torznab_admin
+    out, err = io.StringIO(), io.StringIO()
+    assert torznab_admin.main(["enrol", "torznab", "torznab", "5076"], registry=registry,
+                              read_key=lambda: KEY, out=out, err=err) == 0
+    assert '"service": "torznab"' in out.getvalue() and KEY not in out.getvalue() + err.getvalue()
+    assert registry.active()[0]._target({"t": "caps"}).startswith("/torznab/api?")
+
+
+def test_the_api_document_lists_the_third_app():
+    import api_spec
+    assert api_spec.SCHEMAS["TorznabSettings"]["properties"]["service"]["enum"] == list(ts.SERVICES)
+
+
+def test_the_section_offers_the_third_app_a_paste_box_and_one_connect_and_test_button():
+    assert '<option value="torznab">Another Torznab app</option>' in SECTION
+    box = re.search(r'<input id="torznabPaste"[^>]*>', SECTION).group(0)
+    assert 'type="text"' in box and 'autocomplete="off"' in box and SECTION.index('id="torznabPaste"') < SECTION.index('id="torznabService"')
+    tip = re.search(r'title="([^"]+)"', box).group(1)
+    assert '<label for="torznabPaste"><strong>Quickest: paste the app\'s Torznab address</strong></label>' in SECTION
+    for fact in ("Why use it: fills the four boxes", "copy its Torznab Url", "Copy Torznab Feed", "cleared at once",
+                 "Nothing is saved or contacted until you press Connect and test"):
+        assert fact in tip, fact
+    assert ">Connect and test</button>" in SECTION and SECTION.count('<button type="submit"') == 1
+    for hint in ("torznabPortHint", "torznabIndexerHint", "torznabKeyHint"):
+        assert f'<small id="{hint}" class="field-hint"></small>' in SECTION
+    for fact in ("NZBHydra2: 5076", "bitmagnet: 3333", "Running the app in Docker", "usually torznab",
+                 "leave it empty only if the app has no key", "Publish the app's port to this computer"):
+        assert fact in SECTION, fact
+
+
+ADDRESSES = [
+    ("localhost:9696/3/api", {"service": "prowlarr", "port": 9696, "indexer": "3"}),
+    ("HTTP://127.0.0.1:9696/12/", {"service": "prowlarr", "port": 9696, "indexer": "12"}),
+    ("http://[::1]:9696/7/api?t=caps", {"service": "prowlarr", "port": 9696, "indexer": "7"}),
+    ("http://127.0.0.1:9117/api/v2.0/indexers/internetarchive/results/torznab/",
+     {"service": "jackett", "port": 9117, "indexer": "internetarchive"}),
+    ("http://localhost:9117/api/v2.0/indexers/Some-Name/results/torznab/api",
+     {"service": "jackett", "port": 9117, "indexer": "some-name"}),
+    ("localhost:3333/torznab", {"service": "torznab", "port": 3333, "indexer": "torznab"}),
+    ("https://localhost:5076/torznab/api?apikey=" + KEY, {"service": "torznab", "port": 5076, "indexer": "torznab", "key": KEY}),
+    ("localhost:9696/3/api?apikey=short", {"service": "prowlarr", "port": 9696, "indexer": "3", "note": "not usable"}),
+    ("http://192.168.1.9:3333/torznab", {"service": "torznab", "port": 3333, "indexer": "torznab", "note": "names 192.168.1.9"}),
+    ("localhost:9117", {"service": "jackett", "port": 9117, "indexer": "", "note": "not one indexer's"}),
+    ("localhost:4000", {"service": "", "port": 4000, "indexer": "", "note": "not one indexer's"}),
+    ("http://localhost:9117/api/v2.0/indexers/all/results/torznab/", {"problem": "Jackett's combined feed"}),
+    ("example.org/3/api", {"problem": "no port number"}),
+    ("localhost:443/3/api", {"problem": "from 1024 to 65535"}),
+    ("ftp://localhost:9696/3", {"problem": "not a web address"}),
+    ("not an address at all", {"problem": "not an address"}),
+    ("localhost:9696/a/b/c", {"problem": "does not look like a Torznab address"}),
+    ("localhost:9696/3/api/extra", {"problem": "does not look like a Torznab address"}),
+    ("   ", {"problem": ""}),
+]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_address_reader_fills_the_boxes_or_says_what_is_wrong():
+    import json
+    script = re.search(r'<script type="text/javascript">(.*?)</script>', SECTION, re.S).group(1)
+    reader = script[script.index("function readTorznabAddress"):script.index("function usePasted")]
+    harness = reader + "\nconsole.log(JSON.stringify(" + json.dumps([a for a, _ in ADDRESSES]) + ".map(readTorznabAddress)))"
+    out = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert out.stderr == ""
+    for (address, want), got in zip(ADDRESSES, json.loads(out.stdout), strict=True):
+        if "problem" in want:
+            assert want["problem"] in got.get("problem", "<filled>") and "service" not in got, address
+            continue
+        assert "problem" not in got, address
+        assert (got["service"], got["port"], got["indexer"]) == (want["service"], want["port"], want["indexer"]), address
+        assert got.get("key") == want.get("key"), address
+        assert ("note" in want) == bool(got["notes"]) and want.get("note", "") in " ".join(got["notes"]), address
+        if got["indexer"]:                                             # what the page fills in, the server accepts
+            LocalEndpoint(got["service"], got["indexer"], got["port"], got.get("key") or KEY)
