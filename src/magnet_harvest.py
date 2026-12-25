@@ -30,6 +30,7 @@ import magnet_catalogue
 
 TTL = 1800.0
 MAX_SESSIONS = 8
+ACTIVE_SECONDS = 90.0   # longer than a caller's retry wait plus one pass
 MAX_ROWS = 1000          # accumulated answer rows per query
 MAX_PAGES = 100          # catalogue pages per source and query
 PASS_PAGES = 3           # page reads per source in one pass
@@ -66,6 +67,7 @@ class Session:
         self.cursors = {name: Cursor() for name in ARCHIVES}
         self.rows: dict[str, dict] = {}
         self.films_done = False
+        self.finished = False  # the last answer said there is nothing more to ask for
         self.used = now
 
 
@@ -81,16 +83,25 @@ def clear() -> None:
         _PAGE_FITS.clear()
 
 
-def session_for(key: tuple, create, *, clock=time.monotonic) -> Session:
+def session_for(key: tuple, create, *, clock=time.monotonic) -> Session | None:
+    """This query's session, or None while every place belongs to a search still being walked.
+
+    Dropping a walked session would restart it from the first page on its next pass,
+    which reads as progress, so its caller would never stop.
+    """
     with _LOCK:
         now = clock()
         session = _SESSIONS.get(key)
         if session is None or now - session.used >= TTL:
+            if session is None and len(_SESSIONS) >= MAX_SESSIONS:
+                spare = next((old for old, held in _SESSIONS.items()
+                              if held.finished or now - held.used >= ACTIVE_SECONDS), None)
+                if spare is None:
+                    return None
+                del _SESSIONS[spare]
             session = _SESSIONS[key] = create(now)
         session.used = now
         _SESSIONS.move_to_end(key)
-        while len(_SESSIONS) > MAX_SESSIONS:
-            _SESSIONS.popitem(last=False)
         return session
 
 
@@ -477,6 +488,8 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
 
     key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
     session = session_for(key, create)
+    if session is None:  # 429: the caller waits, retries a few times, then stops
+        raise links.LinkError(429, "Magnet search is busy. Try again shortly.")
     with _LOCK:
         before, known = _position(session), set(session.rows)
         live = {**policy, **{name: False for name in ARCHIVES if session.cursors[name].state != "more"}}
@@ -538,4 +551,5 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
     result.indexer_coverage = indexer_coverage
     result.harvest = {"sources": states, "progress": progress, "too_large": too_large,
                       "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
+    session.finished = not result.harvest["more"]
     return result
