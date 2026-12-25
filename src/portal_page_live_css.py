@@ -196,7 +196,7 @@ LIVE_CSS += r"""
 #dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback #quickCastCard>p{grid-column:1/-1;font-size:.76rem}
 /* Phones keep play/pause on the first screen: there the row follows the transport, as it did before. */
-@media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#npFine,#dashboard #homePanel #playback>#nowMore{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
+@media(max-width:760px){#dashboard #homePanel #playback{display:flex;flex-direction:column}#dashboard #homePanel #playback>#recoverCast{align-self:flex-start}#dashboard #homePanel #playback #quickCastCard,#dashboard #homePanel #playback>#homeActions{order:1}#dashboard #homePanel #playback>#livePlaybackExtras{order:2}#dashboard #homePanel #playback #quickCastCard{grid-template-columns:minmax(0,1fr);margin:var(--sc-space-md) 0 0;padding:var(--sc-space-sm) 0 0;border-bottom:0;border-top:var(--hair)}#dashboard #homePanel #playback #quickCastCard .actions{grid-template-columns:repeat(2,minmax(0,1fr))}#dashboard #homePanel #playback>#homeActions{margin:var(--sc-space-xs) 0 0}}
 /* #5490: the first-open Companion offer is a slim strip under the player, not a second hero card. */
 #dashboard #homePanel #companionOffer{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:var(--sc-space-xs) var(--sc-space-lg);margin:0;padding:var(--sc-space-sm) var(--sc-space-md);border-radius:var(--sc-radius-sm);background:var(--card);border-color:var(--line);box-shadow:none}
 #dashboard #homePanel #companionOffer h2{grid-column:1;margin:0;font-size:1rem;font-weight:700;line-height:1.3;letter-spacing:0;text-transform:none}
@@ -277,4 +277,43 @@ LIVE_CSS += r"""
 #dashboard #meshStreamDiagnostics .mesh-stream-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:var(--sc-space-sm);align-items:start}
 #dashboard #meshStreamDiagnostics .mesh-stream-grid>details{margin:0;min-width:0}
 #dashboard #meshStreamDiagnostics .mesh-stream-grid dd{overflow-wrap:anywhere}
+"""
+
+# Compact additional playback controls; expand only the disclosure in use.
+LIVE_CSS += r"""
+#dashboard #homePanel #playback>#livePlaybackExtras{
+  display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--sc-space-xs);
+  min-width:0;grid-column:1/-1;margin:var(--sc-space-xs) 0 0;
+}
+#dashboard #homePanel #playback #livePlaybackExtras>details{
+  flex:1 1 10rem;min-width:0;max-width:100%;box-sizing:border-box;
+  margin:0;padding:0 var(--sc-space-sm);border:var(--hair);
+  border-radius:var(--sc-radius-sm);background:var(--card);
+}
+#dashboard #homePanel #playback #livePlaybackExtras>details[hidden]{display:none}
+#dashboard #homePanel #playback #livePlaybackExtras>details[open]{
+  flex:1 0 100%;padding-bottom:var(--sc-space-sm);
+}
+#dashboard #homePanel #playback #livePlaybackExtras>details>summary{
+  min-height:44px;padding:var(--sc-space-xs) 0;align-content:center;
+  font-size:.85rem;line-height:1.3;overflow-wrap:anywhere;cursor:pointer;
+}
+#dashboard #homePanel #playback #livePlaybackExtras>details:not([open]){gap:0}
+#dashboard #homePanel #glance{margin:0}
+#dashboard #homePanel #glance .glance-tile{padding:var(--sc-space-xs) var(--sc-space-sm)}
+#dashboard #homePanel #homeFooter{
+  display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--sc-space-xs);margin:0;
+}
+#dashboard #homePanel #homeFooter>details{
+  flex:1 1 9rem;min-width:0;max-width:100%;padding:0 var(--sc-space-sm);
+}
+#dashboard #homePanel #homeFooter>details[open]{
+  flex:1 0 100%;padding-bottom:var(--sc-space-sm);
+}
+#dashboard #homePanel #homeFooter>details>summary{
+  min-height:44px;align-content:center;font-size:.85rem;line-height:1.3;
+}
+@media(forced-colors:active){
+  #dashboard #homePanel #playback #livePlaybackExtras>details{border-color:CanvasText}
+}
 """
