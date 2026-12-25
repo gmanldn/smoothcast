@@ -108,7 +108,9 @@ def test_guest_sees_the_computer_only_note_and_no_shaping_controls():
             guest = Guest(browser, room, "Guest", (1280, 900))
             guest.open("audioPanel")
             page = guest.page
-            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
+            # A guest's readout also names the guest volume cap (#9668).
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim()"
+                                   " === '40% (guest limit 60%)'")
             assert page.locator("#audioShapingGuest").is_visible()
             assert page.locator("#audioShaping").is_hidden() and page.locator("#audioShapingRest").is_hidden()
             assert "settings_update" not in room.app.actions and not guest.errors

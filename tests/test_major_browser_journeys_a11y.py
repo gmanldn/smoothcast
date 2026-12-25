@@ -293,7 +293,10 @@ def test_checkers_catch_planted_failures():
                 assert ident in flagged, names
             assert "axNoRing" not in flagged and "axDimRing" not in flagged
             marked = page.evaluate("window.__a11y.mark(document.querySelector('#axPlant'))")
-            _tab_walk(page, marked["count"] + 40)
+            # The walk may start past the plants and wrap round the whole page to reach them.
+            stops = page.evaluate("document.querySelectorAll('a[href],button,input,select,textarea,"
+                                  "summary,audio,video,[tabindex]').length")
+            _tab_walk(page, stops + marked["count"])
             missed = page.evaluate("window.__a11y.unreached()")
             assert [m["id"] for m in missed if not m["inTablist"]] == ["axSkipped"], missed
             page.locator("#axNoRing").focus()
