@@ -36,7 +36,8 @@ class HeadlessTransportMixin:
     def _transport(self, operation: str, payload: dict) -> str:
         """play_pause, stop and seek through the receiver owner (portal and MPRIS share this)."""
         if operation == "subtitle_toggle":
-            return self._toggle_captions()
+            return (self._toggle_captions() if self.owner.youtube_captions() is not None
+                    else self._subtitle_command(operation, payload))
         status = self.owner.room.snapshot()["playback"]["status"]
         args: dict = {}
         if operation == "play_pause":
