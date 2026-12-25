@@ -127,7 +127,7 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
         if operation == "settings_shared_read":
             return portal_host_ops.settings_shared_read(self.cfg)
         if operation in {"settings_read", "settings_update", "room_rename"}:
-            portal_host_ops.require_host(server, key, portal_host_ops.HOST_ONLY_SETTINGS)
+            guest_keys = portal_host_ops.authorise_settings(server, key, operation, payload)
             if operation == "settings_read":
                 return portal_host_ops.settings_read(self.cfg)
             if operation == "room_rename":
@@ -137,9 +137,9 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                     # Retry an earlier unconfirmed write, even if the in-memory name is unchanged.
                     self._save(self.cfg)
                 return renamed
-            updated = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
+            values = portal_host_ops.settings_update(self.cfg, payload, save=self._save)
             self.owner.audio_settings_changed()
-            return updated
+            return values if guest_keys is None else {k: v for k, v in values.items() if k in guest_keys}
         if operation == "host_receivers":
             return portal_host_receivers.apply(self, payload)
         if operation == "music_autogain":

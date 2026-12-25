@@ -3127,3 +3127,66 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
     assert "event: final\n" in text and '"discovery_error"' in text
     assert "Incomplete search. Try again." in text or "Magnet discovery could not complete" in text
     assert "event: done\n" in text
+
+
+def test_guest_may_write_audio_controls_over_http_and_nothing_else(rig, monkeypatch):
+    """#9361: the route's room:host capability must not refuse a guest's audio edit."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "session_is_host", lambda _token: False)
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append((action, payload.get("key"))) or {})
+    for key, value, expected in (("eq_bypass", True, 200), ("autonext", True, 403)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": key, "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, key
+    assert seen == [("settings_update", "eq_bypass")]
+
+
+def test_language_overrides_dict_is_refused_over_http_and_text_still_reaches_the_owner(rig, monkeypatch):
+    """#9361: a dict can name a series the text form cannot round-trip, so only text is taken."""
+    import portal_host_ops
+
+    status, data, cookie = login(rig)
+    assert status == 200
+    seen = []
+    monkeypatch.setattr(rig.server, "dispatch",
+                        lambda action, payload: seen.append(payload["value"]) or {})
+    for value, expected in (({"a|b": {"audio": ["fr"]}}, 400), ("show: audio=fr", 200)):
+        status, _body, _ = rig.request("POST", "/api/settings", {"key": "language_overrides", "value": value},
+                                       cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+        assert status == expected, str(value)[:40]
+    assert seen == [{"show": {"audio": ["fra"]}}]
+    cfg = {}
+    portal_host_ops.settings_update(cfg, {"key": "language_overrides", "value": seen[0]}, save=lambda _c: None)
+    assert cfg["language_overrides"] == seen[0]  # the owner accepts the normalised form
+
+
+def test_guest_audio_write_needs_a_live_session(rig):
+    """#9361: a key that is merely not the host's (expired, revoked, unknown) writes nothing."""
+    import portal_host_ops
+
+    token, _csrf, _ = rig.server.create_session("Guest", is_host=False)
+    payload = {"key": "eq_bypass", "value": True}
+    live = rig.server._session_key(token)
+    assert portal_host_ops.authorise_settings(rig.server, live, "settings_update", payload)
+    with pytest.raises(portal_host_ops.PortalRequestError) as refused:
+        portal_host_ops.authorise_settings(rig.server, "a" * 64, "settings_update", payload)
+    assert refused.value.status == 403
+
+
+@pytest.mark.parametrize("requested", [100, 0])
+def test_guest_volume_reaches_the_owner_exactly_as_requested(rig, monkeypatch, requested):
+    """Owner 2026-12-25 (#9361): guests have full audio control, with no volume ceiling."""
+    status, data, cookie = login(rig)
+    assert status == 200
+    monkeypatch.setattr(rig.server, "status_peek", lambda: (1, {"volume": 20}))
+    monkeypatch.setattr(rig.server, "is_host_client", lambda _client: False)
+    seen = []
+    execute = rig.server.commands.execute
+    monkeypatch.setattr(rig.server.commands, "execute",
+                        lambda envelope, **kw: seen.append(envelope.payload) or execute(envelope, **kw))
+    rig.request("POST", "/api/action", {"action": "volume", "value": requested},
+                cookie=cookie, csrf=data["csrf"], origin=f"http://{rig.host}")
+    assert seen == [{"value": requested}]

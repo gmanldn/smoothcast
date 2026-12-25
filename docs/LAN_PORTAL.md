@@ -32,6 +32,13 @@ the volume slider coalesces changes into at most one request per 150 ms and
 commits the final value when released; while a slider is being edited, live
 receiver updates do not move its thumb.
 
+The slider and mute act on the TV's or speaker's own volume, for host and
+guests, and the slider shows the level the TV reports, including changes made
+with its remote. Nothing sets a volume on cast start, page load or reconnect,
+and an unreported level reads as unavailable. Guests have the full range, with
+no guest ceiling. Any attenuation left on the cast stream is returned to full
+when the volume or mute is changed.
+
 The room also shows live presence and a bounded activity feed. An open room
 refreshes about every two seconds while visible, backs off if the host stops
 responding, and refreshes again when you return to the tab. Votes are a
