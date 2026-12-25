@@ -236,9 +236,11 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
 
     def _step(self, offset: int) -> None:
         queue, current = self.queue, self.now_playing
-        if current not in queue:
-            raise PortalRequestError(409, "There is no item in that direction")
-        index = queue.index(current) + offset
+        if current in queue:
+            index = queue.index(current) + offset
+        else:  # removed while playing: Next still knows what followed it (#5990)
+            following = self.owner.room.successors.after(current, queue) if offset > 0 else None
+            index = queue.index(following) if following else -1
         if not 0 <= index < len(queue):
             raise PortalRequestError(409, "There is no item in that direction")
         reason = self._cast_path(queue[index], 0.0)
