@@ -197,11 +197,25 @@ def test_eq_filters_flat_bypass_and_none_are_empty_and_eq_adds_no_limiter():
     import settings
     import streamer
     assert streamer.eq_filters(None) == [] and streamer.eq_filters(settings.AudioSettings()) == []
-    audio = _custom_eq_audio()
-    eq = streamer.eq_filters(audio)
-    assert eq and tone_knobs.LIMITER not in eq
     import dataclasses
+
+    import parametric_eq
+    audio = _custom_eq_audio()
+    bands = parametric_eq.flat()
+    bands[3]["gain"] = -5.0  # cut only: nothing can exceed full scale, so no limiter
+    cut = streamer.eq_filters(dataclasses.replace(
+        audio, eq_bands=settings.AudioSettings.from_config({"eq_bands": bands}).eq_bands))
+    assert cut and tone_knobs.LIMITER not in cut
     assert streamer.eq_filters(dataclasses.replace(audio, eq_bypass=True)) == []
+
+
+def test_eq_boost_reaches_the_output_under_one_final_limiter():
+    import streamer
+    eq = streamer.eq_filters(_custom_eq_audio())
+    # Harder EQ (#9382): the boost is not cancelled by a preamp; the limiter guards it.
+    assert any(part.endswith(":g=5.0") for part in eq)
+    assert not any(part.startswith("volume=") for part in eq)
+    assert eq[-1] == tone_knobs.LIMITER and eq.count(tone_knobs.LIMITER) == 1
 
 
 def test_custom_compressor_and_eq_survive_the_session_snapshot():
