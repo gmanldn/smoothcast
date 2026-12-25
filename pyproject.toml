@@ -278,6 +278,7 @@ py-modules = [
     "headless_links",
     "headless_mesh",
     "headless_mesh_cast",
+    "headless_ab_repeat",
     "headless_owner",
     "headless_owner_status",
     "headless_pace",
