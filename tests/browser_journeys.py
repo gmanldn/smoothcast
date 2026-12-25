@@ -196,7 +196,7 @@ class RoomHost(PortalQueueMixin):
                           "volume", "mute", "audio_track"}:
             return None
         # Receiver volume is online-and-controllable, not playback-gated (action_state.can_volume).
-        if self.now_playing is None and action != "volume":
+        if self.now_playing is None and action not in ("volume", "mute"):
             raise PortalRequestError(409, "There is nothing playing")
         if action == "play_pause":
             self.state = "PAUSED" if self.state == "PLAYING" else "PLAYING"
