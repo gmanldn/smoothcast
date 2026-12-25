@@ -449,3 +449,23 @@ def test_an_unreadable_indexer_list_stays_visible_on_a_further_pass(archive, mon
     monkeypatch.setattr(links.torznab_enrollment, "Registry", Unreadable)
 
     assert keep_searching(archive, passes=1).indexer_coverage == "unavailable"
+
+
+def test_slow_torrent_reads_end_the_first_answer_early_and_partial(archive, monkeypatch):
+    archive.items = Archive(media=12).items
+    clock = [1000.0]
+    monkeypatch.setattr(links.time, "monotonic", lambda: clock[0])
+    fetch = links._archive_fetch
+
+    def slow(*args, **kwargs):
+        data = fetch(*args, **kwargs)
+        if "advancedsearch" not in args[2]:
+            clock[0] += 4
+        return data
+
+    monkeypatch.setattr(links, "_archive_fetch", slow)
+
+    first = links._archive_search_results("l", "c", "night", lambda: False, clock[0] + 20)
+
+    assert len(first) == 4 and first.partial_sources == ("archive",)
+    assert clock[0] == 1016  # no read starts in the last fifth

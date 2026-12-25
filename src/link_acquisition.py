@@ -1082,6 +1082,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     if not _archive_query_params(text):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_METADATA_RESERVE, pages=ARCHIVE_MAX_PAGES)
@@ -1093,6 +1095,9 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
@@ -1135,6 +1140,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
     """
     if not _archive_query_params(text, texts=True):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_TEXT_METADATA_RESERVE, pages=ARCHIVE_TEXT_MAX_PAGES, texts=True)
@@ -1146,6 +1153,9 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive book search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"

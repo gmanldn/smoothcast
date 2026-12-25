@@ -5120,11 +5120,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         response.results=response.results.concat(shownResults.filter(r=>r&&!have.has(r.id)));
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
+      // A title sharing no word with the search goes below those that do.
+      const titleWords=t=>String(t||"").toLowerCase().match(/[\p{L}\p{N}]+/gu)||[],asked=new Set(titleWords(job.q));
+      const unrelated=r=>Number(asked.size>0&&!titleWords(r.title).some(w=>asked.has(w)));
       const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         const row=r?{...r,seed_clock:response.seed_clock}:r;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
-      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
+      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;shownResults=results.slice();
