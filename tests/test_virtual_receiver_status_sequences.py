@@ -71,10 +71,12 @@ def test_seeded_receiver_status_storm(seed):
     if power == "restored":
         assert watch.feed({"player_state": "UNKNOWN", "is_active_input": True,
                            "is_stand_by": False}, feed_token=live) is None
-    assert watch.feed(owned(initial), feed_token=live) is None
+    assert watch.feed(owned(initial, current_time=37.5), feed_token=live) is None
 
     if outcome in ("finished", "cancelled", "interrupted", "error"):
         terminal = owned("IDLE", idle_reason=outcome.upper())
+        if outcome == "error" and power in ("normal", "restored"):
+            terminal.update(is_active_input=True, is_stand_by=False)
     elif outcome == "app_replaced":
         terminal = {"player_state": "UNKNOWN", "app_id": "OTHER"}
     elif outcome == "foreign_media":
@@ -96,6 +98,12 @@ def test_seeded_receiver_status_storm(seed):
                                     and not (outcome == "finished" and away))
     if outcome == "error":
         assert event.tv_away == away
+        if not away and initial != "BUFFERING":
+            assert event.recovery is not None and event.recovery.elapsed == 37.5
+            assert event.recovery.guard() == {"receiver_session_id": "app-current",
+                                              "media_session_id": 7, "content_id": OWN}
+        else:
+            assert event.recovery is None
     if outcome == "cancelled":
         assert event.stopped_at_receiver == (not away)
     if outcome in ("app_replaced", "foreign_media", "ambiguous_idle",
