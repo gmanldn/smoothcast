@@ -356,7 +356,9 @@ def test_no_screen_id_is_a_failure_and_posts_nothing():
         def unregister_handler(self, handler):
             pass
 
-    assert yt.set_captions(Cast(), VIDEO, "en", send=yt._send_captions) == yt.CAPTIONS_FAILED
+    # The first pychromecast import can outlast the default wait on a loaded host.
+    assert yt.set_captions(Cast(), VIDEO, "en", send=yt._send_captions,
+                           timeout=30) == yt.CAPTIONS_FAILED
 
 
 def test_caption_command_wire_format_leaves_the_playing_queue_alone():
@@ -390,7 +392,8 @@ def test_caption_command_wire_format_leaves_the_playing_queue_alone():
     assert not cast.handlers
 
 
-def test_receiver_sets_captions_only_on_its_own_playing_video(monkeypatch):
+def test_receiver_toggles_captions_only_on_its_own_playing_video(monkeypatch):
+    # Name kept for test retention; captions are now set explicitly (#9530).
     requests, live, outcome = [], [status()], [yt.CAPTIONS_SENT]
     monkeypatch.setattr(yt, "set_captions", lambda cast, video, language: requests.append(
         (video, language)) or outcome[0])
