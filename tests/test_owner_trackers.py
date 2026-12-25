@@ -13,6 +13,7 @@ import subprocess
 import pytest
 
 import bencode_lite  # noqa: F401 - the probe imports it; fail early if it is missing
+import link_acquisition
 import magnet_settings_view
 import magnet_sources
 import owner_trackers as ot
@@ -229,14 +230,14 @@ def test_a_damaged_measurement_file_reads_as_unmeasured(tmp_path):
 def test_due_list_is_never_checked_first_then_longest_unchecked(tmp_path):
     ledger, now = book(tmp_path)
     saved = [H("a"), H("b"), H("c"), U("d")]
-    assert ledger.owner_due_for_probe(saved) == saved
+    assert ledger.owner_due_for_probe(saved) == saved[:3]                  # UDP can never be due
     ledger.record_probe(H("a"), ok=True, peers=1, millis=1, owner=saved)
     now[0] += 100
     ledger.record_probe(H("b"), ok=True, peers=1, millis=1, owner=saved)
-    assert ledger.owner_due_for_probe(saved) == [H("c"), U("d")]
+    assert ledger.owner_due_for_probe(saved) == [H("c")]
     assert ledger.owner_due_for_probe(saved, 1) == [H("c")]
     now[0] += tb.OWNER_PROBE_EVERY
-    assert ledger.owner_due_for_probe(saved) == [H("c"), U("d"), H("a"), H("b")]
+    assert ledger.owner_due_for_probe(saved) == [H("c"), H("a"), H("b")]
     assert ledger.owner_due_for_probe([]) == [] and ledger.owner_due_for_probe(saved, 0) == []
 
 
@@ -284,6 +285,67 @@ def test_routine_measuring_skips_fresh_results_and_stops_when_cancelled(tmp_path
     assert len(calls) == 7                                                   # one more asked, its answer discarded
 
 
+def test_plain_http_is_unmeasured_even_if_an_older_build_recorded_it_silent(tmp_path):
+    ledger, now = book(tmp_path)
+    plain = "http://plain.example.org/announce"
+    saved = [plain, H("down")]
+    ledger.store.write({"owner": {u: {"probed": now[0], "probe_ok": False} for u in saved},
+                        "trackers": {plain: {"probed": now[0], "probe_ok": False}}})
+    rows = {row["url"]: row for row in ledger.owner_snapshot(saved)}
+    assert rows[plain]["health"] == "unchecked" and rows[plain]["measurable"] is False
+    assert ledger.owner_ranked(saved) == [plain, H("down")]                 # neutral beats silent
+    now[0] += tb.OWNER_PROBE_EVERY
+    assert ledger.owner_due_for_probe(saved) == [H("down")] == ledger.due_for_probe() + [H("down")]
+    assert tracker_probe.probe_owner(lambda url, limit: pytest.fail(url), ledger, [plain, U("u")], force=True) == 0
+
+
+def test_a_test_cut_off_by_its_deadline_is_finished_by_the_next_press(tmp_path, monkeypatch):
+    ledger, now = book(tmp_path)
+    monkeypatch.setattr(ot.task_runtime, "shared", _Now)
+    monkeypatch.setattr(ot, "_started_at", 0.0)
+    saved = [H("a"), H("b"), H("c")]
+    asked = []
+
+    def press(stop_after=99):
+        asked.clear()
+        assert ot.test_in_background(lambda url, limit: (asked.append(url.split("/scrape")[0] + "/announce"), scrape(1))[1], saved, ledger,
+                                     active=lambda: len(asked) < stop_after)
+        now[0] += 1
+
+    press(stop_after=3)                                   # the third answer arrives too late
+    began = ot.started_at()
+    assert asked == saved
+    press()
+    assert asked == [H("c")] and ot.started_at() == began  # only the unreached: the pass adds up
+    assert all(row["probed"] >= began for row in ledger.owner_snapshot(saved))
+    press()
+    assert sorted(asked) == saved and ot.started_at() > began
+
+
+def test_the_routine_owner_measurement_does_not_need_the_managed_list(tmp_path, monkeypatch):
+    ledger, _ = book(tmp_path)
+    ledger.set_enabled(False)
+    monkeypatch.setattr(tb, "Book", lambda *a, **k: ledger)
+    monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: {"trackers": [H("a")]})
+    monkeypatch.setattr(tb, "refresh_in_background", lambda *a, **k: pytest.fail("managed list is off"))
+    provider, tested = object.__new__(link_acquisition.CommandProvider), []
+    provider.refresh_daily = lambda **k: None
+    provider.test_trackers = lambda owner, **k: tested.append((owner, k["force"]))
+    provider._refresh_trackers()
+    assert tested == [([H("a")], False)]
+
+
+def test_the_page_never_calls_a_partial_test_complete():
+    out = _run("""
+const rows=[{probed:20},{probed:5},{probed:0,measurable:false}];
+assert.match(trackerTestSummary(rows,10,false),/^Measured 1 of 2; the rest were not reached/);
+assert.match(trackerTestSummary(rows,10,true),/^Still measuring: 1 of 2/);
+assert.match(trackerTestSummary(rows,1,false),/^Measured 2 of 2/);
+assert.match(trackerTestSummary([rows[2]],1,false),/^None of these/);
+""")
+    assert not out, out
+
+
 class _Now:
     """A runtime that runs submitted work at once, for the background wrapper."""
     def __init__(self):
@@ -303,9 +365,11 @@ def test_the_on_demand_test_runs_in_the_background_once_at_a_time(tmp_path, monk
     ledger, _ = book(tmp_path)
     runtime = _Now()
     monkeypatch.setattr(ot.task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(ot, "_started_at", 0.0)
     saved = [H("a"), U("b")]
     assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger) is True
     assert runtime.jobs == [("network", 150.0)] and not ot.running()   # lock released when done
+    assert ot.started_at() == 1_000_000.0                               # the page counts rows from here
     assert ledger.owner_snapshot(saved)[0]["health"] == "returning"
     assert ot.test_in_background(lambda url, limit: scrape(9), [], ledger) is False
     assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger, active=lambda: False) is False
