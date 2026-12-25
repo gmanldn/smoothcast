@@ -948,6 +948,17 @@ def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
     return True
 
 
+def _archive_candidate_deadline(deadline: float, remaining: int) -> float:
+    """Give up to three remaining candidates a fair share of source time.
+
+    A slow metadata fetch must not spend all the time reserved for later
+    candidates. Recalculate after each response; fast candidates leave their
+    unused time for the rest. Never extend the original deadline.
+    """
+    now = time.monotonic()
+    return min(deadline, now + max(1.0, (deadline - now) / min(3, remaining)))
+
+
 def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
@@ -992,7 +1003,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         partial = True
     results = []
     seen = set()
-    for candidate in _rank_archive_candidates(rows, text):
+    candidates = _rank_archive_candidates(rows, text)
+    for index, candidate in enumerate(candidates):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -1001,7 +1013,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
         try:
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
@@ -1077,7 +1090,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         partial = True
     results = []
     seen = set()
-    for candidate in _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]:
+    candidates = _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]
+    for index, candidate in enumerate(candidates):
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
@@ -1086,7 +1100,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
         try:
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, deadline)
+            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
+            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
