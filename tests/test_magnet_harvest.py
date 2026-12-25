@@ -405,7 +405,8 @@ def test_title_matches_are_listed_first_and_wider_words_are_left_to_later_passes
 
 def test_a_slow_last_read_does_not_throw_away_the_rows_already_verified(monkeypatch):
     def slow(launcher, curl, text, cancelled, deadline):
-        time.sleep(max(0, deadline - time.monotonic()))  # reads right up to its own limit
+        while (left := deadline - time.monotonic()) > 0:  # reads right up to its own limit
+            time.sleep(min(left, .05))
         return [{"id": "a" * 40, "title": "night"}]
 
     monkeypatch.setattr(links, "SEARCH_SECONDS", 2)
