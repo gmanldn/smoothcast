@@ -165,7 +165,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .yt-info .muted{font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #findPanel #youtubeResults .queue-actions{width:auto}
 #findPanel #youtubeMore{width:100%;margin-top:var(--sc-space-sm)}
-@media(max-width:520px){#findPanel #youtubeResults .yt-thumb{flex-basis:64px;width:64px;height:36px}#findPanel #youtubeResults .queue-actions button{white-space:normal;max-width:6.5em;line-height:1.2}}
+@media(max-width:520px){#findPanel #youtubeResults .queue-item{gap:6px;padding:2px 6px}#findPanel #youtubeResults .yt-thumb{flex-basis:56px;width:56px;height:32px}#findPanel #youtubeResults .queue-item strong{font-size:.82rem;line-height:1.15}#findPanel #youtubeResults .yt-info .muted{font-size:.72rem;line-height:1.2}#findPanel #youtubeResults .queue-actions button{white-space:normal;min-width:44px;max-width:5em;min-height:44px;padding:2px var(--sc-space-xs);font-size:.75rem;line-height:1.15}}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
 #findPanel #findEmpty p{margin:5px 0}
