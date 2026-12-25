@@ -557,6 +557,8 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         if command == "subtitles":
             choose = getattr(port, "choose_subtitle", None)
             position = getattr(port, "position", lambda: None)()
+            if position is not None:  # the last report may be as old as the LOAD
+                position = self._playhead(port, state["item"])
             # Never restart at 0: without a confirmed position nothing is changed.
             if (not mine or state["status"] == "idle" or choose is None or position is None
                     or not choose(state["item"], **args)):
