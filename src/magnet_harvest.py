@@ -68,11 +68,14 @@ class Session:
 
 _SESSIONS: OrderedDict[tuple, Session] = OrderedDict()
 _LOCK = threading.Lock()
+MAX_PAGE_FITS = 64
+_PAGE_FITS: OrderedDict[str, int] = OrderedDict()  # listing query -> page size which fitted
 
 
 def clear() -> None:
     with _LOCK:
         _SESSIONS.clear()
+        _PAGE_FITS.clear()
 
 
 def session_for(key: tuple, create, *, clock=time.monotonic) -> Session:
@@ -98,6 +101,12 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
     Returns (rows, total, items consumed). rows is None when even one item without
     its description is too big: that item is skipped so the walk still advances.
     """
+    words = dict(params)["q"]  # page weight depends on the words and fields, so remember per query
+    with _LOCK:
+        known = _PAGE_FITS.get(words)
+    if known is not None and known < at.rows:  # sizes divide each other: the offset stays aligned
+        at.rows, at.fit = known, max(known, PAGE_SIZES[-2])
+    shrunk = False
     while True:
         size = at.rows
         query = [(key, str(size) if key == "rows" else value) for key, value in params
@@ -108,8 +117,15 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
             listed, total = links._archive_page(links._archive_fetch(
                 launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(query),
                 links.SEARCH_OUTPUT_LIMIT, cancelled, limit))
+            if shrunk:
+                with _LOCK:
+                    _PAGE_FITS[words] = max(size, PAGE_SIZES[-2])
+                    _PAGE_FITS.move_to_end(words)
+                    while len(_PAGE_FITS) > MAX_PAGE_FITS:
+                        _PAGE_FITS.popitem(last=False)
             return listed, total, size
         except links.OversizedResponse:
+            shrunk = True
             smaller = next((step for step in PAGE_SIZES if step < size), None)
             if smaller:  # remembered, but one heavy item must not drop the walk to single rows
                 at.rows, at.fit = smaller, max(smaller, PAGE_SIZES[-2])
@@ -129,13 +145,20 @@ def _advance(at: Cursor, size: int) -> None:
 
 
 def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, pages, texts=False):
-    """A first answer's catalogue rows: exact words, then fuzzy only if exact lists nothing usable.
+    """A first answer's catalogue rows: title words, then every field, then fuzzy words.
 
+    Each wider search runs only if the one before lists nothing usable. Title pages
+    are small and leave time to read torrents. When they answer without filling
+    the candidate list, the source is partial; the continuation passes walk the
+    wider searches either way.
     Returns (rows, partial, failure). Only an outage is a failure.
     """
-    exact = links._archive_query_params(text, texts=texts)
-    fuzzy = links._archive_query_params(text, texts=texts, fuzzy=True)
-    for params in (exact, fuzzy) if fuzzy != exact else (exact,):
+    stages = [links._archive_query_params(text, texts=texts, fuzzy=fuzzy,
+                                          **({"fields": fields} if fields else {}))
+              for _, fields, fuzzy in STAGES]
+    for stage, params in enumerate(stages):
+        if stage > 1 and params == stages[1]:
+            continue
         at, rows, total, partial, failure = Cursor(), [], None, False, None
         while at.offset < pages * PAGE_SIZES[0]:
             if at.offset:
@@ -168,7 +191,10 @@ def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, 
             _advance(at, size)
         if total is not None:  # books report only the pages they set out to read
             partial = partial or len(rows) < (min(total, pages * PAGE_SIZES[0]) if texts else total)
-        if partial or links._rank_archive_candidates(rows, text):
+        usable = links._rank_archive_candidates(rows, text)
+        if not stage and 0 < len(usable) < links.ARCHIVE_CANDIDATE_LIMIT:
+            partial = True  # wider searches could add candidates: left to the continuation
+        if usable or (partial and stage):
             break
     return rows, partial, failure
 

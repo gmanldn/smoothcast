@@ -80,6 +80,7 @@ SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SE
 SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten a page (#9510)
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
+SEARCH_SETTLE_SECONDS = 0.5
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
@@ -1206,7 +1207,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 continue
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            limit = min(deadline, time.monotonic() + budget)
+            # A worker must finish before the coordinator stops waiting, or the
+            # rows it verified are thrown away as a timeout.
+            limit = min(deadline - SEARCH_SETTLE_SECONDS, time.monotonic() + budget)
 
             def work(worker_scope, search=search, limit=limit):
                 # Runtime returns results, not exceptions; preserve typed provider

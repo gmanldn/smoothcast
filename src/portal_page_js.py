@@ -5162,6 +5162,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
       paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete");
+      // A failed first answer continues by itself, after the retry wait.
+      if([429,502,503,504].includes(err?.status)){
+        lastStatus=status.textContent;
+        if(job.q!==shownQuery||job.session!==shownSession)shownResults=[];  // never merge another search's rows
+        if(harvestOn({...job,pass:1,idle:0},{}))status.textContent+=" Checking will retry.";
+      }
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

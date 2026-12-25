@@ -362,3 +362,55 @@ def test_a_busy_slot_asks_to_be_tried_again_without_blaming_a_source(archive):
 
     assert len(found) == len(first) and found.harvest["progress"] and found.harvest["more"]
     assert "unavailable" not in found.harvest["sources"].values()
+
+
+def test_a_page_size_which_fitted_is_where_the_next_search_of_those_words_starts(archive, monkeypatch):
+    archive.items = Archive(media=40).items
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **_):
+        if "advancedsearch" in url:
+            rows = int(parse_qs(urlsplit(url).query)["rows"][0])
+            asked.append(rows)
+            if rows > 5:
+                raise links.OversizedResponse("too big")
+            monkeypatch.setattr(links, "ARCHIVE_PAGE_SIZE", rows)
+        try:
+            return archive.fetch(launcher, curl, url, limit, cancelled, deadline)
+        finally:
+            monkeypatch.setattr(links, "ARCHIVE_PAGE_SIZE", 30)
+
+    monkeypatch.setattr(links, "_archive_fetch", fetch)
+
+    def search():
+        asked.clear()
+        magnet_harvest.first_listing(links, "l", "c", "night", lambda: False, time.monotonic() + 20,
+                                     reserve=7.0, pages=1)
+        return asked[0]
+
+    assert search() == 30 and search() == 5
+    magnet_harvest.clear()
+    assert search() == 30
+
+
+def test_title_matches_are_listed_first_and_wider_words_are_left_to_later_passes(archive):
+    archive.items = Archive(media=3).items
+
+    first = links._archive_search_results("l", "c", "night", lambda: False, time.monotonic() + 20)
+
+    listings = [parse_qs(urlsplit(u).query)["q"][0] for u in archive.reads if "advancedsearch" in u]
+    assert len(first) == 3 and first.partial_sources == ("archive",)
+    assert len(listings) == 1 and "creator:" not in listings[0]
+
+
+def test_a_slow_last_read_does_not_throw_away_the_rows_already_verified(monkeypatch):
+    def slow(launcher, curl, text, cancelled, deadline):
+        time.sleep(max(0, deadline - time.monotonic()))  # reads right up to its own limit
+        return [{"id": "a" * 40, "title": "night"}]
+
+    monkeypatch.setattr(links, "SEARCH_SECONDS", 2)
+    found = links._archive_search_command(
+        "l", "c", "night", lambda: False,
+        adapters={name: slow for name in ("webtorrent", "archive", "archive_texts")})
+
+    assert [row["id"] for row in found] == ["a" * 40] and not found.unavailable_sources

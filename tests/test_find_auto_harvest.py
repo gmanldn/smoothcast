@@ -75,3 +75,12 @@ assert.match(note,/2 torrents over the 2 GiB download limit/);
 """
     result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
+
+
+def test_a_failed_first_answer_continues_by_itself_without_another_search_rows():
+    js = portal_page_js.JS
+    failed = js[js.index('paintMagnetSummary((kept.count?kept.count+" magnet "'):]
+    failed = failed[:failed.index("finally{activeMagnetController=null")]
+    assert "[429,502,503,504].includes(err?.status)" in failed
+    assert "harvestOn({...job,pass:1,idle:0},{})" in failed
+    assert "shownResults=[]" in failed
