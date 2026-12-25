@@ -1,6 +1,7 @@
 """#9363 Find "More YouTube results": bounded later pages, mesh compatible."""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace as NS
 
 import pytest
@@ -11,7 +12,7 @@ import mesh_acquisition_bridge as bridge_mod
 from test_mesh_acquisition_app import VIDEO, WORKER, make
 
 
-def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
+def test_every_page_walks_past_itself_and_never_beyond_the_depth_cap(monkeypatch):
     provider = acquisition.CommandProvider(("youtube",))
     provider.launcher = "/trusted/sandbox"
     provider.tools["youtube"] = "/trusted/yt-dlp"
@@ -25,9 +26,39 @@ def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
     monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
     provider.search_youtube("song", lambda: False)
     provider.search_youtube("song", lambda: False, offset=20)
-    assert "--playlist-items" not in commands[0] and commands[0][-1] == "ytsearch10:song"
-    assert commands[1][commands[1].index("--playlist-items") + 1] == "21:30"
-    assert commands[1][-2:] == ["--", "ytsearch30:song"]
+    provider.search_youtube("song", lambda: False, offset=90)
+    assert [command[-1] for command in commands] == ["ytsearch20:song", "ytsearch40:song", "ytsearch100:song"]
+    assert not any("--playlist-items" in command for command in commands)
+
+
+def _walk(count: int, live: range) -> bytes:
+    """Ranked flat rows 1..count, those ranked in ``live`` streaming now."""
+    return b"\n".join(json.dumps({"id": f"video{n:06d}", "title": f"Video {n}",
+                                  "live_status": "is_live" if n in live else None}).encode()
+                      for n in range(1, count + 1))
+
+
+def _page(offset: int, live: range, total: int = 200):
+    page = acquisition.youtube_page(_walk(min(offset + 20, 100, total), live), offset)
+    return [int(row["id"][5:]) for row in page], page.more
+
+
+def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps():
+    live = range(1, 11)
+    assert _page(0, live) == (list(range(11, 21)), True)
+    assert _page(10, live) == (list(range(21, 31)), True)
+
+
+def test_batches_that_are_all_live_say_more_until_videos_appear():
+    live = range(1, 41)
+    assert [_page(offset, live) for offset in (0, 10, 20)] == [([], True)] * 3
+    assert _page(30, live) == (list(range(41, 51)), True)
+
+
+def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap():
+    assert _page(0, range(1, 8), total=10) == ([8, 9, 10], False)
+    assert _page(0, range(1, 11), total=10) == ([], False)
+    assert _page(90, range(0)) == (list(range(91, 101)), False)
 
 
 @pytest.mark.parametrize("offset", [-10, 5, 100, "10", True, 10.0])
@@ -50,12 +81,13 @@ def test_mesh_search_carries_the_page_and_names_an_older_worker(tmp_path, reply)
         def send(node, message):
             sent.append(message)
             assert node == WORKER
-            return ({"ok": True, "verdict": "ready", "results": [{"id": VIDEO, "title": "Music"}]}
+            return ({"ok": True, "verdict": "ready", "results": [], "more": True}
                     if reply == "ready" else {"ok": False, "verdict": "invalid"})
 
         remote.bridge.send = send
         if reply == "ready":
-            assert composite.search_youtube("music", lambda: False, offset=10)[0]["id"] == VIDEO
+            found = composite.search_youtube("music", lambda: False, offset=10)
+            assert found == [] and found.more
         else:
             with pytest.raises(acquisition.LinkError, match="cannot fetch more results"):
                 composite.search_youtube("music", lambda: False, offset=10)
