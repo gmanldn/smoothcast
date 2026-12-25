@@ -1615,12 +1615,11 @@ class _Handler(BaseHTTPRequestHandler):
         """Server-sent events: cached results at once, late origins as they answer."""
         if not self._authorized("/api/search/stream", "GET"):
             return
-        stream = getattr(self.server, "library_search_stream", None)
+        # EventSource cannot read an error body, so "off" travels as an event.
+        stream = getattr(self.server, "library_search_stream", None) or (lambda *_: iter((("off", {}),)))
         text = (parse_qs(urlsplit(self.path).query).get("q") or [""])[0]
         if not text.strip():
             return self._error(400, "Type something to search.")
-        if stream is None:
-            return self._error(404, "House search is not enabled")
         if self._throttle("read"):
             return
         participant = self.server.session_participant(self._cookie_token())
