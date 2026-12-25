@@ -134,3 +134,31 @@ def test_ten_second_skips_stay_disabled_until_seeking_is_available():
     html = portal._page(host_client=False).decode()
     skip = html.split('class="actions np-skip"', 1)[1].split("</div>", 1)[0]
     assert skip.count(" disabled ") == 2 and "seekBackTen" in skip and "seekForwardTen" in skip
+
+
+@WIDTHS
+def test_go_is_a_quiet_box_like_the_link_input(room_page, width):  # noqa: F811
+    page, _ = room_page
+    _open_live(page, width)
+    paint = """id => { const c = getComputedStyle(document.getElementById(id));
+      return [c.backgroundColor, c.backgroundImage, c.color, c.borderTopWidth,
+              c.borderTopColor, c.borderTopLeftRadius, c.boxShadow]; }"""
+    quiet = page.evaluate(paint, "liveLinkInput")
+    assert page.evaluate(paint, "liveLinkGo") == quiet
+    page.locator("#liveLinkGo").hover()
+    expect(page.locator("#liveLinkGo")).to_have_css("box-shadow", "none")
+    assert page.evaluate(paint, "liveLinkGo") == quiet
+
+
+def test_smart_subtitles_does_not_break_mid_word_on_the_narrowest_phone(room_page):  # noqa: F811
+    page, _ = room_page
+    _open_live(page, 320)
+    lines = page.evaluate("""() => {
+      const button = document.getElementById('subtitlesOpen'); button.hidden = false;
+      const text = button.firstChild, range = document.createRange();
+      return [...text.textContent.matchAll(/\\S+/g)].map(word => {
+        range.setStart(text, word.index); range.setEnd(text, word.index + word[0].length);
+        return range.getClientRects().length; });
+    }""")
+    assert lines == [1, 1]
+    assert page.evaluate("document.documentElement.scrollWidth") <= 320
