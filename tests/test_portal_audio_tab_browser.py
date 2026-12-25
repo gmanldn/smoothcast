@@ -50,6 +50,18 @@ def browser():
         instance.close()
 
 
+HOLD_METERS = """() => {
+  const real = window.renderLevels;
+  window.renderLevels = () => {};  // the page's own status poll
+  window.pushLevels = real;        // the test's readings, through the real renderer
+}"""
+
+
+def hold_meters(page):
+    """The loopback room reports no levels, so any status poll wipes an injected reading (#5522)."""
+    page.evaluate(HOLD_METERS)
+
+
 def open_advanced(page):
     """The artisan controls sit behind the pane's Advanced… disclosure (#8362)."""
     page.locator("#audioAdvancedToggle").click()
@@ -142,9 +154,10 @@ def test_slider_keyboard_typing_and_reset_save_once_through_the_settings_inputs(
 
 def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
     page = tab()
+    hold_meters(page)
     assert page.locator("#audioLevels").text_content() in ("No level reading yet", "Metering unavailable")
     assert page.evaluate("getComputedStyle(document.getElementById('audioMeterL')).height") == "0px"
-    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.evaluate("pushLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
     page.wait_for_function("""() => { const h = id => document.getElementById(id).getBoundingClientRect().height;
       const t = document.querySelector('#audioMeter .audio-meter-track').getBoundingClientRect().height;
@@ -155,10 +168,10 @@ def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
               text: document.getElementById('audioLevels').textContent, clip: document.getElementById('audioClip').hidden}; }""")
     assert abs(seen["left"] - 0.5) < 0.03 and abs(seen["right"] - 0.8) < 0.03, seen  # -30 and -12 dB on a -60 dB floor
     assert seen["text"] == "Left -30 dB, right -12 dB" and seen["clip"], seen
-    page.evaluate("renderLevels({l:-1,r:0,peak_l:0,peak_r:0,floor:-60,clip:true})")
+    page.evaluate("pushLevels({l:-1,r:0,peak_l:0,peak_r:0,floor:-60,clip:true})")
     page.wait_for_function("() => !document.getElementById('audioClip').hidden")
     assert page.evaluate("document.getElementById('audioMeter').classList.contains('clipping')")
-    page.evaluate("renderLevels(null)")
+    page.evaluate("pushLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
     assert page.locator("#audioLevels").text_content() == "Metering unavailable"
     assert page.locator("#audioClip").is_hidden()
@@ -166,12 +179,13 @@ def test_meters_follow_the_live_meter_and_show_nothing_they_were_not_given(tab):
 
 def test_volume_and_mute_drive_the_live_controls_and_nothing_repaints_off_tab(tab):
     page = tab()
+    hold_meters(page)
     assert page.locator("#audioVolumeText").text_content() == page.locator("#volumeText").text_content()
     assert page.locator("#audioVolume").is_enabled() == page.evaluate("!document.getElementById('volume').disabled")
     page.locator('nav a[href="#homePanel"]').click()
     page.wait_for_function("() => document.getElementById('dashboard').getAttribute('data-room-blade') !== 'audioPanel'")
     page.evaluate(SETTLED)  # let any frame queued while the tab was still shown run first
-    page.evaluate("renderLevels({l:-6,r:-6,peak_l:-6,peak_r:-6,floor:-60,clip:false})")
+    page.evaluate("pushLevels({l:-6,r:-6,peak_l:-6,peak_r:-6,floor:-60,clip:false})")
     page.evaluate(SETTLED)
     assert page.evaluate("document.getElementById('audioMeterL').style.getPropertyValue('--level')") != "90%"
     page.locator('nav a[href="#audioPanel"]').click()
@@ -238,10 +252,11 @@ def test_graph_does_not_commit_over_a_changed_host_setting(tab):
 
 def test_compressor_console_uses_only_aligned_analysis_and_clears_missing_data(tab):
     page = tab(1440, 1000, "dark")
+    hold_meters(page)
     open_advanced(page)
     assert page.locator("#audioDynGain").text_content() == "Unavailable"
     assert page.locator("#audioDynNeedle").is_hidden()
-    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+    page.evaluate("""pushLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
       dynamics:{in_l:-36,in_r:-30,out_l:-24,out_r:-18,net_gain_db:12}})""")
     page.wait_for_function("() => document.getElementById('audioDynGain').textContent === '+12.0 dB'")
     angle = float(page.locator("#audioDynNeedle").get_attribute("transform").split("(")[1].split()[0])
@@ -249,15 +264,15 @@ def test_compressor_console_uses_only_aligned_analysis_and_clears_missing_data(t
     seen = page.evaluate("""() => ['InL','InR','OutL','OutR'].map(id =>
       document.getElementById('audioDyn'+id).style.getPropertyValue('--level'))""")
     assert [float(value.rstrip("%")) for value in seen] == [40, 50, 60, 70]
-    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+    page.evaluate("""pushLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
       dynamics:{in_l:-12,in_r:-9,out_l:-24,out_r:-18,net_gain_db:-8}})""")
     page.wait_for_function("() => document.getElementById('audioDynGain').textContent === '-8.0 dB'")
     assert float(page.locator("#audioDynNeedle").get_attribute("transform").split("(")[1].split()[0]) < 0
-    page.evaluate("renderLevels({l:-20,r:-20,peak_l:-10,peak_r:-10,clip:false,floor:-60})")
+    page.evaluate("pushLevels({l:-20,r:-20,peak_l:-10,peak_r:-10,clip:false,floor:-60})")
     page.wait_for_function("() => document.getElementById('audioDynGain').textContent === 'Unavailable'")
     assert page.locator("#audioDynNeedle").is_hidden()
     assert page.evaluate("document.getElementById('audioDynInL').style.getPropertyValue('--level')") == "0%"
-    page.evaluate("renderLevels(null)")
+    page.evaluate("pushLevels(null)")
     assert page.locator("#audioDynNeedle").is_hidden()
 
 
@@ -270,12 +285,13 @@ def _reduction_state(page):
 
 def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     page = tab(1440, 1000, "dark")
+    hold_meters(page)
     open_advanced(page)
     base = "in_l:-30,in_r:-30,out_l:-34,out_r:-34,net_gain_db:-4"
     fence = "source:'abc',position:1.5,generation:3"
 
     def push(extra, caps="{net_gain_db:true,gain_reduction_db:true}"):
-        page.evaluate("renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,"
+        page.evaluate("pushLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,"
                       "dynamics:{" + base + "," + fence + ",capabilities:" + caps + "," + extra + "}})")
         page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
@@ -300,7 +316,7 @@ def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     # Net gain keeps working when the compressor reading is unavailable.
     assert page.locator("#audioDynGain").text_content() == "-4.0 dB"
     # Missing or malformed fences: no compressor reading.
-    page.evaluate("""renderLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
+    page.evaluate("""pushLevels({l:-24,r:-18,peak_l:-6,peak_r:-6,clip:false,floor:-60,
       dynamics:{in_l:-30,in_r:-30,out_l:-34,out_r:-34,net_gain_db:-4,gain_reduction_db:6,
       capabilities:{gain_reduction_db:true}}})""")
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
@@ -314,7 +330,7 @@ def test_gain_reduction_needle_needs_the_capability_and_matching_fences(tab):
     fence = "source:'zzz',position:0.1,generation:4"
     push("gain_reduction_db:6")
     assert not _reduction_state(page)["hidden"]
-    page.evaluate("renderLevels(null)")
+    page.evaluate("pushLevels(null)")
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     assert _reduction_state(page)["hidden"] and _reduction_state(page)["text"] == "Unavailable"
 
@@ -376,7 +392,8 @@ def test_preset_navigation_and_ab_drive_the_real_setting(tab):
 @pytest.mark.parametrize("width", [320, 768, 1280])
 def test_console_modules_follow_approved_order_without_overflow_and_meters_are_labelled(tab, width):
     page = tab(width, 900, "dark")
-    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    hold_meters(page)
+    page.evaluate("pushLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
     seen = page.evaluate("""() => {
       const box = id => document.getElementById(id).closest('section').getBoundingClientRect().toJSON();
@@ -395,7 +412,7 @@ def test_console_modules_follow_approved_order_without_overflow_and_meters_are_l
         assert m["eq"]["bottom"] <= m["comp"]["top"] + 1 and m["comp"]["bottom"] <= m["master"]["top"] + 1, seen
     else:  # master module sits to the right of the EQ and compressor
         assert m["eq"]["right"] <= m["master"]["left"] + 1 and m["comp"]["right"] <= m["master"]["left"] + 1, seen
-    page.evaluate("renderLevels(null)")
+    page.evaluate("pushLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
     assert page.evaluate("document.getElementById('audioTrackL').hasAttribute('aria-valuenow')") is False
 
@@ -428,8 +445,9 @@ def test_console_controls_are_named_and_focus_follows_module_order(tab, width):
 
 def test_reduced_motion_stops_meter_animation(tab):
     page = tab(1280, 900, "dark")
+    hold_meters(page)
     page.emulate_media(reduced_motion="reduce")
-    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.evaluate("pushLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioMeter').classList.contains('live')")
     durations = page.evaluate("""() => [...document.querySelectorAll('#audioPanel *')]
       .map(n => getComputedStyle(n)).filter(s => parseFloat(s.transitionDuration) > 0 || (s.animationName !== 'none' && parseFloat(s.animationDuration) > 0))
@@ -522,6 +540,7 @@ def test_channel_eq_toolbar_and_primary_plot_follow_reference_order(tab, width, 
 @pytest.mark.parametrize("width,height", [(1440, 900), (1672, 941)])
 def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, height):
     page = tab(width, height, "dark")
+    hold_meters(page)
     master = page.locator("#audioNowHeading").locator("..")
     meter = page.locator("#audioMeter")
     page.evaluate(SETTLED)
@@ -553,13 +572,13 @@ def test_master_stays_at_top_right_and_updates_while_scrolling(tab, width, heigh
     assert pos["floatBottom"] - 1 <= pos["top"] <= pos["floatBottom"] + 32, pos
     assert pos["bottom"] <= height + 1, pos
     assert master.is_visible() and meter.is_visible()
-    page.evaluate("renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,floor:-60,clip:false})")
+    page.evaluate("pushLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioTrackL').getAttribute('aria-valuenow') === '80'")
     assert page.locator("#audioTrackR").get_attribute("aria-valuenow") == "50"
-    page.evaluate("renderLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
+    page.evaluate("pushLevels({l:-30,r:-12,peak_l:-20,peak_r:-6,floor:-60,clip:false})")
     page.wait_for_function("() => document.getElementById('audioTrackR').getAttribute('aria-valuenow') === '80'")
     assert page.locator("#audioTrackL").get_attribute("aria-valuenow") == "50"
-    page.evaluate("renderLevels(null)")
+    page.evaluate("pushLevels(null)")
     page.wait_for_function("() => !document.getElementById('audioMeter').classList.contains('live')")
 
 
