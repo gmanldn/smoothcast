@@ -154,7 +154,7 @@ class RemoteAcquisition:
         bridge = self._bridge()
         request = secrets.token_hex(16)
         node = offers[0].node_id
-        deadline = self._clock() + links.SEARCH_SECONDS + 10
+        deadline = self._clock() + links.page_seconds(offset) + 10
         finished = False
         try:
             if cancelled():

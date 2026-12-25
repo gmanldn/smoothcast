@@ -64,7 +64,7 @@ def test_a_reranked_deeper_search_neither_repeats_nor_skips_rows(monkeypatch):
     assert len(commands) < 6 and commands[0] == "ytsearch30:song"
     assert page(10)[0] == served[1] and page(0)[0] == served[0]  # a retry or second guest
     assert len(commands) < 6
-    assert page(90)[1] is False
+    assert page(90)[1] is True  # the old 100-row stop is gone
 
 
 def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps(monkeypatch):
@@ -91,8 +91,48 @@ def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap(monkeypa
     empty, _ = _walking_provider(monkeypatch, lambda depth: (range(1, 11), range(1, 11)))
     assert empty(0) == ([], False)
     deep, asked = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
-    assert deep(90) == (list(range(91, 101)), False)
-    assert asked == ["ytsearch100:song"]
+    last = acquisition.SEARCH_MAX_OFFSET
+    assert deep(last) == (list(range(last + 1, acquisition.SEARCH_MAX_ROWS + 1)), False)
+    assert asked == [f"ytsearch{acquisition.SEARCH_MAX_ROWS}:song"]
+
+
+@pytest.mark.parametrize("source", [429, 10_000])
+def test_paging_runs_to_the_source_end_or_the_safety_bound_in_few_walks(monkeypatch, source):
+    page, commands = _walking_provider(
+        monkeypatch, lambda depth: (range(1, min(depth, source) + 1), ()))
+    served, offset, more = [], 0, True
+    while more:
+        rows, more = page(offset)
+        served += rows
+        offset += acquisition.SEARCH_LIMIT
+    assert served == list(range(1, min(source, acquisition.SEARCH_MAX_ROWS) + 1))
+    assert commands == [f"ytsearch{depth}:song" for depth in (30, 60, 120, 240, 480, 600)
+                        if depth <= (480 if source == 429 else 600)]
+
+
+def test_a_deep_walk_gets_the_output_and_time_it_needs(monkeypatch):
+    rows = acquisition.SEARCH_MAX_ROWS
+    padded = b"\n".join(json.dumps({"id": f"video{n:06d}", "title": f"Video {n}", "x": "y" * 2000}).encode()
+                        for n in range(rows))
+    assert len(padded) > acquisition.SEARCH_OUTPUT_LIMIT
+
+    def launch(command, stdout=None, **kwargs):
+        stdout.write(padded)
+        return NS(poll=lambda: 0, returncode=0)
+
+    monkeypatch.setattr(acquisition.subprocess, "Popen", launch)
+    found = acquisition._youtube_search_command("/s", "/y", "song", lambda: False, depth=rows)
+    assert len(found) == rows == found.ranked
+    assert acquisition.search_seconds(100) == acquisition.SEARCH_SECONDS
+    assert acquisition.page_seconds(10) == acquisition.search_seconds(rows) >= 60
+
+
+def test_the_page_stops_offering_more_at_the_same_bound_as_the_host():
+    import portal_page_js
+    from pathlib import Path
+    script = Path(portal_page_js.__file__).read_text(encoding="utf-8")
+    assert f"page.offset<={acquisition.SEARCH_MAX_OFFSET};" in script
+    assert f"page.offset>{acquisition.SEARCH_MAX_OFFSET}?" in script
 
 
 def test_unshown_rows_are_ordered_against_the_whole_walk_and_shown_rows_stay():
@@ -111,7 +151,7 @@ def test_unshown_rows_are_ordered_against_the_whole_walk_and_shown_rows_stay():
     assert walk.page(0) == shown
 
 
-@pytest.mark.parametrize("offset", [-10, 5, 100, "10", True, 10.0])
+@pytest.mark.parametrize("offset", [-10, 5, acquisition.SEARCH_MAX_OFFSET + 10, "10", True, 10.0])
 def test_offsets_outside_whole_bounded_pages_never_reach_the_worker(monkeypatch, offset):
     provider = acquisition.CommandProvider(("youtube",))
     monkeypatch.setattr(acquisition, "_youtube_search_command",
