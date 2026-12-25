@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -45,6 +47,7 @@ class TV:
         monkeypatch.setattr(port, "_own_backend", lambda _name: lambda *a, **k: self.info)
         monkeypatch.setattr(port, "load", lambda *a, **k: self.commands.append(("load", *a)) or True)
         monkeypatch.setattr(port, "_command", lambda *a: self.commands.append(a) or True)
+        port._cast = SimpleNamespace(quit_app=lambda: self.commands.append(("quit_app",)))
         return port
 
 
@@ -204,20 +207,108 @@ def held(tmp_path, monkeypatch):
     return tv, owner, statuses[0].watch
 
 
+PICK = status(video=OTHER, media=2, current_time=0.0, duration=200.0)
+
+
+@pytest.mark.parametrize("state_", ["PLAYING", "BUFFERING", "IDLE"])
+def test_a_video_picked_right_after_the_restart_is_not_taken_over(tmp_path, monkeypatch, state_):
+    """When our video ended is unknown, so this may be a person's pick: send nothing."""
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    assert watch.feed(ENDED) is None and watch.feed({"app_id": yt.APP}) is None
+    tv.info = {**PICK, "player_state": state_}
+    watch.feed(tv.info)
+    assert state(owner)[0] == "idle" and tv.commands == []
+
+
 def test_autoplay_after_a_held_end_hands_on_to_the_queue(tmp_path, monkeypatch):
+    """#9575 reversed the takeover this name describes: an end seen only after a restart
+    has no known time, so up-next is left alone and the queued video waits."""
     tv, owner, watch = held(tmp_path, monkeypatch)
     assert watch.feed(ENDED) is None and watch.feed({"app_id": yt.APP}) is None
     assert watch.feed({"app_id": yt.APP, "player_state": "BUFFERING"}) is None
-    event = watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
-    assert event.kind == rw.FINISHED and event.ran_out
-    assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]
+    event = watch.feed(PICK)
+    assert event.kind == rw.LOST and not event.allow_recovery
+    assert tv.commands == [] and SECOND in [e["item"] for e in owner.room.snapshot()["queue"]["items"]]
 
 
 def test_a_video_picked_long_after_a_held_end_is_not_taken_over(tmp_path, monkeypatch):
     tv, owner, watch = held(tmp_path, monkeypatch)
-    watch._youtube_held_at -= 60.0
-    watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
+    later = time.monotonic() + 60.0
+    monkeypatch.setattr(time, "monotonic", lambda: later)
+    watch.feed(PICK)
     assert state(owner)[0] == "idle" and tv.commands == []
+
+
+def test_a_pick_after_the_last_held_video_does_not_close_the_app(tmp_path, monkeypatch):
+    tv = playing_before_restart(tmp_path, monkeypatch)
+    owner, checkpoint, _ = daemon(tmp_path)
+    assert owner.room.command({"kind": "remove", "key": "k", "item": SECOND})["ok"]
+    checkpoint.save()
+    owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, ENDED)
+    assert followed
+    tv.info = PICK
+    statuses[0].watch.feed(PICK)
+    assert state(owner)[0] == "idle" and tv.commands == []
+
+
+def guest_cast_saved(tmp_path):
+    """A guest upload was playing when the daemon went away."""
+    film = tmp_path / "guest.mp4"
+    film.write_bytes(b"x")
+    owner, checkpoint, _ = daemon(tmp_path)
+    assert owner.handle("queue.add", {"media": str(film)})["accepted"]
+    checkpoint._pending_resume = (str(film), 50.0, time.time())
+    checkpoint.save()
+    return str(film)
+
+
+DEFAULT_APP = cast_receiver_port.DEFAULT_APP
+
+
+@pytest.mark.parametrize("info", [
+    {"app_id": "CA5E8412", "player_state": "PLAYING"}, {"app_id": "CA5E8412", "player_state": "UNKNOWN"},
+    at(20), at(20, "PAUSED"), {"app_id": DEFAULT_APP, "player_state": "PLAYING"},
+    {"app_id": DEFAULT_APP, "player_state": "BUFFERING"}, {"app_id": DEFAULT_APP},
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN", "is_stand_by": True},
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN", "is_active_input": False},
+    {"app_id": "", "player_state": "UNKNOWN", "is_stand_by": True},
+    {"app_id": "", "player_state": "UNKNOWN", "is_active_input": False}, {"player_state": "UNKNOWN"}, None,
+])
+def test_a_saved_cast_is_never_loaded_over_a_tv_not_proven_free(tmp_path, monkeypatch, info):
+    film = guest_cast_saved(tmp_path)
+    tv = TV(info)
+    owner, checkpoint, _, followed = restart(tmp_path, monkeypatch, tv, info)
+    assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert [e["item"] for e in owner.room.snapshot()["queue"]["items"]] == [film]
+    assert checkpoint._room_resume is None
+
+
+@pytest.mark.parametrize("info", [
+    {"app_id": "", "player_state": "UNKNOWN"}, {"app_id": "E8C28D3C", "player_state": "UNKNOWN"},
+    {"app_id": DEFAULT_APP, "player_state": "IDLE"}, {"player_state": "IDLE"},
+    {"app_id": DEFAULT_APP, "player_state": "UNKNOWN"},
+], ids=["no app", "home screen", "our finished receiver", "idle renderer", "our leftover receiver"])
+def test_a_saved_cast_resumes_on_a_free_tv(tmp_path, monkeypatch, info):
+    film = guest_cast_saved(tmp_path)
+    tv = TV(info)
+    owner, _, _, followed = restart(tmp_path, monkeypatch, tv, info)
+    assert followed and state(owner) == ("playing", film)
+    assert [command[:2] for command in tv.commands] == [("load", film)]
+
+
+def test_a_play_made_while_the_tv_is_read_is_not_replaced(tmp_path, monkeypatch):
+    guest_cast_saved(tmp_path)
+    tv = TV({"app_id": "", "player_state": "UNKNOWN"})
+    port = tv.port(monkeypatch)
+    owner, checkpoint, _ = daemon(tmp_path, port)
+
+    def read():
+        assert owner.handle("play", {"media": ITEM})["accepted"]
+        return tv.info
+
+    monkeypatch.setattr(port, "external_info", read)
+    assert not checkpoint.resume_playback()
+    assert [command[:2] for command in tv.commands] == [("load", ITEM)]
 
 
 @pytest.mark.parametrize("change", [

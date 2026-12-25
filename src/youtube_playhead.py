@@ -33,15 +33,12 @@ def recast(marker: dict, info: dict) -> bool:
                 and abs(length - known) <= SLACK and now < was - RECAST_BACK)
 
 
-def after_end(mine: tuple, identity: tuple | None, info: dict, state: str) -> str:
-    """What a status means for a finished video we hold: "" nothing new, "autoplay" the
-    app's own next video, else "moved". A status naming no video, in the same app
-    session, proves no change."""
+def moved_on(mine: tuple, identity: tuple | None, info: dict, state: str) -> bool:
+    """Whether a status shows anything but the finished video we hold. A status naming
+    no video, in the same app session, proves no change."""
     same_app = (info.get("app_id") in (None, native_youtube.APP)
                 and info.get("receiver_session_id") in (None, mine[1]))
-    if same_app and (identity is None or (identity == mine and state in ("IDLE", "UNKNOWN"))):
-        return ""
-    return "autoplay" if identity and identity[1] == mine[1] and identity[0] != mine[0] else "moved"
+    return not (same_app and (identity is None or (identity == mine and state in ("IDLE", "UNKNOWN"))))
 
 
 class Playhead:
