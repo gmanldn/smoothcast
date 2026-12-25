@@ -1,4 +1,6 @@
 """Local Torznab enrolment. Never serialize these records into shared state."""
+from __future__ import annotations
+
 from dataclasses import dataclass
 import json
 import os
@@ -7,7 +9,6 @@ import stat
 
 import paths
 from cache_privacy import ensure_private_directory, write_private_json_atomic
-from torznab_transport import LocalEndpoint
 
 MAX_ENDPOINTS = 8
 MAX_BYTES = 16384
@@ -19,6 +20,7 @@ class Enrollment:
     enabled: bool
 
     def __post_init__(self):
+        from torznab_transport import LocalEndpoint
         if not isinstance(self.endpoint, LocalEndpoint) or type(self.enabled) is not bool:
             raise ValueError("Invalid Torznab enrollment")
 
@@ -48,6 +50,7 @@ def _unique(pairs):
 
 
 def _decode(raw):
+    from torznab_transport import LocalEndpoint
     if len(raw) > MAX_BYTES:
         raise ValueError("Invalid Torznab enrollment")
     try:
@@ -151,6 +154,7 @@ class Registry:
         return tuple(e.endpoint for e in self.read() if e.enabled)
 
     def still_enrolled(self, endpoint):
+        from torznab_transport import LocalEndpoint
         try:
             return isinstance(endpoint, LocalEndpoint) and endpoint in self.active()
         except (OSError, ValueError):

@@ -14,7 +14,6 @@ from find_extras_view import find_html as find_lists_html  # noqa: F401 - the pa
 from torrent_search_links import (  # noqa: F401 - the settings and page reach them here
     DEFAULT_SEARCH_LINKS, MAX_LINK_NAME, MAX_LINK_URL, MAX_SEARCH_LINKS, SearchLinks, shared_snapshot,
     validate_search_links)
-from magnet_settings_view import panel_html as panel_html, settings_script as settings_script
 
 # Adapter identities survive a reviewed origin change. Never use a URL read
 # from this file for a fetch. No search terms, guest identities or media names.
@@ -22,6 +21,16 @@ ORIGINS = magnet_provider_defs.origins()
 MAX_FAILURES = 8
 MAX_HISTORY = 8
 MAX_BACKOFF = 900
+
+
+def panel_html() -> str:
+    import magnet_settings_view  # only the room page needs the markup
+    return magnet_settings_view.panel_html()
+
+
+def settings_script() -> str:
+    import magnet_settings_view
+    return magnet_settings_view.settings_script()
 
 
 def _timestamp(value) -> float:
