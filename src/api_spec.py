@@ -488,7 +488,8 @@ SCHEMAS = {
         "key": {"type": "string", "pattern": "^qh:[0-9a-f]{32}$"},
         "queue_revision": {"type": "integer"}, "queue_command_id": {"type": "string"}}},
     "YouTubeSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200},
+        "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
         "required": ["archive", "webtorrent", "archive_texts", "dht", "result_limit", "trackers"], "properties": {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
@@ -512,7 +513,7 @@ SCHEMAS = {
     "FindWatch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200}, "more": {"type": "boolean"}}},
     "TorrentFile": {"type": "object", "required": ["torrent"], "properties": {
         "torrent": {"type": "string", "contentEncoding": "base64"}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {

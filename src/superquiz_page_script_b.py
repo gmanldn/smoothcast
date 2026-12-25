@@ -1,798 +1,406 @@
-"""SuperQuiz page, second half of the script (#9442). One slice of ``superquiz_page.HTML``; split only to keep modules small.
+"""SuperQuiz page: script, slice 2 of 3 (#9458). Joined by ``superquiz_page``; split only to keep modules small.
 
-Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later).
+The QR encoder is carried over from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later).
 """
 from __future__ import annotations
 
-PART = r"""        toggle.textContent = roomReview.open ? "Hide review" : "Review answers";
-        if (roomReview.open && !roomReview.data) loadRoomReview();
-      });
-      reviewEl("room-review-missed").addEventListener("click", () => { roomReview.missedOnly = !roomReview.missedOnly; renderRoomReview(); });
-      reviewEl("room-review-retry").addEventListener("click", loadRoomReview);
-      // ---- Play again (#1988): host-only rematch in the same room ----------------
-      const syncRoomReplay = (state) => {
-        const show = Boolean(roomHostToken) && state === "finished";
-        document.getElementById("room-replay-section").hidden = !show;
-        if (!show && !roomReplayPending) {
-          document.getElementById("room-replay").textContent = "Play again";
-          document.getElementById("room-replay-status").textContent = "";
-        }
-      };
-      const renderRoom = (room) => {
-        lastRoomState = room.state;
-        roomRound = Number.isInteger(room.round) ? room.round : 1;
-        syncRoomReviewVisibility(room.state, roomRound);
-        syncRoomReplay(room.state);
-        document.getElementById("room-heading").textContent = "Room " + roomCode;
-        document.getElementById("room-progress").textContent = room.state === "playing"
-          ? "Question " + (room.question_index + 1) + " of " + room.question_count
-          : room.state === "finished" ? "Final scores"
-          : (room.ready_count || 0) + " / " + room.players.length + " ready";
-        const roster = document.getElementById("room-roster"); roster.replaceChildren();
-        roster.classList.toggle("results", room.state === "finished");
-        if (room.state !== "finished") room.players.forEach((player) => {
-          const item = document.createElement("div");
-          item.className = "room-player";
-          const name = document.createElement("strong");
-          name.textContent = player.name + (player.id === roomPlayerId ? " (you)" : "");
-          const detail = document.createElement("span");
-          detail.textContent = " · " + player.score + " pts" +
-            (room.state === "playing" && !room.revealed ? (player.answered ? " · answered" : " · thinking") : "");
-          item.append(name, detail);
-          if (room.state === "waiting") {
-            const status = document.createElement("span");
-            status.className = player.ready ? "ready-mark yes" : "ready-mark";
-            status.textContent = player.ready ? "✓ Ready" : "Not ready";
-            item.appendChild(status);
-            if (roomHostToken && player.id && !player.is_host_player && player.id !== roomPlayerId) {
-              const remove = document.createElement("button");
-              remove.type = "button"; remove.className = "secondary-btn remove-player";
-              remove.textContent = "Remove";
-              remove.setAttribute("aria-label", "Remove " + player.name + " from the room");
-              remove.disabled = roomReconnecting;
-              remove.addEventListener("click", () => {
-                remove.disabled = true;
-                runRoomAction("/" + roomCode + "/remove", {host_token: roomHostToken, player_id: player.id});
-              });
-              item.appendChild(remove);
-            }
-          }
-          roster.appendChild(item);
-        });
-        const hostCard = document.getElementById("host-share-card"); hostCard.hidden = !roomHostToken || room.state !== "waiting";
-        if (!hostCard.hidden) updateRoomShare(room);
-        const start = document.getElementById("start-room");
-        start.hidden = !roomHostToken || room.state !== "waiting";
-        start.disabled = room.players.length === 0;
-        const readyCount = Number(room.ready_count) || 0;
-        const missing = Math.max(0, room.players.length - readyCount);
-        const readinessText = missing ? missing + " player" + (missing === 1 ? "" : "s") + " not ready yet. You can still start when you choose." : "Everyone is ready. Let's play!";
-        document.getElementById("room-ready-summary").textContent = readinessText;
-        const me = room.players.find((player) => player.id === roomPlayerId);
-        const readyCard = document.getElementById("room-ready-card");
-        readyCard.hidden = room.state !== "waiting" || Boolean(roomHostToken) || !me;
-        roomReadyStatus = Boolean(me && me.ready);
-        document.getElementById("room-ready-heading").textContent = roomReadyStatus ? "You're ready ✓" : "Ready when you are";
-        document.getElementById("room-ready-description").textContent = roomReadyStatus
-          ? "The host can see you're ready. You can change this until the game starts."
-          : "Let the host know you're here and ready to play.";
-        const readyButton = document.getElementById("room-ready-toggle");
-        readyButton.textContent = roomReadyStatus ? "I'm not ready" : "I'm ready";
-        readyButton.className = roomReadyStatus ? "secondary-btn" : "primary-btn";
-        readyButton.disabled = roomReadyPending;
-        const card = document.getElementById("room-question-card"); card.hidden = room.state !== "playing";
-        document.getElementById("room-host-actions").hidden = !roomHostToken || room.state !== "playing";
-        document.getElementById("room-end-section").hidden = !roomHostToken;
-        // Nudge the host once everyone has locked in; reveal stays a host choice.
-        const revealButton = document.getElementById("reveal-room-answer");
-        revealButton.classList.toggle("primary-btn", room.all_answered === true);
-        revealButton.classList.toggle("secondary-btn", room.all_answered !== true);
-        revealButton.textContent = room.all_answered === true ? "Everyone answered — Reveal" : "Reveal answer";
-        if (roomRevealTimer) { clearInterval(roomRevealTimer); roomRevealTimer = null; }
-        const revealPanel = document.getElementById("room-answer-reveal");
-        revealPanel.classList.toggle("visible", room.state === "playing" && room.revealed);
-        if (room.state === "waiting") {
-          roomMessage(roomHostToken
-            ? "Invite players using the link, then start when everyone is ready."
-            : roomReadyStatus ? "You're marked ready. Waiting for the host to start." : "Connected. Tap I'm ready when you're set.");
-          return;
-        }
-        if (room.state === "finished") {
-          const standings = [...room.players].sort((a, b) => b.score - a.score);
-          const leaders = standings.filter(player => player.score === standings[0].score);
-          let place = 0;
-          standings.forEach((player, index) => {
-            if (!index || player.score !== standings[index - 1].score) place = index + 1;
-            const row = document.createElement("div");
-            row.className = place === 1 ? "result-row leader" : "result-row";
-            const rank = document.createElement("span");
-            rank.textContent = "#" + place;
-            const name = document.createElement("strong");
-            name.textContent = player.name + (player.id === roomPlayerId ? " (you)" : "");
-            const score = document.createElement("span");
-            score.textContent = player.score + " / " + room.question_count;
-            row.append(rank, name, score);
-            roster.appendChild(row);
-          });
-          const names = leaders.map(player => player.name).join(", ");
-          document.getElementById("room-heading").textContent = standings.length < 2 ? "Your final score" :
-            leaders.length === 1 ? names + " wins!" : "Shared first place";
-          roomMessage(leaders.length > 1 ? names + " tied for first." : "Round complete.");
-          card.hidden = true;
-          return;
-        }
-        const question = room.question;
-        if (!question) return;
-        document.getElementById("room-question-meta").textContent = (question.category || "General") + " · " + (question.difficulty || "medium") + " · " + question.type.replaceAll("_", " ");
-        document.getElementById("room-question-text").textContent = question.question;
-        appendQuestionSource(document.getElementById("room-question-source"), question);
-        const choices = document.getElementById("room-answer-options");
-        const questionKey = roomCode + ":" + roomRound + ":" + room.question_index;
-        if (renderedRoomQuestion !== questionKey) {
-          renderedRoomQuestion = questionKey;
-          document.getElementById("room-answer-text").value = "";
-          choices.replaceChildren();
-          choices.dataset.renderKey = "";
-        }
-        const answerStatus = document.getElementById("room-answer-status");
-        const myPlayer = room.players.find((player) => player.id === roomPlayerId);
-        const alreadyAnswered = Boolean(myPlayer && myPlayer.answered);
-        const answer = (value) => runRoomAction("/" + roomCode + "/answer", {player_id: roomPlayerId, answer: value, question_index: room.question_index, round: roomRound});
-        const hostOnly = Boolean(roomHostToken && !roomPlayerId);
-        document.getElementById("room-short-answer").hidden = question.type !== "short_answer" || room.revealed || alreadyAnswered || hostOnly;
-        const answerField = document.getElementById("room-answer-text");
-        const submitAnswer = document.getElementById("submit-room-answer");
-        const updateSubmit = () => { submitAnswer.disabled = !answerField.value.trim(); };
-        answerField.oninput = updateSubmit;
-        updateSubmit();
-        document.getElementById("room-short-answer").onsubmit = (event) => {
-          event.preventDefault();
-          if (answerField.value.trim()) answer(answerField.value.trim());
-        };
-        if (question.type === "short_answer") { document.getElementById("room-answer-text").disabled = room.revealed || alreadyAnswered || hostOnly; }
-        else {
-          const options = question.type === "true_false" ? ["True", "False"] : (question.options || question.incorrect_answers || []);
-          const renderKey = JSON.stringify([roomCode, roomRound, room.question_index, room.revealed, alreadyAnswered, hostOnly, options]);
-          if (choices.dataset.renderKey !== renderKey) {
-            choices.replaceChildren();
-            choices.dataset.renderKey = renderKey;
-          options.forEach((choice) => {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "answer-btn";
-            button.textContent = choice;
-            button.disabled = room.revealed || alreadyAnswered || hostOnly;
-            if (room.revealed && String(choice) === String(question.answer)) button.classList.add("correct");
-            else if (room.revealed && myPlayer && String(choice) === String(myPlayer.answer)) button.classList.add("wrong");
-            button.addEventListener("click", () => answer(choice));
-            choices.appendChild(button);
-          });
-          }
-        }
-        const remainingMs = Math.max(0, Number(room.reveal_remaining_ms) || 0);
-        const answeredCount = Number.isInteger(room.answered_count)
-          ? room.answered_count : room.players.filter((player) => player.answered).length;
-        answerStatus.textContent = room.revealed ? "Scores updated. See the correct answer below."
-          : alreadyAnswered ? "Answer locked in. Waiting for the reveal."
-          : roomHostToken ? (room.all_answered === true ? "Everyone has answered. Reveal when ready." : answeredCount + " of " + room.players.length + " players answered. Reveal when ready.")
-          : question.type === "short_answer" ? "Type your answer and press Enter to lock it in."
-          : "Choose an answer to lock it in. You can only answer once.";
-        if (room.revealed) {
-          const correct = document.getElementById("room-correct-answer");
-          const detail = document.getElementById("room-answer-detail");
-          const verdict = document.getElementById("room-answer-verdict");
-          const text = String(question.answer || "");
-          if (correct.textContent !== text) correct.textContent = text;
-          if (myPlayer && myPlayer.answer != null) {
-            verdict.textContent = myPlayer.correct === true ? "✓ You got it! +1 point" : "✕ Not quite this time";
-            verdict.classList.toggle("missed", myPlayer.correct !== true);
-          } else {
-            verdict.textContent = "Answer revealed";
-            verdict.classList.remove("missed");
-          }
-          const note = (question.explanation ? String(question.explanation) + " " : "") +
-            (myPlayer && myPlayer.answer != null ? "Your answer: " + myPlayer.answer + "." : "");
-          if (detail.textContent !== note) detail.textContent = note;
-          const revealedQuestion = roomCode + ":" + roomRound + ":" + room.question_index;
-          if (roomRevealAnnouncedKey !== revealedQuestion) {
-            roomRevealAnnouncedKey = revealedQuestion;
-            document.getElementById("room-reveal-announcement").textContent =
-              "Correct answer: " + text + ". " + verdict.textContent;
-            if (window.innerWidth <= 760 && typeof revealPanel.scrollIntoView === "function") {
-              const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-              revealPanel.scrollIntoView({behavior: reduceMotion ? "auto" : "smooth", block: "nearest"});
-            }
-          }
-          const totalMs = Math.max(3000, 1000 * Number(room.reveal_seconds || 3));
-          const noteElement = document.getElementById("room-answer-read-time");
-          const progress = document.getElementById("room-reveal-progress-fill");
-          const displayRemaining = (ms) => {
-            progress.style.width = (100 * Math.max(0, ms) / totalMs) + "%";
-            noteElement.textContent = ms > 0
-              ? "Read the answer • " + Math.ceil(ms / 1000) + " seconds remaining"
-              : "Answer ready — the host can move on.";
-          };
-          displayRemaining(remainingMs);
-          if (remainingMs > 0) {
-            const countdownStarted = performance.now();
-            roomRevealTimer = setInterval(() => {
-              const left = Math.max(0, remainingMs - (performance.now() - countdownStarted));
-              displayRemaining(left);
-              if (left <= 0) {
-                clearInterval(roomRevealTimer);
-                roomRevealTimer = null;
-                if (roomHostToken) syncRoom();
-              }
-            }, 200);
-          }
-        } else {
-          document.getElementById("room-reveal-announcement").textContent = "";
-        }
-        document.getElementById("reveal-room-answer").disabled = room.revealed;
-        const next = document.getElementById("next-room-question");
-        next.disabled = !room.revealed || remainingMs > 0;
-        next.textContent = room.revealed && remainingMs > 0 ? "Read the answer…"
-          : room.question_index + 1 === room.question_count ? "Show final scores" : "Next question";
-        // The countdown interval above refreshes the host at expiry.
-        // Do not replace its handle with a second timer and leak intervals.
-        if (!room.revealed && !roomHostToken && !alreadyAnswered) roomMessage("Your turn — lock in your answer.");
-        else if (room.revealed) roomMessage("Correct answer shown. Take a moment to read it.");
-        else roomMessage(answeredCount + " of " + room.players.length + " players answered.");
-      };
-      // ---- Connection recovery (#1986) ------------------------------------------
-      // Transient failures keep the screen and draft and pause actions; only an
-      // authoritative JSON 404 (room gone) or 403 (membership rejected) ends the
-      // session. A failed POST is never replayed: the next snapshot is the truth.
-      const roomConnectionEl = document.getElementById("room-connection");
-      const roomTerminalEl = document.getElementById("room-terminal");
-      const STALE_ACTION_SELECTOR = "#room-answer-options button, #submit-room-answer, #room-host-actions button, #start-room, #room-ready-toggle, #room-leave, #end-room, .remove-player, #room-replay";
-      const setRoomReconnecting = (on) => {
-        if (on === roomReconnecting) return;
-        roomReconnecting = on;
-        roomGame.classList.toggle("reconnecting", on);
-        roomConnectionEl.hidden = !on;
-        // Written once per outage so the polite live region announces it once.
-        roomConnectionEl.textContent = on
-          ? "Reconnecting to the host… Your typed answer is kept and game actions are paused until the connection returns."
-          : "";
-        if (on) roomGame.querySelectorAll(STALE_ACTION_SELECTOR).forEach((element) => { element.disabled = true; });
-      };
-      const roomActionBlocked = () => !roomCode || roomReconnecting;
-      const validRoomSnapshot = (value) => {
-        if (!value || typeof value !== "object" || typeof value.state !== "string" || !Array.isArray(value.players)) {
-          const malformed = new Error("The host returned an unexpected response.");
-          malformed.authoritative = false;
-          throw malformed;
-        }
-        return value;
-      };
-      const stopRoomPolling = () => {
-        roomPollEpoch += 1; // Invalidates any loop that is mid-request.
-        if (roomPollTimer) { clearTimeout(roomPollTimer); roomPollTimer = null; }
-      };
-      const showRoomTerminal = (kind, code) => {
-        const expired = kind === "expired";
-        document.getElementById("room-terminal-heading").textContent = expired ? "This room has ended" : "You're no longer in this room";
-        document.getElementById("room-terminal-message").textContent = expired
-          ? "Room " + code + " expired or the host restarted SuperQuiz, so the game is gone. Ask the host to create a new room."
-          : "The host no longer recognises this device in room " + code + ". Your saved session for it was cleared. If the game has not started you can rejoin with your name.";
-        roomTerminalEl.dataset.code = code;
-        document.getElementById("room-terminal-rejoin").hidden = expired;
-        ["room-question-card", "host-share-card", "room-ready-card", "room-host-actions", "room-replay-section"].forEach((id) => { document.getElementById(id).hidden = true; });
-        document.getElementById("room-roster").replaceChildren();
-        document.getElementById("room-heading").textContent = "Room " + code;
-        document.getElementById("room-progress").textContent = "Disconnected";
-        roomMessage("");
-        roomTerminalEl.hidden = false;
-        (expired ? document.getElementById("room-terminal-back") : document.getElementById("room-terminal-rejoin")).focus();
-      };
-      const endRoomSession = (kind, code) => {
-        stopRoomPolling();
-        if (roomRevealTimer) { clearInterval(roomRevealTimer); roomRevealTimer = null; }
-        roomSessionGeneration += 1; // Late callbacks from this session are now ignored.
-        // Remove only this room's credentials; the remembered display names stay.
-        safeRoomRemove(localStorage, "superquiz-player-" + code);
-        safeRoomRemove(sessionStorage, "superquiz-host-" + code);
-        safeRoomRemove(sessionStorage, "superquiz-manual-ip-" + code);
-        roomCode = ""; roomHostToken = ""; roomPlayerId = "";
-        renderedRoomQuestion = "";
-        roomFailures = 0;
-        setRoomReconnecting(false);
-        roomRound = 1; roomReplayPending = false;
-        resetRoomReview();
-        showRoomTerminal(kind, code);
-      };
-      const handleSyncFailure = (error, code) => {
-        const status = Number(error && error.status) || 0;
-        if (error && error.authoritative === true && (status === 404 || status === 403)) {
-          endRoomSession(status === 404 ? "expired" : "rejected", code);
-          return;
-        }
-        roomFailures += 1;
-        setRoomReconnecting(true);
-      };
-      const syncRoom = async () => {
-        if (!roomCode || roomSyncPendingGeneration === roomSessionGeneration) return;
-        const generation = roomSessionGeneration;
-        const code = roomCode;
-        roomSyncPendingGeneration = generation;
-        try {
-          let snapshot;
-          try { snapshot = validRoomSnapshot(await roomRequest("/" + code + roomIdentity())); }
-          catch (error) {
-            if (generation === roomSessionGeneration && code === roomCode) handleSyncFailure(error, code);
-            return;
-          }
-          if (generation !== roomSessionGeneration || code !== roomCode) return;
-          roomFailures = 0;
-          // The snapshot decides what the screen shows: buttons disabled during the
-          // outage are rebuilt, and actions return only after this render.
-          if (roomReconnecting) document.getElementById("room-answer-options").dataset.renderKey = "";
-          try { renderRoom(snapshot); } finally { setRoomReconnecting(false); }
-        } finally { if (roomSyncPendingGeneration === generation) roomSyncPendingGeneration = -1; }
-      };
-      const pollRoom = async (epoch) => {
-        if (epoch !== roomPollEpoch || !roomCode) return;
-        await syncRoom();
-        if (epoch !== roomPollEpoch || !roomCode) return;
-        roomPollTimer = setTimeout(() => pollRoom(epoch), nextRoomPollDelay(roomFailures));
-      };
-      const beginRoomPolling = () => { stopRoomPolling(); pollRoom(roomPollEpoch); };
-      const resyncRoomNow = () => { if (roomCode) beginRoomPolling(); };
-      window.addEventListener("online", resyncRoomNow);
-      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") resyncRoomNow(); });
-      // Sends one room action. Never retries: on a lost response the next snapshot
-      // shows whether the host accepted it (for example a locked answer).
-      const runRoomAction = (path, body) => {
-        if (roomActionBlocked()) return Promise.resolve();
-        const generation = roomSessionGeneration;
-        return roomRequest(path, "POST", body).then(() => syncRoom()).catch((error) => {
-          if (generation !== roomSessionGeneration) return;
-          if (error && error.authoritative === false) {
-            roomMessage("The host did not confirm that action. Checking the room; nothing was sent again.", true);
-            syncRoom();
-          } else roomMessage(error.message, true);
-        });
-      };
-      document.getElementById("host-room").addEventListener("click", async () => {
-        const formats = Array.from(document.querySelectorAll('input[name="room-format"]:checked')).map((input) => input.value);
-        if (!formats.length) { lobbyMessage("Choose at least one answer format.", true); return; }
-        const hostName = document.getElementById("room-host-name").value.trim();
-        if (!hostName) { lobbyMessage("Add your profile name at the top to host.", true); profileEl.focus(); return; }
-        const count = Math.max(3, Math.min(30, Number(document.getElementById("room-question-count").value) || 12));
-        const button = document.getElementById("host-room");
+PART = r"""    toggle("Sound effects", "Little synth cues for right, wrong and the clock", prefs.sound, (on) => { prefs.sound = on; savePrefs(); if (on) sfx.right(); }),
+    toggle("Move on by itself", "Show the next question after a short pause", prefs.autoNext, (on) => { prefs.autoNext = on; savePrefs(); }),
+    toggle("Calm mode", "No confetti or motion", prefs.calm, (on) => { prefs.calm = on; savePrefs(); }),
+    h("button", {class: "btn wide", type: "button", text: "Change my name", onclick: () => askName(() => { closeSheet(); toast("Hello, " + profile.name + "."); })}),
+    h("button", {class: "btn wide", type: "button", text: "Question sources", onclick: sourceSheet}),
+    h("button", {class: "btn wide danger", type: "button", text: "Forget my stats and seen questions", onclick: () => {
+      ["stats", "seen", "setup"].forEach(store.drop);
+      Object.assign(stats, {games: 0, answered: 0, correct: 0, bestStreak: 0, bestScore: 0, dailyDay: "", dailyScore: 0});
+      closeSheet(); toast("Fresh start."); home();
+    }}),
+    h("p", {class: "dim small", text: "SuperQuiz " + VERSION + " · a SmoothCast easter egg"}));
+};
+document.getElementById("open-settings").addEventListener("click", settingsSheet);
+
+// ---- presence: who else has SuperQuiz open on this Wi-Fi ----
+const presence = {secret: "", id: "", invites: [], dismissed: []};
+try { presence.secret = sessionStorage.getItem("sq2.presence") || ""; } catch (_) { /* no session storage */ }
+const heartbeat = async () => {
+  if (!profile.name || document.hidden) return;
+  try {
+    const reply = await api("POST", "/presence", {name: profile.name, dismiss: presence.dismissed.splice(0)}, {"X-SuperQuiz-Presence": presence.secret});
+    if (reply.secret) { presence.secret = reply.secret; try { sessionStorage.setItem("sq2.presence", reply.secret); } catch (_) { /* fine */ } }
+    presence.id = reply.id || presence.id;
+    const fresh = (reply.invites || []).filter((i) => !presence.invites.some((old) => old.code === i.code));
+    presence.invites = reply.invites || [];
+    if (fresh.length) { sfx.join(); buzz(60); document.dispatchEvent(new CustomEvent("sq-invites")); }
+  } catch (_) { /* presence is best effort */ }
+};
+setInterval(heartbeat, 9000);
+addEventListener("pagehide", () => {
+  if (!presence.secret) return;
+  try { fetch(API + "/presence/leave", {method: "POST", keepalive: true, headers: {"Content-Type": "application/json", "X-SuperQuiz-Presence": presence.secret}, body: "{}"}); } catch (_) { /* leaving anyway */ }
+});
+
+// ---- home ----
+function home() {
+  closeSheet();
+  if (location.search) history.replaceState(null, "", location.pathname);
+  const invites = h("div", {class: "stack"});
+  const paintInvites = () => invites.replaceChildren(...presence.invites.map((invite) => h("div", {class: "banner"},
+    avatar(invite.host_name), h("div", {class: "grow"}, h("b", {text: invite.host_name + " invited you"}), h("div", {class: "small muted", text: "Room " + invite.code})),
+    h("button", {class: "btn small primary", type: "button", text: "Join", onclick: () => needName(() => joinRoom(invite.code))}),
+    h("button", {class: "btn small ghost", type: "button", "aria-label": "Dismiss invitation", text: "✕", onclick: () => {
+      presence.dismissed.push(invite.code); presence.invites = presence.invites.filter((i) => i.code !== invite.code); paintInvites(); }}))));
+  const onInvites = () => paintInvites();
+  document.addEventListener("sq-invites", onInvites); onLeave(() => document.removeEventListener("sq-invites", onInvites));
+  paintInvites();
+
+  const mode = (emoji, title, copy, go, tone, action) => h("button", {class: "mode", type: "button", style: {"--tone": tone}, onclick: () => { sfx.tap(); action(); }},
+    h("span", {class: "emoji", text: emoji}), h("b", {text: title}), h("span", {text: copy}), h("span", {class: "go", text: go + " →"}));
+  const today = new Date();
+  const dailyNote = h("span", {class: "small muted", text: "The same ten questions for everyone in the house today."});
+  const dailyDone = stats.dailyDay === localDay();
+  const daily = h("button", {class: "daily", type: "button", onclick: () => { sfx.tap(); needName(startDaily); }},
+    h("span", {class: "cal"}, h("small", {text: today.toLocaleDateString("en-GB", {month: "short"}).toUpperCase()}), h("b", {text: String(today.getDate())})),
+    h("span", {class: "grow"}, h("b", {style: {display: "block", fontSize: "1.1rem"}, text: "Daily 10"}), dailyNote),
+    h("span", {class: "pill" + (dailyDone ? " hot" : ""), text: dailyDone ? "⭐ " + fmt(stats.dailyScore) : "Play"}));
+  const accuracy = stats.answered ? Math.round(100 * stats.correct / stats.answered) + "%" : "–";
+  const rooms = h("div", {class: "stack"});
+  const paintRooms = async () => {
+    try {
+      const found = (await api("GET", "/rooms")).rooms || [];
+      rooms.replaceChildren(...(found.length ? [h("span", {class: "eyebrow", text: "Rooms open on this Wi-Fi"})] : []),
+        ...found.map((room) => h("div", {class: "item"}, avatar(room.host_name),
+          h("div", {class: "grow"}, h("b", {text: room.host_name + "'s room"}),
+            h("div", {class: "small muted", text: room.player_count + " in · " + room.question_count + " questions" + (room.category ? " · " + room.category : "")})),
+          h("button", {class: "btn small primary", type: "button", text: "Join", onclick: () => needName(() => joinRoom(room.code))}))));
+    } catch (_) { /* the list is optional */ }
+  };
+  paintRooms(); every(5000, paintRooms);
+  loadSources(); every(8000, loadSources);
+  heartbeat();
+
+  show(
+    h("section", {class: "hero"},
+      h("h1", {}, "Super", h("em", {text: "Quiz"}), h("span", {class: "mark", text: "?"})),
+      h("p", {text: "Quiz night, wherever SmoothCast is playing. Grab the sofa, pick a mode."})),
+    h("button", {class: "who", type: "button", "aria-label": "Change your name", onclick: () => askName()},
+      avatar(profile.name || "?"), h("span", {text: profile.name || "Tell us your name"}), h("span", {class: "dim", text: "✎"})),
+    invites,
+    h("div", {class: "modes"},
+      mode("🎯", "Solo", "You against the clock. Streaks multiply.", "Play now", "var(--accent)", () => setupSheet("solo")),
+      mode("🛋️", "Pass & play", "One screen, two to four players, turn by turn.", "Set the table", "var(--warn)", () => setupSheet("table")),
+      mode("📡", "Party", "Everyone on this Wi-Fi plays on their own phone.", "Host or join", "var(--blue)", () => needName(() => partyStart()))),
+    daily, rooms,
+    h("div", {class: "stats", "aria-label": "Your record on this device"},
+      h("div", {class: "stat"}, h("b", {text: fmt(stats.games)}), h("span", {text: "Games"})),
+      h("div", {class: "stat"}, h("b", {text: accuracy}), h("span", {text: "Accuracy"})),
+      h("div", {class: "stat"}, h("b", {text: "🔥 " + stats.bestStreak}), h("span", {text: "Best streak"})),
+      h("div", {class: "stat"}, h("b", {text: fmt(stats.bestScore)}), h("span", {text: "Best score"}))),
+    h("p", {class: "foot", text: "SuperQuiz " + VERSION + " · a SmoothCast easter egg"}));
+}
+const localDay = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+document.getElementById("brand").addEventListener("click", () => {
+  if (window.sqBusy && !confirmLeave()) return;
+  if (window.sqLeave) window.sqLeave();
+  home();
+});
+const confirmLeave = () => window.confirm("Leave this game?");
+// SuperQuiz for SmoothCast: solo, pass-and-play and the Daily 10.
+const LENGTHS = [[5, "Quick 5"], [10, "Classic 10"], [20, "Long 20"], [50, "Marathon 50"]];
+const LEVELS = [["mixed", "Mixed"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"], ["challenge", "Curated"]];
+const CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
+const POINTS = {correct: 100, speed: 50, streakStep: 10, streakMax: 50};
+const topicOptions = () => [["", "✨ Any topic"]].concat((sources.topics || []).map((name) => [name, (TOPIC_EMOJI[name] || "❓") + " " + name]));
+const sourceLabel = (q) => (q.source === "Local" || !q.source ? "SmoothCast deck" : q.source);
+const safeLink = (url) => (typeof url === "string" && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : "");
+
+function setupSheet(mode) {
+  const saved = Object.assign({topic: "", count: 10, level: "mixed", clock: 20, lifelines: true, names: ["", ""]}, store.get("setup", {}));
+  if (!(sources.topics || []).includes(saved.topic)) saved.topic = "";
+  const table = mode === "table";
+  if (table && saved.count > 20) saved.count = 10;
+  const names = h("div", {class: "stack"});
+  const paintNames = () => {
+    names.replaceChildren(...saved.names.map((name, index) => h("div", {class: "row"},
+      avatar(name || String(index + 1)),
+      h("input", {class: "input grow", maxlength: "32", placeholder: "Player " + (index + 1), value: name, "aria-label": "Player " + (index + 1) + " name",
+        oninput: (event) => { saved.names[index] = event.target.value; }}),
+      saved.names.length > 2 ? h("button", {class: "icon-btn", type: "button", "aria-label": "Remove player " + (index + 1), text: "✕",
+        onclick: () => { saved.names.splice(index, 1); paintNames(); }}) : null)),
+      saved.names.length < 4 ? h("button", {class: "btn small ghost", type: "button", text: "+ Add a player", onclick: () => { saved.names.push(""); paintNames(); }}) : null);
+  };
+  if (table) { if (!saved.names[0]) saved.names[0] = profile.name; paintNames(); }
+  const go = h("button", {class: "btn primary wide", type: "button", text: table ? "Start the match" : "Start", onclick: async () => {
+    const players = table ? saved.names.map((name, i) => cleanName(name) || "Player " + (i + 1)) : [profile.name || "You"];
+    if (new Set(players.map((p) => p.toLowerCase())).size !== players.length) { toast("Give each player a different name."); return; }
+    store.set("setup", saved);
+    go.disabled = true; go.textContent = "Shuffling…";
+    try {
+      const deck = await fetchDeck(saved.topic, saved.count * players.length, saved.level);
+      closeSheet();
+      startGame({mode, players, deck, clock: saved.clock, lifelines: saved.lifelines, setup: saved});
+    } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
+  }});
+  sheet(table ? "Pass & play" : "Solo",
+    table ? h("div", {class: "field"}, h("span", {text: "Who's playing"}), names) : null,
+    chipGroup("Topic", topicOptions(), saved.topic, (value) => { saved.topic = value; }),
+    chipGroup(table ? "Questions each" : "Length", table ? LENGTHS.slice(0, 3) : LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
+    chipGroup("Difficulty", LEVELS, saved.level, (value) => { saved.level = value; }),
+    chipGroup("Clock", CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
+    toggle("Lifelines", "One 50:50 and one skip per player", saved.lifelines, (on) => { saved.lifelines = on; }),
+    go);
+}
+
+async function fetchDeck(topic, count, level) {
+  const reply = await api("POST", "/questions", {count: clamp(count, 1, 100), category: topic || null, difficulty: level || "mixed",
+    exclude_questions: store.get("seen", []), last_opening: store.get("lastOpening", "")});
+  const deck = (reply.questions || []).filter((q) => q && q.question && q.answer);
+  if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty.");
+  store.set("lastOpening", deck[0].question);
+  return deck;
+}
+
+async function startDaily() {
+  try {
+    const daily = await api("GET", "/daily");
+    startGame({mode: "daily", players: [profile.name], deck: daily.questions, clock: 20, lifelines: false, day: daily.day});
+  } catch (error) { toast(error.message); }
+}
+
+function startGame(config) {
+  const g = {
+    mode: config.mode, deck: config.deck, clock: config.clock, lifelinesOn: config.lifelines, day: config.day, setup: config.setup, index: 0,
+    players: config.players.map((name) => ({name, score: 0, streak: 0, best: 0, correct: 0, answered: 0, fifty: config.lifelines, skip: config.lifelines})),
+    log: [],
+  };
+  window.sqBusy = true;
+  window.sqLeave = () => { stop(); window.sqBusy = false; window.sqLeave = null; };
+  const solo = g.players.length === 1;
+  const total = g.deck.length;
+  let locked = false, deadline = 0, shownAt = 0, timerId = 0, autoId = 0, lastTick = 0;
+  const stop = () => { clearInterval(timerId); clearTimeout(autoId); timerId = autoId = 0; };
+
+  const question = () => {
+    stop(); locked = false;
+    const q = g.deck[g.index], player = g.players[g.index % g.players.length];
+    const wrong = shuffle((q.incorrect_answers || []).filter((x) => String(x).trim())).slice(0, 3);
+    const options = shuffle([q.answer].concat(wrong));
+    const bar = h("i", {style: {width: (100 * g.index / total) + "%"}});
+    const scorePill = h("span", {class: "pill", text: "⭐ " + fmt(player.score)});
+    const streakPill = h("span", {class: "pill" + (player.streak >= 3 ? " hot" : ""), text: "🔥 " + player.streak});
+    const ringText = h("b", {text: g.clock ? String(g.clock) : ""});
+    const NS = "http://www.w3.org/2000/svg";
+    const ring = h("div", {class: "ring", "aria-hidden": "true"});
+    if (g.clock) {
+      const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 60 60");
+      const track = document.createElementNS(NS, "circle"), fill = document.createElementNS(NS, "circle");
+      for (const c of [track, fill]) { c.setAttribute("cx", "30"); c.setAttribute("cy", "30"); c.setAttribute("r", "26"); }
+      track.setAttribute("class", "track"); fill.setAttribute("class", "fill");
+      fill.setAttribute("stroke-dasharray", "163.4"); fill.setAttribute("stroke-dashoffset", "0");
+      svg.append(track, fill); ring.append(svg, ringText); ring.fillEl = fill;
+    }
+    const answers = h("div", {class: "answers" + (options.every((o) => String(o).length <= 28) ? " grid" : ""), role: "group", "aria-label": "Answers"});
+    const feedback = h("div", {});
+    const lifelines = h("div", {class: "lifelines"});
+    const next = h("button", {class: "btn primary", type: "button", hidden: true,
+      text: g.index + 1 >= total ? "See results" : "Next question", onclick: () => advance()});
+    const buttons = options.map((text, i) => h("button", {class: "ans", type: "button", "data-answer": text, onclick: () => choose(text)},
+      h("span", {class: "key", text: "ABCD"[i] || "•"}), h("span", {text})));
+    answers.append(...buttons);
+
+    const finish = (picked, timedOut) => {
+      if (locked) return; locked = true; stop();
+      const right = picked !== null && picked === q.answer;
+      const seconds = (performance.now() - shownAt) / 1000;
+      let gained = 0;
+      player.answered += 1;
+      if (right) {
+        player.streak += 1; player.best = Math.max(player.best, player.streak); player.correct += 1;
+        gained = POINTS.correct + (g.clock ? Math.round(POINTS.speed * clamp(1 - seconds / g.clock, 0, 1)) : 0)
+          + Math.min(POINTS.streakMax, POINTS.streakStep * (player.streak - 1));
+        player.score += gained;
+      } else { player.streak = 0; }
+      g.log.push({q, picked, right, gained, player: player.name});
+      for (const button of buttons) {
         button.disabled = true;
-        button.textContent = "Creating room…";
-        lobbyMessage("Preparing your quiz and checking the Wi-Fi address…");
-        try {
-          await loadRoomNetwork();
-          const reveal_seconds = Number(document.getElementById("room-reveal-seconds").value) || 5;
-          const listed = document.getElementById("room-listed").checked;
-          const room = await roomRequest("", "POST", {count, category: document.getElementById("room-category").value, formats, host_name: hostName, reveal_seconds, listed});
-          roomSessionGeneration += 1;
-          roomCode = room.code; roomHostToken = room.host_token; roomPlayerId = room.host_player_id;
-          roomManualIp = "";
-          safeRoomStore(sessionStorage, "superquiz-host-" + roomCode, roomHostToken);
-          safeRoomStore(localStorage, "superquiz-player-" + roomCode, roomPlayerId);
-          safeRoomStore(localStorage, "superquiz-last-host-name", hostName);
-          const url = new URL(window.location.href);
-          url.searchParams.set("room", roomCode);
-          window.history.replaceState({}, "", url);
-          lobbyMessage("");
-          showRoom();
-          updateRoomShare(room);
-          beginRoomPolling();
-          for (const targetId of pendingInviteIds.splice(0)) {
-            try { await roomRequest("/" + roomCode + "/invite", "POST", {host_token: roomHostToken, target_id: targetId}); }
-            catch (_error) { roomMessage("Room ready, but that invitation could not be sent. Use Invite below.", true); }
-          }
-        } catch (error) { pendingInviteIds = []; lobbyMessage("Could not create a room: " + error.message, true); }
-        finally { button.disabled = false; button.textContent = "Create a room"; }
-      });
-      const codeField = document.getElementById("room-code");
-      codeField.addEventListener("input", () => { codeField.value = codeField.value.toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, "").slice(0, 6); });
-      let joinPending = false;
-      // Open-room discovery (#1991): polled only while idle in the lobby view.
-      const openRoomsBox = document.getElementById("open-rooms");
-      const openRoomsList = document.getElementById("open-rooms-list");
-      let openRoomsTimer = null;
-      let openRoomsEpoch = 0;
-      const renderOpenRooms = (rooms) => {
-        openRoomsList.replaceChildren();
-        openRoomsBox.hidden = !rooms.length;
-        rooms.forEach((entry) => {
-          const button = document.createElement("button");
-          button.type = "button"; button.className = "secondary-btn open-room"; button.setAttribute("role", "listitem");
-          const label = document.createElement("span");
-          label.textContent = entry.host_name + "'s room · " + entry.code;
-          const meta = document.createElement("small");
-          meta.textContent = entry.player_count + "/" + entry.max_players + " players · " + entry.question_count + " questions" + (entry.category ? " · " + entry.category : "");
-          button.append(label, meta);
-          button.addEventListener("click", () => {
-            codeField.value = entry.code;
-            document.getElementById("room-player-name").focus();
-          });
-          openRoomsList.appendChild(button);
-        });
-      };
-      // Other SuperQuiz servers heard on the LAN (#1995): a link per server.
-      const renderLanServers = (servers) => {
-        const box = document.getElementById("lan-servers"), list = document.getElementById("lan-servers-list");
-        list.replaceChildren(); box.hidden = !servers.length;
-        servers.forEach((server) => {
-          let url;
-          try { url = new URL(server.url); } catch (_error) { return; }
-          if (url.protocol !== "http:") return;
-          const link = document.createElement("a");
-          link.className = "secondary-btn open-room"; link.href = url.href; link.setAttribute("role", "listitem");
-          link.rel = "noopener";
-          const label = document.createElement("span"); label.textContent = url.host;
-          const meta = document.createElement("small"); meta.textContent = server.open_rooms + " open room" + (server.open_rooms === 1 ? "" : "s");
-          link.append(label, meta); list.appendChild(link);
-        });
-      };
-      const refreshLanServers = async (epoch) => {
-        try {
-          const data = await presenceRequest("", "GET", null, "/lan");
-          if (epoch === openRoomsEpoch && !roomCode && Array.isArray(data.servers)) renderLanServers(data.servers);
-        } catch (_error) { renderLanServers([]); }
-      };
-      const stopOpenRooms = () => { openRoomsEpoch += 1; if (openRoomsTimer) { clearTimeout(openRoomsTimer); openRoomsTimer = null; } };
-      const pollOpenRooms = async (epoch) => {
-        if (epoch !== openRoomsEpoch) return;
-        if (!roomCode && document.visibilityState === "visible") {
-          try {
-            const data = await roomRequest("");
-            if (epoch === openRoomsEpoch && !roomCode && Array.isArray(data.rooms)) renderOpenRooms(data.rooms);
-            refreshLanServers(epoch);
-          } catch (_error) { if (epoch === openRoomsEpoch) renderOpenRooms([]); }
-        }
-        if (epoch === openRoomsEpoch) openRoomsTimer = setTimeout(() => pollOpenRooms(epoch), 5000);
-      };
-      const startOpenRooms = () => { stopOpenRooms(); pollOpenRooms(openRoomsEpoch); };
-      startOpenRooms();
-      // Nearby players + invitations (#1992). Heartbeat only while idle on the
-      // landing page; hosts only list (they are in a room and not invitable).
-      const nameFieldEl = playerNameEl;
-      let presenceSecret = safeRoomRead(sessionStorage, "superquiz-presence") || "";
-      let presenceId = "", presenceInvites = [], nearbyPlayers = [], presenceTimer = null, presenceEpoch = 0;
-      const presenceName = () => (profileEl.value || "").trim();
-      const presenceRequest = async (path, method, body, base) => {
-        const headers = {"Accept": "application/json"};
-        if (body) headers["Content-Type"] = "application/json";
-        if (presenceSecret) headers["X-SuperQuiz-Presence"] = presenceSecret;
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-        try {
-          const response = await fetch(roomApi.replace("/rooms", base || "/presence") + path, {method, cache: "no-store", headers, signal: controller.signal, body: body ? JSON.stringify(body) : undefined});
-          const payload = await response.json();
-          if (!response.ok) throw new Error(payload && payload.error ? payload.error : "Request failed");
-          return payload;
-        } finally { clearTimeout(timeout); }
-      };
-      let pendingInviteIds = [];
-      const renderNearby = () => {
-        const others = nearbyPlayers.filter((player) => player.id !== presenceId);
-        const draw = (boxId, listId, mode) => {
-          const box = document.getElementById(boxId), list = document.getElementById(listId);
-          list.replaceChildren();
-          document.getElementById(boxId + "-heading").textContent = "Players on your LAN (" + others.length + ")";
-          document.getElementById(boxId + "-empty").hidden = others.length > 0;
-          others.forEach((player) => {
-            const chip = document.createElement("span");
-            chip.className = "nearby-chip"; chip.setAttribute("role", "listitem");
-            const label = document.createElement("span"); label.textContent = player.name;
-            chip.appendChild(label);
-            const action = document.createElement("button");
-            action.type = "button"; action.className = "secondary-btn";
-            if (mode === "first") {
-              // Invite-first: start a game from the current setup and invite them in one tap.
-              action.textContent = "Invite to a game";
-              action.setAttribute("aria-label", "Create a room and invite " + player.name);
-              action.addEventListener("click", () => {
-                pendingInviteIds = [player.id];
-                action.disabled = true;
-                document.getElementById("host-room").click();
-              });
-            } else {
-              action.textContent = "Invite";
-              action.setAttribute("aria-label", "Invite " + player.name);
-              action.addEventListener("click", async () => {
-                action.disabled = true;
-                try {
-                  await roomRequest("/" + roomCode + "/invite", "POST", {host_token: roomHostToken, target_id: player.id});
-                  action.textContent = "Invited ✓";
-                } catch (error) { action.disabled = false; roomMessage("Could not invite " + player.name + ": " + error.message, true); }
-              });
-            }
-            chip.appendChild(action);
-            list.appendChild(chip);
-          });
-        };
-        draw("nearby-lobby", "nearby-lobby-list", "first");
-        draw("nearby-host", "nearby-host-list", "room");
-        draw("nearby-guest", "nearby-guest-list", "room");
-      };
-      const renderInvites = () => {
-        const banner = document.getElementById("presence-invites");
-        banner.replaceChildren();
-        banner.hidden = !presenceInvites.length || Boolean(roomCode);
-        presenceInvites.forEach((invite) => {
-          const row = document.createElement("div"); row.className = "invite-row";
-          const text = document.createElement("span");
-          text.textContent = invite.host_name + " invited you to room " + invite.code;
-          const join = document.createElement("button"); join.type = "button"; join.className = "primary-btn"; join.textContent = "Join";
-          join.addEventListener("click", () => {
-            codeField.value = invite.code;
-            if (!nameFieldEl.value.trim() && presenceName()) nameFieldEl.value = presenceName();
-            presenceDismiss.push(invite.code);
-            presenceInvites = presenceInvites.filter((item) => item.code !== invite.code);
-            renderInvites();
-            joinNow();
-          });
-          const no = document.createElement("button"); no.type = "button"; no.className = "secondary-btn"; no.textContent = "Not now";
-          no.addEventListener("click", () => { presenceDismiss.push(invite.code); presenceInvites = presenceInvites.filter((item) => item.code !== invite.code); renderInvites(); });
-          row.append(text, join, no);
-          banner.appendChild(row);
-        });
-      };
-      let presenceDismiss = [];
-      // A new invitation gets a vibration, a short beep and a title marker, since
-      // a phone may be on the table rather than in hand. All best effort.
-      const baseTitle = document.title;
-      const notifyInvite = (invite) => {
-        try { if (navigator.vibrate) navigator.vibrate([180, 90, 180]); } catch (_error) { /* optional */ }
-        try {
-          const Ctx = window.AudioContext || window.webkitAudioContext;
-          if (Ctx) {
-            const ctx = new Ctx(), osc = ctx.createOscillator(), gain = ctx.createGain();
-            osc.frequency.value = 880; gain.gain.value = 0.05;
-            osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.18);
-            osc.onended = () => ctx.close();
-          }
-        } catch (_error) { /* optional */ }
-        document.title = "Invite from " + invite.host_name + " · " + baseTitle;
-        setTimeout(() => { document.title = baseTitle; }, 8000);
-      };
-      const pollPresence = async (epoch) => {
-        if (epoch !== presenceEpoch) return;
-        if (document.visibilityState === "visible") {
-          try {
-            if (!roomCode && presenceName()) {
-              const beat = await presenceRequest("", "POST", {name: presenceName(), dismiss: presenceDismiss.splice(0)});
-              if (beat.secret) { presenceSecret = beat.secret; safeRoomStore(sessionStorage, "superquiz-presence", presenceSecret); }
-              presenceId = beat.id;
-              const fresh = (beat.invites || []).filter((invite) => !presenceInvites.some((known) => known.code === invite.code));
-              presenceInvites = beat.invites || [];
-              if (fresh.length) notifyInvite(fresh[0]);
-              renderInvites();
-            }
-            if (!roomCode || roomHostToken || (roomPlayerId && lastRoomState === "waiting")) {
-              const data = await presenceRequest("", "GET");
-              nearbyPlayers = Array.isArray(data.players) ? data.players : [];
-              renderNearby();
-            }
-          } catch (_error) { nearbyPlayers = []; renderNearby(); }
-        }
-        if (epoch === presenceEpoch) presenceTimer = setTimeout(() => pollPresence(epoch), 3000);
-      };
-      // Entering a room removes you from the nearby list; the loop keeps running
-      // so hosts can list players and an ended session resumes presence by itself.
-      window.superquizPresenceEnteredRoom = () => {
-        if (presenceSecret) presenceRequest("/leave", "POST", {}).catch(() => {});
-        presenceInvites = []; renderInvites();
-      };
-      pollPresence(presenceEpoch);
-      const joinNow = async () => {
-        if (joinPending) return; // Enter + click or key repeat must send exactly one request.
-        const code = codeField.value.trim().toUpperCase();
-        const name = document.getElementById("room-player-name").value.trim();
-        if (!/^[A-HJ-NP-Z2-9]{6}$$/.test(code)) { lobbyMessage("Enter the six-character code shown on the host screen.", true); codeField.focus(); return; }
-        if (!name) { lobbyMessage("Add your profile name at the top to join.", true); (profileEl.offsetParent ? profileEl : document.getElementById("room-player-name")).focus(); return; }
-        const button = document.getElementById("join-room");
-        joinPending = true;
-        button.disabled = true; button.textContent = "Joining…";
-        lobbyMessage("Connecting to room " + code + "…");
-        try {
-          const player = await roomRequest("/" + code + "/join", "POST", {name});
-          roomSessionGeneration += 1;
-          roomCode = code; roomHostToken = ""; roomPlayerId = player.player_id;
-          safeRoomStore(localStorage, "superquiz-player-" + roomCode, roomPlayerId);
-          safeRoomStore(localStorage, "superquiz-last-player-name", name);
-          const url = new URL(window.location.href);
-          url.searchParams.set("room", roomCode);
-          window.history.replaceState({}, "", url);
-          lobbyMessage("");
-          showRoom();
-          beginRoomPolling();
-        } catch (error) { lobbyMessage(error.message + " Check the code, host and Wi-Fi connection.", true); }
-        finally { joinPending = false; button.disabled = false; button.textContent = "Join game"; }
-      };
-      document.getElementById("room-replay").addEventListener("click", async () => {
-        if (!roomCode || !roomHostToken || roomReplayPending || roomActionBlocked()) return;
-        roomReplayPending = true; // Single flight: a double click sends one request.
-        const generation = roomSessionGeneration;
-        const code = roomCode;
-        const button = document.getElementById("room-replay");
-        const status = document.getElementById("room-replay-status");
-        button.disabled = true;
-        button.textContent = "Loading new questions…";
-        status.textContent = "Loading new questions with the same settings…";
-        const stillHere = () => generation === roomSessionGeneration && code === roomCode;
-        try {
-          await roomRequest("/" + code + "/replay", "POST", {host_token: roomHostToken, round: roomRound});
-          if (!stillHere()) return;
-          status.textContent = "";
-          roomReplayPending = false; // Release first so the new lobby render resets the control.
-          await syncRoom(); // The snapshot (waiting, next round) swaps the screen.
-        } catch (error) {
-          if (!stillHere()) return;
-          // The finished results stay on screen; nothing was changed by a failure.
-          status.textContent = "Could not start a new round: " + error.message + " Your results are unchanged.";
-          button.textContent = "Try again";
-          if (error && error.authoritative === false) syncRoom(); // Maybe it did go through: read the truth.
-        } finally {
-          roomReplayPending = false;
-          if (stillHere()) button.disabled = roomReconnecting;
-        }
-      });
-      document.getElementById("end-room").addEventListener("click", async () => {
-        if (!roomCode || !roomHostToken || roomActionBlocked()) return;
-        if (!window.confirm("End room " + roomCode + " for everyone? Players will be disconnected and the code stops working.")) return;
-        const code = roomCode;
-        try {
-          await roomRequest("/" + code + "/close", "POST", {host_token: roomHostToken});
-          safeRoomRemove(sessionStorage, "superquiz-host-" + code);
-          leaveRoomView("Room " + code + " ended. You can create a new room.");
-        } catch (error) { roomMessage("Could not end the room: " + error.message, true); }
-      });
-      document.getElementById("room-leave").addEventListener("click", async () => {
-        if (!roomCode || !roomPlayerId || roomActionBlocked()) return;
-        const code = roomCode;
-        try {
-          await roomRequest("/" + code + "/leave", "POST", {});
-          safeRoomRemove(localStorage, "superquiz-player-" + code);
-          leaveRoomView("You left room " + code + ". You can join again with the same link.");
-        } catch (error) { roomMessage("Could not leave the room: " + error.message, true); }
-      });
-      document.getElementById("room-ready-toggle").addEventListener("click", async () => {
-        if (!roomCode || !roomPlayerId || roomReadyPending || roomActionBlocked()) return;
-        roomReadyPending = true;
-        document.getElementById("room-ready-toggle").disabled = true;
-        const generation = roomSessionGeneration;
-        try {
-          await roomRequest("/" + roomCode + "/ready", "POST", {player_id: roomPlayerId, ready: !roomReadyStatus});
-          await syncRoom();
-        } catch (error) {
-          if (generation === roomSessionGeneration) {
-            roomMessage("Could not change ready status: " + error.message, true);
-            if (error && error.authoritative === false) syncRoom(); // Never resend; read the truth.
-          }
-        }
-        finally { roomReadyPending = false; document.getElementById("room-ready-toggle").disabled = false; }
-      });
-      document.getElementById("join-room").addEventListener("click", joinNow);
-      document.getElementById("room-player-name").addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); joinNow(); }
-      });
-      codeField.addEventListener("keydown", (event) => { if (event.key === "Enter") document.getElementById("room-player-name").focus(); });
-      const copyRoomLink = async () => {
-        const field = document.getElementById("room-join-url");
-        if (!field.value) { roomMessage("No LAN link is available. Check the Wi-Fi address under Invite players.", true); return; }
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(field.value);
-            roomMessage("Join link copied. Share it with anyone on the same Wi-Fi.");
-            return;
-          }
-        } catch (_error) { /* Insecure LAN HTTP origins often deny Clipboard API. */ }
-        field.focus(); field.select();
-        let copied = false;
-        try { copied = document.execCommand("copy"); } catch (_error) { /* Manual copy remains available. */ }
-        roomMessage(copied ? "Join link copied." : "Join link selected. Press Ctrl+C (or Copy) to share it.", !copied);
-      };
-      document.getElementById("copy-room-link").addEventListener("click", copyRoomLink);
-      document.getElementById("share-room-link").addEventListener("click", async () => {
-        const link = document.getElementById("room-join-url").value;
-        if (!link) return;
-        try { await navigator.share({title: "Join SuperQuiz " + roomCode, text: "Room " + roomCode, url: link}); }
-        catch (error) { if (error.name !== "AbortError") roomMessage("Sharing was unavailable. Try Copy link instead.", true); }
-      });
-      document.getElementById("apply-room-ip").addEventListener("click", () => {
-        const entered = document.getElementById("room-manual-ip").value.trim();
-        if (entered && !isPrivateIpv4(entered)) {
-          roomMessage("Enter a private IPv4 address belonging to this computer, such as 192.168.1.40.", true);
-          return;
-        }
-        roomManualIp = entered;
-        safeRoomStore(sessionStorage, "superquiz-manual-ip-" + roomCode, entered);
-        syncRoom();
-      });
-      document.getElementById("start-room").addEventListener("click", () => runRoomAction("/" + roomCode + "/start", {host_token: roomHostToken, round: roomRound}));
-      document.getElementById("reveal-room-answer").addEventListener("click", () => runRoomAction("/" + roomCode + "/reveal", {host_token: roomHostToken, round: roomRound}));
-      document.getElementById("next-room-question").addEventListener("click", () => runRoomAction("/" + roomCode + "/next", {host_token: roomHostToken, round: roomRound}));
-      // Leaves the room view for the lobby. `keepRoomParam` keeps ?room= for a rejoin.
-      const leaveRoomView = (message, keepRoomParam = false) => {
-        stopRoomPolling();
-        if (roomRevealTimer) { clearInterval(roomRevealTimer); roomRevealTimer = null; }
-        roomSessionGeneration += 1;
-        roomCode = ""; roomHostToken = ""; roomPlayerId = "";
-        renderedRoomQuestion = "";
-        roomRound = 1; roomReplayPending = false;
-        roomFailures = 0;
-        setRoomReconnecting(false);
-        resetRoomReview();
-        document.getElementById("room-replay-section").hidden = true;
-        roomTerminalEl.hidden = true;
-        document.body.classList.remove("in-room");
-        document.getElementById("wifi-heading").textContent = "Play together over Wi-Fi";
-        roomGame.classList.remove("visible");
-        roomLobby.style.display = "";
-        roomMessage("");
-        if (!keepRoomParam) {
-          const url = new URL(window.location.href);
-          url.searchParams.delete("room");
-          window.history.replaceState({}, "", url);
-        }
-        lobbyMessage(message);
-      };
-      document.getElementById("back-to-room-setup").addEventListener("click", () => {
-        leaveRoomView("You can create a new room or join another. The previous game is unchanged.");
-        document.getElementById("room-code").focus();
-      });
-      document.getElementById("room-terminal-back").addEventListener("click", () => {
-        leaveRoomView("");
-        els.start.focus();
-      });
-      document.getElementById("room-terminal-rejoin").addEventListener("click", () => {
-        const code = roomTerminalEl.dataset.code || "";
-        leaveRoomView("", true);
-        codeField.value = code;
-        setInviteMode(code);
-        document.getElementById("room-player-name").focus();
-      });
-      document.getElementById("invite-back").addEventListener("click", () => {
-        roomSessionGeneration += 1;
-        roomCode = ""; roomHostToken = ""; roomPlayerId = "";
-        codeField.value = "";
-        setInviteMode("");
-        lobbyMessage("");
-        const url = new URL(window.location.href);
-        url.searchParams.delete("room"); // Only the invitation; unrelated parameters stay.
-        window.history.replaceState({}, "", url);
-        window.scrollTo(0, 0);
-        els.start.focus();
-      });
-      document.getElementById("room-check-lan").addEventListener("click", loadRoomNetwork);
-      loadRoomNetwork();
-      const roomFromUrl = new URL(window.location.href).searchParams.get("room");
-      if (roomFromUrl) {
-        const candidate = roomFromUrl.trim().toUpperCase();
-        if (/^[A-HJ-NP-Z2-9]{6}$$/.test(candidate)) {
-          roomCode = candidate;
-          roomHostToken = safeRoomRead(sessionStorage, "superquiz-host-" + roomCode);
-          roomPlayerId = safeRoomRead(localStorage, "superquiz-player-" + roomCode);
-          roomManualIp = safeRoomRead(sessionStorage, "superquiz-manual-ip-" + roomCode);
-          if (!isPrivateIpv4(roomManualIp)) roomManualIp = "";
-          document.getElementById("room-manual-ip").value = roomManualIp;
-          codeField.value = roomCode;
-          if (roomHostToken || roomPlayerId) {
-            showRoom(); beginRoomPolling();
-            if (roomHostToken) loadRoomNetwork().then(syncRoom);
-          } else {
-            // First-time guest: dedicated invitation screen, no host/setup controls.
-            setInviteMode(roomCode);
-            lobbyMessage("");
-            // A phone keyboard would cover the invitation; only desktop gets auto-focus.
-            const coarse = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-            if (coarse) document.getElementById("invite-heading").focus({preventScroll: true});
-            else document.getElementById("room-player-name").focus();
-          }
-        } else { lobbyMessage("The join link contains an invalid room code. Ask the host for a fresh link.", true); }
+        if (button.dataset.answer === q.answer) button.classList.add("right");
+        else if (button.dataset.answer === picked) button.classList.add("wrong");
       }
-      renderIdleState();
-    })();
-  </script>
-</body>
-</html>
-"""
+      lifelines.hidden = true;
+      if (right) { sfx.right(); buzz(30); if (player.streak && player.streak % 5 === 0) confetti(60); } else { sfx.wrong(); buzz([40, 60, 40]); }
+      scorePill.textContent = "⭐ " + fmt(player.score); scorePill.classList.add("pop");
+      streakPill.textContent = "🔥 " + player.streak; streakPill.classList.toggle("hot", player.streak >= 3);
+      const link = safeLink(q.source_url);
+      feedback.replaceChildren(h("div", {class: "fb " + (right ? "good" : "poor")},
+        right ? h("span", {class: "pts", text: "+" + gained}) : null,
+        h("b", {text: right ? (player.streak >= 3 ? player.streak + " in a row!" : "Correct!") : timedOut ? "Time's up." : "Not quite."}),
+        right ? null : h("span", {text: "It was " + q.answer + "."}),
+        q.explanation ? h("p", {class: "muted small", text: q.explanation}) : null,
+        link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: "Read more at " + sourceLabel(q) + " ↗"}) : null));
+      announce(right ? "Correct. Plus " + gained + " points." : "Not correct. The answer was " + q.answer + ".");
+      next.hidden = false; next.focus({preventScroll: true});
+      if (prefs.autoNext) autoId = setTimeout(advance, q.explanation ? 5200 : right ? 1900 : 3200);
+    };
+    const choose = (text) => { if (!locked) { sfx.tap(); finish(text, false); } };
+
+    if (g.lifelinesOn) {
+      const fifty = h("button", {class: "life", type: "button", disabled: !player.fifty || options.length < 4, text: "✂️ 50:50", onclick: () => {
+        if (locked || !player.fifty) return;
+        player.fifty = false; fifty.disabled = true; sfx.tap();
+        shuffle(buttons.filter((b) => b.dataset.answer !== q.answer)).slice(0, 2).forEach((b) => { b.disabled = true; b.classList.add("gone"); });
+      }});
+      const skip = h("button", {class: "life", type: "button", disabled: !player.skip, text: "⏭️ Skip", onclick: () => {
+        if (locked || !player.skip) return;
+        player.skip = false; locked = true; stop(); sfx.tap();
+        g.log.push({q, picked: null, right: false, gained: 0, player: player.name, skipped: true});
+        advance();
+      }});
+      lifelines.append(fifty, skip);
+    }
+
+    show(
+      h("div", {class: "hud"}, h("div", {class: "bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(total), "aria-valuenow": String(g.index),
+        "aria-label": "Question " + (g.index + 1) + " of " + total}, bar), h("span", {class: "pill", text: (g.index + 1) + " / " + total})),
+      solo ? h("div", {class: "row"}, g.mode === "daily" ? h("span", {class: "badge", text: "📅 Daily 10"}) : null, h("span", {class: "grow"}), scorePill, streakPill)
+        : [h("div", {class: "scores"}, g.players.map((p) => h("div", {class: "score-chip" + (p === player ? " me" : "")}, avatar(p.name), h("span", {text: p.name}), h("b", {text: fmt(p.score)})))),
+           h("div", {class: "turn"}, avatar(player.name), h("span", {text: player.name + ", you're up"}), h("span", {class: "grow"}), streakPill)],
+      h("article", {class: "qcard"},
+        g.clock ? ring : null,
+        h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),
+          h("span", {class: "tag " + (q.difficulty || "medium"), text: q.difficulty || "medium"}), h("span", {class: "tag src", text: sourceLabel(q)})),
+        h("h2", {class: "qtext", tabindex: "-1", text: q.question})),
+      answers, feedback, lifelines,
+      h("div", {class: "actions"}, h("button", {class: "btn ghost", type: "button", text: "Quit", onclick: () => { if (confirmLeave()) { window.sqLeave(); home(); } }}), next));
+    onLeave(stop);
+    requestAnimationFrame(() => { bar.style.width = (100 * (g.index + 1) / total) + "%"; });
+    const heading = view.querySelector(".qtext"); if (heading) heading.focus({preventScroll: true});
+    shownAt = performance.now();
+    if (g.clock) {
+      deadline = shownAt + g.clock * 1000; lastTick = g.clock + 1;
+      timerId = setInterval(() => {
+        const left = Math.max(0, deadline - performance.now()), whole = Math.ceil(left / 1000);
+        ring.fillEl.setAttribute("stroke-dashoffset", String(163.4 * (1 - left / (g.clock * 1000))));
+        ringText.textContent = String(whole);
+        ring.classList.toggle("low", whole <= 5);
+        if (whole <= 5 && whole < lastTick && whole > 0) sfx.tick();
+        lastTick = whole;
+        if (left <= 0) finish(null, true);
+      }, 100);
+    }
+    const keys = (event) => {
+      if (layer.firstChild || event.metaKey || event.ctrlKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      const slot = "1234".indexOf(key) >= 0 ? "1234".indexOf(key) : "abcd".indexOf(key);
+      if (!locked && slot >= 0 && buttons[slot] && !buttons[slot].disabled) { event.preventDefault(); choose(buttons[slot].dataset.answer); }
+      else if (locked && (key === "enter" || key === " " || key === "arrowright") && document.activeElement.tagName !== "A") { event.preventDefault(); advance(); }
+    };
+    document.addEventListener("keydown", keys); onLeave(() => document.removeEventListener("keydown", keys));
+  };
+
+  const advance = () => {
+    stop();
+    g.index += 1;
+    if (g.index >= total) results(); else question();
+  };
+
+  const results = () => {
+    window.sqBusy = false; window.sqLeave = null;
+    rememberSeen(g.deck);
+    const me = g.players[0];
+    const answered = g.players.reduce((n, p) => n + p.answered, 0), correct = g.players.reduce((n, p) => n + p.correct, 0);
+    const bestBefore = stats.bestScore;
+    stats.games += 1; stats.answered += answered; stats.correct += correct;
+    stats.bestStreak = Math.max(stats.bestStreak, ...g.players.map((p) => p.best));
+    if (solo) stats.bestScore = Math.max(stats.bestScore, me.score);
+    const ranked = g.players.slice().sort((a, b) => b.score - a.score);
+    const share = solo ? "SuperQuiz " + (g.mode === "daily" ? "Daily 10 " : "") + me.correct + "/" + total + " · " + fmt(me.score) + " pts · 🔥" + me.best
+      : "SuperQuiz: " + ranked.map((p, i) => (i + 1) + ". " + p.name + " " + fmt(p.score)).join(", ");
+    const board = h("div", {class: "list"});
+    if (g.mode === "daily") {
+      if (stats.dailyDay !== g.day || me.score > stats.dailyScore) { stats.dailyDay = g.day; stats.dailyScore = me.score; }
+      api("POST", "/daily", {name: me.name, score: me.score, correct: me.correct}).then((reply) => {
+        board.replaceChildren(h("span", {class: "eyebrow", text: "Today in this house"}), ...(reply.scores || []).slice(0, 10).map((entry, i) =>
+          h("div", {class: "item"}, h("span", {class: "rank", text: String(i + 1)}), avatar(entry.name), h("span", {class: "grow", text: entry.name}),
+            h("span", {class: "small muted", text: entry.correct + "/10"}), h("span", {class: "val", text: fmt(entry.score)}))));
+      }).catch(() => { board.replaceChildren(h("p", {class: "muted small", text: "Couldn't post to the house board just now."})); });
+    }
+    store.set("stats", stats);
+    const great = solo ? me.correct / total >= 0.7 : true;
+    if (great) { sfx.win(); confetti(solo ? 120 : 160); }
+    const review = h("details", {class: "fold"}, h("summary", {text: "Review the answers"}), h("div", {class: "list"}, g.log.map((entry, i) => {
+      const link = safeLink(entry.q.source_url);
+      return h("div", {class: "review " + (entry.right ? "good" : "poor")}, h("p", {text: (i + 1) + ". " + entry.q.question}),
+        h("small", {text: (solo ? "" : entry.player + ": ") + (entry.skipped ? "skipped" : entry.picked === null ? "no answer" : entry.picked) + (entry.right ? " ✓" : " ✗ · answer: " + entry.q.answer)}),
+        link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: sourceLabel(entry.q) + " ↗"}) : h("small", {class: "dim", text: sourceLabel(entry.q)}));
+    })));
+    const again = () => {
+      if (g.mode === "daily") { home(); return; }
+      const saved = g.setup || {};
+      fetchDeck(saved.topic || "", (saved.count || 10) * g.players.length, saved.level || "mixed")
+        .then((deck) => startGame({mode: g.mode, players: g.players.map((p) => p.name), deck, clock: g.clock, lifelines: g.lifelinesOn, setup: saved}))
+        .catch((error) => toast(error.message));
+    };
+    show(
+      solo ? h("section", {class: "card result stack"},
+          h("span", {class: "eyebrow", text: g.mode === "daily" ? "Daily 10 complete" : me.correct === total ? "Flawless" : me.correct / total >= 0.7 ? "Nicely done" : "Good effort"}),
+          h("div", {class: "big", text: fmt(me.score)}),
+          h("p", {class: "muted", text: me.correct + " of " + total + " correct · best streak " + me.best}),
+          solo && g.mode !== "daily" && me.score > bestBefore && bestBefore > 0 ? h("div", {}, h("span", {class: "badge", text: "🏆 New personal best"})) : null)
+        : h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: "Final scores"}), podium(ranked.map((p) => ({name: p.name, score: p.score}))),
+          h("div", {class: "list"}, ranked.map((p, i) => h("div", {class: "item"}, h("span", {class: "rank", text: String(i + 1)}), avatar(p.name), h("span", {class: "grow", text: p.name}),
+            h("span", {class: "small muted", text: p.correct + " right · 🔥" + p.best}), h("span", {class: "val", text: fmt(p.score)}))))),
+      board, review,
+      h("div", {class: "actions"},
+        h("button", {class: "btn", type: "button", text: "Home", onclick: home}),
+        h("button", {class: "btn", type: "button", text: "Share", onclick: () => copyText(share, "Result copied.")}),
+        h("button", {class: "btn primary", type: "button", text: g.mode === "daily" ? "Done" : "Play again", onclick: again})));
+    announce(solo ? "Finished. " + me.correct + " of " + total + " correct, " + me.score + " points." : "Finished. " + ranked[0].name + " wins.");
+  };
+
+  question();
+}
+
+function podium(ranked) {
+  const order = [ranked[1], ranked[0], ranked[2]], cls = ["p2", "p1", "p3"], medal = ["2", "1", "3"];
+  return h("div", {class: "podium"}, order.map((p, i) => p ? h("div", {class: "step " + cls[i]}, avatar(p.name), h("span", {class: "name", text: p.name}),
+    h("span", {class: "small muted", text: fmt(p.score)}), h("div", {class: "block", style: {animationDelay: (0.15 * (2 - Math.abs(1 - i) * 1)) + "s"}, text: medal[i]})) : null));
+}
+
+async function copyText(text, done) {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch (_) {
+    const area = h("textarea", {style: {position: "fixed", opacity: "0"}}); area.value = text; document.body.append(area); area.select();
+    let ok = false; try { ok = document.execCommand("copy"); } catch (_e) { ok = false; }
+    area.remove(); toast(ok ? done : "Copy it by hand: " + text);
+  }
+}
+// SuperQuiz for SmoothCast: Party mode. Everyone on this Wi-Fi, each on their own device.
+const PARTY_LENGTHS = [[5, "5"], [10, "10"], [15, "15"], [20, "20"], [30, "30"]];
+const PARTY_CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
+const READ_TIMES = [[3, "Quick"], [5, "Comfortable"], [8, "Relaxed"]];
+const STYLES = [["multiple_choice", "Multiple choice"], ["true_false", "True or false"], ["short_answer", "Type it in"]];
+let party = null;   // {code, playerId, hostToken}
+
+function partyStart(prefill) {
+  closeSheet();
+  const code = h("input", {class: "input code", maxlength: "6", autocomplete: "off", autocapitalize: "characters", spellcheck: "false", placeholder: "ABC123",
+    value: prefill || "", "aria-label": "Room code"});
+  const join = () => { const value = code.value.replace(/[^a-z0-9]/gi, "").toUpperCase(); if (value.length < 4) { code.focus(); toast("Type the room code from the host's screen."); return; } joinRoom(value); };
+  code.addEventListener("keydown", (event) => { if (event.key === "Enter") join(); });
+  const rooms = h("div", {class: "list"});
+  const paintRooms = async () => {
+    try {
+      const found = (await api("GET", "/rooms")).rooms || [];
+      rooms.replaceChildren(...found.map((room) => h("div", {class: "item"}, avatar(room.host_name),
+        h("div", {class: "grow"}, h("b", {text: room.host_name + "'s room"}), h("div", {class: "small muted", text: room.player_count + " in · " + room.question_count + " questions"})),
+        h("button", {class: "btn small primary", type: "button", text: "Join", onclick: () => joinRoom(room.code)}))));
+    } catch (_) { /* optional */ }
+  };
+  show(
+    h("section", {class: "stack"}, h("span", {class: "eyebrow", text: "Party mode"}),
+      h("h1", {style: {fontSize: "2rem", letterSpacing: "-.03em"}, text: "Everyone plays on their own phone"}),
+      h("p", {class: "muted", text: "One person hosts. Everyone else on the same Wi-Fi joins with a code, a link or a QR scan. No accounts."})),
+    h("section", {class: "card stack"}, h("h2", {text: "Host a room"}), h("p", {class: "muted small", text: "Pick the round, then share the code."}),
+      h("button", {class: "btn primary wide", type: "button", text: "Set up a room", onclick: hostSheet})),
+    h("section", {class: "card stack"}, h("h2", {text: "Join a room"}), code,
+      h("button", {class: "btn wide", type: "button", text: "Join", onclick: join}), rooms),
+    h("div", {class: "actions"}, h("button", {class: "btn ghost", type: "button", text: "← Home", onclick: home})));
+  paintRooms(); every(4000, paintRooms); heartbeat();"""

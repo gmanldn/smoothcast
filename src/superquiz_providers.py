@@ -1,0 +1,286 @@
+"""SuperQuiz's public question sources, turned into one clean question shape (#9458).
+
+Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later) and tightened:
+every source's categories are folded into one small topic list, every text field is
+length-capped and stripped of control characters, a question needs at least two wrong
+answers that are real alternatives (never "None of the above" filler), and a source link
+is kept only when it is https on that source's own host.
+
+A source is a function ``(topic, count, get_json) -> list[dict]``; ``get_json(url)`` is
+supplied by the caller, so nothing here opens a connection.
+"""
+from __future__ import annotations
+
+import html
+import random
+from dataclasses import dataclass
+from typing import Callable, Optional
+from urllib.parse import quote, urlencode, urlsplit
+
+JsonGetter = Callable[[str], object]
+BATCH_LIMIT = 50
+_RNG = random.SystemRandom()
+
+# One tidy topic list for the whole game. Keys are casefolded source labels.
+TOPICS = ("General Knowledge", "Science", "History", "Geography", "Literature", "Mathematics", "Technology",
+          "Art", "Sports", "Music", "Food", "Film & TV", "Games", "Animals", "Mythology", "Society")
+_TOPIC_WORDS = (
+    ("Film & TV", ("film", "television", "movie", "cartoon", "anime", "musicals", "celebrit", "tv")),
+    ("Games", ("video games", "board games", "games", "comics", "pok")),
+    ("Music", ("music",)),
+    ("Literature", ("book", "literature")),
+    ("Technology", ("computer", "gadget", "technology")),
+    ("Mathematics", ("math", "number")),
+    ("Science", ("science", "nature")),
+    ("History", ("history",)),
+    ("Geography", ("geography",)),
+    ("Sports", ("sport",)),
+    ("Art", ("art",)),
+    ("Food", ("food", "drink")),
+    ("Animals", ("animal",)),
+    ("Mythology", ("mytholog",)),
+    ("Society", ("politic", "society", "culture", "vehicle")),
+)
+
+
+def topic_for(raw: object, default: str = "General Knowledge") -> str:
+    """The game's topic for any source's category label."""
+    key = str(raw or "").replace("_", " ").strip().casefold()
+    if not key:
+        return default
+    for name in TOPICS:
+        if key == name.casefold():
+            return name
+    for name, words in _TOPIC_WORDS:
+        if any(word in key for word in words):
+            return name
+    return default
+
+
+def _text(value: object, limit: int) -> str:
+    cleaned = " ".join(html.unescape(str(value if value is not None else "")).split())
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable())
+    return cleaned[:limit].strip()
+
+
+def clean(question: object, source: str, host: str = "") -> Optional[dict[str, object]]:
+    """One safe, playable question, or None when the source's entry is not good enough."""
+    if not isinstance(question, dict):
+        return None
+    prompt, answer = _text(question.get("question"), 400), _text(question.get("answer"), 120)
+    if len(prompt) < 8 or not answer:
+        return None
+    wrong: list[str] = []
+    raw_wrong = question.get("incorrect_answers")
+    for item in raw_wrong if isinstance(raw_wrong, list) else []:
+        choice = _text(item, 120)
+        if choice and choice.casefold() != answer.casefold() and choice.casefold() not in {w.casefold() for w in wrong}:
+            wrong.append(choice)
+    if len(wrong) < 2:
+        return None
+    difficulty = _text(question.get("difficulty"), 12).casefold()
+    result: dict[str, object] = {
+        "question": prompt, "answer": answer, "incorrect_answers": wrong[:5],
+        "category": topic_for(question.get("category")),
+        "difficulty": difficulty if difficulty in {"easy", "medium", "hard"} else "medium",
+        "source": source, "online": True,
+    }
+    link = question.get("source_url")
+    if isinstance(link, str) and len(link) <= 300 and host:
+        parts = urlsplit(link)
+        if parts.scheme == "https" and parts.netloc == host and all(32 < ord(c) < 127 for c in link):
+            result["source_url"] = link
+    return result
+
+
+def _others(answer: str, pool: list[str], limit: int = 3) -> list[str]:
+    seen, out = {answer.casefold()}, []
+    for item in _RNG.sample(pool, len(pool)):
+        value = str(item).strip()
+        if value and value.casefold() not in seen:
+            seen.add(value.casefold())
+            out.append(value)
+        if len(out) >= limit:
+            break
+    return out
+
+
+_OPENTDB_IDS = {"General Knowledge": 9, "Literature": 10, "Film & TV": 11, "Music": 12, "Games": 15, "Science": 17,
+                "Technology": 18, "Mathematics": 19, "Mythology": 20, "Sports": 21, "Geography": 22, "History": 23,
+                "Society": 24, "Art": 25, "Animals": 27}
+
+
+def opentdb(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    params = {"amount": str(max(1, min(count, BATCH_LIMIT))), "type": "multiple"}
+    if topic:
+        if topic not in _OPENTDB_IDS:
+            return []
+        params["category"] = str(_OPENTDB_IDS[topic])
+    payload = get_json(f"https://opentdb.com/api.php?{urlencode(params)}")
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    return [{"question": row.get("question"), "answer": row.get("correct_answer"),
+             "incorrect_answers": row.get("incorrect_answers"), "category": row.get("category"),
+             "difficulty": row.get("difficulty")}
+            for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+
+
+_TRIVIA_API_SLUGS = {"General Knowledge": "general_knowledge", "Science": "science", "History": "history",
+                     "Geography": "geography", "Literature": "arts_and_literature", "Art": "arts_and_literature",
+                     "Sports": "sport_and_leisure", "Music": "music", "Food": "food_and_drink",
+                     "Film & TV": "film_and_tv", "Society": "society_and_culture"}
+
+
+def trivia_api(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    params = {"limit": str(max(1, min(count, BATCH_LIMIT)))}
+    if topic:
+        if topic not in _TRIVIA_API_SLUGS:
+            return []
+        params["categories"] = _TRIVIA_API_SLUGS[topic]
+    payload = get_json(f"https://the-trivia-api.com/v2/questions?{urlencode(params)}")
+    out = []
+    for row in payload if isinstance(payload, list) else []:
+        if not isinstance(row, dict):
+            continue
+        prompt = row.get("question")
+        if isinstance(prompt, dict):
+            prompt = prompt.get("text")
+        out.append({"question": prompt, "answer": row.get("correctAnswer"),
+                    "incorrect_answers": row.get("incorrectAnswers"),
+                    # Arts & literature is one bucket there; keep what the player asked for.
+                    "category": topic or row.get("category"), "difficulty": row.get("difficulty")})
+    return out
+
+
+def jservice(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    if topic and topic != "General Knowledge":
+        return []
+    payload = get_json(f"https://jservice.io/api/random?count={max(4, min(count, BATCH_LIMIT))}")
+    rows = [row for row in (payload if isinstance(payload, list) else [])
+            if isinstance(row, dict) and row.get("question") and row.get("answer")]
+    answers = [_text(row.get("answer"), 120) for row in rows]
+    return [{"question": row.get("question"), "answer": row.get("answer"),
+             "incorrect_answers": _others(_text(row.get("answer"), 120), answers),
+             "category": "General Knowledge", "difficulty": "hard"} for row in rows]
+
+
+def numbers(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    if topic and topic not in {"Mathematics", "General Knowledge"}:
+        return []
+    out = []
+    for _ in range(max(1, min(count, 4))):   # one request per fact, so keep it small
+        payload = get_json("https://numbersapi.com/random/trivia?json")
+        if not isinstance(payload, dict) or isinstance(payload.get("number"), bool):
+            continue
+        number, fact = payload.get("number"), _text(payload.get("text"), 300)
+        if not isinstance(number, int) or not fact or not payload.get("found", True):
+            continue
+        shown = str(number)
+        if not fact.startswith(shown + " is "):   # only facts that read as a clean clue
+            continue
+        clue = fact[len(shown):].strip().rstrip(".")
+        spread = max(3, abs(number) // 4)
+        wrong = {str(number + delta) for delta in _RNG.sample(range(-spread, spread + 1), min(7, 2 * spread + 1))
+                 if delta and number + delta >= 0}
+        out.append({"question": f"Which number {clue}?", "answer": shown, "incorrect_answers": sorted(wrong)[:3],
+                    "category": "Mathematics", "difficulty": "medium"})
+    return out
+
+
+def wikipedia(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    if topic and topic != "General Knowledge":
+        return []
+    params = urlencode({"action": "query", "generator": "random", "grnnamespace": 0,
+                        "grnlimit": min(10, max(4, count)), "prop": "description", "format": "json", "formatversion": 2})
+    payload = get_json(f"https://en.wikipedia.org/w/api.php?{params}")
+    query = payload.get("query") if isinstance(payload, dict) else None
+    pages = query.get("pages") if isinstance(query, dict) else None
+    rows = [page for page in (pages if isinstance(pages, list) else [])
+            if isinstance(page, dict) and page.get("title") and page.get("description")]
+    titles = [str(page["title"]) for page in rows]
+    out = []
+    for page in rows:
+        title, clue = str(page["title"]), _text(page.get("description"), 200)
+        if title.casefold() in clue.casefold():   # the clue would give the answer away
+            continue
+        out.append({"question": f"Which Wikipedia article is described as: “{clue}”?", "answer": title,
+                    "incorrect_answers": _others(title, titles), "category": "General Knowledge", "difficulty": "hard",
+                    "source_url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="_()")})
+    return out
+
+
+MIN_EDITIONS = 15   # fewer published editions usually means a title nobody can answer
+_BOOK_SUBJECTS = {"Science": ["science"], "History": ["history"], "Geography": ["geography"], "Art": ["art"],
+                  "Literature": ["fantasy", "biography", "classics"]}
+
+
+def openlibrary(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    if topic and topic not in _BOOK_SUBJECTS and topic != "General Knowledge":
+        return []
+    subject = _RNG.choice(_BOOK_SUBJECTS.get(topic or "", ["fantasy", "classics", "science", "history", "biography"]))
+    # Most-published works first, from a bounded random offset: well-known books make answerable questions.
+    params = urlencode({"q": f"subject:{subject}", "sort": "editions", "offset": _RNG.randint(0, 150),
+                        "limit": min(50, max(12, count * 3)), "fields": "key,title,author_name,edition_count"})
+    payload = get_json(f"https://openlibrary.org/search.json?{params}")
+    docs = payload.get("docs") if isinstance(payload, dict) else None
+    rows = [d for d in (docs if isinstance(docs, list) else [])
+            if isinstance(d, dict) and d.get("title") and isinstance(d.get("author_name"), list) and d["author_name"]
+            and not (isinstance(d.get("edition_count"), int) and d["edition_count"] < MIN_EDITIONS)]
+    authors = [str(d["author_name"][0]) for d in rows]
+    out = []
+    for doc in rows:
+        key = str(doc.get("key") or "")
+        entry = {"question": f"Who wrote “{_text(doc['title'], 160)}”?", "answer": str(doc["author_name"][0]),
+                 "incorrect_answers": _others(str(doc["author_name"][0]), authors),
+                 "category": "Literature", "difficulty": "medium"}
+        if key.startswith("/works/OL") and key.endswith("W") and key[9:-1].isdigit():
+            entry["source_url"] = "https://openlibrary.org" + key
+        out.append(entry)
+    return out
+
+
+def pokeapi(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    if topic and topic != "Games":
+        return []
+    # One small list page: each entry's address carries its stable National Pokédex number.
+    params = urlencode({"limit": min(50, max(12, count * 3)), "offset": _RNG.randint(0, 1000)})
+    payload = get_json(f"https://pokeapi.co/api/v2/pokemon?{params}")
+    items = payload.get("results") if isinstance(payload, dict) else None
+    rows = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        name, link = str(item.get("name") or ""), str(item.get("url") or "")
+        tail = link.rstrip("/").rsplit("/", 1)[-1]
+        if name and tail.isdigit() and 0 < int(tail) <= 1025:
+            rows.append((name.replace("-", " ").title(), int(tail)))
+    names = [name for name, _ in rows]
+    return [{"question": f"Which Pokémon is number {number} in the National Pokédex?", "answer": name,
+             "incorrect_answers": _others(name, names), "category": "Games", "difficulty": "hard",
+             "source_url": f"https://pokeapi.co/api/v2/pokemon/{number}/"} for name, number in rows]
+
+
+@dataclass(frozen=True)
+class Lane:
+    key: str
+    label: str
+    host: str
+    fetch: Callable[[Optional[str], int, JsonGetter], list[dict[str, object]]]
+    share: int   # questions asked for in one top-up pass
+
+
+LANES: tuple[Lane, ...] = (
+    Lane("opentdb", "Open Trivia DB", "opentdb.com", opentdb, 50),
+    Lane("trivia_api", "The Trivia API", "the-trivia-api.com", trivia_api, 50),
+    Lane("wikipedia", "Wikipedia", "en.wikipedia.org", wikipedia, 10),
+    Lane("openlibrary", "Open Library", "openlibrary.org", openlibrary, 12),
+    Lane("pokeapi", "PokéAPI", "pokeapi.co", pokeapi, 8),
+    Lane("jservice", "jService", "jservice.io", jservice, 20),
+    Lane("numbers", "Numbers API", "numbersapi.com", numbers, 3),
+)
+
+
+def pull(lane: Lane, topic: Optional[str], get_json: JsonGetter, count: Optional[int] = None) -> list[dict[str, object]]:
+    """One source's cleaned questions for a topic. Raises whatever the transport raised."""
+    raw = lane.fetch(topic, count or lane.share, get_json)
+    cleaned = [clean(item, lane.label, lane.host) for item in (raw if isinstance(raw, list) else [])]
+    return [q for q in cleaned if q is not None and (not topic or q["category"] == topic)]

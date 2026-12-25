@@ -20,6 +20,13 @@ class CastReceiverYouTubeMixin:
             if self._youtube_item == media:
                 self.clock.note_length(seconds)
 
+    def _follow_youtube(self, info: dict | None) -> None:
+        """Keep transport on our video when the TV gives it a new media session."""
+        mine, now = self._youtube_session, native_youtube.session(info)
+        if (mine and now and now[:2] == mine[:2]
+                and (info or {}).get("player_state") in native_youtube.PLAYING | {"BUFFERING"}):
+            self._youtube_session = now
+
     def end_youtube(self) -> bool:
         """Our video ended with nothing queued: close the app before its up-next plays."""
         session = self._youtube_session

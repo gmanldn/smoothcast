@@ -1,4 +1,4 @@
-"""Static layout contract for the local preview bar (Refs #5291). No browser, no receiver."""
+"""Static and handler contracts for the queued-media chooser (#9405). No receiver."""
 import re
 import shutil
 import subprocess
@@ -13,10 +13,22 @@ def _ids(markup):
 
 
 def test_play_locally_and_play_to_device_are_adjacent_and_lead_the_bar():
-    bar = lp.HTML.split('class="local-preview-bar"', 1)[1].split("</div>", 1)[0]
-    ids = _ids(bar)
+    """Retain #5291 adjacency and leading order in the replacement modal."""
+    chooser = lp.HTML.split('<dialog id="localPreviewChooser"', 1)[1].split("</dialog>", 1)[0]
+    ids = _ids(chooser)
     assert ids[:2] == ["localPreviewPlay", "localPreviewDevice"]
-    assert bar.index("localPreviewItem") < bar.index("localPreviewPlay")
+    assert chooser.index("localPreviewItem") < chooser.index("localPreviewPlay")
+
+
+def test_play_locally_and_play_to_device_exist_only_in_the_dialog():
+    player, chooser = lp.HTML.split('<dialog id="localPreviewChooser"', 1)
+    assert "local-preview-bar" not in lp.HTML + lp.CSS
+    assert 'id="localPreviewStop"' in player
+    assert 'id="localPreviewVideo"' in player
+    assert not any(f'id="{ident}"' in player for ident in
+                   ("localPreviewItem", "localPreviewPlay", "localPreviewDevice"))
+    assert _ids(chooser) == ["localPreviewPlay", "localPreviewDevice", "localPreviewChooserCancel"]
+    assert chooser.index("localPreviewItem") < chooser.index("localPreviewPlay")
 
 
 def test_device_play_is_disabled_until_a_target_is_confirmed():
@@ -25,7 +37,7 @@ def test_device_play_is_disabled_until_a_target_is_confirmed():
 
 
 def test_buttons_keep_a_44px_touch_target_and_local_only_labelling():
-    assert "#localPreview .local-preview-bar button{min-height:44px}" in lp.CSS
+    assert "#localPreviewChooser button,#localPreviewChooser select{min-height:44px}" in lp.CSS
     assert "independently of the TV" in lp.HTML
 
 
@@ -45,9 +57,9 @@ def test_independent_queue_player_has_explicit_disclosure_and_cannot_displace_tr
     import portal
 
     assert '<details id="localPreview" hidden' in lp.HTML
-    assert 'Play queued media locally or on device' in lp.HTML
+    assert 'aria-haspopup="dialog" aria-controls="localPreviewChooser"' in lp.HTML
     assert '#localPreview>summary{display:list-item' in lp.CSS
-    assert '#localPreview:not([open])>.local-preview-bar' in lp.CSS
+    assert '#localPreviewChooser:not([open]){display:none!important}' in lp.CSS
     assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="localPreview"') < portal._HTML.index('id="npFine"')
     assert portal._HTML.count('id="localPreview"') == 1
     assert 'anchor.after(root)' not in lp.SCRIPT
@@ -66,6 +78,7 @@ const device={},play={},picture={};
 let playlist=[],clears=0,notes=[];
 const clear=()=>{running=false;clears++},resetPicture=()=>{},updatePlaylist=s=>{playlist=s?.queue||[]};
 const ready=()=>{},syncRoomTimeline=()=>{},syncControls=()=>{},note=text=>notes.push(text);
+let chooserOpen=false;const closeQueueChooser=()=>{chooserOpen=false};
 const select=s=>s?.queue?.[0]||null;
 """
     checks = r"""
@@ -78,14 +91,48 @@ for(const state of [{active:true,state:"PLAYING"},{external_view:true},{state:"E
 }
 root.open=true;update({state:"EXTERNAL"});update({state:"PLAYING"});assert.equal(root.open,true);
 root.open=false;update();assert.equal(root.open,false);
-root.open=true;update({},"new");assert.equal(root.open,false);
-root.open=true;update({queue:[]},"new");assert.equal(root.hidden,true);assert.equal(root.open,false);
+root.open=true;chooserOpen=true;update({},"new");assert.equal(root.open,false);assert.equal(chooserOpen,false);
+root.open=true;chooserOpen=true;update({queue:[]},"new");assert.equal(root.hidden,true);assert.equal(root.open,false);assert.equal(chooserOpen,false);
 update({},"new");assert.equal(root.open,false);
 running=true;update({state:"EXTERNAL"},"new");assert.equal(root.open,true);assert.equal(running,true);
 update({state:"PLAYING"},"new");assert.equal(running,true);
 update({queue:[]},"new");assert.equal(running,false);assert.equal(root.open,true);assert(notes.at(-1).includes("removed"));
-window.scLocalPreview.reset();assert.equal(root.open,false);assert.equal(root.hidden,true);
+chooserOpen=true;window.scLocalPreview.reset();assert.equal(root.open,false);assert.equal(root.hidden,true);assert.equal(chooserOpen,false);
 update();assert.equal(root.open,false);
 """
-    subprocess.run(["node", "-"], input=harness + "window.scLocalPreview={" + controls + "};" + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run(["node", "-"], input=harness + "window.scLocalPreview={" + controls + "};" + checks,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
+def test_explicit_chooser_actions_never_start_playback_on_open_or_cancel():
+    start = lp.SCRIPT.index("const chooser=document.getElementById")
+    end = lp.SCRIPT.index('stop.addEventListener("click"', start)
+    harness = r"""
+const assert=require("node:assert/strict");
+const nodes={};
+function el(id){return nodes[id]??=( {open:false,hidden:false,events:{},
+  addEventListener(type,fn){this.events[type]=fn},
+  showModal(){this.open=true},close(){this.open=false}} )}
+const document={getElementById:el};
+const root=el("localPreview"),play=el("localPreviewPlay"),device=el("localPreviewDevice");
+let session="auth",source={id:"a"},running=false,playlist=[source],starts=0,casts=[];
+const begin=()=>{starts++},window={dispatchEvent:e=>casts.push(e.detail.id)};
+const CustomEvent=function(type,opts){this.detail=opts.detail};
+"""
+    checks = r"""
+const click=node=>node.events.click({preventDefault(){}});
+assert.equal(chooser.open,false);
+click(play);click(device);assert.equal(starts,0);assert.equal(casts.length,0);
+let stopped=false;chooser.events.keydown({stopPropagation(){stopped=true}});assert.equal(stopped,true);
+click(disclosure);assert.equal(chooser.open,true);assert.equal(starts,0);
+click(el("localPreviewChooserCancel"));assert.equal(chooser.open,false);assert.equal(starts,0);
+click(disclosure);click(play);assert.equal(chooser.open,false);assert.equal(starts,1);
+click(disclosure);click(device);assert.equal(chooser.open,false);assert.equal(casts[0],"a");
+running=true;click(disclosure);click(play);assert.equal(starts,1);
+closeQueueChooser();session=null;click(disclosure);assert.equal(chooser.open,false);
+session="auth";root.hidden=true;click(disclosure);assert.equal(chooser.open,false);
+"""
+    result = subprocess.run(["node", "-"], input=harness + lp.SCRIPT[start:end] + checks,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

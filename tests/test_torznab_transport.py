@@ -1,3 +1,6 @@
+import socketserver
+import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -46,6 +49,10 @@ def test_unapproved_request_is_rejected_before_connect(params):
 class Reply:
     def __init__(self, status, body, length=None):
         self.status, self.body, self.length = status, bytearray(body), length
+        self.closed = False
+
+    def close(self):
+        self.closed = True
 
     def getheader(self, _):
         return self.length
@@ -88,6 +95,7 @@ def call(reply, limit=100, cancelled=lambda: False):
         return data, conn
     finally:
         assert conn.closed
+        assert reply.closed
         assert len(conn.requests) == 1
 
 
@@ -112,3 +120,86 @@ def test_revocation_after_request_discards_reply():
     checks = iter([False, False, True])
     with pytest.raises(OSError, match="^Local Torznab request failed$"):
         call(Reply(200, b"<caps/>"), cancelled=lambda: next(checks))
+
+
+@pytest.mark.parametrize("phase", ["header", "chunk"])
+def test_trickled_response_cannot_run_past_absolute_deadline(phase):
+    complete = threading.Event()
+    stop = threading.Event()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            while self.rfile.readline().strip():
+                pass
+            try:
+                if phase == "header":
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                else:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                # Each individual socket read is well within its idle timeout.
+                for _ in range(32):
+                    if stop.wait(.05):
+                        return
+                    self.wfile.write(b"x" if phase == "header" else b"0")
+                    self.wfile.flush()
+                complete.set()
+                self.wfile.write(b"\r\nContent-Length: 0\r\n\r\n" if phase == "header" else b"\r\n\r\n")
+            except OSError:
+                pass
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        server.timeout = 3
+        worker = threading.Thread(target=server.handle_request, daemon=True)
+        worker.start()
+        try:
+            endpoint = LocalEndpoint("jackett", "fixture", server.server_address[1], KEY)
+            with pytest.raises(OSError, match="^Local Torznab request failed$"):
+                endpoint.fetch({"t": "caps"}, 1024, lambda: False, time.monotonic() + .30)
+            assert not complete.is_set(), "deadline must interrupt a slow-drip protocol read"
+        finally:
+            stop.set()
+            worker.join(timeout=4)
+        assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("phase", ["header", "chunk"])
+def test_revocation_interrupts_buffered_protocol_reads(phase):
+    revoked = threading.Event()
+    complete = threading.Event()
+    stop = threading.Event()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            while self.rfile.readline().strip():
+                pass
+            try:
+                if phase == "header":
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                else:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                for index in range(32):
+                    if stop.wait(.05):
+                        return
+                    self.wfile.write(b"x" if phase == "header" else b"0")
+                    self.wfile.flush()
+                    if index == 2:
+                        revoked.set()
+                complete.set()
+                self.wfile.write(b"\r\nContent-Length: 0\r\n\r\n" if phase == "header" else b"\r\n\r\n")
+            except OSError:
+                pass
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        server.timeout = 3
+        worker = threading.Thread(target=server.handle_request, daemon=True)
+        worker.start()
+        try:
+            endpoint = LocalEndpoint("jackett", "fixture", server.server_address[1], KEY)
+            with pytest.raises(OSError, match="^Local Torznab request failed$"):
+                endpoint.fetch({"t": "caps"}, 1024, revoked.is_set, time.monotonic() + 4)
+            assert revoked.is_set()
+            assert not complete.is_set(), "revocation must interrupt a buffered protocol read"
+        finally:
+            stop.set()
+            worker.join(timeout=4)
+        assert not worker.is_alive()

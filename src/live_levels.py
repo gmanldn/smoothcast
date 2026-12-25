@@ -284,7 +284,7 @@ class Sampler:
     def frames(self, position: float) -> list[list]:
         """Analysed windows from ``position`` on, one per ``FRAME_S``, for the page to play.
 
-        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None]``.
+        Each is ``[l, r, peak_l, peak_r, clip, in_l, in_r, net_db, reduction_db|None, clip_l, clip_r]``.
         Stops at the first window not analysed yet: nothing is extrapolated.
         """
         series = getattr(self.monitor, "series", None)
@@ -298,12 +298,13 @@ class Sampler:
             return []
         for index, sample in enumerate(samples):
             at = index * FRAME_S
-            meter.update(sample, at, stage=self.stage)
+            if not meter.update(sample, at, stage=self.stage):
+                break
             row = meter.payload(at)
             dyn = row.get("dynamics", {})
             out.append([row["l"], row["r"], row["peak_l"], row["peak_r"], int(row["clip"]),
                         dyn.get("in_l"), dyn.get("in_r"), dyn.get("net_gain_db"),
-                        dyn.get("gain_reduction_db")])
+                        dyn.get("gain_reduction_db"), int(row["clip_l"]), int(row["clip_r"])])
         return out
 
     def stop(self) -> None:

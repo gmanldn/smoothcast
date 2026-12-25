@@ -76,6 +76,7 @@ let running=true,session="c",removed=false,chosenLocal=null,roomBusy=false;
 let source={id:"a",key:"local",position:0,title:"Film"};
 const playlist=[{id:"a",title:"Film"}],device={},play={},picture={};
 const clear=()=>touched.push("clear"),resetPicture=()=>{},updatePlaylist=()=>{},ready=()=>touched.push("ready");
+const closeQueueChooser=()=>touched.push("close chooser");
 const syncRoomTimeline=()=>{},syncControls=()=>{},note=text=>touched.push(text);
 window.scLocalPreview={%s};
 for(const patch of [{position:2550},{position:0,starting:true},{receiver:"Den TV",session_id:"next"},

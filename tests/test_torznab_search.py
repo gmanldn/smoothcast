@@ -97,3 +97,148 @@ def test_late_page_cannot_publish_new_observations():
         return feed([item(B)], offset=50, total=51)
     assert search('Open film', fetch, {A, B}, lambda: False, 10,
                   clock=lambda: now[0]) == SearchResult((A,), False)
+
+
+@pytest.mark.parametrize("service,indexer,route", [
+    ("jackett", "fixture", "/api/v2.0/indexers/fixture/results/torznab/api"),
+    ("prowlarr", "7", "/7/api"),
+])
+def test_reviewed_bridge_uses_real_http_and_canonical_metadata(tmp_path, service, indexer, route):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    import time
+    from urllib.parse import parse_qs, urlsplit
+
+    from magnet_catalogue import Catalogue
+    from torznab_search import search_reviewed_catalogue
+    from torznab_transport import LocalEndpoint
+
+    db = Catalogue(tmp_path / "catalogue" / "magnets.sqlite")
+    lic = "https://creativecommons.org/licenses/by/3.0/"
+    assert db.observe("archive", [{"id": A, "title": "Open film", "size": 42, "license": lic}]) == 1
+    assert db.observe("webtorrent", [{"id": B, "title": "Open film", "size": 43, "license": lic}]) == 1
+    policy = {"archive": True, "webtorrent": False, "archive_texts": False, "result_limit": 8}
+    calls = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            parsed = urlsplit(self.path)
+            params = parse_qs(parsed.query)
+            calls.append((parsed.path, params))
+            raw = CAPS if params.get("t") == ["caps"] else feed([item(C), item(B), item(A)])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            endpoint = LocalEndpoint(service, indexer, server.server_address[1], "x" * 32)
+            result = search_reviewed_catalogue("Open film", endpoint, db, lambda: policy,
+                                               lambda: False, time.monotonic() + 5)
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+        assert not worker.is_alive()
+    assert result.attempted and result.complete
+    assert [row["id"] for row in result.rows] == [A]
+    assert result.rows[0]["title"] == "Open film" and result.rows[0]["license"] == lic
+    assert result.rows[0]["provider"] == "archive"
+    assert result.rows[0]["seeders"] is None
+    assert [path for path, _ in calls] == [route, route]
+    assert calls[1][1]["q"] == ["Open film"]
+    assert "apikey" not in result.rows[0] and "link" not in result.rows[0]
+
+
+@pytest.mark.parametrize("event", ["policy", "removed", "cancelled", "empty", "disabled", "partial"])
+def test_reviewed_bridge_rechecks_authority_and_reports_coverage(monkeypatch, event):
+    from torznab_search import ReviewedResult, search_reviewed_catalogue
+    from torznab_transport import LocalEndpoint
+
+    policy = {"archive": True, "result_limit": 8}
+    rows = [{"id": A, "provider": "archive", "title": "Open film"}]
+    cancelled = [False]
+    calls = []
+
+    class Catalogue:
+        def search(self, query, *, providers, limit):
+            assert query == "Open film" and providers == ("archive",) and limit == 100
+            return list(rows)
+
+    def fetch(self, params, *_):
+        calls.append(params)
+        if params["t"] == "caps":
+            return CAPS
+        if event == "policy":
+            policy["archive"] = False
+        if event == "removed":
+            rows.clear()
+        if event == "cancelled":
+            cancelled[0] = True
+        if event == "partial":
+            if params["offset"] == "0":
+                return feed([item(A)] * 50, total=100)
+            raise OSError("fixture unavailable")
+        return feed([item(A), item(C)])
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+    if event == "empty":
+        rows.clear()
+    if event == "disabled":
+        policy["archive"] = False
+    result = search_reviewed_catalogue("Open film", LocalEndpoint("prowlarr", "7", 9696, "x" * 32),
+                                       Catalogue(), lambda: policy, lambda: cancelled[0], 10,
+                                       clock=lambda: 0)
+    if event in ("empty", "disabled"):
+        assert result == ReviewedResult((), False, False) and calls == []
+    elif event == "partial":
+        assert result == ReviewedResult(tuple(rows), True, False)
+    else:
+        assert result == ReviewedResult((), True, False)
+        assert len(calls) == 2
+
+
+@pytest.mark.parametrize("case", ["complete", "partial", "revoked", "expired", "empty", "overcap"])
+def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatch):
+    import torznab_search as a
+
+    now = [0.0]
+    endpoints = ("one", "two") if case != "empty" else ()
+    active, calls = [endpoints], []
+
+    class Registry:
+        def active(self):
+            return active[0]
+
+    def search(query, endpoint, catalogue, read_policy, cancelled, deadline, *, clock):
+        calls.append((endpoint, deadline))
+        assert not cancelled()
+        now[0] += 1
+        if case == "revoked":
+            active[0] = ()
+            assert cancelled()
+        if case == "expired":
+            now[0] = 10
+        if case == "overcap":
+            rows = tuple({"id": str(i)} for i in (range(40) if endpoint == "one" else range(30, 70)))
+        else:
+            rows = ({"id": "a"}, {"id": endpoint})
+        return a.ReviewedResult(rows, True, case != "partial")
+
+    monkeypatch.setattr(a, "search_reviewed_catalogue", search)
+    result = a.search_enrolled_catalogues("Open film", Registry(), endpoints, None,
+                                          lambda: {}, lambda: False, 10, clock=lambda: now[0])
+    if case == "empty":
+        assert not result.attempted and not result.complete and not calls
+    elif case in ("revoked", "expired"):
+        assert result == a.ReviewedResult((), True, False) and len(calls) == 1
+    else:
+        assert calls == [("one", 5), ("two", 10)]
+        assert result.attempted and result.complete == (case == "complete")
+        assert len(result.rows) == (50 if case == "overcap" else 3)
+        assert len({row["id"] for row in result.rows}) == len(result.rows)

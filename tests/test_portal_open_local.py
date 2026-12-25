@@ -209,7 +209,7 @@ def test_all_five_quick_cast_entry_actions_opt_in_to_shared_brand(page):
     tags = re.findall(r'<(?:button|a)\b[^>]*>', actions)
     promoted = [re.search(r'\bid="([^"]+)"', tag).group(1)
                 for tag in tags if " data-entry-action" in tag]
-    assert promoted == ["uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle", "identifyExternal"]
+    assert promoted == ["uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal"]
     identify = next(tag for tag in tags if 'id="identifyExternal"' in tag)
     assert " disabled" in identify
 
