@@ -11,6 +11,7 @@ what was recovered so the status can show it.
 """
 from __future__ import annotations
 
+import json
 import secrets
 import sys
 import threading
@@ -18,6 +19,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import cache_privacy
+import error_log
 import paths
 import native_youtube
 import queue_core
@@ -30,6 +33,20 @@ def checkpoint_file() -> Path:
 
 
 RESUME_MAX_AGE = 30 * 60  # a cast older than this is not resumed after a restart
+MARKER_MAX_AGE = 10 * 60  # a YouTube marker not refreshed for this long is nobody's
+MARKER_BEAT = 10.0  # how often an unchanged marker's time is refreshed
+
+
+def _load_marker(path: Path, now: float) -> dict | None:
+    """The saved "a queued YouTube video is on the TV" note, if well formed and recent."""
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if (native_youtube.video_id(row["item"]) and isinstance(row["receiver"], str)
+                and isinstance(row["app_session"], str) and 0 <= now - row["time"] <= MARKER_MAX_AGE):
+            return row
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
 
 
 class QueueCheckpoint:
@@ -47,6 +64,12 @@ class QueueCheckpoint:
         self.offer: dict | None = None
         self._lock = threading.Lock()
         self._pending_resume: tuple[str, float, float] | None = None  # restored, not yet started
+        # The YouTube marker: untouched until ``restore`` has read the previous run's.
+        self._marker_file = self._room_checkpoint_file.with_name("youtube-playing.json")
+        self._marker_lock = threading.Lock()
+        self._marker_ready = False
+        self._pending_youtube: dict | None = None  # read back, receiver not yet asked
+        self._marker_written: tuple[dict, float] | None = None
 
     @property
     def queue(self) -> list[str]:
@@ -70,8 +93,58 @@ class QueueCheckpoint:
         return {"item": state["item"], "position": float(state["position"] or 0.0),
                 "saved_at": time.time()}
 
+    def note_youtube(self) -> None:
+        """Keep the marker current while our queued YouTube video is on the TV; drop it
+        once the room holds none. Never a receiver read."""
+        if not self._marker_ready:
+            return
+        with self._marker_lock:
+            state = self.owner.room.snapshot()["playback"]
+            item = state["item"]
+            live = (state["status"] != "idle" and state["owner"] is not None
+                    and native_youtube.video_id(item) is not None)
+            try:
+                if not live:
+                    if self._pending_youtube is None:
+                        self._marker_written = None
+                        self._marker_file.unlink(missing_ok=True)
+                    return
+                self._pending_youtube = None  # a newer play replaces the restored one
+                port = getattr(self.owner, "bound_port", lambda: None)()
+                evidence = getattr(port, "youtube_evidence", lambda _item: None)(item)
+                if evidence is None:
+                    return
+                marker, at = {"item": item, **evidence}, time.time()
+                if (self._marker_written is None or self._marker_written[0] != marker
+                        or not 0 <= at - self._marker_written[1] < MARKER_BEAT):
+                    cache_privacy.write_private_json_atomic(self._marker_file, {**marker, "time": at})
+                    self._marker_written = (marker, at)
+            except Exception:  # noqa: BLE001 - best effort: never fail a save or the daemon's loop
+                error_log.log_throttled("YouTube marker write failed", "The YouTube restart marker was not saved",
+                                        code="cast.backend_failure")
+
+    def _reattach_youtube(self) -> bool:
+        if not getattr(self.owner, "has_receiver", False):
+            return False
+        with self._marker_lock:
+            marker, self._pending_youtube = self._pending_youtube, None
+        if marker is None:
+            return False
+        if time.time() - marker["time"] > MARKER_MAX_AGE or not self.owner.reattach_youtube(marker):  # aged while waiting, or no match
+            self.note_youtube()  # drop the marker; the TV is left alone
+            return False
+        self._pending_resume = None
+        self._console("Following the YouTube video already on the TV")
+        publish = getattr(self.owner, "on_change", None)
+        if publish is not None:
+            publish()
+        return True
+
     def resume_playback(self, now: float | None = None) -> bool:
-        """Start the restored guest cast once, when a receiver binds. Never over a user's choice."""
+        """Start the restored guest cast once, when a receiver binds. Never over a user's choice.
+        A YouTube video still on the TV is followed instead, without any LOAD."""
+        if self._reattach_youtube():
+            return True
         with self._lock:
             pending, self._pending_resume = self._pending_resume, None
         if pending is None:
@@ -106,6 +179,7 @@ class QueueCheckpoint:
 
     def save(self) -> bool:
         """Return the durability result; keep the existing checkpoint on failure."""
+        self.note_youtube()
         if self.offer and self.offer["error"] and not self.queue:
             return False  # keep the unreadable checkpoint for inspection
         with self._lock:
@@ -122,6 +196,9 @@ class QueueCheckpoint:
 
     def restore(self) -> dict | None:
         """Load the saved queue into an empty room; never starts playback."""
+        with self._marker_lock:
+            self._pending_youtube = _load_marker(self._marker_file, time.time())
+            self._marker_ready = True
         path = self._room_checkpoint_file
         if not path.exists():
             return None
