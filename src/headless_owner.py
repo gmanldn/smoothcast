@@ -360,6 +360,10 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             reply = self._withdraw_load(expected_port)
             if reply is not None:
                 return reply
+        if command in ("volume", "mute") and self._port is not None and not self._load_idle.is_set():
+            held = self._hold_audio(command, args, expected_port)
+            if held is not None:
+                return held
         observed = self._port
         generation = self._load_generation
         deadline = time.monotonic() + max(0.0, load_wait)
@@ -703,17 +707,22 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
     def _drain_loads(self) -> None:
         """One worker per owner, one replaceable pending intent; no concurrent LOADs."""
         while True:
+            audio = None
             with self._lock:
                 owed, self._owed_stop = self._owed_stop, None  # before any newer LOAD
                 if owed is None:
                     request, self._queued_load = self._queued_load, None
                     if request is None:
-                        event, self._pending_status = self._pending_status, None
-                        self._withdrawn = False
-                        self._load_idle.set()
-                        break
+                        audio = self._take_held_audio_locked()
+                        if audio is None:
+                            event, self._pending_status = self._pending_status, None
+                            self._withdrawn = False
+                            self._load_idle.set()
+                            break
             if owed is not None:
                 self._send_owed_stop(owed)
+            elif audio is not None:
+                self._apply_held_audio(*audio)
             else:
                 self._finish_load(*request)
         if event is not None:
