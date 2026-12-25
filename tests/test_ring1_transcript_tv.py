@@ -357,7 +357,7 @@ def test_the_films_saved_subtitle_delay_is_kept(room):
 
 def test_the_host_flag_comes_from_the_session_never_the_request():
     sent, refused = [], []
-    for capabilities in ({"room:write"}, {"room:write", "room:host"}):
+    for capabilities in ({"room:read"}, {"room:read", "room:host"}):
         server = SimpleNamespace(session_participant=lambda t: "p", _session_key=lambda t: "k",
                                  session_key_has_capability=lambda key, cap, held=capabilities: cap in held,
                                  dispatch=lambda _op, payload: sent.append(payload) or {})

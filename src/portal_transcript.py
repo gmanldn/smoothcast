@@ -7,7 +7,7 @@ import error_log
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:write", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
