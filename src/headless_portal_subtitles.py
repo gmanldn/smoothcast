@@ -1,8 +1,10 @@
 """The room page's subtitle controls for a film on the headless cast (#8526)."""
 from __future__ import annotations
 
+import media_tools
 from portal_errors import PortalRequestError
 import subtitle_delay
+import subtitle_engine
 import track_choices
 
 SUBTITLE_OPERATIONS = frozenset({"subtitle_track", "subtitle_delay"})
@@ -12,6 +14,18 @@ UNAVAILABLE = "Subtitles cannot be changed on this stream right now."
 
 class HeadlessSubtitlesMixin:
     """Picker status and the commands that restart the cast with another choice."""
+
+    _speech: subtitle_engine.SpeechEngine | None = None
+
+    @property
+    def speech(self) -> subtitle_engine.SpeechEngine:
+        """The optional local speech engine; constructing it loads and installs nothing."""
+        if self._speech is None:
+            self._speech = subtitle_engine.SpeechEngine()
+        return self._speech
+
+    def speech_ffmpeg(self) -> str:
+        return str(media_tools.resolve_media_tool("ffmpeg"))
 
     _subtitle_shown: tuple[str, dict] | None = None  # item, last published picker
 
@@ -40,11 +54,11 @@ class HeadlessSubtitlesMixin:
         selected = track_choices.track_id(item, generation, "subtitle", view["selected"])
         published = track_choices.describe(item, generation, rows,
                                            selected={"subtitle": selected})["subtitle"]
-        from cast_receiver_subtitles import OFF  # first use: it loads the whole streamer
+        from cast_receiver_subtitles import GENERATED, OFF  # first use: it loads the whole streamer
         showing = view["selected"] != OFF
         status = {"subtitle_tracks": published, "selected_subtitle_track": selected,
                   "subtitle_explicit_off": True, "can_select_subtitle_track": True,
-                  "can_delay_subtitles": showing, "can_toggle_subtitles": len(rows) > 1}
+                  "can_delay_subtitles": showing and view["selected"] != GENERATED, "can_toggle_subtitles": len(rows) > 1}
         self._subtitle_shown = (item, status)
         return status
 

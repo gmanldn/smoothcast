@@ -92,6 +92,20 @@ def test_paused_cast_applies_the_edit_on_resume(cast, monkeypatch):
     assert [start for start, _ in cast.loads] == [0.0, 42.0]
 
 
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_audio_restart_keeps_the_same_cast(cast, monkeypatch, paused):
+    """#8530: a new cast session would drop generated captions and end the TV opt-in."""
+    session = cast.owner.cast_session
+    monkeypatch.setattr(cast.port, "pause", lambda: True)
+    if paused:
+        assert cast.owner.handle("pause", {})["accepted"]
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    if paused:
+        assert cast.owner.handle("resume", {})["accepted"]
+    assert len(cast.loads) == 2 and cast.owner.cast_session == session
+
+
 def test_a_tv_remote_pause_is_not_restarted_until_the_tv_plays_again(cast):
     cast.tv["player_state"] = "PAUSED"
     edit(cast, audio_gain=12.0)

@@ -786,3 +786,37 @@ def test_a_stale_or_overtaken_volume_is_not_applied_and_an_earlier_error_survive
     r.set_volume = lambda level: False
     work.pop()()
     assert o.last_error == "earlier"
+
+
+def test_the_cast_session_survives_restarts_and_ends_with_the_cast():
+    class Port(FakeReceiver):
+        forgotten = 0
+
+        def forget_generated(self):
+            self.forgotten += 1
+
+        def load(self, media, start=0.0):
+            return True
+
+        def reload_at_seek(self, _position):
+            return True
+
+        def position(self):
+            return 42.0
+
+        def choose_subtitle(self, _media, **_kw):
+            return True
+
+    port = Port()
+    owner = ho.HeadlessOwner(port=port)
+    owner.handle("play", {"media": "a"})
+    first, forgot = owner.cast_session, port.forgotten
+    assert owner.handle("subtitles", {"index": 0})["accepted"]
+    assert owner.handle("seek", {"position": 9.0})["accepted"]
+    assert (owner.cast_session, port.forgotten) == (first, forgot)
+    assert owner.handle("stop", {})["accepted"]
+    assert owner.cast_session == first + 1
+    owner.handle("play", {"media": "a"})
+    assert owner.cast_session == first + 2 and port.forgotten == forgot + 2
+    owner.detach()
+    assert owner.cast_session == first + 3

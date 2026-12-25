@@ -24,7 +24,7 @@ def _tip(what: str, use: str) -> str:
 STYLE = r"""<style>
 #audioScope{display:block;min-width:0;margin-top:var(--sc-space-md);padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid color-mix(in srgb,var(--accent) 44%,var(--line));border-radius:var(--sc-radius-md);background:var(--card)}
 #audioPanel .audio-workspace>#audioScope{grid-area:scope;margin-top:0}
-/* Not listening: no empty plots, so the closed tab stays compact (#8362). */
+/* Not listening: no empty plots, so the closed tab stays compact (issue 8362). */
 #audioScope:has(#audioScopeListen[aria-pressed="false"]) :is(.scope-grid,dl){display:none}
 #audioScope h3{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioScope .scope-bar{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center;margin:var(--sc-space-xs) 0}

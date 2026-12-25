@@ -1897,7 +1897,7 @@ function meterPaint(id,percent){
 // reading carries the analysed windows that follow it; step through those in time
 // with playback. Measured audio only: past the last frame the meter becomes unavailable.
 let levelsAnim=null;
-function levelsFrame(l,row){
+function levelsFrame(l,row,index){
   const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction,clipL,clipR]=row;
   const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,
     clip_l:clipL===undefined?!!clip&&peakLeft>=-1:!!clipL,
@@ -1908,6 +1908,8 @@ function levelsFrame(l,row){
     out.dynamics={in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net,
       capabilities:{net_gain_db:true,gain_reduction_db:hasReduction}};
     if(hasReduction)out.dynamics.gain_reduction_db=reduction;
+    // The reduction meter ignores a reading that does not name its source and generation.
+    const f=l.fence;if(f)Object.assign(out.dynamics,{source:f.source,generation:f.generation,position:f.position+index*l.frame_s});
   }
   return out;
 }
@@ -1915,7 +1917,7 @@ function levelsStep(){
   const a=levelsAnim;if(!a)return;
   const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
   if(index>=a.levels.frames.length){levelsAnim=null;paintLevels(null,true);return;}
-  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index]),say)}
+  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index],index),say)}
   a.timer=setTimeout(levelsStep,50);
 }
 function renderLevels(levels,status){
@@ -3127,26 +3129,43 @@ $("subtitlesOpen").addEventListener("click",()=>{
   $("subtitleFeedback").textContent="";
   $("subtitlesDialog").showModal();
 });
-let subtitlePending=false;
+let subtitlePending=false,captionsNext=null;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
   const feedback=$("subtitleFeedback"),dialog=$("subtitlesDialog");
-  if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
+  if(subtitlePending){
+    // #9530: the newest captions press made while one is being sent goes next; never dropped.
+    if(typeof payload.value!=="boolean"||!dialog.open)return;
+    captionsNext=payload.value;
+    feedback.textContent="Captions "+(payload.value?"on":"off")+" will be sent next.";
+    return;
+  }
+  if(!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
       !smartSubtitleState(state).available)return;
   subtitlePending=dialog.commandPending=true;
+  captionsNext=null;
+  let session=state.session_id,revision=state.revision;
+  const shown=()=>[state.session_id,session,subtitleSession].includes(shortcutState?.session_id);
   try{
-    const response=await post("/api/action",{
-      action,payload,client_id:extraTransportClient,
-      command_id:"subtitle-"+(++extraTransportSequence),
-      expected_session_id:state.session_id,expected_revision:state.revision
-    });
-    if(subtitleSession!==state.session_id)return;
-    dialog.commandFrom=state.session_id;
-    subtitleSession=response.session_id||state.session_id;
-    if(shortcutState?.session_id===state.session_id||shortcutState?.session_id===subtitleSession)
-      feedback.textContent=response.message||"Subtitle command accepted.";
-  }catch(err){
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
+    for(;;){
+      try{
+        const response=await post("/api/action",{
+          action,payload,client_id:extraTransportClient,
+          command_id:"subtitle-"+(++extraTransportSequence),
+          expected_session_id:session,expected_revision:revision
+        });
+        if(subtitleSession!==session)return;
+        dialog.commandFrom=session;
+        subtitleSession=response.session_id||session;
+        revision=response.revision??revision;
+        if(shown())feedback.textContent=response.message||"Subtitle command accepted.";
+      }catch(err){
+        if(shown()&&subtitleSession===session)feedback.textContent=err.message;
+      }
+      if(captionsNext===null||captionsNext===payload.value||!dialog.open||stalePage)return;
+      action="subtitle_toggle";payload={value:captionsNext};captionsNext=null;
+      session=subtitleSession;
+    }
   }
   finally{subtitlePending=dialog.commandPending=false;}
 }
