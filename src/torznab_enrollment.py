@@ -164,7 +164,7 @@ class Registry:
             _check_file(path.stat())
             with path.open("rb") as handle:
                 return json.loads(handle.read(64)) == {"show_unverified": True}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return False
 
     def set_show_unverified(self, enabled: bool):
