@@ -212,7 +212,11 @@ def test_glow_uses_warn_token_and_honours_motion_and_contrast():
     css = portal_page_css.CSS
     assert "scUpdateGlow" not in css
     assert '#appBar #updateBtn[data-status-tone="warn"]::after' in css
-    assert "width:11.25rem;max-width:100%;height:48px;min-width:44px;min-height:44px" in css
+    assert "width:11.25rem;max-width:100%;min-width:44px" in css
+    assert "#appBar{--masthead-action-h:48px}" in css
+    assert ("#appBar :is(#homeButton,#projectHeaderEdit,#projectHeaderSelect,#updateBtn)"
+            "{box-sizing:border-box;height:var(--masthead-action-h);min-height:var(--masthead-action-h);"
+            "max-height:var(--masthead-action-h)}") in css
     assert "#appBar #updateBtn:focus-visible{outline:3px solid var(--button-focus)" in css
     assert "#appBar #updateBtn::before{content:attr(data-build)}" in css
     assert "#appBar #updateBtn::after{content:attr(data-status-detail)}" in css

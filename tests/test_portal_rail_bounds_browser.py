@@ -138,3 +138,41 @@ def test_desktop_masthead_height_is_independent_of_status_and_project_state(room
             assert measured["token"] == 92
             if measured["fixed"]:
                 assert measured["navTop"] == pytest.approx(92, abs=1)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_blue_masthead_actions_share_exact_height(room_page, scheme):
+    page = room_page(1440, 900)
+    page.emulate_media(color_scheme=scheme, reduced_motion="reduce")
+    for width in (390, 768, 961, 1024, 1280, 1440, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        for status in ("Up to date", "Update ready", "Restarting…"):
+            measured = page.evaluate("""status => {
+                const bar = document.getElementById('appBar');
+                const update = document.getElementById('updateBtn');
+                const project = document.getElementById('projectHeaderControl');
+                const select = document.getElementById('projectHeaderSelect');
+                project.hidden = false;
+                select.hidden = false;
+                select.replaceChildren(new Option('Long saved project name', 'fixture'));
+                update.hidden = false;
+                update.textContent = status;
+                update.dataset.build = '2.9.0 fixture';
+                update.dataset.statusDetail = 'A long status description';
+                update.disabled = status === 'Restarting…';
+                const boxes = [...bar.querySelectorAll(
+                    '#homeButton,#projectHeaderEdit,#projectHeaderSelect,#updateBtn')]
+                    .filter(n => n.getClientRects().length)
+                    .map(n => ({id:n.id,...n.getBoundingClientRect().toJSON()}));
+                const rect = bar.getBoundingClientRect();
+                return {boxes, bar:rect.toJSON(), sideways:document.documentElement.scrollWidth
+                         - document.documentElement.clientWidth};
+            }""", status)
+            case = (scheme, width, status, measured)
+            assert {b["id"] for b in measured["boxes"]} >= {
+                "homeButton", "projectHeaderEdit", "updateBtn"}, case
+            for box in measured["boxes"]:
+                assert box["height"] == pytest.approx(48, abs=0.5), case
+                assert box["top"] >= measured["bar"]["top"] - 1, case
+                assert box["bottom"] <= measured["bar"]["bottom"] + 1, case
+            assert measured["sideways"] <= 1, case

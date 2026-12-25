@@ -1163,6 +1163,17 @@ function openLinkAcquisition(){
   const panel=$("linkAcquisition");if(panel)panel.hidden=false;
   if(linkShortcut)linkShortcut.setAttribute("aria-expanded","true");
 }
+function dismissLinkAcquisition(){
+  const panel=$("linkAcquisition");
+  if(!panel||panel.hidden||linkPosting)return;
+  panel.hidden=true;
+  if(linkShortcut)linkShortcut.setAttribute("aria-expanded","false");
+  // Replace only the link deep-link; preserve the draft and retry ID.
+  if(location.hash==="#linkAcquisition"||location.hash==="#linkInput")
+    history.replaceState(history.state,"","#queuePanel");
+  $("openUploadEntry")?.focus({preventScroll:true});
+}
+$("linkDismiss")?.addEventListener("click",dismissLinkAcquisition);
 if(linkShortcut)linkShortcut.addEventListener("click",()=>{closeQueueAddDialog();openLinkAcquisition();$("linkInput").focus()});
 function focusContributionControl(id){
   const control=$(id);
@@ -1364,6 +1375,7 @@ function updateLinkControls(){
   const sources=[linkCapabilities.youtube||linkCapabilities.youtube_playback?"YouTube":null,linkCapabilities.magnet?"BitTorrent magnets":null].filter(Boolean);
   const allowed=native||!!(kind&&linkCapabilities[kind]&&linkStorageAvailable!==false);
   input.disabled=linkPosting;
+  const dismiss=$("linkDismiss");if(dismiss)dismiss.disabled=linkPosting;
   button.disabled=!allowed||linkPosting;
   button.textContent=linkPosting?"Submitting…":kind==="youtube"?"Add YouTube video to Up Next":kind==="magnet"?"Add torrent media to Up Next":"Download and add to Up Next";
   if(native){

@@ -13,6 +13,7 @@ import headless_portal
 from headless_portal_youtube import HeadlessYouTubeMixin
 import native_youtube as yt
 import portal
+from portal_errors import PortalRequestError
 import receiver_watch as rw
 import room_checkpoint
 from queue_metadata import portal_queue_id
@@ -308,3 +309,93 @@ def test_queue_watch_url_reveal_requires_exact_authenticated_queue_identity():
     handler.server.dispatch = lambda *_: "https://untrusted.example/private"
     portal._Handler._watch_link(handler, path)
     assert responses[-1][0] >= 400
+
+
+CAPTIONS = "/api/action"
+
+
+@pytest.mark.parametrize("preferred,code", [([], "en"), (["fre"], "fr"), (["pt-BR"], "pt"), (["klingon"], "en")])
+def test_caption_language_is_the_rooms_first_preference_or_english(preferred, code):
+    assert yt.caption_language(preferred) == code
+
+
+def test_captions_request_reports_failure_and_never_reaches_a_real_tv_in_tests():
+    sent = []
+    assert yt.set_captions("tv", VIDEO, "en", send=lambda *args: sent.append(args)) is True
+    assert sent == [("tv", VIDEO, "en")]
+    def refuse(*args):
+        raise OSError("lounge refused")
+    assert yt.set_captions("tv", VIDEO, "en", send=refuse) is False
+    assert yt.set_captions("tv", VIDEO, "en") is False  # no injected sender in a test
+
+
+def test_caption_command_wire_format_leaves_the_playing_queue_alone():
+    from pychromecast.controllers import youtube as controllers
+    posts = []
+
+    class Session(controllers.TimeoutYouTubeSession):
+        def _start_session(self):
+            self._lounge_token, self._sid, self._gsession_id = "token", "sid", "gsid"
+
+        def _do_post(self, url, data=None, params=None, headers=None, session_request=False):
+            posts.append((data, params))
+
+    class Cast:
+        handlers = set()
+
+        def register_handler(self, handler):
+            self.handlers.add(handler)
+            handler.start_session_if_none = lambda: setattr(handler, "_session", Session("screen", 1))
+
+        def unregister_handler(self, handler):
+            self.handlers.discard(handler)
+
+    cast = Cast()
+    yt._send_captions(cast, VIDEO, "en")
+    (data, params), = posts
+    assert data == {"req0__sc": "setSubtitlesTrack", "req0_videoId": VIDEO,
+                    "req0_languageCode": "en", "count": 1}
+    assert params["SID"] == "sid" and params["gsessionid"] == "gsid"
+    assert not cast.handlers
+
+
+def test_receiver_toggles_captions_only_on_its_own_playing_video(monkeypatch):
+    requests, live = [], [status()]
+    monkeypatch.setattr(yt, "set_captions", lambda cast, video, language: requests.append(
+        (video, language)) or True)
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    port._own_backend = lambda name: lambda *args, **kw: live[0]
+    assert port.youtube_captions() is None and port.toggle_youtube_captions() is None
+    port._youtube_session = yt.session(status())
+    assert port.toggle_youtube_captions() is True and port.youtube_captions() is True
+    assert port.toggle_youtube_captions() is False
+    assert requests == [(VIDEO, "en"), (VIDEO, "")]
+    live[0] = status(video=OTHER)
+    assert port.toggle_youtube_captions() is None and len(requests) == 2
+
+
+def test_the_room_page_can_switch_youtube_captions_on_and_off(monkeypatch):
+    receiver = NativeReceiver()
+    receiver.shown = None
+    receiver.youtube_captions = lambda: receiver.shown
+
+    def toggle():
+        if receiver.shown is None:
+            return None
+        receiver.shown = not receiver.shown
+        return receiver.shown
+
+    receiver.toggle_youtube_captions = toggle
+    owner = headless_owner.HeadlessOwner(port=receiver)
+    host = headless_portal.HeadlessPortalHost(owner, cfg={}, save=lambda _: None)
+    monkeypatch.setattr(host, "_publish_portal_status", lambda: None)
+    assert owner.handle("play", {"media": ITEM})["accepted"]
+    assert host.status()["can_toggle_subtitles"] is False
+    with pytest.raises(PortalRequestError) as refused:
+        host._portal_handle("subtitle_toggle", {"action": "subtitle_toggle"})
+    assert refused.value.status == 409
+    receiver.shown = False
+    assert host.status()["can_toggle_subtitles"] is True
+    assert "show" in host._portal_handle("subtitle_toggle", {"action": "subtitle_toggle"})
+    assert receiver.shown is True
+    assert "hide" in host._portal_handle("subtitle_toggle", {"action": "subtitle_toggle"})
