@@ -326,11 +326,8 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
         assert page.locator('#playback [data-action="play_pause"]').is_visible()
         assert page.locator("#volume").is_visible()
         assert page.locator("#uploadCastNow").is_visible()
-        assert page.locator("#toggleMute").is_hidden()
+        assert page.locator("#toggleMute").is_visible()  # no disclosure to open (#9539)
         assert page.evaluate("() => document.documentElement.scrollWidth === innerWidth")
-        page.locator("#npFine > summary").click()
-        assert page.locator("#toggleMute").is_visible()
-        page.locator("#npFine > summary").click()
 
 
 def test_external_film_shows_estimated_end_and_moving_read_only_playhead(external_page):
