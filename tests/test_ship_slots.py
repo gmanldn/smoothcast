@@ -163,3 +163,78 @@ def test_windows_path_without_fcntl(tmp_path, monkeypatch):
     assert c.index == 0
     b.release()
     c.release()
+
+
+def lease_wait(monkeypatch, tmp_path, blockers, *, budget=600, sleep=lambda s: None):
+    """Run the real ``cmd_ship`` around a lease wait on a private one-slot pool."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import types
+    import agent
+    import agent_leases as L
+    monkeypatch.setenv("SMOOTHCAST_PROCESS_BUDGET_DIR", str(tmp_path))
+    monkeypatch.setenv("SMOOTHCAST_SHIP_SLOTS", "1")
+    monkeypatch.delenv(agent.ship_slots.HELD_ENV, raising=False)
+    seen = {}
+
+    def fake_ship(a):
+        seen["ok"] = L.wait_for_leases(blockers, budget=budget, files={"src/a.py"}, sleep=sleep,
+                                       say=lambda *_: None, slot=agent.ship_slots.current())
+        seen["held"] = not slot_free(tmp_path)
+        return 0
+
+    monkeypatch.setattr(agent, "_cmd_ship", fake_ship)
+    assert agent.cmd_ship(types.SimpleNamespace(dry_run=False)) == 0
+    assert slot_free(tmp_path) and agent.ship_slots.current() is None
+    return seen
+
+
+def slot_free(tmp_path):
+    try:
+        take(tmp_path, slots=1, wait=0.001, urgent=True).release()
+    except pb.BudgetWaitExceeded:
+        return False
+    return True
+
+
+def test_lease_wait_frees_the_slot_and_takes_it_back(monkeypatch, tmp_path):
+    during = []
+
+    def sleep(_s):  # another ship gets the only slot, through the ordinary queue
+        other = take(tmp_path, slots=1, wait=1)
+        during.append(True)
+        other.release()
+
+    feed = iter([["#7 holds src/a.py"], [], []])
+    assert lease_wait(monkeypatch, tmp_path, lambda: next(feed), sleep=sleep) == {"ok": True, "held": True}
+    assert during == [True]
+
+
+def test_unblocked_ship_keeps_its_slot(monkeypatch, tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import agent
+    calls, real = [], agent.ship_slots.Slot.release
+    monkeypatch.setattr(agent.ship_slots.Slot, "release", lambda self: (calls.append(1), real(self)))
+    assert lease_wait(monkeypatch, tmp_path, lambda: []) == {"ok": True, "held": True}
+    assert calls == [1]  # only the final release
+
+
+def test_exhausted_lease_budget_leaves_the_slot_free(monkeypatch, tmp_path):
+    seen = lease_wait(monkeypatch, tmp_path, lambda: ["#7 holds src/a.py"], budget=0.01)
+    assert seen == {"ok": False, "held": False}
+
+
+def test_lease_reappearing_during_the_slot_queue_is_waited_for_again(monkeypatch, tmp_path):
+    feed = iter([["#7 holds src/a.py"], [], ["#8 holds src/a.py"], [], []])
+    assert lease_wait(monkeypatch, tmp_path, lambda: next(feed)) == {"ok": True, "held": True}
+    assert next(feed, None) is None
+
+
+def test_returning_ship_queues_ahead_of_later_arrivals(tmp_path):
+    slot = ss.Slot(root=tmp_path, slots=1, wait=2, say=lambda _l: None)
+    slot.take()
+    slot.release()
+    later = pb._Ticket(ss.ship_root(tmp_path))  # arrived after the first ship did
+    slot.take()
+    assert slot.permit is not None
+    slot.release()
+    later.drop()

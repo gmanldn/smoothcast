@@ -17,6 +17,26 @@ def _interrupt(wire):
         pass
 
 
+def _watch(wire, finished, aborted, cancelled, deadline, clock):
+    """Interrupt buffered reads on cancellation as well as absolute expiry.
+
+    As with the foreground checks, cancelled must be a prompt local predicate.
+    The owner joins this watcher before closing the response or socket.
+    """
+    while not finished.is_set():
+        remaining = deadline - clock()
+        if remaining > 0 and finished.wait(min(0.1, remaining)):
+            return
+        try:
+            stopped = clock() >= deadline or cancelled()
+        except Exception:  # noqa: BLE001 - cancellation failure must fail closed
+            stopped = True
+        if stopped or clock() >= deadline:
+            aborted.set()
+            _interrupt(wire)
+            return
+
+
 @dataclass(frozen=True)
 class LocalEndpoint:
     service: str
@@ -51,24 +71,26 @@ class LocalEndpoint:
         if type(max_bytes) is not int or not 1 <= max_bytes <= 256 * 1024:
             raise ValueError("Invalid Torznab response limit")
 
+        finished, aborted = threading.Event(), threading.Event()
+
         def remaining():
             seconds = deadline - clock()
-            if cancelled() or seconds <= 0:
+            if aborted.is_set() or cancelled() or seconds <= 0:
                 raise TimeoutError("Torznab request expired")
             return min(2.0, seconds)
 
         conn = connection("127.0.0.1", self.port, timeout=remaining())
-        timer = response = None
+        watcher = response = None
         try:
             conn.connect()
             wire = conn.sock
             if wire is not None:
                 wire.settimeout(remaining())
-                # Socket timeouts are idle timeouts, not absolute request
-                # deadlines. Interrupt buffered HTTP header/chunk reads too.
-                timer = threading.Timer(max(0.0, deadline - clock()), _interrupt, (wire,))
-                timer.daemon = True
-                timer.start()
+                # Buffered HTTP reads can hide both deadline and revocation
+                # checks until the peer finishes a protocol line.
+                watcher = threading.Thread(target=_watch, daemon=True, name="sc-torznab-watch",
+                                           args=(wire, finished, aborted, cancelled, deadline, clock))
+                watcher.start()
             conn.request("GET", target, headers={"Accept": "application/xml", "Connection": "close"})
             if conn.sock is not None:
                 conn.sock.settimeout(remaining())
@@ -98,9 +120,9 @@ class LocalEndpoint:
             # The request target contains credentials; never propagate underlying details.
             raise OSError("Local Torznab request failed") from None
         finally:
-            if timer is not None:
-                timer.cancel()
-                timer.join()
+            finished.set()
+            if watcher is not None:
+                watcher.join()
             try:
                 if response is not None:
                     response.close()

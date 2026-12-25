@@ -108,7 +108,8 @@ class AcquisitionBridge:
         """One bounded background search; never block the mesh event loop."""
         kind, request = message.get("t"), message.get("id")
         keys = {"t", "id", "q"} if kind == "search_start" else {"t", "id"}
-        if set(message) != keys or not isinstance(request, str) or not _SEARCH_ID.fullmatch(request):
+        optional = {"offset"} if kind == "search_start" else set()
+        if set(message) - optional != keys or not isinstance(request, str) or not _SEARCH_ID.fullmatch(request):
             return {"ok": False, "verdict": "invalid"}
         owner = (peer.node_id, peer.boot_id, request)
         job = self._search_job
@@ -139,6 +140,7 @@ class AcquisitionBridge:
             return {"ok": False, "verdict": "unavailable"}
         try:
             query = links._search_text(message["q"])
+            offset = links._search_offset(message.get("offset"))
         except links.LinkError:
             return {"ok": False, "verdict": "invalid"}
         runtime = task_runtime.shared()
@@ -151,7 +153,8 @@ class AcquisitionBridge:
         def run(task_scope: task_runtime.Scope) -> None:
             try:
                 results = provider.search_youtube(
-                    query, lambda: job["cancel"].is_set() or task_scope.cancelled)
+                    query, lambda: job["cancel"].is_set() or task_scope.cancelled,
+                    **({"offset": offset} if offset else {}))
                 raw = b"\n".join(json.dumps(row, allow_nan=False).encode("utf-8")
                                   for row in results[:links.SEARCH_LIMIT])
                 if not job["cancel"].is_set() and not task_scope.cancelled:

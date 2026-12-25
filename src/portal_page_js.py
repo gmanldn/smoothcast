@@ -1857,21 +1857,26 @@ function meterPaint(id,percent){
 }
 // The status feed is sparse (at most every 10 s while nothing changes), so each
 // reading carries the analysed windows that follow it; step through those in time
-// with playback. Measured audio only: past the last frame the meter holds still.
+// with playback. Measured audio only: past the last frame the meter becomes unavailable.
 let levelsAnim=null;
 function levelsFrame(l,row){
-  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction]=row;
-  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,clip_l:!!clip&&peakLeft>=-1,clip_r:!!clip&&peakRight>=-1};
-  if(l.dynamics&&net!==null){
-    out.dynamics={...l.dynamics,in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net};
-    if(reduction!==null)out.dynamics.gain_reduction_db=reduction;
+  const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction,clipL,clipR]=row;
+  const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,
+    clip_l:clipL===undefined?!!clip&&peakLeft>=-1:!!clipL,
+    clip_r:clipR===undefined?!!clip&&peakRight>=-1:!!clipR};
+  delete out.dynamics;
+  if([inL,inR,left,right,net].every(Number.isFinite)){
+    const hasReduction=Number.isFinite(reduction);
+    out.dynamics={in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net,
+      capabilities:{net_gain_db:true,gain_reduction_db:hasReduction}};
+    if(hasReduction)out.dynamics.gain_reduction_db=reduction;
   }
   return out;
 }
 function levelsStep(){
   const a=levelsAnim;if(!a)return;
   const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
-  if(index>=a.levels.frames.length)return;
+  if(index>=a.levels.frames.length){levelsAnim=null;paintLevels(null,true);return;}
   if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index]),say)}
   a.timer=setTimeout(levelsStep,50);
 }
@@ -3056,34 +3061,40 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
-  if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
+  // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
+  const ours=dialog.commandPending||view.session===subtitleSession||(view.session&&view.session===dialog.commandFrom);
+  if(dialog.open&&(!view.active||!ours))dialog.close();
 }
 $("subtitlesOpen").addEventListener("click",()=>{
   const view=smartSubtitleState(shortcutState);
   if(!view.active||stalePage||!csrf)return;
   subtitleSession=view.session;
+  $("subtitlesDialog").commandFrom=null;
   $("subtitleFeedback").textContent="";
   $("subtitlesDialog").showModal();
 });
 let subtitlePending=false;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
-  const feedback=$("subtitleFeedback");
+  const feedback=$("subtitleFeedback"),dialog=$("subtitlesDialog");
   if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
       !smartSubtitleState(state).available)return;
-  subtitlePending=true;
+  subtitlePending=dialog.commandPending=true;
   try{
     const response=await post("/api/action",{
       action,payload,client_id:extraTransportClient,
       command_id:"subtitle-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision
     });
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)
+    if(subtitleSession!==state.session_id)return;
+    dialog.commandFrom=state.session_id;
+    subtitleSession=response.session_id||state.session_id;
+    if(shortcutState?.session_id===state.session_id||shortcutState?.session_id===subtitleSession)
       feedback.textContent=response.message||"Subtitle command accepted.";
   }catch(err){
     if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
   }
-  finally{subtitlePending=false;}
+  finally{subtitlePending=dialog.commandPending=false;}
 }
 $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
@@ -4264,9 +4275,28 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
     status=$("youtubeSearchStatus"),out=$("youtubeResults");
   if(!input||!search||!panel||!status||!out)return;
-  let generation=0,pending=null;
+  let generation=0,pending=null,paging=null;
+  const moreButton=$("youtubeMore");
+  if(moreButton)moreButton.addEventListener("click",more);
+  // Thumbnails load one at a time, inside the artwork fetch slots and read throttle.
+  const thumbs=[];let thumbBusy=false;
+  function nextThumb(){
+    while(thumbs.length&&thumbs[0][2]!==generation)thumbs.shift();  // a replaced search's pictures
+    if(thumbBusy||!thumbs.length)return;
+    const [image,source]=thumbs.shift();thumbBusy=true;
+    const done=()=>{thumbBusy=false;nextThumb()};
+    image.addEventListener("load",done,{once:true});
+    image.addEventListener("error",()=>{image.removeAttribute("src");done()},{once:true});
+    image.src=source;
+  }
+  // The More control is shown only for a painted search that may have a further page.
+  function showMore(label,busy){
+    if(!moreButton)return;
+    moreButton.hidden=!label;moreButton.disabled=!!busy;
+    moreButton.textContent=label||"More YouTube results";
+  }
   function invalidate(){
-    generation++;pending=null;panel.hidden=true;out.replaceChildren();
+    generation++;pending=null;paging=null;showMore("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
@@ -4281,26 +4311,35 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       status.textContent=$("youtubeAvailability").textContent;
       return;
     }
-    pending={q,session,current};
+    pending={q,session,current,offset:0,seen:new Set()};
     status.textContent=youtubeSearchBusy?"Waiting for the previous YouTube search…":"Searching YouTube…";
     void drain();
   }
+  // Further pages keep the generation, so rows already shown stay usable.
+  function more(){
+    if(youtubeSearchBusy||!paging||paging.current!==generation||csrf!==paging.session)return;
+    pending=paging;showMore("Loading more…",true);void drain();
+  }
   async function drain(){
     if(youtubeSearchBusy||!pending)return;
-    const {q,session,current}=pending;pending=null;
+    const page=pending,{q,session,current,offset,seen}=page;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
-    status.textContent="Searching YouTube…";
+    status.textContent=offset?"Loading more YouTube results…":"Searching YouTube…";
+    if(!offset){paging=null;showMore("")}
     try{
-      const response=await post("/api/search/youtube",{q});
+      const response=await post("/api/search/youtube",offset?{q,offset}:{q});
       if(current!==generation||csrf!==session)return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
       try{
       const results=Array.isArray(response.results)?response.results.slice(0,10):[];
       for(const result of results){
-        if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id))continue;
+        if(!result||typeof result.id!=="string"||!/^[A-Za-z0-9_-]{11}$/.test(result.id)||seen.has(result.id))continue;
+        seen.add(result.id);
         const row=document.createElement("li");row.className="queue-item";
         row.dataset.findAnchor="youtube:"+result.id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
+        info.className="yt-info";
+
         title.textContent=result.title||"YouTube video";meta.className="muted";
         meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
         info.append(title,meta);
@@ -4328,10 +4367,23 @@ globalThis.scCaptureFindViewport=captureFindViewport;
           }
         });
         actions.append(add);row.append(info,actions);out.append(row);
+        if(typeof result.thumb==="string"&&result.thumb.startsWith("/api/external/artwork?token=")){
+          const thumb=document.createElement("img");thumb.className="yt-thumb";thumb.alt="";thumb.width=96;thumb.height=54;
+          row.prepend(thumb);thumbs.push([thumb,result.thumb,current]);
+        }
       }
-      status.textContent=out.children.length?out.children.length+" YouTube "+(out.children.length===1?"result":"results")+". Choose a video to add to Up Next.":"No YouTube videos found.";
+      nextThumb();
+      const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
+      page.total=total;page.offset=offset+10;paging=null;
+      if(!total)status.textContent="No YouTube videos found.";
+      else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
+      else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
+      else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
       }finally{restore()}
-    }catch(err){if(current===generation&&csrf===session)status.textContent=err.message||"YouTube search unavailable."}
+    }catch(err){if(current===generation&&csrf===session){
+      status.textContent=err.message||"YouTube search unavailable.";
+      if(offset){status.textContent+=" Results already shown are kept.";showMore("Retry more YouTube results")}
+    }}
     finally{
       youtubeSearchBusy=false;updateLinkControls();
       if(pending)void drain();
@@ -4805,7 +4857,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
-      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
+      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
+      response.indexer_coverage==="unavailable"?"Enrolled local indexer checks unavailable.":
+        response.indexer_coverage==="incomplete"?"Enrolled local indexer checks incomplete.":
+        response.indexer_coverage==="not_checked"?"Enrolled local indexers not checked for this title.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -5030,13 +5085,12 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length));
+      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length)||["unavailable","incomplete","not_checked"].includes(response.indexer_coverage));
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
-      const scope="Search limited to reviewed Internet Archive and curated WebTorrent catalogues (films, music and copy-only books), not the entire internet. Up to 50 combined results, subject to host settings and provider coverage. Trackers discover peers, not titles.";
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No matches in the reviewed catalogues.")+" "+scope;
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
       }finally{restore()}
@@ -5062,7 +5116,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
-  button.addEventListener("click",request);
+  button.addEventListener("click",()=>request());
 })();
 // #591: the Home control is always in the sticky app bar. It returns to the top
 // of the room and moves keyboard/screen-reader focus there; the now-playing pill

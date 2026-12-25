@@ -209,7 +209,7 @@ def test_all_five_quick_cast_entry_actions_opt_in_to_shared_brand(page):
     tags = re.findall(r'<(?:button|a)\b[^>]*>', actions)
     promoted = [re.search(r'\bid="([^"]+)"', tag).group(1)
                 for tag in tags if " data-entry-action" in tag]
-    assert promoted == ["uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle", "identifyExternal"]
+    assert promoted == ["uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal"]
     identify = next(tag for tag in tags if 'id="identifyExternal"' in tag)
     assert " disabled" in identify
 
@@ -342,6 +342,41 @@ renderSmartSubtitles({...state,session_id:"b".repeat(32)});assert.equal(elements
 renderSmartSubtitles({active:false});assert.equal(elements.subtitlesOpen.hidden,true);
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + checks, text=True,
+                   check=True, timeout=10)
+
+
+def test_cast_smart_subtitles_dialog_follows_the_session_its_own_command_rotated():
+    from portal_page_js import JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    render = JS[JS.index("function smartSubtitleState("):JS.index('$("subtitlesOpen").addEventListener("click"')]
+    change = JS[JS.index("let subtitlePending=false;"):JS.index('$("subtitlesToggle").addEventListener')]
+    harness = r"""
+const assert=require("node:assert/strict");
+const A="a".repeat(32),B="b".repeat(32),C="c".repeat(32);
+let subtitleSession=A,csrf="x",stalePage=false,extraTransportSequence=0,extraTransportClient="p";
+const dialog={open:true,close(){this.open=false}},feedback={textContent:""};
+const elements={subtitlesOpen:{},subtitlesDialog:dialog,subtitleAvailability:{},subtitleFeedback:feedback};
+const $=id=>elements[id];
+const at=session_id=>({active:true,session_id,revision:1,can_toggle_subtitles:true,busy:false});
+let shortcutState=at(A);
+const post=async()=>{
+  shortcutState=at(B);renderSmartSubtitles(shortcutState);  // status overtakes the reply
+  return {session_id:B,message:"Captions toggled."};
+};
+"""
+    checks = r"""
+(async()=>{
+  await changeSubtitles("subtitle_toggle",{});
+  renderSmartSubtitles(at(A));renderSmartSubtitles(at(B));  // a late old status, then the new one
+  assert.equal(dialog.open,true);
+  assert.equal(feedback.textContent,"Captions toggled.");
+  renderSmartSubtitles(at(C));assert.equal(dialog.open,false);  // somebody else's change still closes it
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(["node", "-"], input=harness + render + change + checks, text=True,
                    check=True, timeout=10)
 
 

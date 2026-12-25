@@ -339,6 +339,11 @@ for(const [id,label] of sources){
 assert.equal(coverageNote({unavailable_sources:["archive_texts"],partial_sources:["archive","webtorrent"]}),
   "Incomplete search: Internet Archive books unavailable. Other sources may have more results. Partial catalogue coverage: Internet Archive and WebTorrent. More candidates may exist.");
 assert.equal(coverageNote({unavailable_sources:"archive_texts",partial_sources:null}),"");
+assert.equal(coverageNote({indexer_coverage:"complete"}),"");
+assert.equal(coverageNote({indexer_coverage:"not_checked"}),"Enrolled local indexers not checked for this title.");
+assert.equal(coverageNote({indexer_coverage:"unavailable"}),"Enrolled local indexer checks unavailable.");
+assert.equal(coverageNote({indexer_coverage:"incomplete"}),"Enrolled local indexer checks incomplete.");
+assert.equal(coverageNote({indexer_coverage:"unknown"}),"");
 """
     subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
                    check=True, timeout=10)
