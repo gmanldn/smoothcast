@@ -4480,15 +4480,15 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="",corrected=null;
   const progressRows=new Map();
-  // #9183: one submission keeps checking the reviewed sources by itself. Bounded;
-  // stops when a pass finds nothing left or makes no progress (cooldown), and on any new search.
-  const harvestPassLimit=20,harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
+  // #9183: one submission keeps checking the reviewed sources by itself. Stops
+  // only when a pass finds nothing left or makes no progress (cooldown), and on any new search.
+  const harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
   const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
   let shownResults=[];
   function harvestOn(job,response){
     const harvest=response.harvest;
     const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
-    if((job.pass&&harvest&&!harvest.more)||(job.pass||0)>=harvestPassLimit||idle>harvestRetryLimit)return false;
+    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit)return false;
     setTimeout(()=>{
       if(job.generation!==generation||csrf!==job.session||busy||pending)return;
       pending={...job,pass:(job.pass||0)+1,idle};void drain();

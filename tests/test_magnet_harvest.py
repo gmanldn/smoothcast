@@ -469,3 +469,40 @@ def test_slow_torrent_reads_end_the_first_answer_early_and_partial(archive, monk
 
     assert len(first) == 4 and first.partial_sources == ("archive",)
     assert clock[0] == 1016  # no read starts in the last fifth
+
+
+def test_torrents_are_read_side_by_side_within_bounds(archive, monkeypatch):
+    archive.items = Archive(media=40, texts=20).items
+    quick, lock = archive.fetch, threading.Lock()
+    live, peak = [0], [0]
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        if "/download/" not in url:
+            return quick(launcher, curl, url, *args, **kwargs)
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        try:
+            time.sleep(0.02)
+            return quick(launcher, curl, url, *args, **kwargs)
+        finally:
+            with lock:
+                live[0] -= 1
+
+    monkeypatch.setattr(links, "_archive_fetch", fetch)
+
+    found = keep_searching(archive)
+
+    assert len(found) == 40 and not found.harvest["more"]
+    assert 2 <= peak[0] <= 2 * magnet_harvest.TORRENT_READS
+    assert live[0] == 0  # no read outlives its pass
+
+
+def test_a_dead_source_is_not_hammered_side_by_side(archive, monkeypatch):
+    archive.items = Archive(media=30).items
+    archive.broken = set(archive.items["media"])
+    session = magnet_harvest.Session(0)
+    found = magnet_harvest.archive_pass(links, session, "archive", "l", "c", "night", lambda: False,
+                                        time.monotonic() + 20)
+    assert not found and found.partial_sources == ("archive",)
+    assert sum("/download/" in url for url in archive.reads) == magnet_harvest.MAX_FAILED_IN_A_ROW
