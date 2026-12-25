@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover - optional browser dependency
 
 QUICK = "#dashboard #homePanel #playback #quickCastCard"
 OFFER = "#dashboard #homePanel #companionOffer"
-ACTIONS = ("uploadCastNow", "openLocalNow", "homeChooseScreen", "homeAddToggle", "identifyExternal")
+ACTIONS = ("uploadCastNow", "openLocalNow", "homeAddToggle", "homeChooseScreen", "identifyExternal")
 
 
 def _player() -> str:
@@ -153,7 +153,7 @@ BOXES = """() => {
   const box = (sel) => { const e = document.querySelector(sel); if (!e) return null;
     const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height, w: r.width}; };
   const all = (sel) => [...document.querySelectorAll(sel)].map((e) => { const r = e.getBoundingClientRect();
-    return {top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
+    return {id: e.id, top: r.top, left: r.left, right: r.right, h: r.height, w: r.width,\n      overflowX: e.scrollWidth-e.clientWidth, overflowY: e.scrollHeight-e.clientHeight}; });
   return {card: box('#quickCastCard'), heading: box('#playbackHeading'), title: box('#title'), player: box('#playback'), nav: box('#dashboard > nav a'),
           transport: box('#playback .np-transport'), fine: box('#npFine'), actions: all('#quickCastCard .actions>*'),
           offer: box('#companionOffer'), offerHeading: box('#companionOffer h2'), offerCopy: box('#companionOffer p'),
@@ -184,6 +184,7 @@ def test_wide_live_pane_shows_cast_and_add_in_one_row_above_the_title(browser, m
     assert card["top"] < m["title"]["top"] < m["transport"]["top"]
     assert card["top"] - m["player"]["top"] < 70  # directly under the Now Playing heading
     assert len(actions) == 5 and len({round(a["top"]) for a in actions}) == 1  # one row
+    assert tuple(a["id"] for a in sorted(actions, key=lambda a: (round(a["top"]), a["left"]))) == ACTIONS
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1
     assert abs(card["left"] - actions[0]["left"]) <= 1 and abs(card["right"] - actions[-1]["right"]) <= 1
     # The wide nav is a rail whose items are taller than a button: the five actions only
@@ -205,6 +206,7 @@ def test_phone_live_pane_keeps_transport_first_and_pairs_the_actions(browser, mo
     actions = m["actions"]
     assert m["title"]["top"] < m["transport"]["top"] < m["card"]["top"]  # play/pause stays on the first screen
     assert m["card"]["bottom"] <= m["fine"]["top"] + 1  # options and diagnostics still close the card
+    assert tuple(a["id"] for a in sorted(actions, key=lambda a: (round(a["top"]), a["left"]))) == ACTIONS
     assert m["heading"]["bottom"] <= actions[0]["top"] + 1  # label above the grid
     assert round(actions[0]["top"]) == round(actions[1]["top"]) < round(actions[2]["top"]) == round(actions[3]["top"])
     assert round(actions[0]["left"]) == round(actions[2]["left"]) < round(actions[1]["left"]) == round(actions[3]["left"])

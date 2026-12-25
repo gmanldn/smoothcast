@@ -476,13 +476,13 @@ def _eq_plot() -> str:
         '<div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
-        'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
+        'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, before the safety limiter">'
         f'<g id="audioEqAxis-full"><path class="audio-tone-grid" d="{grid}"/>'
         f'<g class="audio-dial-scale">{marks}</g></g>{"".join(zoom_axes)}'
         f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}'
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
         f'<g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
-        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
+        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · limiter guards clipping</span></div>'
         '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
         'Pass filters move horizontally only in gain mode. Q drag changes bandwidth/resonance. '
         'Use the band fields for keyboard entry or Q.</small></div>')
@@ -894,9 +894,9 @@ SCRIPT = r"""<script>
       span=span**(1/8);
     }
     const boost=Math.max(0,best,...bands.filter(b=>gained(b[0])).map(b=>b[2]));
-    const scaled=boost*10,base=Math.floor(scaled),fraction=scaled-base;
+    const excess=Math.max(0,boost-12),scaled=excess*10,base=Math.floor(scaled),fraction=scaled-base;
     const rounded=Math.abs(fraction-.5)<1e-10?base+(base%2):Math.round(scaled);
-    const preamp=boost>=.05?-rounded/10:0;
+    const preamp=excess>=.05?-rounded/10:0;
     return {db:freqs.map(f=>preamp+sectionDb(f)),preamp};
   }
   // EQ_RESPONSE_END
