@@ -42,6 +42,7 @@ class Session:
 class TV:
     def __init__(self):
         self.content, self.stops, self.lands, self.reads = None, [], None, 0
+        self.refuse = 0  # this many STOPs are refused
 
     def info(self, device, **kwargs):
         self.reads += 1
@@ -51,6 +52,9 @@ class TV:
 
     def command(self, device, *args, **kwargs):
         self.stops.append(self.content)
+        if self.refuse:
+            self.refuse -= 1
+            return False, ""
         self.content = None
         return True, ""
 
@@ -259,3 +263,84 @@ def test_closing_after_stop_ends_the_watch_within_the_budget(rig, monkeypatch):
     assert owner.handle("stop", {})["accepted"]
     owner.begin_shutdown()
     assert owner._load_idle.wait(3.0) and rig.tv.stops == [OLD]
+
+
+def _fail_before_offer(rig, monkeypatch):
+    def unreadable(path, **kwargs):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(cast_receiver_port.streamer, "ffprobe", unreadable)
+
+
+def test_a_load_that_fails_before_it_is_offered_leaves_the_late_watch_running(rig, monkeypatch):
+    _given_up_before_the_load_landed(rig)
+    _fail_before_offer(rig, monkeypatch)
+    assert rig.load("broken.mp4") is False
+    rig.tv.content = NEW
+    assert _until(lambda: rig.tv.stops == [OLD, NEW]) and rig.tv.content is None
+
+
+def test_a_play_after_stop_that_cannot_prepare_still_stops_the_withdrawn_film(rig, monkeypatch):
+    owner, _later = _owner_mid_reload(rig, monkeypatch)
+    _fail_before_offer(rig, monkeypatch)
+    assert owner.handle("stop", {})["accepted"]
+    assert owner.handle("play", {"media": "/tmp/c.mkv"})["accepted"]
+    assert owner._load_idle.wait(5.0)
+    rig.tv.content = NEW
+    assert _until(lambda: rig.tv.stops == [OLD, NEW]) and rig.tv.content is None
+
+
+def test_a_refused_stop_of_the_landed_load_is_retried_by_the_stop_itself(rig, monkeypatch):
+    rig.playing()
+    rig.withdraw(1)
+    rig.tv.refuse = 1
+    assert rig.port.stop() is True
+    assert rig.tv.content is None and rig.tv.stops[-2:] == [NEW, NEW]
+
+
+def _late_landing_refused(rig, monkeypatch, refusals):
+    monkeypatch.setattr(withdrawn_stop, "LATE", 0.5)
+    reports = []
+    rig.port.stop_unconfirmed = lambda: reports.append(True)
+    _given_up_before_the_load_landed(rig)
+    rig.tv.refuse = refusals
+    rig.tv.content = NEW
+    return reports
+
+
+def test_a_refused_late_stop_is_retried_and_an_accepted_one_is_not_reported(rig, monkeypatch):
+    reports = _late_landing_refused(rig, monkeypatch, 1)
+    assert _watch_ended()
+    assert rig.tv.stops == [OLD, NEW, NEW] and rig.tv.content is None and reports == []
+
+
+def test_a_late_stop_refused_for_the_whole_window_is_reported_once(rig, monkeypatch):
+    reports = _late_landing_refused(rig, monkeypatch, 10_000)
+    assert _watch_ended()
+    assert len(rig.tv.stops) > 2 and reports == [True]
+
+
+@pytest.mark.parametrize("then", ["other", "load"])
+def test_a_refused_late_stop_never_follows_onto_other_or_newer_content(rig, monkeypatch, then):
+    reports = _late_landing_refused(rig, monkeypatch, 10_000)
+    assert _until(lambda: len(rig.tv.stops) > 1)
+    later = "http://host:1/later.m3u8"
+    if then == "load":
+        rig.port._session_factory = lambda: Session(later, None)
+        assert rig.load("later.mp4")
+    rig.tv.content = OTHER if then == "other" else later
+    stops = len(rig.tv.stops)
+    assert _watch_ended()
+    assert len(rig.tv.stops) == stops and reports == []
+
+
+def test_the_owner_says_when_the_tv_never_confirmed_a_withdrawn_stop(rig, monkeypatch):
+    monkeypatch.setattr(withdrawn_stop, "LATE", 0.5)
+    owner, _later = _owner_mid_reload(rig, monkeypatch)
+    monkeypatch.setattr(withdrawn_stop, "SETTLE", 0.1)
+    assert owner.handle("stop", {})["accepted"]
+    assert owner._load_idle.wait(5.0)
+    rig.tv.refuse = 10_000
+    rig.tv.content = NEW
+    assert _watch_ended()
+    assert "did not confirm Stop" in owner.snapshot()["last_error"]
