@@ -20,6 +20,7 @@ from torznab_enrollment import MAX_ENDPOINTS, Registry
 from torznab_transport import LocalEndpoint, RequestFailed
 
 ACTIONS = ("enrol", "rotate", "enable", "disable", "remove", "test")
+UNVERIFIED_ACTIONS = ("unverified", "search")   # the opt-in switch and its host-only results
 SERVICES = ("prowlarr", "jackett", "torznab")   # "torznab": any other app at /<name>/api
 DEFAULT_PORTS = {"prowlarr": 9696, "jackett": 9117}
 TEST_SECONDS = 4.0
@@ -39,7 +40,8 @@ def snapshot(registry: Registry | None = None) -> dict:
         return {"available": False, "endpoints": [], "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS,
                 "problem": "The private indexer list on this computer could not be read safely, "
                            "so no indexer is used. Check that only your account can open it."}
-    return {"available": True, "show_unverified": registry.show_unverified(), "endpoints": rows, "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS}
+    opted = {"show_unverified": True} if registry.show_unverified() else {}  # absent means off
+    return {"available": True, **opted, "endpoints": rows, "limit": MAX_ENDPOINTS, "ports": DEFAULT_PORTS}
 
 
 _FIELDS = frozenset(("action", "service", "indexer", "port", "api_key"))

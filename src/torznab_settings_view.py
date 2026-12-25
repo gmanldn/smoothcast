@@ -36,7 +36,7 @@ _HTML = r"""
 <ul class="torznab-facts">
 <li><strong>What Torznab is.</strong> A standard search address that indexer apps offer. An app asks it a question and gets back a list with each torrent's fingerprint, size and how many people are sharing it.</li>
 <li><strong>What SmoothCast asks.</strong> First what the indexer can do (its search types, categories and page size), then a plain text search for what you typed in Find, up to 150 results.</li>
-<li><strong>What SmoothCast does with the answer.</strong> It keeps results whose fingerprint matches a title in the catalogues ticked below. Other results are shown only if you turn on unverified results, only to you, marked unverified and with rights not checked. SmoothCast never downloads one by itself, and the indexer's links are never followed.</li>
+<li><strong>What SmoothCast does with the answer.</strong> It keeps results whose fingerprint matches a title in the catalogues ticked below. Other results are shown only if you turn on unverified results, only to you, marked unverified and with rights not checked. SmoothCast never downloads one by itself, and its links are never followed.</li>
 <li><strong>What Test connection tells you.</strong> Whether the app answered, whether it accepted the key, and what the indexer offers. It runs only when you press it.</li>
 <li><strong>Turning one off.</strong> Off keeps the indexer and its key but stops asking it. Remove deletes both.</li>
 <li><strong>Apps in Docker or on another machine.</strong> SmoothCast asks this computer only. Publish the app's port to this computer and use that port. An app that can only be reached on another machine cannot be connected.</li>

@@ -78,7 +78,7 @@ def search(registry, q="home video"):
 
 def test_off_by_default_contacts_nothing(tmp_path, indexer):
     registry = enrolled(tmp_path, indexer["port"])
-    assert torznab_settings.snapshot(registry)["show_unverified"] is False
+    assert "show_unverified" not in torznab_settings.snapshot(registry)
     assert search(registry) == {"enabled": False, "unverified": [], "complete": True}
     assert indexer["paths"] == []
 
