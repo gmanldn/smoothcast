@@ -140,6 +140,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._loaded_media: streamer.MediaInfo | None = None
         self._youtube_item: str | None = None
         self._youtube_session: tuple[str, str, str] | None = None
+        self._left_for_file = False  # ``_left_youtube`` was left by a file LOAD of ours: not a takeover
         self._native_unconfirmed = False
         self._youtube_captions = False
         self.clock = headless_position.StreamClock()  # source position of the current stream
