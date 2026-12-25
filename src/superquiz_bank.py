@@ -14,7 +14,6 @@ with something a home media player can carry:
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
@@ -22,11 +21,12 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
 
+import store
 import superquiz_fetch
 import superquiz_providers as providers
 
-CAP = 20_000
-TRIM = 2_000
+CAP = 10_000
+TRIM = 1_000
 REFILL_DEADLINE = 45.0
 LANE_SECONDS = 8.0
 MIN_INTERVAL = 30.0          # while the bank is small
@@ -34,19 +34,13 @@ SETTLED_INTERVAL = 600.0     # once it holds SETTLED questions
 SETTLED = 1_500
 FULL_INTERVAL = 6 * 3600.0
 BACKOFF_FIRST, BACKOFF_MAX = 300.0, 6 * 3600.0
-FILE, SETTINGS = "question_bank.jsonl", "settings.json"
+FILE, SETTINGS = "question_bank.json", "settings.json"
 Signature = tuple[str, str, str]
 
 
 def signature(question: dict[str, object]) -> Signature:
     return (str(question.get("question", "")).strip().casefold(), str(question.get("answer", "")).strip().casefold(),
             str(question.get("category", "General")).strip().casefold())
-
-
-def _write(path: Path, text: str) -> None:
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(text, encoding="utf-8")
-    os.replace(temporary, path)
 
 
 class Bank:
@@ -64,24 +58,22 @@ class Bank:
             lane.key: {"state": "idle", "added": 0, "retry_at": 0.0, "wait": 0.0, "note": ""} for lane in lanes}
         self._load()
 
-    # ---- disk ---------------------------------------------------------------------------
-    def _load(self) -> None:
+    # ---- disk (atomic, owner-only records through the shared Store) ----------------------
+    def _store(self, name: str) -> Optional[store.Store]:
         if self._dir is None:
-            return
+            return None
         try:
-            settings = json.loads((self._dir / SETTINGS).read_text(encoding="utf-8"))
-            self._online = bool(settings.get("online", True)) if isinstance(settings, dict) else True
-        except (OSError, ValueError):
-            pass
-        try:
-            lines = (self._dir / FILE).read_text(encoding="utf-8").splitlines()
+            self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         except OSError:
-            return
-        for line in lines[-CAP:]:
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
+            return None
+        return store.Store(self._dir / name)
+
+    def _load(self) -> None:
+        settings, saved = self._store(SETTINGS), self._store(FILE)
+        if settings is not None:
+            self._online = settings.read().get("online", True) is not False
+        entries = saved.read().get("questions") if saved is not None else None
+        for entry in (entries if isinstance(entries, list) else [])[-CAP:]:
             question = providers.clean(entry, str(entry.get("source", "Online")) if isinstance(entry, dict) else "")
             if question is None:
                 continue
@@ -93,28 +85,11 @@ class Bank:
             if mark not in self._seen:
                 self._seen.add(mark)
                 self._questions.append(question)
-        if len(lines) > CAP:
-            self._rewrite_locked()
 
-    def _rewrite_locked(self) -> None:
-        if self._dir is None:
-            return
-        try:
-            self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            _write(self._dir / FILE, "".join(json.dumps(q, ensure_ascii=True, sort_keys=True) + "\n"
-                                             for q in self._questions))
-        except OSError:
-            pass   # the bank still works from memory; the next top-up tries the disk again
-
-    def _append_locked(self, fresh: list[dict[str, object]]) -> None:
-        if self._dir is None or not fresh:
-            return
-        try:
-            self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with open(self._dir / FILE, "a", encoding="utf-8") as handle:
-                handle.writelines(json.dumps(q, ensure_ascii=True, sort_keys=True) + "\n" for q in fresh)
-        except OSError:
-            pass
+    def _save_locked(self) -> None:
+        saved = self._store(FILE)
+        if saved is not None:
+            saved.write({"questions": self._questions})   # a failed write leaves the old file; memory still serves
 
     # ---- contents -----------------------------------------------------------------------
     def add(self, questions: list[dict[str, object]]) -> int:
@@ -130,9 +105,8 @@ class Bank:
                 drop = self._questions[:len(self._questions) - CAP + TRIM]
                 self._questions = self._questions[len(drop):]
                 self._seen -= {signature(q) for q in drop}
-                self._rewrite_locked()
-            else:
-                self._append_locked(fresh)
+            if fresh:
+                self._save_locked()
             return len(fresh)
 
     def size(self) -> int:
@@ -165,13 +139,9 @@ class Bank:
     def set_online(self, value: bool) -> None:
         with self._lock:
             self._online = bool(value)
-            if self._dir is None:
-                return
-            try:
-                self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                _write(self._dir / SETTINGS, json.dumps({"online": self._online}))
-            except OSError:
-                pass
+            settings = self._store(SETTINGS)
+            if settings is not None:
+                settings.write({"online": self._online})
 
     # ---- top-up -------------------------------------------------------------------------
     def _can_fetch(self) -> bool:

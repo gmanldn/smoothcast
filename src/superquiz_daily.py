@@ -8,13 +8,12 @@ best entry per name, and only today's and yesterday's boards are kept.
 from __future__ import annotations
 
 import datetime
-import json
-import os
 import random
 import threading
 from pathlib import Path
 from typing import Callable, Optional
 
+import store
 import superquiz_catalogue
 
 LENGTH = 10
@@ -43,14 +42,13 @@ class Board:
         self._dir, self._today = directory, today
         self._lock = threading.Lock()
         self._days: dict[str, list[dict[str, object]]] = {}
-        if directory is not None:
-            try:
-                stored = json.loads((directory / FILE).read_text(encoding="utf-8"))
-                if isinstance(stored, dict):
-                    self._days = {str(day): [e for e in entries if isinstance(e, dict)][:MAX_ENTRIES]
-                                  for day, entries in stored.items() if isinstance(entries, list)}
-            except (OSError, ValueError):
-                pass
+        stored = self._store().read().get("days") if directory is not None else None
+        if isinstance(stored, dict):
+            self._days = {str(day): [e for e in entries if isinstance(e, dict)][:MAX_ENTRIES]
+                          for day, entries in stored.items() if isinstance(entries, list)}
+
+    def _store(self) -> store.Store:
+        return store.Store(self._dir / FILE)   # type: ignore[operator]
 
     def day(self) -> str:
         return self._today().isoformat()
@@ -85,9 +83,7 @@ class Board:
             if self._dir is not None:
                 try:
                     self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    temporary = self._dir / (FILE + ".tmp")
-                    temporary.write_text(json.dumps(self._days), encoding="utf-8")
-                    os.replace(temporary, self._dir / FILE)
+                    self._store().write({"days": self._days})
                 except OSError:
-                    pass
+                    pass   # the board still works for this run
             return [dict(entry) for entry in entries]

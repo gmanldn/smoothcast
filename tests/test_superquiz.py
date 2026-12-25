@@ -310,9 +310,12 @@ def test_bank_tops_up_backs_off_failed_sources_and_serves_decks_without_waiting(
 def test_bank_survives_restart_keeps_to_its_cap_and_ignores_a_damaged_file(tmp_path, monkeypatch):
     bank = _bank(tmp_path)
     bank.request_refill()
-    (tmp_path / superquiz_bank.FILE).open("a", encoding="utf-8").write("not json\n{\"question\": 5}\n")
     again = superquiz_bank.Bank(tmp_path)
     assert again.size() == 6 and again.all("Science")[0]["source"] == "Open Trivia DB"
+    (tmp_path / superquiz_bank.FILE).write_text("{ torn", encoding="utf-8")
+    assert superquiz_bank.Bank(tmp_path).size() == 0          # a damaged file reads as empty, never an error
+    (tmp_path / superquiz_bank.FILE).write_text(json.dumps({"_schema": 1, "questions": [5, {"question": 5}, "x"]}), encoding="utf-8")
+    assert superquiz_bank.Bank(tmp_path).size() == 0
     monkeypatch.setattr(superquiz_bank, "CAP", 10)
     monkeypatch.setattr(superquiz_bank, "TRIM", 4)
     small = superquiz_bank.Bank(None)
@@ -437,7 +440,7 @@ def test_daily_ten_is_the_same_for_everyone_and_the_house_board_is_bounded(rig, 
     kept.submit("Ada", 100, 1)
     day[0] = datetime.date(2026, 12, 28)
     kept.submit("Ada", 200, 2)
-    stored = json.loads((tmp_path / superquiz_daily.FILE).read_text(encoding="utf-8"))
+    stored = json.loads((tmp_path / superquiz_daily.FILE).read_text(encoding="utf-8"))["days"]
     assert list(stored) == ["2026-12-28"] and superquiz_daily.Board(tmp_path, today=lambda: day[0]).scores()[0]["score"] == 200
 
 
