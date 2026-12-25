@@ -129,8 +129,10 @@ class ErrorLog:
             # Uncaught exception hooks run outside an except block: sys.exc_info()
             # is empty there. The explicit tuple is the authoritative traceback.
             details = exc_info if isinstance(exc_info, tuple) else sys.exc_info()
-            detail = "".join(traceback.format_exception(*details))
-            message = f"{message}\n{detail}"
+            if details[0] is None:  # no active exception: not "NoneType: None"
+                exc_info = False
+            else:
+                message = f"{message}\n{''.join(traceback.format_exception(*details))}"
         # Non-UTF-8 filenames arrive as lone surrogates; never let logging raise.
         message = message.encode("utf-8", "backslashreplace").decode("utf-8")
         if os.environ.get(FORMAT_ENV, "").strip().lower() == "jsonl":
