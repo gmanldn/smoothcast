@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+import task_runtime
 from torznab_transport import LocalEndpoint
 
 KEY = "x" * 32
@@ -203,3 +204,37 @@ def test_revocation_interrupts_buffered_protocol_reads(phase):
             stop.set()
             worker.join(timeout=4)
         assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("closed_before", [True, False])
+def test_read_guard_is_owned_by_the_task_runtime(monkeypatch, closed_before):
+    runtime = task_runtime.Runtime()
+    monkeypatch.setattr(task_runtime, "shared", lambda: runtime)
+    interrupted = threading.Event()
+
+    class Wire:
+        def settimeout(self, _):
+            pass
+
+        def shutdown(self, _):
+            interrupted.set()
+
+    class Guarded(Connection):
+        sock = Wire()
+
+        def getresponse(self):
+            assert runtime.daemon_count == 1
+            runtime.shutdown(0)
+            assert interrupted.wait(2), "runtime shutdown must interrupt the read"
+            raise OSError("interrupted")
+
+    conn = Guarded(Reply(200, b""))
+    if closed_before:
+        runtime.shutdown(0)
+    with pytest.raises(OSError, match="^Local Torznab request failed$"):
+        LocalEndpoint("prowlarr", "7", 9696, KEY).fetch(
+            {"t": "caps"}, 100, lambda: False, time.monotonic() + 30,
+            connection=lambda *a, **k: conn)
+    assert conn.closed
+    assert bool(conn.requests) is not closed_before
+    assert runtime.daemon_count == 0
