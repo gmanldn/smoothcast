@@ -79,7 +79,8 @@ def test_every_cast_setting_has_a_written_use_case_and_keeps_default_and_timing(
 
 
 def test_the_settings_mirror_script_is_untouched_and_the_tools_only_save_through_the_owner_path():
-    assert HTML.endswith(video.SCRIPT + tools.SCRIPT)
+    import portal_video_scopes
+    assert HTML.endswith(video.SCRIPT + tools.SCRIPT + portal_video_scopes.SCRIPT)
     script = tools.SCRIPT
     assert "fetch(" not in script and "post(" not in script and "saveHostSetting" not in script
     assert script.count("window.scSavePictureDefaults(") == 1

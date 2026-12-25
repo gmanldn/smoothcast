@@ -12,6 +12,7 @@ from html import escape
 from typing import cast
 
 import portal_video_guide as guide
+import portal_video_scopes as scopes
 import portal_video_tools as tools
 import settings_catalog
 
@@ -203,6 +204,7 @@ def _local_console() -> str:
         for key, label in (("neutral", "Original"), ("cinema", "Cinema"), ("vivid", "Vivid"), ("night", "Night"), ("mono", "Mono")))
     screen = (
         tools.group_open("videoGroupScreen", "videoLocalHeading") + tools.monitor_html()
+        + scopes.monitor_extras_html()
         + '<p id="videoLocalStats" class="video-status">Start Play Locally in Live to enable picture controls.</p>'
         '<div class="video-tools" aria-label="Local picture presets">' + looks + '</div>'
         f'<div class="video-local-grid">{sliders}'
@@ -241,13 +243,13 @@ def _local_console() -> str:
         f'<button id="videoLocalForward" type="button" class="secondary" disabled title="{tip("videoLocalForward")}">+10 s</button></div>'
         '<div class="video-local-grid"><label for="videoLocalRate">Playback speed'
         f'<select id="videoLocalRate" disabled title="{tip("videoLocalRate")}">'
-        '</select></label></div>' + tools.capture_tools_html() + '</section>')
+        '</select></label></div>' + tools.capture_tools_html() + scopes.scopes_html() + '</section>')
     return screen + inspect
 
 
 def panel_html() -> str:
     """Render Video controls from the host catalogue, with one real source of truth."""
-    return STYLE + tools.STYLE + (
+    return STYLE + tools.STYLE + scopes.STYLE + (
         '<section id="videoPanel" aria-labelledby="videoHeading">'
         '<div class="room-heading"><h2 id="videoHeading" class="pane-title" tabindex="-1">Video</h2></div>'
         '<p class="section-desc">Picture tools for this screen, then everything that shapes the Cast. '
@@ -266,7 +268,7 @@ def panel_html() -> str:
         + "".join(_group(gid, keys) for gid, keys in VIDEO_GROUPS[1:])
         + '<small id="videoSettingsStatus" class="video-state" role="status" aria-live="polite">'
         'Open this page on the SmoothCast computer to change video settings.</small></section>'
-    ) + SCRIPT + tools.SCRIPT
+    ) + SCRIPT + tools.SCRIPT + scopes.SCRIPT
 
 
 SCRIPT = r"""<script>

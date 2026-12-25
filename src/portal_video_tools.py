@@ -273,6 +273,9 @@ SCRIPT = r"""<script>
   const canvas=get("videoMonitor"),hint=get("videoMonitorHint"),monitorPlay=get("videoMonitorPlay"),split=get("videoSplit");
   const ctx=canvas&&canvas.getContext?canvas.getContext("2d"):null;
   let raf=0,splitOn=false,sized="";
+  const splitSlider=get("videoSplitAt");
+  const splitAt=()=>{const v=Number(splitSlider?.value);return Number.isFinite(v)&&v>=10&&v<=90?v/100:0.5};
+  splitSlider?.addEventListener("input",()=>kick());
   function drawFrame(filter,changed,from,to){
     const W=canvas.width,H=canvas.height;
     ctx.save();ctx.beginPath();ctx.rect(from*W,0,(to-from)*W,H);ctx.clip();
@@ -292,7 +295,7 @@ SCRIPT = r"""<script>
     if(view.guide==="thirds")for(const t of [1/3,2/3]){line(t,0,t,1);line(0,t,1,t)}
     else if(view.guide==="centre"){line(.5,0,.5,1);line(0,.5,1,.5)}
     else if(view.guide==="safe")ctx.strokeRect(.05*W,.05*H,.9*W,.9*H);
-    if(splitOn){ctx.strokeStyle="rgba(255,255,255,.9)";line(.5,0,.5,1)}
+    if(splitOn){ctx.strokeStyle="rgba(255,255,255,.9)";line(splitAt(),0,splitAt(),1)}
     ctx.restore();
   }
   function draw(){
@@ -304,9 +307,10 @@ SCRIPT = r"""<script>
     const look=comparing?comparing.filter:video.style.filter;
     try{
       if(comparing)drawFrame("none",false,0,1);
-      else if(splitOn){drawFrame("none",false,0,.5);drawFrame(look,true,.5,1)}
+      else if(splitOn){drawFrame("none",false,0,splitAt());drawFrame(look,true,splitAt(),1)}
       else drawFrame(look,true,0,1);
       drawGuides();
+      window.scVideoMonitorOverlay?.(ctx,canvas);   // clipping stripes from portal_video_scopes
     }catch(_error){/* a frame that cannot be drawn is skipped */}
     if(!video.paused&&!video.ended)kick();
   }
