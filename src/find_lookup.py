@@ -143,9 +143,9 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
             found = live(name, stopped, deadline)
             if cancelled():
                 return []
-            if isinstance(found, list) and not stopped():
+            if isinstance(found, list) and (not stopped() or isinstance(found, MetadataMatches)):
                 harvest = getattr(cached, "harvest", None)
-                if callable(harvest):
+                if callable(harvest) and not stopped():
                     harvest(name, found, stopped)
                 if cancelled():
                     return []
@@ -161,7 +161,7 @@ def with_live_fallback(cached, live, cancelled, *, broad=False):
 
 # Bound queued plus running work, including after a caller's deadline. A
 # stalled DNS or provider must not create an unbounded backlog.
-_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact")}
+_KIND_SLOTS = {kind: threading.BoundedSemaphore(2) for kind in (*_FIND_KINDS, "film_exact", "film_tmdb")}
 
 
 def _exact_film(name, fetch, cancelled):
@@ -244,7 +244,7 @@ def publish_early(lookup, classify, publish, enrich=None):
     return once, finish
 
 
-def live_candidates(name, fetch, cancelled, deadline):
+def live_candidates(name, fetch, cancelled, deadline, *, extra_films=None):
     """Fan out independent metadata lanes; only publish completed observations."""
     runtime = task_runtime.shared()
     scope = runtime.scope(deadline=max(0.0, deadline - time.monotonic()))
@@ -261,6 +261,9 @@ def live_candidates(name, fetch, cancelled, deadline):
 
             if stopped():
                 return [], "not_searched"
+            if kind == "film_tmdb":
+                found = extra_films(name, stopped, deadline)
+                return (found, "searched") if isinstance(found, list) and not stopped() else ([], "unavailable")
             succeeded = failed = False
 
             def observed_fetch(url):
@@ -294,7 +297,8 @@ def live_candidates(name, fetch, cancelled, deadline):
             # A blocked storefront must not occupy the independent exact
             # identity slot. Both pools have bounded admission and the same
             # absolute request deadline.
-            future = runtime.submit("catalogue" if kind == "film_exact" else "find_metadata", scope, work)
+            future = runtime.submit({"film_exact": "catalogue", "film_tmdb": "network"}.get(
+                kind, "find_metadata"), scope, work)
             if future is not None:
                 future.add_done_callback(lambda _: slot.release())
             return future
@@ -313,6 +317,10 @@ def live_candidates(name, fetch, cancelled, deadline):
                 future = submit("film_exact")
                 if future is not None:
                     futures["film_exact"] = future
+        if callable(extra_films):
+            future = submit("film_tmdb")
+            if future is not None:
+                futures["film_tmdb"] = future
         # Reserve a small return margin within the caller's absolute budget.
         done, _ = wait(futures.values(), timeout=max(0.0, deadline - time.monotonic() - 0.1))
         if cancelled():
@@ -335,6 +343,7 @@ def live_candidates(name, fetch, cancelled, deadline):
             found, status = observation(kind)
             if kind == "film":
                 found, status = _merge_film_observations((found, status), observation("film_exact"))
+                found, status = _merge_film_observations((found, status), observation("film_tmdb"))
             coverage[kind] = status
             rows.extend(found[:20])
         return MetadataMatches(rows, coverage)
