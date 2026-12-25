@@ -41,17 +41,22 @@ def watch_url(video: str) -> str:
     return "https://www.youtube.com/watch?v=" + video
 
 
+def shown_video(info: dict) -> str:
+    """The id or address the app reports as loaded; empty when it reports none."""
+    content = info.get("content_id")
+    if not isinstance(content, str):
+        return ""
+    for prefix in ("https://www.youtube.com/watch?v=", "https://youtu.be/"):
+        if content.startswith(prefix):
+            return content[len(prefix):]
+    return content
+
+
 def session(info: dict | None) -> tuple[str, str, str] | None:
     """Require exact video AND both receiver/media session identities."""
     if not info or info.get("app_id") != APP:
         return None
-    content = info.get("content_id")
-    if not isinstance(content, str):
-        return None
-    for prefix in ("https://www.youtube.com/watch?v=", "https://youtu.be/"):
-        if content.startswith(prefix):
-            content = content[len(prefix):]
-            break
+    content = shown_video(info)
     receiver, media = info.get("receiver_session_id"), info.get("media_session_id")
     if (not VIDEO.fullmatch(content) or not isinstance(receiver, str) or not receiver
             or type(media) not in (int, str) or not str(media)):
@@ -166,85 +171,3 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
     if worker.is_alive():
         return CAPTIONS_UNCONFIRMED
     return CAPTIONS_FAILED if failed else CAPTIONS_SENT
-
-
-END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
-SLACK = 3.0
-# Without a catalogue length, a clip this short is taken for an advert: unskippable
-# ones run 30 s at most, and advancing on one would cut off the video behind it.
-ADVERT_CEILING = 60.0
-# A TV length this close to the catalogue's is the video itself, listed a little off.
-LENGTH_DRIFT = 0.15
-
-
-def _seconds(value: object) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 1e9:
-        return None
-    return float(value)
-
-
-class Playhead:
-    """Where our own video has got to, to tell the app's up-next from a person's pick.
-
-    The app reports an advert under the video's own id with the advert's length, so
-    the video has ended only at the end of a length credibly its own: one close to
-    the catalogue's, or with no catalogue length one longer than an advert."""
-
-    def __init__(self, clock=time.monotonic) -> None:
-        self.clock = clock
-        self.known = self.length = self.clip = self.position = self._seen = None
-        self._at, self._playing = 0.0, False
-
-    def note(self, seconds: float) -> None:
-        self.known = _seconds(seconds) or self.known
-
-    def _now_at(self) -> float | None:
-        if self.position is None or not self._playing:
-            return self.position
-        return self.position + max(0.0, self.clock() - self._at)
-
-    def _own(self, length: float) -> bool:
-        if not self.known:
-            return length > ADVERT_CEILING
-        drift = abs(length - self.known)
-        return drift <= SLACK or (length > ADVERT_CEILING and drift <= self.known * LENGTH_DRIFT)
-
-    def short_clip(self, info: dict) -> bool:
-        """No catalogue length, and too short to tell from an advert."""
-        length = _seconds(info.get("duration")) or self.clip
-        return bool(not self.known and length and length <= ADVERT_CEILING)
-
-    def advert(self, info: dict) -> bool:
-        """This status's length is not the video's."""
-        length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
-        if length is None or (position is not None and position > length + SLACK):
-            return False  # no length, or one that playback has already passed
-        if self.known:
-            return not self._own(length)
-        reached = self._now_at()  # without a catalogue length only a mid-roll is certain
-        return bool(self.length and length < self.length - SLACK
-                    and reached is not None and reached > length + SLACK)
-
-    def observe(self, info: dict) -> None:
-        position, state = _seconds(info.get("current_time")), info.get("player_state")
-        stamp = info.get("status_stamp")
-        if stamp is not None:  # a redelivered status says nothing new
-            if (stamp, position, state) == self._seen:
-                return
-            self._seen = (stamp, position, state)
-        reached = self._now_at()
-        self.clip = _seconds(info.get("duration")) or self.clip
-        if self.advert(info):
-            self.position, self._playing = reached, False  # the video is waiting
-            return
-        self.length = _seconds(info.get("duration")) or self.length
-        if position is None or (state == "BUFFERING" and reached is not None and position < reached):
-            position = reached  # a buffering app briefly reports zero
-        self.position = position
-        self._at, self._playing = self.clock(), state == "PLAYING"
-
-    def ended(self) -> bool:
-        reached = self._now_at()
-        # The TV's own length beats a catalogue that is a little off or missing.
-        end = self.length if self.length and self._own(self.length) else self.known
-        return bool(end and reached is not None and reached >= end - END_WINDOW)

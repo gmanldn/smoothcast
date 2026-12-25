@@ -31,6 +31,8 @@ class CastReceiverAudioMixin:
         _session: Any
         _cfg: dict
         _audio_settings: Any
+        _device: str
+        _own_backend: Any
 
     def _remember_sound(self, media: str, info, cfg: dict) -> None:
         audio_only = getattr(info, "is_audio_only", False) is True
@@ -50,6 +52,23 @@ class CastReceiverAudioMixin:
             return encoder_sound(cfg, loaded[1]) != loaded[2]
         except Exception:  # noqa: BLE001 - unreadable settings never restart a cast
             return False
+
+    def live_state(self, media: str) -> str | None:
+        """A fresh TV read before an unasked restart. "PLAYING" or "PAUSED" while the TV is
+        on our stream, "" when it has left it, None when that cannot be told."""
+        url = getattr(getattr(self._session, "state", None), "stream_url", None)
+        if not url:
+            return None
+        try:
+            info = self._own_backend("info")(self._device, timeout=2)
+        except Exception:  # noqa: BLE001 - an unreadable TV is left alone
+            return None
+        if not info:
+            return None
+        content, state = info.get("content_id"), castctl.player_state(info)
+        if (content and content != url) or state == "IDLE":
+            return ""
+        return state if content and state in ("PLAYING", "PAUSED") else None
 
     def set_volume(self, level: float) -> bool:
         """``level`` is the local API's 0..1; castctl and its backends take a whole percent."""
