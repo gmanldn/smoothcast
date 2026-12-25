@@ -12,13 +12,17 @@ import threading
 import time
 
 import error_log
+import task_runtime
 
 APP = "233637DE"
 VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
-CAPTION_WAIT = 3.0  # under the page's 4 s command budget
+CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
+# Captions outcomes. The TV sends no receipt, so "sent" only means the lounge took it.
+CAPTIONS_SENT, CAPTIONS_UNCONFIRMED, CAPTIONS_FAILED, CAPTIONS_BUSY = "sent", "unconfirmed", "failed", "busy"
+_captions_in_flight = threading.Lock()  # a late older request must not undo a newer one
 
 
 def item(video: str) -> str:
@@ -110,6 +114,8 @@ def _send_captions(cast, video: str, language: str) -> None:
     cast.register_handler(controller)
     try:
         controller.start_session_if_none()
+        if not controller._screen_id:  # PyChromecast only logs its 10 s screen ID timeout
+            raise TimeoutError("The YouTube app did not give a screen ID")
         session = controller._session
         session._start_session()  # joins the playing session; never replaces its queue
         data = session._format_session_params(
@@ -123,15 +129,18 @@ def _send_captions(cast, video: str, language: str) -> None:
         cast.unregister_handler(controller)
 
 
-def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> bool:
-    """True when the request left without an error; the TV sends no caption receipt.
+def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> str:
+    """Send one captions request and say what is known about it after ``timeout``.
 
-    The request runs off the caller so a slow lounge cannot hold the room: one still
-    running after ``timeout`` is reported as sent, a failed one as refused.
+    The request runs off the caller so a slow lounge cannot hold the room. One still
+    running is "unconfirmed" (it may yet arrive or fail), and until it ends a further
+    request is "busy" and not sent.
     """
     item(video)
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        return False  # tests must inject a fake sender
+        return CAPTIONS_FAILED  # tests must inject a fake sender
+    if not _captions_in_flight.acquire(blocking=False):
+        return CAPTIONS_BUSY
     failed: list[Exception] = []
 
     def work() -> None:
@@ -140,15 +149,32 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
         except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
             failed.append(exc)
             error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+        finally:
+            _captions_in_flight.release()
 
-    worker = threading.Thread(target=work, name="youtube-captions", daemon=True)
-    worker.start()
+    try:
+        runtime = task_runtime.shared()
+        worker = runtime.spawn_daemon("youtube-captions", runtime.scope(), lambda _scope: work(),
+                                      thread_name="youtube-captions")
+    except RuntimeError:
+        _captions_in_flight.release()
+        raise
+    if worker is None:  # the runtime is shutting down; nothing was sent
+        _captions_in_flight.release()
+        return CAPTIONS_FAILED
     worker.join(timeout)
-    return not failed
+    if worker.is_alive():
+        return CAPTIONS_UNCONFIRMED
+    return CAPTIONS_FAILED if failed else CAPTIONS_SENT
 
 
 END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
 SLACK = 3.0
+# Without a catalogue length, a clip this short is taken for an advert: unskippable
+# ones run 30 s at most, and advancing on one would cut off the video behind it.
+ADVERT_CEILING = 60.0
+# A TV length this close to the catalogue's is the video itself, listed a little off.
+LENGTH_DRIFT = 0.15
 
 
 def _seconds(value: object) -> float | None:
@@ -160,12 +186,13 @@ def _seconds(value: object) -> float | None:
 class Playhead:
     """Where our own video has got to, to tell the app's up-next from a person's pick.
 
-    The app reports an advert under the video's own id with the advert's length,
-    so only the catalogue length can say that the video has ended."""
+    The app reports an advert under the video's own id with the advert's length, so
+    the video has ended only at the end of a length credibly its own: one close to
+    the catalogue's, or with no catalogue length one longer than an advert."""
 
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
-        self.known = self.length = self.position = self._seen = None
+        self.known = self.length = self.clip = self.position = self._seen = None
         self._at, self._playing = 0.0, False
 
     def note(self, seconds: float) -> None:
@@ -176,13 +203,24 @@ class Playhead:
             return self.position
         return self.position + max(0.0, self.clock() - self._at)
 
+    def _own(self, length: float) -> bool:
+        if not self.known:
+            return length > ADVERT_CEILING
+        drift = abs(length - self.known)
+        return drift <= SLACK or (length > ADVERT_CEILING and drift <= self.known * LENGTH_DRIFT)
+
+    def short_clip(self, info: dict) -> bool:
+        """No catalogue length, and too short to tell from an advert."""
+        length = _seconds(info.get("duration")) or self.clip
+        return bool(not self.known and length and length <= ADVERT_CEILING)
+
     def advert(self, info: dict) -> bool:
         """This status's length is not the video's."""
         length, position = _seconds(info.get("duration")) or None, _seconds(info.get("current_time"))
         if length is None or (position is not None and position > length + SLACK):
             return False  # no length, or one that playback has already passed
         if self.known:
-            return abs(length - self.known) > SLACK
+            return not self._own(length)
         reached = self._now_at()  # without a catalogue length only a mid-roll is certain
         return bool(self.length and length < self.length - SLACK
                     and reached is not None and reached > length + SLACK)
@@ -195,6 +233,7 @@ class Playhead:
                 return
             self._seen = (stamp, position, state)
         reached = self._now_at()
+        self.clip = _seconds(info.get("duration")) or self.clip
         if self.advert(info):
             self.position, self._playing = reached, False  # the video is waiting
             return
@@ -206,4 +245,6 @@ class Playhead:
 
     def ended(self) -> bool:
         reached = self._now_at()
-        return bool(self.known and reached is not None and reached >= self.known - END_WINDOW)
+        # The TV's own length beats a catalogue that is a little off or missing.
+        end = self.length if self.length and self._own(self.length) else self.known
+        return bool(end and reached is not None and reached >= end - END_WINDOW)

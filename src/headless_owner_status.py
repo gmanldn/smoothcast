@@ -19,6 +19,7 @@ import web_recovery
 from headless_takeover import PLAY_NOW, RETRY
 
 OWNER_ID = "core"
+SKIP_LIMIT = 3  # items in a row an auto-advance tries before it gives up
 
 
 def _record_failure() -> None:
@@ -47,6 +48,7 @@ class ReceiverStatusMixin:
         self.recovery = headless_recovery.Recovery()
         self._recovery_revision: int | None = None
         self._recovery_evidence = None  # private; never part of room status
+        self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -140,7 +142,7 @@ class ReceiverStatusMixin:
                     event.item, items, {**self.settings(), "autonext": True} if youtube else self.settings(),
                     successor=self.room.successors.after(event.item, items))
                 if following:
-                    self._play(port, following)
+                    self._advance_locked(port, following, 0)
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
                     if youtube:
@@ -170,6 +172,31 @@ class ReceiverStatusMixin:
                 self._load_dispatched = False
         if self.on_change is not None:
             self.on_change()
+
+    def _advance_locked(self, port, media: str, failures: int) -> None:
+        self._auto_load = (self._load_generation + 1, failures)
+        self._play(port, media)
+
+    def _skip_failed_locked(self, port, media: str) -> bool:
+        """A LOAD the queue chose was refused: play what follows it, bounded. True when
+        another item was tried; otherwise the YouTube app is closed so it cannot autoplay."""
+        import receiver_watch  # deferred, as in _apply_status
+        generation, failures = self._auto_load
+        if generation != self._load_generation:
+            return False  # a person's own play: report it, choose nothing for them
+        self._auto_load = (0, 0)
+        if self.external.active() or getattr(port, "taken_over", lambda: False)():
+            return False
+        items = [entry["item"] for entry in self.room.snapshot()["queue"]["items"]]
+        following = receiver_watch.next_item(
+            media, items, {**self.settings(), "autonext": True, "loop": False},
+            successor=self.room.successors.after(media, items))
+        if not following or following == media or failures + 1 >= SKIP_LIMIT:
+            getattr(port, "end_youtube", _ignore)()
+            return False
+        self._advance_locked(port, following, failures + 1)
+        self.last_error = "Skipped an item that did not start."
+        return True
 
     # -- slower-than-playback encode (#5549) --------------------------------------
     def _on_slow_encode(self, port, media: str) -> None:

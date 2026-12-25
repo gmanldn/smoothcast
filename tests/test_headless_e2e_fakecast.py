@@ -421,7 +421,8 @@ def test_scenario3_pause_resume_seek_volume_reach_the_fake(main):
         assert reply["ok"] and reply["result"]["accepted"] is True, (
             command, reply, _transport_failure(main, wire, before))
         assert until(lambda: len(main.calls(wire)) > before), _transport_failure(main, wire, before)
-    assert main.receiver._volume == pytest.approx(0.25)
+    # The receiver, not the daemon's cache, has to hold what was asked for.
+    assert until(lambda: main.receiver._volume == pytest.approx(0.25)), main.receiver._volume
 
 
 class PacedPortalStatus:

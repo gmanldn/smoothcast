@@ -32,6 +32,13 @@ the volume slider coalesces changes into at most one request per 150 ms and
 commits the final value when released; while a slider is being edited, live
 receiver updates do not move its thumb.
 
+The slider and mute act on the TV's or speaker's own volume, for host and
+guests, and the slider shows the level the TV reports, including changes made
+with its remote. Nothing sets a volume on cast start, page load or reconnect,
+and an unreported level reads as unavailable. Guests have the full range, with
+no guest ceiling. Any attenuation left on the cast stream is returned to full
+when the volume or mute is changed.
+
 The room also shows live presence and a bounded activity feed. An open room
 refreshes about every two seconds while visible, backs off if the host stops
 responding, and refreshes again when you return to the tab. Votes are a
@@ -99,6 +106,27 @@ port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
 `entry.mdns.unavailable`, `entry.mdns.init_failed` and
 `entry.mdns.registration_failed`; repeated identical failures in a primary
 session are logged once. Numeric node access remains available during recovery.
+
+### SuperQuiz at `superquiz.local`
+
+The computer that holds `smoothcast.local` also publishes `superquiz.local`
+with the same address, a few seconds after start. `http://superquiz.local/`
+redirects to `http://superquiz.local:666/`, then to `/superquiz/`, with no PIN.
+It uses the same port-80 and port-666 listeners, so Linux needs only the helper
+below, once: `python3 ~/.local/opt/smoothcast/setup/lan80_install.py`. Nothing
+else is installed; quitting withdraws the name.
+
+Under this name only `/superquiz` answers; portal pages and APIs return 404.
+That is scoping by `Host`, not a second security boundary: the numeric address
+and `smoothcast.local` on the same port remain the portal with its usual rules.
+
+If another device already answers for the name it is left alone, logged as
+`entry.superquiz_conflict`, and retried every 30 seconds; there is no
+numbered fallback. If port 666 is unavailable the redirect uses the port the
+room bound (`entry.superquiz_port`). If port 80 is unavailable, open
+`http://superquiz.local:666/`. Publishing does not need Avahi. Opening the name
+does need mDNS on the client: Apple devices have it, Linux needs
+`libnss-mdns`, and Windows and Android vary by version and browser.
 
 ### Receiver catalogue and real-LAN homepage acceptance
 

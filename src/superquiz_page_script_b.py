@@ -17,6 +17,9 @@ PART = r"""    toggle("Sound effects", "Little synth cues for right, wrong and t
     h("p", {class: "dim small", text: "SuperQuiz " + VERSION + " · a SmoothCast easter egg"}));
 };
 document.getElementById("open-settings").addEventListener("click", settingsSheet);
+// Under superquiz.local the root is SuperQuiz again, so "Back to SmoothCast" names the house address.
+if (/^superquiz\.local\.?$/.test(location.hostname))
+  document.getElementById("sc-home").href = "http://smoothcast.local" + (location.port ? ":" + location.port : "") + "/";
 
 // ---- presence: who else has SuperQuiz open on this Wi-Fi ----
 const presence = {secret: "", id: "", invites: [], dismissed: []};

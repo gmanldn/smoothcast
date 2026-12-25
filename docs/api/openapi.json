@@ -404,6 +404,9 @@
             "maxItems": 24,
             "type": "array"
           },
+          "test_trackers": {
+            "type": "boolean"
+          },
           "tracker_lists": {
             "additionalProperties": {
               "type": "boolean"
@@ -416,7 +419,7 @@
               "maxLength": 256,
               "type": "string"
             },
-            "maxItems": 32,
+            "maxItems": 100,
             "type": "array"
           },
           "use_harvested_trackers": {
@@ -3637,7 +3640,7 @@
             "csrf": []
           }
         ],
-        "summary": "Update one allowlisted host appearance setting",
+        "summary": "Update one allowlisted setting; guests with room:write may change Audio keys, every other key is host-only",
         "tags": [
           "settings"
         ]

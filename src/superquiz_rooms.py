@@ -45,6 +45,19 @@ def answer_matches(given: object, wanted: object) -> bool:
     return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
 
 
+def _choice_matches(given: str, wanted: object, options: object) -> bool:
+    """Preserve displayed choice identity before forgiving legacy spelling."""
+    correct = str(wanted or "").strip()
+    if isinstance(options, list) and options:
+        choices = {str(option).strip() for option in options}
+        if given in choices:
+            return given == correct
+        key = _answer_key(given)
+        matches = {choice for choice in choices if _answer_key(choice) == key}
+        return bool(key) and matches == {correct}
+    return _answer_key(given) == _answer_key(wanted)
+
+
 class RoomStore:
     """Thread-safe, bounded room state owned by one SuperQuiz server process."""
 
@@ -342,7 +355,7 @@ class RoomStore:
                 raise ValueError("Enter an answer before locking it in")
             typed = str(question.get("type") or "") == "short_answer"
             correct = (answer_matches(normalized, question.get("answer")) if typed
-                       else _answer_key(normalized) == _answer_key(question.get("answer")))
+                       else _choice_matches(normalized, question.get("answer"), question.get("options")))
             taken = self._clock() - room["shown_at"] if room.get("shown_at") is not None else 0.0
             player["answers"][index] = {"answer": normalized, "correct": correct, "seconds": max(0.0, taken)}
             room["updated_at"] = self._clock()

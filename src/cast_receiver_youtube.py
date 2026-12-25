@@ -27,9 +27,24 @@ class CastReceiverYouTubeMixin:
                 and (info or {}).get("player_state") in native_youtube.PLAYING | {"BUFFERING"}):
             self._youtube_session = now
 
+    _left_youtube: tuple[str, str, str] | None = None  # held until the next LOAD lands
+
+    def taken_over(self) -> bool:
+        """After a refused LOAD: the TV left the app session our video was in."""
+        left = self._left_youtube
+        if left is None:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+        except Exception:  # noqa: BLE001 - an unreadable TV is not proof it is free
+            return True
+        app = info.get("app_id")
+        return app is not None and (app != native_youtube.APP
+                                    or info.get("receiver_session_id") != left[1])
+
     def end_youtube(self) -> bool:
-        """Our video ended with nothing queued: close the app before its up-next plays."""
-        session = self._youtube_session
+        """Nothing more will play: close the app before its up-next does."""
+        session = self._youtube_session or self._left_youtube
         if session is None:
             return False
         try:
@@ -38,6 +53,7 @@ class CastReceiverYouTubeMixin:
                     or info.get("receiver_session_id") != session[1]):
                 return False  # another app or app session is someone else's
             self._cast.quit_app()
+            self._left_youtube = None
             return True
         except Exception:  # noqa: BLE001 - the room still goes idle
             error_log.log("YouTube could not be closed after the queue ended", exc_info=True,
@@ -51,6 +67,7 @@ class CastReceiverYouTubeMixin:
             device = self._connect()
             if cancel is not None and cancel.is_set():
                 return False
+            self._left_youtube = self._youtube_session or self._left_youtube
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
 
@@ -73,6 +90,7 @@ class CastReceiverYouTubeMixin:
             runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
+                self._left_youtube = None
                 self._native_unconfirmed = False
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)
@@ -87,21 +105,23 @@ class CastReceiverYouTubeMixin:
             return False
 
     def youtube_captions(self) -> bool | None:
-        """Whether captions were last requested on; None when no YouTube video is ours."""
+        """Whether captions were last sent as on; None when no YouTube video is ours."""
         return self._youtube_captions if self._youtube_session is not None else None
 
-    def toggle_youtube_captions(self) -> bool | None:
-        """Ask the TV's YouTube app to show or hide captions; None when it was not asked."""
+    def set_youtube_captions(self, wanted: bool) -> str | None:
+        """Ask the TV's YouTube app to show or hide captions.
+
+        Returns a ``native_youtube.CAPTIONS_*`` outcome, or None when it was not asked.
+        """
         session = self._youtube_session
         if session is None:
             return None
         info = self._own_backend("info")(self._device, timeout=2)
         if native_youtube.session(info) != session:
             return None  # never change a replacement video or another app
-        wanted = not self._youtube_captions
         language = (native_youtube.caption_language(self._cfg.get("preferred_subtitle_languages"))
                     if wanted else "")
-        if not native_youtube.set_captions(self._cast, session[0], language):
-            return None
-        self._youtube_captions = wanted
-        return wanted
+        outcome = native_youtube.set_captions(self._cast, session[0], language)
+        if outcome == native_youtube.CAPTIONS_SENT:
+            self._youtube_captions = wanted
+        return outcome

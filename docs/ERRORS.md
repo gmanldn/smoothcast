@@ -669,6 +669,31 @@ Codes are never translated. See [UX copy](UX_COPY.md) for the voice.
   1. No action is needed to keep using SmoothCast on this computer.
   2. Run the LAN listener setup so other devices can reach the usual node port.
 
+<a id="errors-entry-superquiz-conflict"></a>
+## `entry.superquiz_conflict`
+
+- Severity: warning; retryable: no
+- Message: Another device already uses the SuperQuiz address, so SmoothCast left it alone.
+- Try:
+  1. Open SuperQuiz from Settings instead.
+  2. Turn off the other device to free the name.
+
+<a id="errors-entry-superquiz-failed"></a>
+## `entry.superquiz_failed`
+
+- Severity: warning; retryable: no
+- Message: SmoothCast could not publish the SuperQuiz address on this network.
+- Try:
+  1. Open SuperQuiz from Settings instead.
+
+<a id="errors-entry-superquiz-port"></a>
+## `entry.superquiz_port`
+
+- Severity: info; retryable: no
+- Message: SuperQuiz is published, but not on its usual port.
+- Try:
+  1. Open the SuperQuiz address without a port, or set up the LAN listener.
+
 <a id="errors-portal-external-none"></a>
 ## `portal.external_none`
 

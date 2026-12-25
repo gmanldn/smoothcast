@@ -177,6 +177,10 @@ def _payload(action: str, value: object) -> dict:
         if type(direction) is not int or direction not in (-1, 0, 1):
             raise CommandError(400, "Subtitle timing requires earlier, later or reset")
         return {"value": direction}
+    if action == "subtitle_toggle" and value:  # explicit captions on/off (#9530)
+        if set(value) != {"value"} or type(value["value"]) is not bool:
+            raise CommandError(400, "Captions must be on or off")
+        return {"value": value["value"]}
     if action == "audio_delay":
         direction = value.get("value")
         if type(direction) is not int or direction not in (-1, 0, 1):
