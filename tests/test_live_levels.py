@@ -309,6 +309,7 @@ def test_stage_is_declared_only_for_compressor_only_chains():
         ["acompressor=threshold=-24.0dB:ratio=3.00:makeup=2.000:mix=1.00", "volume=3.0dB",
          "alimiter=limit=0.89:level=disabled"])
     assert round(stage["makeup_db"], 1) == 6.0 and stage["output_gain_db"] == 3.0
+    assert live_levels.compressor_stage(["aformat=sample_fmts=dbl", "acompressor=makeup=2.000", "volume=3.0dB"]) == stage
     assert live_levels.compressor_stage([]) is None
     assert live_levels.compressor_stage("acompressor") is None
     assert live_levels.compressor_stage(["acompressor=ratio=2", "equalizer=f=1000:g=3"]) is None

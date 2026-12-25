@@ -289,3 +289,18 @@ def test_parent_permit_or_ci_takes_none(repo, hand_run, monkeypatch, name):
     _commit(repo)
     assert pr_ratchets.check(repo, "HEAD", runner=lambda *a: (0, "", {})) == 0
     assert hand_run == []
+
+
+def test_ship_credits_the_ratchet_files_that_passed_beside_a_base_red(monkeypatch):
+    agent = importlib.import_module("agent")
+    listing = agent.ROOT / "tests" / "static_ratchets.txt"
+    listed = {s for line in listing.read_text(encoding="utf-8").splitlines()
+              if (s := line.strip()) and not s.startswith("#")}
+    out = ("already red on develop, not holding: tests/test_store.py::test_a\n"
+           "already red on develop, not holding: tests/test_import_cycles.py\n")
+    codes = [subprocess.CompletedProcess([], 0, stdout="", stderr=""),
+             subprocess.CompletedProcess([], 0, stdout=out, stderr="")]
+    monkeypatch.setattr(agent, "run_headless_check", lambda cmd, timeout: (codes.pop(0), ""))
+    status, proven, _report = agent.debt_ratchets("b" * 40)
+    assert status == "baseline"
+    assert proven == listed - {"tests/test_store.py", "tests/test_import_cycles.py"}

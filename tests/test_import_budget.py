@@ -62,6 +62,9 @@ def test_deferred_modules_are_lazy_in_source():
         "lan_interfaces.py": "\nimport psutil\n",
         "portal_host_core.py": "\nimport mesh_library\n",
         "library_replication.py": "\nimport library_index_v2\n",
+        "portal.py": "\nimport link_acquisition\n",
+        "headless_links.py": "\nimport link_acquisition\n",
+        "headless_portal_youtube.py": "\nimport link_acquisition\n",
     }
     for name, needle in forbidden.items():
         text = (ROOT / "src" / name).read_text(encoding="utf-8")
@@ -75,7 +78,9 @@ def test_occasional_features_are_not_loaded_at_daemon_import():
                 "magnet_index_migration", "matroska_index", "mesh_files", "photo_slideshow", "playlist_formats",
                 "portal_browser_ranges", "portal_route_label", "portal_share_files", "torrent_intake", "upload_probe",
                 "cast_receiver_subtitles", "streamer",
-                "magnet_settings_view", "torrent_search_links_view", "torznab_caps", "torznab_transport")
+                "magnet_settings_view", "torrent_search_links_view", "torznab_caps", "torznab_transport",
+                "link_acquisition", "youtube_order", "portal_float_transport", "magnet_sources", "magnet_catalogue",
+                "magnet_harvest", "magnet_cache", "torznab_enrollment", "torznab_search")
     script = ("import sys\nimport sc_core_daemon\n"
               f"print([m for m in {deferred!r} if m in sys.modules])\n")
     result = subprocess.run([sys.executable, "-B", "-c", script], cwd=ROOT / "src",

@@ -88,6 +88,48 @@ def test_more_results_append_without_duplicates_until_exhausted():
         room.close()
 
 
+def test_an_all_live_batch_keeps_more_until_videos_appear():
+    room, provider = _room(), Provider()
+    empty = acquisition.SearchRows()
+    empty.more = True
+
+    def search(value, cancelled, offset=0):
+        provider.asked.append(offset)
+        return empty if offset < 20 else _rows(range(3))
+
+    provider.search_youtube = search
+    room.server.link_readiness_provider = provider
+    try:
+        with chromium() as browser:
+            from playwright.sync_api import expect
+            ann = Guest(browser, room, "Ann", (360, 740))
+            ann.open("findPanel")
+            page = ann.page
+            more = page.locator("#youtubeMore")
+            status = page.locator("#youtubeSearchStatus")
+            page.locator("#findInput").fill("radio")
+            page.locator("#youtubeSearch").click()
+            expect(status).to_contain_text("live and upcoming streams are left out")
+            expect(more).to_be_visible()
+            more.click()
+            expect(more).to_have_text("More YouTube results")
+            expect(more).to_be_enabled()
+            more.click()
+            expect(page.locator("#youtubeResults li")).to_have_count(3)
+            assert provider.asked == [0, 10, 20]
+            # An all-live batch followed by the end of the ranking leaves no stuck button.
+            provider.search_youtube = lambda value, cancelled, offset=0: [] if offset else empty
+            page.locator("#findInput").fill("ended")
+            page.locator("#youtubeSearch").click()
+            expect(more).to_be_visible()
+            more.click()
+            expect(status).to_have_text("No YouTube videos found.")
+            expect(more).to_be_hidden()
+            ann.assert_clean()
+    finally:
+        room.close()
+
+
 @pytest.mark.parametrize("size", [(360, 740), (1280, 800)])
 def test_video_rows_stay_one_compact_line_on_phone_and_desktop(size, monkeypatch):
     room, provider = _room(), Provider()

@@ -36,7 +36,7 @@ def compressor_stage(chain: object) -> dict | None:
     """The static post-compressor gain of a compressor-only chain, else None.
 
     Only a chain of exactly one ``acompressor`` plus plain ``volume=<dB>`` and
-    ``alimiter`` stages has a single declared makeup/output gain. Multiband
+    ``alimiter`` stages (``aformat`` adds no gain) has a single declared makeup/output gain. Multiband
     (``mcompand``) or EQ chains have none, so no reduction is claimed for them.
     """
     if not isinstance(chain, (list, tuple)):
@@ -56,7 +56,7 @@ def compressor_stage(chain: object) -> dict | None:
                 output += float(args[:-2])
             except ValueError:
                 return None
-        elif name != "alimiter":
+        elif name not in ("alimiter", "aformat"):
             return None
     return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
 

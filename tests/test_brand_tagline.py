@@ -416,7 +416,8 @@ _LIVE_ACTION_GROUPS = (
                              "homeChooseScreen", "identifyExternal", "liveLinkGo")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
     ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
-    ("actions np-secondary", "id", ("toggleMute", "pictureOpen")),
+    ("actions np-secondary", "id", ("pictureOpen",)),
+    ("np-audio", "id", ("toggleMute",)),  # in view beside the volume slider (#9539)
 )
 _LIVE_BUTTON_PALETTE = {
     "entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
@@ -428,7 +429,7 @@ _LIVE_BUTTON_PALETTE = {
 def _assert_live_action_membership(html):
     doc = _Document(html)
     for group, key, expected in _LIVE_ACTION_GROUPS:
-        scope = doc.one(**{"class": group}) if group.startswith("actions ") else doc.one(id=group)
+        scope = doc.one(**{"class": group}) if group.startswith(("actions ", "np-")) else doc.one(id=group)
         controls = [node["attrs"] for i, node in enumerate(doc.nodes)
                     if node["tag"] in ("button", "a") and scope in doc.ancestors(i)]
         assert tuple(row.get(key) for row in controls) == expected, f"{group}: inventory"

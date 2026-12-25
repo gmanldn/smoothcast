@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from portal_errors import PortalRequestError
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
@@ -87,6 +88,31 @@ SETTLED = """() => { const c = document.getElementById('hostSettingsControls');
 
 
 def test_guest_sees_the_computer_only_note_and_no_shaping_controls():
+    """Until the computer has sent the sound settings, a guest gets the note, not dead controls."""
+    room = Room(SONGS)
+    answer = room.server.dispatch
+
+    def unavailable(action, payload):
+        if action == "settings_shared_read":
+            raise PortalRequestError(503, "Shared settings are unavailable")
+        return answer(action, payload)
+
+    try:
+        with chromium() as browser:
+            room.server.is_host_client = lambda client: False
+            room.server.dispatch = unavailable
+            guest = Guest(browser, room, "Guest", (1280, 900))
+            guest.open("audioPanel")
+            page = guest.page
+            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
+            assert page.locator("#audioShapingGuest").is_visible()
+            assert page.locator("#audioShaping").is_hidden() and page.locator("#audioShapingRest").is_hidden()
+            assert "settings_update" not in room.app.actions and not guest.errors
+    finally:
+        room.close()
+
+
+def test_guest_shapes_the_sound_and_still_cannot_change_anything_else():
     room = Room(SONGS)
     try:
         with chromium() as browser:
@@ -94,11 +120,33 @@ def test_guest_sees_the_computer_only_note_and_no_shaping_controls():
             guest = Guest(browser, room, "Guest", (1280, 900))
             guest.open("audioPanel")
             page = guest.page
-            page.wait_for_function("() => document.getElementById('audioVolumeText').textContent.trim() === '40%'")
-            assert page.locator("#audioShapingGuest").is_visible()
-            assert page.locator("#audioShaping").is_hidden() and page.locator("#audioShapingRest").is_hidden()
-            assert "settings_update" not in room.app.actions
+            page.wait_for_function("() => !document.getElementById('audioShaping').hidden", timeout=10000)
+            assert page.locator("#audioShapingGuest").is_hidden()
+            assert page.locator("#hostSettingsControls").is_hidden()
+
+            def change(key, value):
+                page.evaluate("""([key, value]) => { const n = document.getElementById('hostSetting-' + key);
+                  if (n.type === 'checkbox') n.checked = value; else n.value = value;
+                  n.dispatchEvent(new Event('change', {bubbles: true})); }""", [key, value])
+                wait_until(lambda: room.app.settings[key] == (float(value) if key == "audio_sync_ms" else value),
+                           f"guest {key} edit reaches the host store", pump=page)
+
+            select = page.locator("#audioSetting-audio")
+            before = room.app.settings["audio"]
+            other = next(o for o in select.locator("option").evaluate_all("els => els.map(e => e.value)") if o != before)
+            select.select_option(other)
+            wait_until(lambda: room.app.settings["audio"] == other, "host store takes the guest's edit", pump=page)
+            change("eq_bypass", True)
+            change("audio_sync_ms", "150")
+            change("compressor_preset", "custom")
+
             guest.assert_clean()
+
+            # Everything else stays host-only, even with the guest's own valid token.
+            status = page.evaluate("""async () => (await fetch('/api/settings', {method: 'POST',
+              credentials: 'same-origin', headers: {...clientHeaders, 'Content-Type': 'application/json',
+              'X-CSRF-Token': csrf}, body: JSON.stringify({key: 'autonext', value: true})})).status""")
+            assert status == 403 and room.app.settings["autonext"] is False
     finally:
         room.close()
 

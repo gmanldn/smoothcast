@@ -8,6 +8,7 @@ mesh scheduling and persistent cross-node job leases are separate concerns.
 from __future__ import annotations
 
 import base64
+import bisect
 from collections import OrderedDict
 from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
@@ -50,6 +51,7 @@ import torrent_frontier
 import mp4_index
 import bencode_lite
 import magnet_cache
+import owner_trackers
 import tracker_book
 import tracker_probe
 import task_runtime
@@ -75,12 +77,47 @@ VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 SEARCH_LIMIT = 10
 SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SECONDS
+SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten a page (#9510)
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 SEARCH_SECONDS = 20
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
 _MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
+# A continuation pass holds that slot without anybody waiting on it, so a new
+# search asks it to finish early instead of being refused.
+_SLOT_HELD_BY_CONTINUATION = threading.Event()
+_SEARCH_WAITING = threading.Event()
+SEARCH_YIELD_SECONDS = 6  # one sandboxed fetch; stays inside the mesh bridge's bound
+
+
+def search_waiting() -> bool:
+    return _SEARCH_WAITING.is_set()
+
+
+def _take_search_slot(continuation: bool, cancelled=lambda: False) -> None:
+    taken = _MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    if not taken and not continuation and _SLOT_HELD_BY_CONTINUATION.is_set():
+        _SEARCH_WAITING.set()
+        try:
+            until = time.monotonic() + SEARCH_YIELD_SECONDS
+            while not taken and not cancelled() and time.monotonic() < until:
+                taken = _MAGNET_SEARCH_SLOT.acquire(timeout=0.1)
+        finally:
+            _SEARCH_WAITING.clear()
+    if not taken:
+        raise LinkError(429, "Magnet search is busy. Try again shortly.")
+    if continuation:
+        _SLOT_HELD_BY_CONTINUATION.set()
+    else:
+        _SLOT_HELD_BY_CONTINUATION.clear()
+
+
+def _release_search_slot() -> None:
+    _SLOT_HELD_BY_CONTINUATION.clear()
+    _MAGNET_SEARCH_SLOT.release()
+
+
 _MAGNET_CACHE = magnet_cache.Cache()
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
@@ -569,13 +606,38 @@ def _search_label(value: object, limit: int) -> str:
     return "".join(ch for ch in value[:limit] if not unicodedata.category(ch).startswith("C")).strip()
 
 
+class SearchRows(list):
+    """One page of results; ``more`` says a later page may still hold videos."""
+    more = False
+
+
 def youtube_results(raw: bytes) -> list[dict]:
     """Project flat metadata onto a small, safe, single-video result contract."""
+    return [row for _, row in _youtube_rows(raw)[:SEARCH_LIMIT]]
+
+
+def youtube_page(raw: bytes, offset: int = 0) -> SearchRows:
+    """The page at ``offset`` of one whole ranked walk, continuing where earlier pages stopped."""
+    found = _youtube_rows(raw)
+    ranks = [rank for rank, _ in found]
+    depth = SEARCH_MAX_OFFSET + SEARCH_LIMIT
+    start = 0
+    for earlier in range(0, offset, SEARCH_LIMIT):  # an earlier page saw only its own walk
+        start = min(start + SEARCH_LIMIT, bisect.bisect_left(ranks, earlier + SEARCH_LIMIT + SEARCH_SURPLUS))
+    page = SearchRows(row for _, row in found[start:start + SEARCH_LIMIT])
+    end = offset + SEARCH_LIMIT + SEARCH_SURPLUS
+    page.more = offset < SEARCH_MAX_OFFSET and (
+        len(found) > start + SEARCH_LIMIT or (end < depth and len(raw.splitlines()) >= end))
+    return page
+
+
+def _youtube_rows(raw: bytes) -> list[tuple[int, dict]]:
+    """Every playable single video in rank order, with its line position."""
     if len(raw) > SEARCH_OUTPUT_LIMIT:
         raise LinkError(502, "YouTube returned too much search data.")
-    results: list[dict] = []
+    results: list[tuple[int, dict]] = []
     seen: set[str] = set()
-    for line in raw.splitlines():
+    for rank, line in enumerate(raw.splitlines()):
         try:
             row = json.loads(line)
         except (ValueError, RecursionError):
@@ -595,10 +657,8 @@ def youtube_results(raw: bytes) -> list[dict]:
         duration = row.get("duration")
         seconds = (int(duration) if type(duration) in (int, float)
                    and 0 < duration <= MAX_SECONDS * 48 and math.isfinite(duration) else None)
-        results.append({"id": identity, "title": title, "channel": channel, "duration": seconds})
+        results.append((rank, {"id": identity, "title": title, "channel": channel, "duration": seconds}))
         seen.add(identity)
-        if len(results) >= SEARCH_LIMIT:
-            break
     return results
 
 
@@ -620,10 +680,8 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                            "--no-playlist" if exact_video else "--flat-playlist",
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
-                           # A later page re-walks the ranking but emits only its own rows.
-                           *(("--playlist-items", f"{offset + 1}:{offset + SEARCH_LIMIT}") if offset else ()),
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
-                                  else f"ytsearch{offset + SEARCH_LIMIT}:{text}")]
+                                  else f"ytsearch{min(offset + SEARCH_LIMIT + SEARCH_SURPLUS, SEARCH_MAX_OFFSET + SEARCH_LIMIT)}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
                 process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                            stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -640,7 +698,8 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                     if process.returncode:
                         raise LinkError(502, "YouTube search is unavailable right now.")
                     output.seek(0)
-                    return youtube_results(output.read(SEARCH_OUTPUT_LIMIT + 1))
+                    found = output.read(SEARCH_OUTPUT_LIMIT + 1)
+                    return youtube_results(found) if exact_video else youtube_page(found, offset)
                 finally:
                     if process.poll() is None:
                         try:
@@ -1121,10 +1180,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                             registry: magnet_sources.Registry | None = None,
                             policy: dict | None = None, *, observe=None, cached=None,
                             on_source=None, adapters=None, result_cap=None,
-                            indexer_registry=None) -> list[dict]:
+                            indexer_registry=None, continuation=False) -> list[dict]:
     """Search concurrently, optionally reporting bounded rows on the request thread."""
-    if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
-        raise LinkError(429, "Magnet search is busy. Try again shortly.")
+    _take_search_slot(continuation, cancelled)
     scope = None
     futures = {}
     try:
@@ -1301,7 +1359,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
         # worker has actually stopped. Callbacks also cover queued cancellation.
         outstanding = list(futures.values())
         if not outstanding:
-            _MAGNET_SEARCH_SLOT.release()
+            _release_search_slot()
         else:
             release_lock = threading.Lock()
             remaining_workers = len(outstanding)
@@ -1311,7 +1369,7 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 with release_lock:
                     remaining_workers -= 1
                     if remaining_workers == 0:
-                        _MAGNET_SEARCH_SLOT.release()
+                        _release_search_slot()
 
             for future in outstanding:
                 future.cancel()
@@ -1858,6 +1916,29 @@ class CommandProvider:
                                   time.monotonic() + 8, etag=etag)
 
         tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
+        owner = magnet_sources.Policy().read()["trackers"]
+        if book.owner_due_for_probe(owner, 1):   # the owner's own list is re-measured every few hours
+            self.test_trackers(owner, force=False, active=active)
+
+    def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
+        """Measure the owner's own announce trackers in the background (#9559); True when started.
+
+        Uses the same qualified curl and the same harmless scrape as the managed check.
+        Nothing is measured when the egress tool is not verified.
+        """
+        if not active() or not self._read_only_verified("curl", self.archive_curl):
+            return False
+        launcher, curl = self.launcher, str(self.archive_curl)
+
+        def enabled():
+            return active() and self.launcher == launcher and str(self.archive_curl) == curl
+
+        def fetch(url: str, limit: int) -> bytes:
+            if not enabled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(), time.monotonic() + 6)
+
+        return owner_trackers.test_in_background(fetch, owner, force=force, active=enabled)
 
     def refresh_daily(self, *, active=lambda: True) -> None:
         """Start the day's source check through the qualified curl, or not at all."""
@@ -1999,7 +2080,7 @@ class CommandProvider:
             # Use bundled endpoints immediately and refresh only via qualified curl.
             if book.enabled() and self._read_only_verified("curl", self.archive_curl):
                 self._refresh_trackers()
-            ranked = book.ordered(policy["trackers"]) if book.enabled() else list(policy["trackers"])
+            ranked = book.ordered(policy["trackers"]) if book.enabled() else book.owner_ranked(policy["trackers"])
             book.record_use([u for u in ranked if u not in policy["trackers"]])
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",

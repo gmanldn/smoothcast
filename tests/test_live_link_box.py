@@ -126,8 +126,9 @@ def test_live_transport_skips_looper_and_outlined_scrub_bar(room_page, width):  
     assert seen["border"] == "2px" and seen["shadow"] != "none" and seen["around"], seen
     assert seen["sideways"] == 0, seen
     page.locator("#npFine > summary").click()
-    for ident in ("seekBackThirty", "seekForwardThirty", "toggleMute"):
+    for ident in ("seekBackThirty", "seekForwardThirty"):
         expect(page.locator(f"#npFine #{ident}")).to_be_visible()
+    assert page.locator("#npFine #toggleMute").count() == 0  # mute sits beside the volume (#9539)
 
 
 def test_ten_second_skips_stay_disabled_until_seeking_is_available():

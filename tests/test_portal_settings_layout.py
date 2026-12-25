@@ -98,7 +98,7 @@ def test_my_trackers_rows_and_magnet_fieldset_are_compact():
 
     css = portal_page_css.CSS
     assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm)" in css
-    assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
+    assert "#magnetSettingsPanel .tracker-manager #magnetSettingTrackers{min-height:14rem" in css   # one large box (#9559)
     assert "#magnetSettingsPanel fieldset.host-setting{display:block;min-width:0;margin:0;padding:0;border:0" in css
     assert "#magnetSettingsPanel fieldset.host-setting>legend{float:left;width:100%" in css
 
@@ -108,7 +108,7 @@ def test_my_trackers_rows_and_add_area_are_compact():
 
     css = portal_page_css.CSS
     assert "#magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm)" in css
-    assert "#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px" in css
+    assert "#magnetSettingsPanel .tracker-manager #magnetSettingTrackers{min-height:14rem" in css   # one large box (#9559)
 
 
 def _media_blocks(css, query):
@@ -161,7 +161,7 @@ def test_torrent_editor_actions_explain_why_to_use_them():
     controls = Controls()
     controls.feed(magnet_settings_view.panel_html())
     for ident in ("magnetLinkName", "magnetLinkUrl", "magnetLinkAdd", "magnetLinkAll",
-                  "magnetTrackerAll", "magnetTrackerImport", "magnetTrackerAdd",
+                  "magnetTrackerAll", "magnetTrackerTidy", "magnetTrackerTest",
                   "magnetTrackerBundled", "magnetSettingTrackers", "magnetSettingsSave",
                   "magnetSettingsDefaults", "magnetSettingsRefresh"):
         assert controls.fields[ident]["title"].startswith("Why use it:"), ident

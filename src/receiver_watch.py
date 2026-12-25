@@ -336,6 +336,8 @@ class ReceiverWatch:
             self._observe_youtube(info)
             return None
         reason = str((info or {}).get("idle_reason") or "").upper()
+        if reason in ("", "FINISHED", "INTERRUPTED") and self._head.short_clip(info or {}):
+            return None  # possibly an advert: never advance on it
         if reason in ("", "FINISHED", "INTERRUPTED") and not self._head.ended():
             if self._head.advert(info or {}):
                 return None  # an advert finished, not our video
@@ -353,7 +355,9 @@ class ReceiverWatch:
         mine = self._youtube_session
         return bool(identity and mine and identity != mine and identity[:2] == mine[:2]
                     and state in ("PLAYING", "PAUSED", "BUFFERING") and identity not in self._youtube_replaced
-                    and (self._youtube_advert or self._head.advert(info or {})) and not self._head.ended())
+                    and (self._youtube_advert or self._head.advert(info or {})
+                         or self._head.short_clip({}))  # the clip before this session
+                    and not self._head.ended())
 
     def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
         """The app moved on by itself as our video ended: the queue decides instead.

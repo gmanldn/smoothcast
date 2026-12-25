@@ -2366,15 +2366,23 @@ function renderHostSettings(values){
   window.scAudioTabSync?.(); // The media panes mirror these inputs.
   window.scVideoTabSync?.();
 }
-async function loadHostSettings(){
-  if(hostSettingsLoaded||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
+// Sound controls are shared with guests; the server refuses a guest write to anything else.
+const GUEST_AUDIO_KEY=/^(audio|compressor_|ducking_db$|subtitle_boost_db$|music_autogain$|strip_|eq_|preferred_audio_languages$|language_overrides$)/;
+let hostSettingsGuest=false;
+async function loadHostSettings(guest=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===false){
+  if((hostSettingsLoaded&&guest===hostSettingsGuest)||hostSettingsLoading||!csrf||stalePage||Date.now()<hostSettingsRetryAt)return;
   hostSettingsLoading=true;
   try{
-    const response=await fetch("/api/settings",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const options={credentials:"same-origin",cache:"no-store",headers:clientHeaders};
+    const response=guest?await fetch("/api/settings/shared",options):await fetch("/api/settings",options);
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Host settings are unavailable");
-    renderHostSettings(data.settings);
+    if(guest)renderHostSettings(Object.fromEntries(Object.entries(data.settings||{}).filter(([key])=>GUEST_AUDIO_KEY.test(key))));
+    else renderHostSettings(data.settings);
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus");
+    hostSettingsGuest=guest;
+    if(controls?.dataset)controls.dataset.guestAudio=guest?"1":"";
+    if(guest){if(controls)controls.hidden=true;hostSettingsLoaded=true;window.scAudioTabSync?.();return}
     if(controls)controls.hidden=false;
     if(status)status.textContent="Saved on this computer. Changes apply to its interface immediately.";
     const storage=$("hostStorageReadout"),path=$("hostStoragePath");
@@ -2385,11 +2393,12 @@ async function loadHostSettings(){
   }catch(error){
     // The host must see why its settings are missing (#3148); controls stay disabled until a retry loads them.
     const controls=$("hostSettingsControls"),status=$("hostSettingsStatus"),host=lastRoom?.can_rename===true;
-    if(controls)controls.hidden=!host;
+    if(controls){controls.hidden=!host;if(controls.dataset)controls.dataset.guestAudio=""}
     if(host&&status)status.textContent=(error.message||"Host settings are unavailable")+". Retrying shortly…";
     hostSettingsRetryAt=Date.now()+10000;
   }finally{hostSettingsLoading=false}
 }
+window.scLoadGuestAudio=()=>loadHostSettings(true);
 async function saveHostSetting(key,input){
   if(stalePage||!csrf||compressorRestorePending||eqRestorePending)return false;
   const previousEq=confirmedEq,recordEq=hostSettingsWrites===0&&["eq_preset","eq_bands","eq_bypass"].includes(key);
@@ -2417,7 +2426,7 @@ async function saveHostSetting(key,input){
 // One host-authorized compare-and-set request for all compressor parameters.
 window.scRestoreCompressorSnapshot=async snapshot=>{
   const gate=$("hostSettingsControls"),status=$("hostSettingsStatus"),session=csrf;
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||!gate||gate.hidden||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!session||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||hostSettingsWrites||compressorRestorePending||eqRestorePending)return false;
   const names=["threshold_db","ratio","attack_ms","release_ms","knee_db","mix","makeup_db","output_gain_db"];
   const keys=["audio","compressor_preset",...names.map(n=>"compressor_"+n)];
   const inputs=keys.map(k=>$("hostSetting-"+k));
@@ -2431,7 +2440,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
   window.scAudioTabSync?.();
   try{
     const data=await post("/api/settings",{key:"compressor_preset",value:snapshot});
-    if(csrf!==session||stalePage||gate.hidden)return false;
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1")))return false;
     const settings=data.settings;
     if(!settings||settings.compressor_preset!=="custom"||
        names.some(n=>settings["compressor_"+n]!==snapshot.parameters[n]))throw Error("Compressor restore not confirmed");
@@ -2439,7 +2448,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     if(status)status.textContent="Saved compressor snapshot. Applies from the next cast.";
     return true;
   }catch(error){
-    if(csrf===session&&!stalePage&&!gate.hidden){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       // A conflict or lost response may mean the saved state changed. Refresh, never replay a write.
       hostSettingsLoaded=false;
       await loadHostSettings();
@@ -2448,7 +2457,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
     return false;
   }finally{
     compressorRestorePending=false;
-    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded){
       for(const input of inputs)input.disabled=false;
     }
     window.scAudioTabSync?.();
@@ -2457,7 +2466,7 @@ window.scRestoreCompressorSnapshot=async snapshot=>{
 // EQ snapshots include the dormant custom curve even while a factory preset is selected.
 window.scReadEqSnapshot=()=>{
   const gate=$("hostSettingsControls");
-  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||!gate||gate.hidden||
+  if(!hostSettingsLoaded||hostSettingsLoading||stalePage||!csrf||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))||
     hostSettingsWrites||compressorRestorePending||eqRestorePending||!confirmedEq)return null;
   const inputs=["eq_preset","eq_bands","eq_bypass"].map(k=>$("hostSetting-"+k));
   if(inputs.some(n=>!n||n.disabled||!n.dataset.bound))return null;
@@ -2480,21 +2489,21 @@ window.scRestoreEqSnapshot=async snapshot=>{
   window.scAudioTabSync?.();window.scVideoTabSync?.();
   try{
     const data=await post("/api/settings",{key:"eq_preset",value:{state:{...state},expected:current}});
-    if(csrf!==session||stalePage||gate.hidden){confirmedEq=null;hostSettingsLoaded=false;return false}
+    if(csrf!==session||stalePage||(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){confirmedEq=null;hostSettingsLoaded=false;return false}
     if(!sameEqState(eqStateFromSettings(data.settings),state))throw Error("EQ restore not confirmed");
     renderHostSettings(data.settings);
     if(status)status.textContent="Saved EQ snapshot. Applies from the next cast.";
     return true;
   }catch(error){
     confirmedEq=null;hostSettingsLoaded=false;
-    if(csrf===session&&!stalePage&&!gate.hidden){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))){
       await loadHostSettings();
       if(status)status.textContent=error.message||"Could not restore EQ settings.";
     }
     return false;
   }finally{
     eqRestorePending=false;
-    if(csrf===session&&!stalePage&&!gate.hidden&&hostSettingsLoaded&&confirmedEq){
+    if(csrf===session&&!stalePage&&!(!gate||(gate.hidden&&gate.dataset?.guestAudio!=="1"))&&hostSettingsLoaded&&confirmedEq){
       for(const input of locked)input.disabled=false;
     }
     window.scAudioTabSync?.();window.scVideoTabSync?.();
@@ -2673,7 +2682,7 @@ function renderRoomIdentity(room){
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
-  if(canRename)void loadHostSettings();
+  if(canRename)void loadHostSettings();else void window.scLoadGuestAudio?.();
   const magnetSettings=$("magnetSettingsPanel");
   if(magnetSettings){if(canRename)void loadMagnetSettings();else{magnetSettings.hidden=true;magnetSettingsLoaded=false;void window.scLoadSharedFind?.()}}
   const renameLink=$("roomRenameLink"),renameForm=$("roomNameForm"),renameInput=$("roomNameInput");
@@ -2845,6 +2854,8 @@ function showShortcutHelp(){
 $("shortcutsClose").addEventListener("click",()=>$("shortcutsHelp").close());
 
 function shortcutCommand(action,state,seek,volume,steps={back:10,forward:10}){
+  // #9539: the TV's level and mute need no media playing.
+  if(state&&(action==="mute"||action==="volume_up"||action==="volume_down"))state={...state,active:true};
   if(!state||state.busy||!state.active)return null;
   // Another app's cast: only what its receiver allows; never SmoothCast's queue skips.
   if(state.external_view&&(action==="next"||action==="previous"||action==="play_pause"&&!state.can_play_pause))return null;
@@ -2879,14 +2890,14 @@ function extraTransportEnvelope(action,state,seek,volume,steps){
 const extraTransportControls=[["seekBackThirty","seek_back30"],["seekBackTen","seek_back"],["seekForwardTen","seek_forward"],["seekForwardThirty","seek_forward30"],["toggleMute","mute"]];
 (function addSkipThirtyButtons(){
   // Same fences as the 10 s buttons beside the transport; these sit in the Looper (#9362).
-  const mute=$("toggleMute");
-  if(!mute||$("seekBackThirty"))return;
+  const picture=$("pictureOpen");
+  if(!picture||$("seekBackThirty"))return;
   const make=(id,label,spoken)=>{
     const b=document.createElement("button");
     b.id=id;b.type="button";b.className="secondary";b.dataset.entryAction="true";b.disabled=true;
     b.textContent=label;b.setAttribute("aria-label",spoken);return b;
   };
-  mute.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"),make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
+  picture.before(make("seekBackThirty","\u221230 s","Seek back 30 seconds"),make("seekForwardThirty","+30 s","Seek forward 30 seconds"));
 })();
 // #8818: who takes the TV next and in how many seconds. Status gives the seconds
 // once; this tab counts them down itself, so no request is made to tick.
@@ -4339,7 +4350,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   function request(){
     const q=input.value.trim(),session=csrf;
     if(!session)return;
-    panel.hidden=false;out.replaceChildren();
+    panel.hidden=false;out.replaceChildren();showMore("");
     const current=++generation;
     pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
@@ -4411,7 +4422,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       nextThumb();
       const total=seen.size,added=total-(page.total||0),count=total+" YouTube "+(total===1?"result":"results");
       page.total=total;page.offset=offset+10;paging=null;
-      if(!total)status.textContent="No YouTube videos found.";
+      // Every row in this batch can be a live or upcoming stream while later ones are not.
+      const further=response.more===true&&page.offset<=90;
+      if(further&&!added){paging=page;status.textContent=(total?count+". ":"")+"Nothing new to add in this batch (live and upcoming streams are left out).";showMore("More YouTube results")}
+      else if(!total){status.textContent="No YouTube videos found.";showMore("")}
       else if(offset&&!added){status.textContent=count+". No further results from YouTube.";showMore("")}
       else if(page.offset>90){status.textContent=count+". That is the most SmoothCast fetches for one search; refine the words to see others.";showMore("")}
       else{paging=page;status.textContent=count+". Choose a video to add to Up Next.";showMore("More YouTube results")}
@@ -4437,14 +4451,17 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // #9183: one submission keeps checking the reviewed sources by itself. Bounded;
   // stops when a pass finds nothing left or makes no progress (cooldown), and on any new search.
   const harvestPassLimit=20,harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
+  const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
   let shownResults=[];
   function harvestOn(job,response){
     const harvest=response.harvest;
-    if((job.pass||0)>=harvestPassLimit||(job.pass&&!(harvest?.more&&harvest.progress)))return;
+    const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
+    if((job.pass&&harvest&&!harvest.more)||(job.pass||0)>=harvestPassLimit||idle>harvestRetryLimit)return false;
     setTimeout(()=>{
       if(job.generation!==generation||csrf!==job.session||busy||pending)return;
-      pending={...job,pass:(job.pass||0)+1};void drain();
-    },harvestPauseMs);
+      pending={...job,pass:(job.pass||0)+1,idle};void drain();
+    },idle?harvestRetryMs:harvestPauseMs);
+    return true;
   }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
@@ -4894,7 +4911,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
     const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
-    const names=sources.filter(([id])=>unavailable.includes(id)).map(([,name])=>name);
+    const cooling=id=>response.harvest?.sources?.[id]==="cooling";
+    const resting=sources.filter(([id])=>cooling(id)).map(([,name])=>name);
+    const oversize=response.harvest?.too_large>0?response.harvest.too_large:0;
+    const names=sources.filter(([id])=>unavailable.includes(id)&&!cooling(id)).map(([,name])=>name);
     const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
@@ -4905,6 +4925,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
+      resting.length?"Incomplete search: "+resting.join(" and ")+" resting after errors. Other sources may have more results.":"",
+      oversize?oversize+(oversize===1?" torrent":" torrents")+" over the 2 GiB download limit not listed.":"",
       limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
       response.indexer_coverage==="unavailable"?"Enrolled local indexer checks unavailable.":
         response.indexer_coverage==="incomplete"?"Enrolled local indexer checks incomplete.":
@@ -5158,7 +5180,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       }finally{restore()}
     }catch(err){
       if(job.pass&&err?.status!==401){  // the rows already found stay; say that checking stopped
-        if(current()){searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+" Further checking stopped: "+(err.message||"search unavailable.");applyKind()}
+        if(current()){const again=[429,502,503,504].includes(err?.status)&&harvestOn(job,{});searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+(again?" Further checking will retry: ":" Further checking stopped: ")+(err.message||"search unavailable.");applyKind()}
         return;
       }
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
