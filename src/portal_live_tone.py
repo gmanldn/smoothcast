@@ -22,7 +22,7 @@ def _knob(key, label, prefix, why):
 
 def trim_html(why) -> str:
     return ('<span id="audioMasterTrim" hidden title="Master Trim: applies on the next filtered cast or encoder restart.">'
-            + _knob("strip_trim", "Trim", "audioTone", why) + '</span>')
+            + _knob("strip_trim", "Trim · next cast", "audioTone", why) + '</span>')
 
 
 def panel_html(why) -> str:
