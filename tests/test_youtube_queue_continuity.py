@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 
+import cast_receiver_port
 import native_youtube as yt
 import receiver_watch as rw
 from cast_receiver_youtube import CastReceiverYouTubeMixin
@@ -50,3 +51,21 @@ def test_transport_follows_only_our_videos_new_media_session():
         assert port._youtube_session == yt.session(status())
     port._follow_youtube(status(media=2))
     assert port._youtube_session == yt.session(status(media=2))
+
+
+def test_stop_and_pause_reach_the_renewed_session(monkeypatch):
+    """The port's status sample must carry transport over to the renewed session."""
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    current, sent = [status()], []
+    port._device = "tv"
+    monkeypatch.setattr(port, "_connect", lambda: "tv")
+    monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: current[0])
+    monkeypatch.setattr(yt, "launch", lambda cast, video, read, cancel: read())
+    monkeypatch.setattr(cast_receiver_port.castctl, "command",
+                        lambda device, *args, **kw: (sent.append(args[0]) or True, ""))
+    assert port.load(ITEM)
+    current[0] = status(media=2)
+    assert not port.pause() and not sent  # not ours until a sample confirms it
+    port.observe(current[0], True)
+    assert port.pause() and port.stop()
+    assert sent == ["pause", "stop"]
