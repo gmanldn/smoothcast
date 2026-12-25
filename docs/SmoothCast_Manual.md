@@ -6,7 +6,7 @@
 
 Text snapshot: [c6112848ed8f](https://github.com/gmanldn/smoothcast/commit/c6112848ed8f), the reconciliation of the annotated tag `v2.8.0` into develop (SemVer; the linked SHA identifies the reviewed release text). **Edition status:** the PDF and loopback screenshots were regenerated for the v2.9.x edition on 23 December 2026 from the develop build `v2.8.489` at [SHA 109bfc7e82371d3d7c878f5a483ac587773992e6](https://github.com/gmanldn/smoothcast/commit/109bfc7e82371d3d7c878f5a483ac587773992e6). The prose below describes the released 2.8.0; this prepared edition does not claim a 2.9 release or qualification. The `v2.8.0` tag carries the exhaustive qualification receipt (1592 tests); later develop commits are covered by the CI2 snapshot cycle. `main` publication is owner-directed. See [release flow](RELEASE_FLOW.md) and [platform evidence](PLATFORM_STATUS.md). The installed launcher starts or attaches to the GTK-free daemon and opens the web UI. Implemented means code exists; verified means recorded evidence; qualified means the applicable exact-build checks passed. Physical-device results are separate.
 
-**Revision note (25 December 2026):** passages on the Live pane, volume and guest sound controls, the queue, Find, trackers, subtitles and SuperQuiz also describe behaviour implemented on develop at c945a3803, after 2.8.0. It is not qualified, and the committed PDF has not been regenerated.
+**Revision note (25 December 2026):** passages on the Live pane, volume and guest sound controls, the queue, Find, trackers, your own indexer, live transcripts, restarts, subtitles and SuperQuiz also describe behaviour implemented on develop at 1555b3d00, after 2.8.0. It is not qualified.
 
 The 2.8.0 programme (#5056) is released as the annotated tag `v2.8.0`; 2.9.0 is now in development. Its goals include transfer recovery, seamless audio/subtitle synchronisation, richer media identity and artwork, receiver simulation, more capable mesh routing and reliable native packages. Individual source changes already on develop are distinguished from unqualified end-to-end outcomes.
 
@@ -96,6 +96,7 @@ Everyone can add music and films, vote, play now, play next, move items earlier 
 #### What plays next
 
 - When a YouTube video from the queue ends, the next queued item follows even if **Play next film automatically** is off. Other films and music follow only when it is on. With nothing left, the YouTube app is closed so that it does not pick its own.
+- After a YouTube video loads, SmoothCast asks the TV's YouTube app to switch its own autoplay off. The request is best-effort and the TV sends no receipt. SmoothCast never switches it back on, so it may stay off when you next use YouTube on that TV.
 - Items added to play next keep the order in which they were added.
 - If the queue's own next item is refused, it is skipped and the one after is tried, giving up after three failures in a row. Something you played yourself is reported, not skipped.
 - Removing the playing item does not strand **Next**: it goes to whatever followed it.
@@ -142,6 +143,10 @@ From the browser you can choose the soundtrack, pick an embedded subtitle track,
 - **Looper.** A fold-out holding **−30 s** and **+30 s**, **Picture**, and chapter and soundtrack pickers when the film offers them.
 - **Floating bar.** While something is playing, paused or buffering, **Prev**, **Stop** and **Next** stay in reach on every pane for anyone allowed to change playback. They act exactly like the Live pane buttons.
 - **Captions.** For a YouTube video that SmoothCast is playing on the TV, **Smart Subtitles** → **Toggle captions** asks the TV to show or hide them. The TV sends no receipt, and a video may have none.
+
+#### Live transcript for YouTube
+
+While a YouTube video is casting, the host can open **Smart Subtitles** and press **Start transcript**. SmoothCast then fetches YouTube's own caption text, without downloading audio or video, and shows it on the web page; guests can read it. It is never translated or burned into the TV picture. It needs **Look up external video duration** (on by default), link isolation set up and yt-dlp. This is an unofficial fetch: YouTube offers no official interface for it, its terms restrict such access, and it may stop working.
 
 #### Settings you can find
 
@@ -199,9 +204,13 @@ Search the folders the host has chosen to share, by title, artist or type, and a
 
 Type a title and press **SmartFind** or Enter. It searches the shared libraries, YouTube and the configured torrent catalogues in parallel; **YouTube** and **Magnet** search one source on their own. External searches send your search terms to those providers. Discovery requires a qualified search worker, and downloading is a separate, explicit action.
 
-**More YouTube results** adds further videos, up to 100 ranked entries; live and upcoming streams are left out.
+**More YouTube results** adds further videos, up to 600 ranked entries, though YouTube usually runs out first; deeper pages take longer. Live and upcoming streams are left out.
 
 A magnet search keeps checking the reviewed sources after its first answer: up to 20 further passes, paused between each, stopping sooner when a source has nothing left or passes stop adding anything. The page shows at most 50 results, says when a source is resting after errors, and counts torrents left out for exceeding the 2 GiB download limit. It is a bounded walk, not a search of every torrent in existence.
+
+#### Unverified results from your own indexer
+
+If you run a Torznab indexer app such as Prowlarr or Jackett on the SmoothCast computer, you can connect it under **Your own indexer** in Settings. By default it only confirms titles that the open catalogues already list. The host can turn on **Also show unverified results from my indexer**, which is off until then. Find then adds a separate list of up to 50 results marked **unverified**: their rights have not been checked, so make sure you may use anything you pick. Guests do not see them. Only film, audio, TV, book and other categories are listed, never adult, PC or console. Nothing is downloaded until you put a magnet in the paste-a-link box and submit it.
 
 #### Openly licensed films and music
 
@@ -379,7 +388,7 @@ Sixty-one catalogued failures each have a stable code, a plain message and order
 
 #### A clean start, every time
 
-A new launch recovers a crashed session before opening or attaching to the web room, stopping only SmoothCast's own verified leftovers. A cast you deliberately left playing is kept and re-adopted.
+A new launch recovers a crashed session before opening or attaching to the web room, stopping only SmoothCast's own verified leftovers. The queue comes back after a restart. After a short restart (under 10 minutes), a queued YouTube video still on the same TV is followed again without loading it a second time; if it finished meanwhile it is held, and **Next** carries on. A file added through the web room that was playing resumes from its saved place only within 30 minutes and only when the TV is shown to be free. When SmoothCast cannot be sure, it sends the TV nothing.
 
 Sources: docs/CAST_RECOVERY.md; docs/RECEIVER_LEARNING.md; docs/ERRORS.md; docs/INVARIANTS.md
 
@@ -409,7 +418,7 @@ The room uses plain HTTP, not end-to-end encryption, so anyone on the same netwo
 
 #### SuperQuiz
 
-**SuperQuiz**, an easter egg in Settings, needs no sign-in or PIN. The computer that holds `smoothcast.local` also publishes `superquiz.local`: `http://superquiz.local/` leads to the quiz, and only the quiz answers under that name. It needs mDNS on the client, and on Linux the same port-80 helper as `smoothcast.local`; if port 80 is unavailable, open `http://superquiz.local:666/`. If another device already answers for the name, SmoothCast leaves it alone. Once someone uses the quiz, SmoothCast may fetch more questions from public question services in the background; the page's **Live sources** switch turns that off.
+**SuperQuiz**, an easter egg in Settings, needs no sign-in or PIN. The computer that holds `smoothcast.local` also publishes `superquiz.local`: `http://superquiz.local/` leads to the quiz, and only the quiz answers under that name. It needs mDNS on the client, and on Linux the same port-80 helper as `smoothcast.local`; if port 80 is unavailable, open `http://superquiz.local:666/`. If another device already answers for the name, SmoothCast leaves it alone. Once someone uses the quiz, SmoothCast may fetch more questions from public question services in the background. This is on by default. Only a browser on the computer running SmoothCast can turn it off or on, with the page's **Live sources** switch; setting `SMOOTHCAST_SUPERQUIZ_ONLINE=0` forces it off.
 
 #### Nothing phones home
 
@@ -585,7 +594,7 @@ Google Cast uses mDNS through the catt backend, with manual private IPv4 as a fa
 
 #### Session fences
 
-Receiver identity, session object and generation are captured before dispatch; late callbacks for a replaced session or device are discarded. Ambiguous or missing receiver identity never silently retargets the selection. A saved direct cast is re-attached only when the receiver still reports compatible playback.
+Receiver identity, session object and generation are captured before dispatch; late callbacks for a replaced session or device are discarded. Ambiguous or missing receiver identity never silently retargets the selection. A saved direct cast is re-attached only when the receiver still reports compatible playback. The daemon follows a queued YouTube video again only with a marker under 10 minutes old and a matching receiver, app, video and app session; it resumes a saved web-room file only within 30 minutes and after a fresh read shows the TV free.
 
 #### Confirmation
 
@@ -789,7 +798,7 @@ A guest confirms acquisition authority with each request. The room host executes
 
 #### Sources
 
-HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–50, and sets DHT and up to 100 of your own announce trackers (no credentials or query parameters) for new acquisitions on that node. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, ten results a page (**More YouTube results** reaches at most 100 ranked entries), one process, a 20-second deadline and a 512 KiB output budget. UDP trackers need an explicit port and cannot be measured from the host; live peer-capable isolation qualification remains outstanding.
+HTTPS single-video YouTube links (no playlists or live streams) and v1 public magnet infohashes. Guest tracker and webseed parameters are discarded. Torrent metadata is matched to the requested infohash and checked for unsafe paths and size; the largest supported media file is selected, and no seeding is requested. The host's Settings pane enables each reviewed search catalogue, caps results at 1–50, and sets DHT and up to 100 of your own announce trackers (no credentials or query parameters) for new acquisitions on that node. Policy is persisted atomically; provider health is separate from trust and keeps bounded per-provider failure backoff. Discovery and acquisition have separate readiness gates: a qualified HTTPS worker can search without a peer-capable download worker. Canonical magnet copy does not contact a tracker. YouTube search is metadata-only: 1–200 character query, ten results a page (**More YouTube results** reaches at most 600 ranked entries), one process, and a deadline and output budget that start at 20 seconds and 512 KiB and grow with depth. UDP trackers need an explicit port and cannot be measured from the host; live peer-capable isolation qualification remains outstanding.
 
 #### Sandbox
 
