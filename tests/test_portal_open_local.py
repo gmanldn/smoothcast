@@ -352,7 +352,7 @@ def test_cast_smart_subtitles_dialog_follows_the_session_its_own_command_rotated
     if node is None:
         pytest.skip("node is not installed")
     render = JS[JS.index("function smartSubtitleState("):JS.index('$("subtitlesOpen").addEventListener("click"')]
-    change = JS[JS.index("let subtitlePending=false;"):JS.index('$("subtitlesToggle").addEventListener')]
+    change = JS[JS.index("let subtitlePending=false"):JS.index('$("subtitlesToggle").addEventListener')]
     harness = r"""
 const assert=require("node:assert/strict");
 const A="a".repeat(32),B="b".repeat(32),C="c".repeat(32);
@@ -377,6 +377,47 @@ const post=async()=>{
 })().catch(error=>{console.error(error);process.exit(1)});
 """
     subprocess.run(["node", "-"], input=harness + render + change + checks, text=True,
+                   check=True, timeout=10)
+
+
+def test_picking_a_subtitle_track_keeps_the_dialog_open():
+    from portal_page_js import JS
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    render = JS[JS.index("function smartSubtitleState("):JS.index('$("subtitlesOpen").addEventListener("click"')]
+    change = JS[JS.index("let subtitlePending=false"):JS.index('$("subtitlesToggle").addEventListener')]
+    start = JS.index('$("subtitleTrackJump")?.addEventListener')
+    pick = JS[start:JS.index('$("pictureOpen")?.addEventListener', start)]
+    harness = r"""
+const assert=require("node:assert/strict");
+const A="a".repeat(32),B="b".repeat(32),TRACK="t"+"1".repeat(12);
+let subtitleSession=A,csrf="x",stalePage=false,busy=false,extraTransportSequence=0,extraTransportClient="p";
+const tracks=[{id:TRACK,label:"English",available:true}];
+const sig=id=>JSON.stringify([id,tracks.map(t=>[t.id,t.label,t.available,t.reason])]);
+const dialog={open:true,close(){this.open=false}},feedback={textContent:""};
+let picked;
+const select={value:TRACK,dataset:{sig:sig(A)},addEventListener(_,fn){picked=fn}};
+const elements={subtitlesOpen:{},subtitlesDialog:dialog,subtitleAvailability:{},subtitleFeedback:feedback,subtitleTrackJump:select};
+const $=id=>elements[id];
+const at=session_id=>({active:true,session_id,revision:1,can_select_subtitle_track:true,subtitle_tracks:tracks,busy:false});
+let shortcutState=at(A),sent;
+const post=async(_,body)=>{sent=body;return {session_id:B,message:"Subtitle-track change requested."}};
+const act=async(action,_,extra)=>{await post("/api/action",{action,...extra})};
+"""
+    checks = r"""
+(async()=>{
+  picked();await new Promise(setImmediate);
+  renderSmartSubtitles(at(A));renderSmartSubtitles(at(B));  // late old status, then the rotated one
+  assert.equal(dialog.open,true);
+  assert.equal(feedback.textContent,"Subtitle-track change requested.");
+  assert.equal(sent.action,"subtitle_track");
+  assert.deepEqual(sent.payload,{track_id:TRACK});
+  assert.equal(sent.expected_session_id,A);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    subprocess.run(["node", "-"], input=harness + render + change + pick + checks, text=True,
                    check=True, timeout=10)
 
 
