@@ -108,7 +108,7 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(max-width:379px){
  #appBar #updateBtn.update-btn{white-space:normal;line-height:12px}
  #appBar #updateBtn.update-btn::after{display:none}
- #appBar #receiverChip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:1.15;font-size:.72rem;padding-inline:var(--sc-space-xs)}
+ #appBar #receiverChip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:21px;font-size:.72rem;padding-block:0;padding-inline:var(--sc-space-xs)}
 }
 """
 

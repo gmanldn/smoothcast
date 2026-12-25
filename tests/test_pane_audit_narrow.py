@@ -36,3 +36,5 @@ def test_header_chips_wrap_narrow_and_now_playing_takes_the_free_width():
     assert "#appBar #barNow{flex:99 1 0;min-width:48px}" in css
     assert "#appBar #updateBtn.update-btn{white-space:normal;line-height:12px}" in css
     assert "-webkit-line-clamp:2" in css
+    # Two lines must fill the 44px chip's content box, or a third line shows through.
+    assert "line-height:21px;font-size:.72rem;padding-block:0" in css
