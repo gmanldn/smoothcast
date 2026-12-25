@@ -208,7 +208,7 @@ class Element {
     walk(this);return found;
   }
 }
-const document={createElement:tag=>new Element(tag)},out={before(){}};
+const document={createElement:tag=>new Element(tag)},out={before(){}},panel={after(){}};
 let workBox=null,kindFilter="";
 """
     scenario = r"""
@@ -235,7 +235,10 @@ assert.equal(film.children[2].rel,"noopener noreferrer");
 assert.ok(groups()[2].children[1].children[0].children[0].children[0].children[0].textContent.includes("Artist"));
 film.open=true;
 groups()[0].open=false;
+const sameGroup=groups()[0];
 showWorks(entries);
+assert.equal(groups()[0],sameGroup,"identical metadata must not rebuild the group");
+assert.equal(groups()[0].children[1].children[0].children[0],film,"identical metadata preserves the actual focused card");
 assert.equal(groups()[0].open,false);
 assert.equal(groups()[0].children[1].children[0].children[0].open,true);
 assert.equal(workCataloguePage({identity_id:"apple:movie:123",catalogue_url:"https://itunes.apple.com/gb/movie/example/id124"}),"");
@@ -281,6 +284,13 @@ showWorks([{kind:"film",title:"Other film",match_rank:0}]);
 assert.ok(groups()[0].children[1].children[0].children[0].children[1].textContent.includes("Catalogue match"));
 showWorks([]);
 assert.ok(workBox.hidden&&groups().length===0);
+const coverage={film:"searched",show:"searched",music:"searched",book:"partial"};
+showWorks(entries,coverage);
+const untouchedFilm=groups()[0],changedBooks=groups()[3];
+showWorks(entries,{...coverage,book:"searched"});
+assert.equal(groups()[0],untouchedFilm,"a later books response must not detach the film group");
+assert.ok(groups()[3]!==changedBooks);
+
 """
     subprocess.run(["node", "-"], input=harness + JS[start:end] + scenario,
                    check=True, text=True, timeout=10)

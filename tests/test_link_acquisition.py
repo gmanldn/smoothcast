@@ -2128,3 +2128,120 @@ def test_publisher_cancel_during_final_fetch_refuses_rows(monkeypatch, reviewed_
         acquisition._webtorrent_results("launcher", "curl", "Open Film", lambda: cancelled[0],
                                         time.monotonic() + 20)
     assert exc.value.status == 403
+
+
+@pytest.mark.parametrize("origin", ["archive", "archive_texts"])
+@pytest.mark.parametrize("cancel_after_timeout", [False, True])
+def test_archive_candidate_deadlines_preserve_later_matches(monkeypatch, origin, cancel_after_timeout):
+    from types import SimpleNamespace
+
+    now = [0.0]
+    cancelled = [False]
+    deadlines = []
+    candidates = [{"archive_id": ident, "title": "Open fixture"} for ident in ("slow", "healthy", "last")]
+    monkeypatch.setattr(acquisition, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(acquisition, "_rank_archive_candidates", lambda rows, query: candidates)
+
+    def fetch(launcher, curl, url, limit, stopped, deadline):
+        assert not stopped()
+        if "advancedsearch.php" in url:
+            # Pagination has already consumed most of this source's budget.
+            now[0] = 13.0
+            return b'{"response":{"docs":[],"numFound":0}}'
+        ident = url.split("/")[-2]
+        deadlines.append((ident, now[0], deadline))
+        assert now[0] < deadline <= 20.0
+        if ident == "slow":
+            now[0] = deadline
+            cancelled[0] = cancel_after_timeout
+            raise acquisition.LinkError(504, "slow fixture")
+        return b"verified fixture metadata"
+
+    def result(candidate, raw):
+        assert raw == b"verified fixture metadata"
+        return {**candidate, "id": hashlib.sha1(candidate["archive_id"].encode()).hexdigest()}
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    monkeypatch.setattr(acquisition, "archive_torrent_result", result)
+    monkeypatch.setattr(acquisition, "archive_text_result", result)
+    search = acquisition._archive_search_results if origin == "archive" else acquisition._archive_texts_search_results
+    if cancel_after_timeout:
+        with pytest.raises(acquisition.LinkError) as error:
+            search("fixture", "fixture", "Open fixture", lambda: cancelled[0], 20.0)
+        assert error.value.status == 403
+        assert len(deadlines) == 1
+    else:
+        rows = search("fixture", "fixture", "Open fixture", lambda: cancelled[0], 20.0)
+        assert [row["archive_id"] for row in rows] == ["healthy", "last"]
+        assert rows.partial_sources == (origin,)
+        assert [ident for ident, _, _ in deadlines] == ["slow", "healthy", "last"]
+        assert deadlines[-1][2] == 20.0
+    assert deadlines[0][2] == pytest.approx(13.0 + 7.0 / 3.0)
+    assert all(0 < until - started <= 7.0 for _, started, until in deadlines)
+
+
+@pytest.mark.parametrize("query,matched", [
+    ("Big Buck Bunny", True), ("buck bunny", True), ("Bunny Big", True),
+    ("Big Buck Buny", False),
+    ("BigBuck Bunny", True), ("Big BuckBunny", True),
+    ("The Big Buck Bunny", True), ("Big Buck Bunny 2008", False),
+    ("Big Buck Funny", True), ("Big Buck Dog", False), ("unrelated", False),
+    ("!!!", False),
+])
+@pytest.mark.parametrize("federated", [False, True])
+def test_reviewed_publisher_query_variants_recover_pinned_hash(monkeypatch, query, matched, federated):
+    import magnet_sources
+
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Big Buck Bunny", "big-buck-bunny", digest),))
+    calls = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        assert not cancelled()
+        calls.append(url)
+        assert url == "https://webtorrent.io/torrents/big-buck-bunny.torrent"
+        return raw
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    if federated:
+        policy = {**magnet_sources.DEFAULT_POLICY, "archive": False,
+                  "archive_texts": False, "webtorrent": True, "trackers": []}
+        events = []
+        rows = acquisition._archive_search_command("fixture", "fixture", query, lambda: False,
+                                                    policy=policy, on_source=lambda origin, found: events.append((origin, found)))
+        assert events == ([("webtorrent", list(rows))] if matched else [])
+        assert not rows.unavailable_sources
+    else:
+        rows = acquisition._webtorrent_results("fixture", "fixture", query, lambda: False,
+                                               time.monotonic() + 5)
+    assert [row["id"] for row in rows] == ([digest] if matched else [])
+    assert calls == (["https://webtorrent.io/torrents/big-buck-bunny.torrent"] if matched else [])
+    assert all(row["seeders"] is None and row["seed_provenance"] == "unknown" for row in rows)
+
+
+def test_publisher_title_variant_still_requires_pinned_infohash_and_enabled_policy(monkeypatch):
+    import magnet_sources
+
+    raw, digest, _ = _torrent(_info())
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS",
+                        (("Big Buck Bunny", "big-buck-bunny", "0" * 40),))
+    calls = []
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        calls.append(url)
+        return raw
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": False,
+              "archive_texts": False, "webtorrent": False, "trackers": []}
+    assert acquisition._archive_search_command("fixture", "fixture", "BigBuck Bunny", lambda: False,
+                                                policy=policy) == []
+    assert not calls
+    with pytest.raises(acquisition.LinkError):
+        acquisition._webtorrent_results("fixture", "fixture", "BigBuck Bunny", lambda: False,
+                                        time.monotonic() + 5)
+    assert calls == ["https://webtorrent.io/torrents/big-buck-bunny.torrent"]
+    calls.clear()
+    with pytest.raises(acquisition.LinkError) as exc:
+        acquisition._webtorrent_results("fixture", "fixture", "BigBuck Bunny", lambda: True,
+                                        time.monotonic() + 5)
+    assert exc.value.status == 403 and not calls

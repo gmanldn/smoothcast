@@ -1024,7 +1024,9 @@ def test_every_audio_setting_tooltip_says_what_it_does_and_why_you_would_use_it(
 def test_artisan_controls_sit_behind_one_advanced_disclosure_and_nothing_is_lost():
     """#8362: the closed pane stays short; every setting keeps its id inside Advanced or the visible cards."""
     advanced = PANEL.split('id="audioAdvanced"', 1)[1]
-    assert '<summary>Advanced…</summary>' in advanced and 'id="audioShapingAdvanced" hidden' in advanced
+    assert 'id="audioShapingAdvanced" hidden' in advanced
+    assert '<section id="audioAdvanced" class="audio-advanced" aria-labelledby="audioAdvancedHeading" hidden>' in PANEL
+    assert re.search(r'id="audioMute"[^>]*>Mute</button><button id="audioAdvancedToggle"[^>]*class="secondary"[^>]*aria-expanded="false"[^>]*>Advanced\.\.\.</button>', PANEL)
     visible = PANEL.split('id="audioAdvanced"', 1)[0]
     shown = {key for _id, _title, _why, wanted in audio.CARDS for key in wanted}
     tucked = {key for _id, _title, _why, wanted in audio.ADVANCED for key in wanted}
@@ -1040,3 +1042,54 @@ def test_artisan_controls_sit_behind_one_advanced_disclosure_and_nothing_is_lost
 def test_style_comments_name_issues_without_a_hash():
     # "#9073" in a comment reads as a hex colour to the token check above (issue 9163).
     assert not re.findall(r"/\*(?:(?!\*/).)*?#\d{4,6}", audio.STYLE, re.S)
+
+
+def test_advanced_console_disclosure_help_and_editor_state_do_not_write_settings():
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = audio.SCRIPT.index("  function wireAdvanced(get){")
+    end = audio.SCRIPT.index("  wireAdvanced(get);", start)
+    harness = r"""
+const assert=require("node:assert/strict");
+class Node {
+  constructor(){this.hidden=false;this.open=false;this.attrs={};this.dataset={};this.events={};this.focuses=0;this.scrolls=0}
+  addEventListener(name,fn){this.events[name]=fn}
+  setAttribute(k,v){this.attrs[k]=v}
+  getAttribute(k){return this.attrs[k]??null}
+  focus(){this.focuses++}
+  scrollIntoView(){this.scrolls++}
+  click(){this.events.click()}
+}
+const ids=["audioAdvanced","audioAdvancedToggle","audioAdvancedClose","audioAdvancedHelp","audioAdvancedEditors","audioAdvancedHeading"];
+const nodes=Object.fromEntries(ids.map(id=>[id,new Node()]));
+const get=id=>nodes[id],region=get(ids[0]),toggle=get(ids[1]),close=get(ids[2]),help=get(ids[3]),editors=get(ids[4]),heading=get(ids[5]);
+const nested=[new Node(),new Node()];region.querySelectorAll=()=>nested;
+region.hidden=true;toggle.setAttribute("aria-expanded","false");help.setAttribute("aria-pressed","false");
+"""
+    checks = r"""
+wireAdvanced(get);
+assert.equal(region.hidden,true);
+assert.equal(editors.textContent,"Expand editors");
+toggle.click();assert.equal(region.hidden,false);assert.equal(toggle.getAttribute("aria-expanded"),"true");
+assert.equal(heading.focuses,1);assert.equal(region.scrolls,1);
+help.click();assert.equal(region.dataset.showHelp,"true");assert.equal(help.getAttribute("aria-pressed"),"true");
+assert.equal(help.textContent,"Hide parameter help");
+editors.click();assert(nested.every(n=>n.open));assert.equal(editors.textContent,"Collapse editors");
+nested[0].open=false;nested[0].events.toggle();assert.equal(editors.textContent,"Expand editors");
+editors.click();assert(nested.every(n=>n.open));editors.click();assert(nested.every(n=>!n.open));
+help.click();assert.equal(region.dataset.showHelp,"false");
+close.click();assert.equal(region.hidden,true);assert.equal(toggle.getAttribute("aria-expanded"),"false");
+assert.equal(toggle.focuses,1);
+toggle.click();toggle.click();assert.equal(region.hidden,true);assert.equal(toggle.focuses,2);
+"""
+    subprocess.run(["node", "-"], input=harness + audio.SCRIPT[start:end] + checks,
+                   text=True, check=True, timeout=30)
+
+
+def test_advanced_numeric_tooltips_include_bounds_and_all_groups_are_distinct():
+    for key in audio.shaping_keys():
+        if settings_catalog.HOST_CONTROLS[key]["kind"] == "number":
+            tag = re.search(rf'<input id="audioSetting-{key}"[^>]*>', PANEL).group(0)
+            assert "Range:" in tag and "step " in tag and "Default:" in tag and "Why use it:" in tag
+    assert len(audio.ADVANCED) == 4
+    assert "data-show-help=true" in audio.STYLE
