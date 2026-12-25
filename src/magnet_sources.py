@@ -7,6 +7,7 @@ import time
 
 import find_extras
 import magnet_provider_defs
+import owner_trackers
 import paths
 import tracker_book
 from store import Store
@@ -233,24 +234,8 @@ def save_settings(body: object, *, policy: Policy | None = None, book=None,
 
 
 def tracker_list(policy: dict, harvested=()) -> list[str]:
-    """The trackers one download is given, in order of use.
-
-    Every owner tracker is included, however many: in the measured order ``harvested``
-    gives them (``tracker_book.Book.ordered``), then any it left out in saved order.
-    Others in ``harvested`` follow, only while the total stays within
-    ``tracker_book.MAX_ACTIVE``. Nothing that fails ``canonical`` is ever passed on.
-    """
-    clean = validate_policy(policy)
-    owner = list(clean["trackers"])
-    ranked = [url for url in dict.fromkeys(harvested) if tracker_book.canonical(url) == url]
-    trackers = [url for url in ranked if url in owner]
-    trackers += [url for url in owner if url not in trackers]
-    for url in ranked:
-        if len(trackers) >= tracker_book.MAX_ACTIVE:
-            break
-        if url not in trackers:
-            trackers.append(url)
-    return trackers
+    """One download's trackers in order of use; see ``owner_trackers.download_list``."""
+    return owner_trackers.download_list(validate_policy(policy)["trackers"], harvested)
 
 
 def tracker_options(policy: dict, harvested=()) -> list[str]:
@@ -283,4 +268,4 @@ def settings_snapshot() -> dict:
             "defaults": {**DEFAULT_POLICY, "trackers": list(RECOMMENDED_TRACKERS)},
             "tracker_limit": MAX_TRACKERS, "tracker_book": book,
             "owner_trackers": ledger.owner_snapshot(policy["trackers"]),
-            "tracker_testing": tracker_book.owner_test_running()}
+            "tracker_testing": owner_trackers.running()}

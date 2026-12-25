@@ -51,6 +51,7 @@ import torrent_frontier
 import mp4_index
 import bencode_lite
 import magnet_cache
+import owner_trackers
 import tracker_book
 import tracker_probe
 import task_runtime
@@ -1937,7 +1938,7 @@ class CommandProvider:
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
             return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(), time.monotonic() + 6)
 
-        return tracker_book.test_owner_in_background(fetch, owner, force=force, active=enabled)
+        return owner_trackers.test_in_background(fetch, owner, force=force, active=enabled)
 
     def refresh_daily(self, *, active=lambda: True) -> None:
         """Start the day's source check through the qualified curl, or not at all."""

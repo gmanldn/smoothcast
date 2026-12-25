@@ -15,6 +15,7 @@ import pytest
 import bencode_lite  # noqa: F401 - the probe imports it; fail early if it is missing
 import magnet_settings_view
 import magnet_sources
+import owner_trackers as ot
 import portal
 import tracker_book as tb
 import tracker_probe
@@ -301,22 +302,22 @@ class _Now:
 def test_the_on_demand_test_runs_in_the_background_once_at_a_time(tmp_path, monkeypatch):
     ledger, _ = book(tmp_path)
     runtime = _Now()
-    monkeypatch.setattr(tb.task_runtime, "shared", lambda: runtime)
+    monkeypatch.setattr(ot.task_runtime, "shared", lambda: runtime)
     saved = [H("a"), U("b")]
-    assert tb.test_owner_in_background(lambda url, limit: scrape(9), saved, ledger) is True
-    assert runtime.jobs == [("network", 150.0)] and not tb.owner_test_running()   # lock released when done
+    assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger) is True
+    assert runtime.jobs == [("network", 150.0)] and not ot.running()   # lock released when done
     assert ledger.owner_snapshot(saved)[0]["health"] == "returning"
-    assert tb.test_owner_in_background(lambda url, limit: scrape(9), [], ledger) is False
-    assert tb.test_owner_in_background(lambda url, limit: scrape(9), saved, ledger, active=lambda: False) is False
-    assert tb._OWNER_TEST_LOCK.acquire(blocking=False)
+    assert ot.test_in_background(lambda url, limit: scrape(9), [], ledger) is False
+    assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger, active=lambda: False) is False
+    assert ot._LOCK.acquire(blocking=False)
     try:
-        assert tb.owner_test_running()
-        assert tb.test_owner_in_background(lambda url, limit: scrape(9), saved, ledger) is False   # already running
+        assert ot.running()
+        assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger) is False   # already running
     finally:
-        tb._OWNER_TEST_LOCK.release()
+        ot._LOCK.release()
     monkeypatch.setattr(runtime, "submit", lambda *a: None)                  # the runtime refused the job
-    assert tb.test_owner_in_background(lambda url, limit: scrape(9), saved, ledger) is False
-    assert not tb.owner_test_running()
+    assert ot.test_in_background(lambda url, limit: scrape(9), saved, ledger) is False
+    assert not ot.running()
 
 
 # ---- the settings route ---------------------------------------------------------------
@@ -334,6 +335,7 @@ def test_save_and_test_is_owner_only_saves_first_and_starts_one_measurement(rig,
             pass
 
         def test_trackers(self, owner):
+            assert isinstance(owner, list)
             started.append(list(owner))
             return True
 

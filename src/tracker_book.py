@@ -199,7 +199,7 @@ def owner_score(entry: dict, now: float) -> float:
     return 60.0 + 25.0 * volume + 15.0 * speed
 
 
-def _owner_list(owner, schemes=("http", "https", "udp")) -> list[str]:
+def owner_list(owner, schemes=("http", "https", "udp")) -> list[str]:
     """The owner's trackers, canonical, de-duplicated, in their saved order."""
     result: list[str] = []
     for item in owner if isinstance(owner, (list, tuple)) else ():
@@ -279,7 +279,7 @@ class Book:
 
     def owner_ranked(self, owner, *, schemes=("http", "https", "udp")) -> list[str]:
         """The owner's trackers in order of use: best measured first, saved order for ties."""
-        urls = _owner_list(owner, schemes)
+        urls = owner_list(owner, schemes)
         now = self.clock()
         rows = self._owner_rows(self.store.read(), urls)
         return sorted(urls, key=lambda url: -owner_score(rows[url], now))   # sorted() is stable
@@ -478,7 +478,7 @@ class Book:
                 rows[url].update(result)
                 data["trackers"] = rows
             if owner is not None:
-                listed = _owner_list(owner)
+                listed = owner_list(owner)
                 kept = data.get("owner")
                 kept = {u: _entry(row) for u, row in (kept.items() if isinstance(kept, dict) else ())
                         if u in listed}
@@ -491,7 +491,7 @@ class Book:
 
     def owner_due_for_probe(self, owner, limit: int = MAX_OWNER, *, every: float = OWNER_PROBE_EVERY) -> list[str]:
         """The owner's trackers to check now: never checked first, then the longest unchecked."""
-        urls = _owner_list(owner)
+        urls = owner_list(owner)
         now = self.clock()
         kept = self.store.read().get("owner")
         kept = kept if isinstance(kept, dict) else {}
@@ -502,7 +502,7 @@ class Book:
     def owner_snapshot(self, owner) -> list[dict]:
         """The owner's trackers in order of use, with what was measured for each."""
         now = self.clock()
-        urls = _owner_list(owner)
+        urls = owner_list(owner)
         rows = self._owner_rows(self.store.read(), urls)
         ranked = sorted(urls, key=lambda url: -owner_score(rows[url], now))
         return [{"url": url, "rank": place, "health": health(rows[url], now),
@@ -642,37 +642,4 @@ def refresh_in_background(fetch, book: Book | None = None, *, conditional=None,
         _REFRESH_LOCK.release()
         return False
     future.add_done_callback(lambda _: _REFRESH_LOCK.release())
-    return True
-
-
-_OWNER_TEST_LOCK = threading.Lock()
-
-
-def owner_test_running() -> bool:
-    return _OWNER_TEST_LOCK.locked()
-
-
-def test_owner_in_background(fetch, owner, book: Book | None = None, *, force: bool = True,
-                             active=lambda: True) -> bool:
-    """Measure the owner's own trackers off the request path. One run at a time; True when started."""
-    book = book or Book()
-    urls = _owner_list(owner)
-    if not urls or not active() or not _OWNER_TEST_LOCK.acquire(blocking=False):
-        return False
-
-    def run(scope) -> None:
-        import tracker_probe  # late: it imports this module
-        tracker_probe.probe_owner(fetch, book, urls, force=force,
-                                  cancelled=lambda: scope.cancelled or not active())
-
-    try:
-        runtime = task_runtime.shared()
-        future = runtime.submit("network", runtime.scope(deadline=150.0), run)
-    except BaseException:  # noqa: BLE001 - release the admission lock, then re-raise
-        _OWNER_TEST_LOCK.release()
-        raise
-    if future is None:
-        _OWNER_TEST_LOCK.release()
-        return False
-    future.add_done_callback(lambda _: _OWNER_TEST_LOCK.release())
     return True
