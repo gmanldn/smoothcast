@@ -20,7 +20,7 @@ from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
 
-TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute"})
+TRANSPORT_OPERATIONS = frozenset({"play_pause", "stop", "seek", "volume", "mute", "subtitle_toggle"})
 
 
 class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessYouTubeMixin):

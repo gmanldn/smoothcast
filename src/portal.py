@@ -3251,7 +3251,7 @@ __SC_PROJECT_PANEL__
 <h2 id="subtitlesHeading">Smart Subtitles</h2>
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose an embedded subtitle track for the current film"></select></div>
-<p class="field-hint">Loading new subtitle files on a cast, burn-in changes, caption appearance and automatic transcription are not available from this dialog yet.</p>
+<p class="field-hint">YouTube videos on the TV can turn captions on or off here. Live speech transcription is not available: this version has no speech-recognition engine. Loading new subtitle files on a cast, burn-in changes and caption appearance are not available from this dialog yet.</p>
 <div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
