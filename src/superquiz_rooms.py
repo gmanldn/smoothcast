@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Any
 
+import superquiz_board
+
 ROOM_TTL_SECONDS = 3 * 60 * 60
 MAX_ROOMS = 100
 MAX_ROOMS_PER_OWNER = 8   # one device's next room replaces its own oldest
@@ -371,6 +373,27 @@ class RoomStore:
             # leak it to a guest before the shared answer panel is visible.
             return {"accepted": True, "answered": len(player["answers"])}
 
+    def react(self, code: str, player_id: str, emoji: object) -> dict[str, Any]:
+        """One reaction from a seated player, for the TV board to show once."""
+        with self._lock:
+            room = self._room_locked(code)
+            return superquiz_board.add_reaction(room, player_id, emoji, self._clock())
+
+    def board(self, code: str) -> dict[str, Any]:
+        """The read-only view a TV shows. Knowing the room code is the same admission as
+        joining, and it sees what a guest sees: nothing hidden until the reveal."""
+        with self._lock:
+            room = self._room_locked(code)
+            self._expire_locked(room)
+            room["updated_at"] = self._clock()
+            view = self._snapshot(room, is_host=False)
+            view["code"] = code
+            view["reactions"] = list(room.get("reactions", ()))
+            if room["state"] == "finished":
+                view["podium"] = superquiz_board.podium(room["players"])
+                view["awards"] = superquiz_board.awards(room["players"])
+            return view
+
     def reveal(self, code: str, host_token: str, *, round_id: int | None = None) -> dict[str, Any]:
         with self._lock:
             room = self._room_locked(code)
@@ -570,6 +593,7 @@ class RoomStore:
             "question_index": index,
             "question_count": len(room["questions"]),
             "revealed": room["revealed"],
+            "fastest": superquiz_board.fastest(room["players"], index) if room["revealed"] else None,
             "question": safe_question,
             "players": [
                 {

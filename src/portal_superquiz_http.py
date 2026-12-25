@@ -392,10 +392,12 @@ def _room_post(handler, code: str, action: str) -> None:
     token = str(payload.get("host_token", ""))
     if action == "join":
         return _guarded(handler, lambda: store.join(code, payload.get("name", "")), created=True)
-    if action in ("ready", "answer"):
+    if action in ("ready", "answer", "react"):
         player_id = str(payload.get("player_id", ""))
         if not player_id or player != player_id:   # player ids are bearer secrets, not roster names
             return _fail(handler, "A valid player session is required", 403)
+        if action == "react":
+            return _guarded(handler, lambda: store.react(code, player_id, payload.get("emoji")))
         if action == "ready":
             return _guarded(handler, lambda: store.set_ready(code, player_id, payload.get("ready")))
         return _guarded(handler, lambda: store.answer(
@@ -429,6 +431,10 @@ def _get(handler, rest: str) -> None:
     if rest in ("/", "/index.html"):
         return handler._send(200, page_html().encode("utf-8"), content_type="text/html; charset=utf-8",
                              extra_headers=_NO_CACHE)
+    if rest == "/tv":   # the big-screen board: a page only, its data needs a room code
+        import superquiz_tv_page
+        return handler._send(200, superquiz_tv_page.html(questions.VERSION).encode("utf-8"),
+                             content_type="text/html; charset=utf-8", extra_headers=_NO_CACHE)
     if rest == "/health":
         return _json(handler, {"status": "ok", "module": "smoothcast.superquiz", "version": questions.VERSION})
     if rest == "/api/version":
@@ -449,6 +455,8 @@ def _get(handler, rest: str) -> None:
     if rest == "/api/presence":
         return _json(handler, {"players": presence_store().nearby()})
     match = _ROOM.fullmatch(rest)
+    if match and match.group(2) == "board":
+        return _guarded(handler, lambda: room_store().board(match.group(1)))
     if match and match.group(2) in (None, "review"):
         code = match.group(1)
         ids = {"player_id": handler.headers.get("X-SuperQuiz-Player", ""),
