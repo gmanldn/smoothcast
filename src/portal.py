@@ -2599,9 +2599,18 @@ class _Handler(BaseHTTPRequestHandler):
                     lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
                     live_identity = None
-                    if callable(verified) and verified("curl", getattr(provider, "archive_curl", None)):
+                    catalogue_ready = callable(verified) and verified("curl", getattr(provider, "archive_curl", None))
+                    tmdb_search = None
+                    if (portal_find_watch._title_lookup_allowed(self.server)
+                            and portal_find_watch.available(self.server)):
+                        tmdb_search = portal_find_watch.service(self.server).search_films
+                    if catalogue_ready or tmdb_search:
                         def live_identity(name, stopped, deadline):
-                            fetch = portal_external_identify._fetcher(provider, stopped, deadline)
+                            fetch = (portal_external_identify._fetcher(provider, stopped, deadline)
+                                     if catalogue_ready else None)
+                            if tmdb_search:
+                                return find_lookup.live_candidates(name, fetch, stopped, deadline,
+                                                                   extra_films=tmdb_search)
                             return find_lookup.live_candidates(name, fetch, stopped, deadline)
                     lookup = find_lookup.with_live_fallback(lookup, live_identity, cancelled, broad=True)
                     query, finish = body.get("q"), None
