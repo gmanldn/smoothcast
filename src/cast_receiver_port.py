@@ -25,7 +25,7 @@ import castctl
 from cast_connect_retry import CONNECT_FAILED_MARK
 from cast_receiver_audio import CastReceiverAudioMixin
 from cast_receiver_external import CastReceiverExternalMixin
-from cast_receiver_subtitles import CastReceiverSubtitlesMixin
+from cast_receiver_subtitles import CastReceiverSubtitlesMixin, captions_suspected
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
@@ -133,6 +133,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         self._session: Any = None
         self._retired: tuple[Any, str] | None = None  # replaced stream the TV may still play
         self._load_superseded = False  # the owner refused this LOAD's URL: a newer one has the TV
+        self._load_offered = False  # this attempt's URL reached the LOAD step; the watch holds it
         self._mesh_source = None  # exact source owned by the active LOAD
         self._mesh_resolver = None  # trusted worker-side admission, never a browser URL
         self._mesh_cache_ready = None  # exact verified cache, not arbitrary path existence
@@ -364,8 +365,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         """Supply the current owner generation's pre-LOAD identity observer."""
         self._hls_identity = observer
 
-    def _observe_hls(self, observer: Callable[[str], bool], url: str) -> bool:
-        accepted = observer(url)
+    def _observe_hls(self, observer: Callable[[str], bool] | None, url: str) -> bool:
+        self._load_offered = True
+        accepted = observer is None or observer(url)
         self._load_superseded = not accepted
         return accepted
 
@@ -447,15 +449,14 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         if cancel is not None and cancel.is_set():
             return False
         session = None
-        retry = False
+        retry = self._load_offered = False
         self._subtitle_loaded = None  # only this LOAD's captions may be blamed for its failure
         try:
             session = self._session_factory()
             if recovery_guard is not None:
                 from headless_cast_helper import recovery_command
                 session._receiver_load_command = recovery_command(self.name, device, recovery_guard)
-            if self._hls_identity is not None:
-                session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
+            session.on_receiver_load = functools.partial(self._observe_hls, self._hls_identity)
             if cancel is not None:
                 withdrawn_stop.track(session, self._offered)
             if self.on_encoder_death is not None:
@@ -474,8 +475,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 error_log.log("Headless receiver load failed", exc_info=True,
                               code="cast.backend_failure")
-                retry = (not self._load_superseded  # a newer LOAD has the TV: never replay this one
-                         and self._drop_failed_subtitles(media, cancel) and recovery_guard is None)
+                # Never a second URL once one was offered: the watch binds one per LOAD.
+                retry = not self._load_offered and recovery_guard is None and captions_suspected(exc)
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
@@ -484,8 +485,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
-            if retry:  # same position, no captions; the choice is now off, so only once
-                return self._load(media, start, mesh_source=mesh_source, attempt=attempt)
+            if retry:  # same position, no captions; the choice is then off, so only once
+                return self._load_without_captions(media, cancel, functools.partial(
+                    self._load, media, start, mesh_source=mesh_source, attempt=attempt))
             return False  # the LOAD entry point records the failed attempt
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)

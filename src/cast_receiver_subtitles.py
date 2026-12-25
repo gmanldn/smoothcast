@@ -23,6 +23,20 @@ SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their o
 OFF = 8191      # picker index of "Subtitles off"
 GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
 GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
+FAILED_LABEL = "Off: could not burn in"  # the OFF row after a cast lost its captions
+# A full or unreadable disk also surfaces as a staging or encoder error.
+_DISK_FAULTS = ("no space left", "disk quota", "read-only file system", "permission denied",
+                "input/output error")
+
+
+def captions_suspected(exc: BaseException) -> bool:
+    """Whether a failed encoder start can be the captions' doing. A server, port or disk
+    fault cannot; an encoder stall can, and only a caption-free attempt tells."""
+    if any(fault in str(exc).lower() for fault in _DISK_FAULTS):
+        return False
+    code = str(getattr(exc, "code", "") or "")
+    return (code.startswith("subtitle.") or code == "ffmpeg.encoder_stalled"
+            or isinstance(exc.__cause__, subtitle_encoding.SubtitleEncodingError))
 
 
 def _stageable(path: pathlib.Path) -> bool:
@@ -59,6 +73,7 @@ class CastReceiverSubtitlesMixin:
     _subtitle_loaded: dict | None = None
     _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
     captions_failed = False  # this cast lost its generated captions to a failed LOAD
+    _captions_blamed = ""  # media whose captions stay off because they would not burn in
 
     def offer_generated(self, media: str, path: pathlib.Path | None) -> bool:
         """Add a generated subtitle file to a film that can burn one in. Selects nothing.
@@ -148,12 +163,27 @@ class CastReceiverSubtitlesMixin:
         self._subtitle_loaded = None
         return True
 
+    def _load_without_captions(self, media: str, cancel, reload) -> bool:
+        """Try ``reload`` with captions off. Only its success blames them; otherwise the
+        room's choice is put back."""
+        choice = self._subtitle_choice
+        if not self._drop_failed_subtitles(media, cancel):
+            return False
+        dropped, generated, self.captions_failed = self._subtitle_choice, self.captions_failed, False
+        accepted = reload()
+        if accepted:
+            self.captions_failed, self._captions_blamed = generated, media
+        elif self._subtitle_choice == dropped:
+            self._subtitle_choice = choice
+        return accepted
+
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
         loaded = self._subtitle_loaded
         if loaded is None or loaded["media"] != media or self.preview_media(media) is None:
             return None
-        rows = [{"index": OFF, "label": "Subtitles off"}]
+        blamed = self._captions_blamed == media and loaded["selected"] == OFF
+        rows = [{"index": OFF, "label": FAILED_LABEL if blamed else "Subtitles off"}]
         if loaded["sidecar"] is not None:
             rows.append({"index": SIDECAR, "label": f"File: {loaded['sidecar'].name}"})
         rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
@@ -185,4 +215,5 @@ class CastReceiverSubtitlesMixin:
         if index == GENERATED and self._generated_for(media) is None:
             return False
         self._subtitle_choice = (media, index, view["delay_ms"] if delay_ms is None else delay_ms)
+        self._captions_blamed = ""
         return True
