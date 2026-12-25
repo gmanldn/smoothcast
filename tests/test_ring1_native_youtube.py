@@ -79,6 +79,7 @@ def test_native_watch_does_not_advance_on_an_ad_or_unrelated_finish():
     watch = rw.ReceiverWatch(events.append)
     watch.feed(status(video=OTHER))
     watch.arm(ITEM, generation=7)
+    watch.note_length(ITEM, 25.0)  # a short clip of unknown length could be an advert
     watch.feed(status(video=OTHER))
     watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
     assert not events
@@ -127,6 +128,7 @@ def test_exact_native_finish_advances_to_following_local_media():
         assert owner.handle("queue.add", {"media": item})["accepted"]
     assert owner.handle("play", {"media": ITEM})["accepted"]
     watch = statuses[0].watch
+    watch.note_length(ITEM, 25.0)  # as the room status does
     watch.feed(status(video=OTHER))
     watch.feed(status("IDLE", video=OTHER, idle_reason="FINISHED"))
     assert owner.snapshot()["playback"]["item"] == ITEM
