@@ -129,7 +129,7 @@ function render(data){
   rows.replaceChildren();
   const usable=data.available!==false;
   for(const control of form.elements)control.disabled=!usable||busy;
-  unverified.checked=data.show_unverified===true;unverified.disabled=!usable;
+  if("available" in data){unverified.checked=data.show_unverified===true;unverified.disabled=!usable}  // local redraws keep it
   count.textContent=usable?current.length+" of "+limit+" connected":"";
   if(!usable){rows.append(make("li",data.problem||"The indexer list is unavailable.","field-hint"));return}
   if(!current.length)rows.append(make("li","No indexer connected yet. Fill in the four boxes below, in order.","field-hint"));
@@ -192,7 +192,7 @@ function showUnverified(found,complete){
   if(!unverifiedBox){unverifiedBox=make("section");unverifiedBox.id="torznabUnverifiedPanel";unverifiedBox.setAttribute("aria-label","Unverified results from your indexer");anchor.after(unverifiedBox)}
   const list=make("ul",null,"find-list"),note=make("p",null,"field-hint");
   note.setAttribute("role","status");
-  note.textContent=(found.length?"From your indexer, rights not checked. ":"Your indexer returned no other results. ")+(complete?"":"An indexer did not answer in full.");
+  note.textContent=(found.length?"From your indexer, rights not checked. ":"No unverified results to show. ")+(complete?"":"An indexer did not answer in full.");
   for(const row of found){
     const li=make("li"),magnet="magnet:?xt=urn:btih:"+row.id+"&dn="+encodeURIComponent(row.title);
     const facts=["UNVERIFIED: from your indexer, rights not checked"];
@@ -219,7 +219,7 @@ async function findUnverified(){
     if(!state.ok||!(await state.json()).show_unverified||mine!==unverifiedSeq)return;
     const data=await post("/api/settings/torznab",{action:"search",q});
     if(mine===unverifiedSeq&&data.enabled)showUnverified(data.unverified,data.complete);
-  }catch(e){}
+  }catch(e){if(mine===unverifiedSeq)showUnverified([],false)}
 }
 el("findForm")?.addEventListener("submit",()=>void findUnverified());
 el("magnetSearch")?.addEventListener("click",()=>void findUnverified());
