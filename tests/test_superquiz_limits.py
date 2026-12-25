@@ -10,8 +10,9 @@ import superquiz_bank
 import superquiz_daily
 import superquiz_presence
 import superquiz_rooms
-from test_superquiz import call, rig  # noqa: F401 - shared portal fixture
+import test_superquiz
 
+call, rig = test_superquiz.call, test_superquiz.rig   # shared portal fixture
 QUESTION = {"question": "q", "answer": "a", "incorrect_answers": ["b"], "category": "c"}
 
 
