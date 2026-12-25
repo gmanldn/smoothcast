@@ -1,6 +1,7 @@
 """YouTube app captions: which track to ask for and sending the request (#9530)."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import threading
@@ -11,6 +12,7 @@ import native_youtube
 import task_runtime
 
 CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
+LOUNGE_WAIT = 15.0  # longest wait for the request ahead: screen ID (10 s) plus its posts
 # Outcomes of a captions request. The TV sends no caption receipt, so "sent" only means
 # the lounge took the request.
 CAPTIONS_SENT, CAPTIONS_UNCONFIRMED = "sent", "unconfirmed"
@@ -20,6 +22,9 @@ _lounge_lock = threading.Lock()  # one lounge request on the wire at a time
 _request_lock = threading.Lock()  # guards the two below
 _sending: str | None = None  # video of the request being sent
 _queued: tuple | None = None  # the newest request made for that video meanwhile
+_autoplay_lock = threading.Lock()  # guards the two below
+_autoplay_sending = False  # one autoplay sender thread at a time
+_autoplay_next: tuple | None = None  # the newest (cast, send) asked meanwhile
 TRACK_VIDEOS = 64
 _TRACK = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9_-]{1,32})?\Z")
 _TRACK_ID = re.compile(r"-[A-Za-z0-9_-]{11}\Z")  # yt-dlp's suffix for a named creator track
@@ -131,25 +136,60 @@ def _send_autoplay(cast) -> None:
     _post(cast, {"__sc": "setAutoplayMode", "_autoplayMode": "DISABLED"})
 
 
+@contextlib.contextmanager
+def _on_the_wire():
+    """The one lounge slot; a stuck request ahead must not hold later threads for good."""
+    if not _lounge_lock.acquire(timeout=LOUNGE_WAIT):
+        raise TimeoutError("An earlier YouTube request has not finished")
+    try:
+        yield
+    finally:
+        _lounge_lock.release()
+
+
+def _failed(message: str, exc: BaseException) -> None:
+    # Never the traceback or the text: a lounge URL carries its SID and gsessionid.
+    error_log.log(f"{message} ({type(exc).__name__})", code="cast.backend_failure")
+
+
 def disable_autoplay(cast, *, send=None) -> None:
     """Ask the TV's YouTube app not to autoplay: off the caller, best-effort, no receipt."""
+    global _autoplay_sending, _autoplay_next
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
         return  # tests must inject a fake sender
+    with _autoplay_lock:
+        if _autoplay_sending:
+            _autoplay_next = (cast, send)
+            return
+        _autoplay_sending = True
 
     def work(_scope) -> None:
-        try:
-            with _lounge_lock:
-                (send or _send_autoplay)(cast)
-        except Exception:  # noqa: BLE001 - the video plays; the queue still takes over at its end
-            error_log.log("YouTube autoplay could not be switched off", exc_info=True,
-                          code="cast.backend_failure")
+        global _autoplay_sending, _autoplay_next
+        job = (cast, send)
+        while job:
+            target, sender = job
+            try:
+                with _on_the_wire():
+                    (sender or _send_autoplay)(target)
+            except Exception as exc:  # noqa: BLE001 - the video plays; the queue still takes over at its end
+                _failed("YouTube autoplay could not be switched off", exc)
+            with _autoplay_lock:
+                job, _autoplay_next = _autoplay_next, None
+                _autoplay_sending = job is not None
+
+    def not_started() -> None:
+        global _autoplay_sending, _autoplay_next
+        with _autoplay_lock:
+            _autoplay_sending, _autoplay_next = False, None
 
     try:
         runtime = task_runtime.shared()
-        runtime.spawn_daemon("youtube-autoplay", runtime.scope(), work, thread_name="youtube-autoplay")
-    except Exception:  # noqa: BLE001 - nothing is sent, and the load stands
-        error_log.log("YouTube autoplay request was not started", exc_info=True,
-                      code="cast.backend_failure")
+        if runtime.spawn_daemon("youtube-autoplay", runtime.scope(), work,
+                                thread_name="youtube-autoplay") is None:
+            not_started()  # the runtime is shutting down
+    except Exception as exc:  # noqa: BLE001 - nothing is sent, and the load stands
+        not_started()
+        _failed("YouTube autoplay request was not started", exc)
 
 
 def _post(cast, command: dict) -> None:
@@ -209,14 +249,14 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
             while job:
                 target, wanted, sender, taken = job
                 try:
-                    with _lounge_lock:
+                    with _on_the_wire():
                         (sender or _send_captions)(target, video, wanted)
                     if taken:
                         taken()
                 except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
                     if not answered.is_set():
                         failed.append(exc)
-                    error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+                    _failed("YouTube captions request failed", exc)
                 answered.set()
                 with _request_lock:
                     job, _queued = _queued, None
