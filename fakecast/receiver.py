@@ -81,6 +81,8 @@ class FakeCastReceiver:
         self._current_time = 0.0
         self._volume = 0.5
         self._muted = False
+        self._stream_volume = 1.0  # the media session's own, separate from the TV's
+        self._stream_muted = False
         self._content_id = "http://127.0.0.1/fake.mp4"
         self._content_type = "video/mp4"
         self._duration = 120.0
@@ -471,9 +473,15 @@ class FakeCastReceiver:
         with self._lock:
             if self._stopped.is_set():
                 return
+            if message_type == "SET_VOLUME" and data.get("mediaSessionId") != self._media_session_id:
+                # Real receivers refuse a media command that names no live media session.
+                self._send(client, request, NS_MEDIA, {"type": "INVALID_REQUEST",
+                                                       "reason": "INVALID_MEDIA_SESSION_ID"})
+                return
             if message_type == "LOAD":
                 self._fetch_cancelled.set()
                 self._fetch_cancelled = threading.Event()
+                self._stream_volume, self._stream_muted = 1.0, False  # a new session
                 self._media_state = "BUFFERING" if fetch_hls else "PLAYING"
                 self._current_time = 0.0
                 if isinstance(media, dict):
@@ -489,12 +497,12 @@ class FakeCastReceiver:
                 self._media_state = "IDLE"
                 self._current_time = 0.0
             elif message_type == "SET_VOLUME":
-                # supportedMediaCommands advertises stream volume, so honour its level;
-                # the fake models one volume, reported in both status namespaces.
+                # supportedMediaCommands advertises stream volume, so honour it. It is
+                # the session's own level: the TV's volume does not move.
                 volume = data.get("volume", {})
                 if isinstance(volume, dict):
-                    self._volume = float(volume.get("level", self._volume))
-                    self._muted = bool(volume.get("muted", self._muted))
+                    self._stream_volume = float(volume.get("level", self._stream_volume))
+                    self._stream_muted = bool(volume.get("muted", self._stream_muted))
             elif message_type == "SEEK":
                 if not self.unsupported_seek:
                     self._current_time = float(data.get("currentTime", self._current_time))
@@ -511,7 +519,7 @@ class FakeCastReceiver:
                 "playerState": "IDLE" if message_type == "SEEK" and self.unsupported_seek
                 else self._media_state,
                 "supportedMediaCommands": 11 if self.unsupported_seek else 15,
-                "volume": {"level": self._volume, "muted": self._muted},
+                "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
             if message_type == "SEEK" and self.unsupported_seek:
                 status["idleReason"] = "ERROR"
@@ -598,7 +606,7 @@ class FakeCastReceiver:
                 "mediaSessionId": self._media_session_id,
                 "playerState": self._media_state,
                 "supportedMediaCommands": 15,
-                "volume": {"level": self._volume, "muted": self._muted},
+                "volume": {"level": self._stream_volume, "muted": self._stream_muted},
             }
             if idle_reason:
                 status["idleReason"] = idle_reason

@@ -58,7 +58,8 @@ PATHS: dict[str, dict] = {
                                       csrf=True, method_body="RoomAccess")},
     "/api/settings": {
         "get": _op("Read the host's safe appearance settings", tag="settings"),
-        "post": _op("Update one allowlisted host appearance setting", csrf=True,
+        "post": _op("Update one allowlisted setting; guests with room:write may change Audio keys, every other key is host-only",
+                     csrf=True,
                      method_body="HostSetting", tag="settings")},
     "/api/settings/shared": {
         "get": _op("Read the shared media and appearance settings; host-only admin keys are never included",
@@ -337,7 +338,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/room/access", "post"): "room:host",
     ("/api/receivers", "post"): "room:write",
     ("/api/settings", "get"): "room:host",
-    ("/api/settings", "post"): "room:host",
+    ("/api/settings", "post"): "room:write",  # non-audio keys: host, checked in the handler
     ("/api/import", "post"): "room:host",
     ("/api/settings/shared", "get"): "room:read",
     ("/api/settings/magnets", "get"): "room:host",
@@ -495,8 +496,8 @@ SCHEMAS = {
             "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
             "archive_texts": {"type": "boolean"},
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
-            "trackers": {"type": "array", "maxItems": 32, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"},
+            "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
+            "use_harvested_trackers": {"type": "boolean"}, "test_trackers": {"type": "boolean"},
             "search_links": {"type": "array", "maxItems": 24, "items": {
                 "type": "object", "additionalProperties": False, "required": ["name", "url", "on"],
                 "properties": {"name": {"type": "string", "maxLength": 60},

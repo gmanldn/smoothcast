@@ -21,7 +21,9 @@ import task_runtime
 from store import Store
 
 MAX_BOOK = 100            # trackers kept at all times
-MAX_ACTIVE = 40           # trackers handed to one worker; each learns the infohash and IP
+MAX_ACTIVE = 40           # managed trackers top a worker up to this many; each learns the infohash and IP
+MAX_OWNER = 100           # the owner's own list; every one of them is handed to a worker (#9559)
+OWNER_PROBE_EVERY = 6 * 3600
 MAX_LIST_BYTES = 256 * 1024
 MAX_HELD_URLS = 300       # longer lists are refetched whole rather than held for revalidation
 _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,128}"\Z')
@@ -177,6 +179,38 @@ def score(entry: dict, now: float) -> float:
     return liveness + fresh + used + proven + seen - 12.0 * entry["failures"]
 
 
+def owner_score(entry: dict, now: float) -> float:
+    """How useful one of the owner's trackers has measured, 0 to 100 (#9559).
+
+    The class decides first: returning peers (60 to 100) beats answering without
+    peers (40 to 55), beats not yet measured (30), beats not answering (0). Inside
+    a class, peers returned count for more than speed: 10,000 peers is full marks
+    for volume, and a 500 ms answer is half marks for speed.
+    """
+    state = health(entry, now)
+    if state == "unchecked":
+        return 30.0
+    if state == "silent":
+        return 0.0
+    speed = 1.0 / (1.0 + entry["probe_ms"] / 500.0)
+    if state == "responding":
+        return 40.0 + 15.0 * speed
+    volume = min(1.0, math.log10(1 + entry["probe_peers"]) / 4.0)
+    return 60.0 + 25.0 * volume + 15.0 * speed
+
+
+def owner_list(owner, schemes=("http", "https", "udp")) -> list[str]:
+    """The owner's trackers, canonical, de-duplicated, in their saved order."""
+    result: list[str] = []
+    for item in owner if isinstance(owner, (list, tuple)) else ():
+        url = canonical(item)
+        if url is not None and urlsplit(url).scheme in schemes and url not in result:
+            result.append(url)
+            if len(result) >= MAX_OWNER:
+                break
+    return result
+
+
 class Book:
     """Persisted tracker ranking. Advisory: it never relaxes ``canonical``."""
 
@@ -230,31 +264,55 @@ class Book:
         ordered = sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0]))
         return [(u, round(score(r, now), 2)) for u, r in ordered]
 
-    def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int = MAX_ACTIVE,
+    def _owner_rows(self, data: dict, owner: list[str]) -> dict[str, dict]:
+        """Measurements for the owner's trackers; a managed row stands in until the owner's own exists."""
+        kept = data.get("owner")
+        kept = kept if isinstance(kept, dict) else {}
+        managed = self._rows(data)
+        rows = {}
+        for url in owner:
+            row = _entry(kept.get(url))
+            if not row["probed"] and url in managed:
+                row = managed[url]
+            rows[url] = row
+        return rows
+
+    def owner_ranked(self, owner, *, schemes=("http", "https", "udp")) -> list[str]:
+        """The owner's trackers in order of use: best measured first, saved order for ties."""
+        urls = owner_list(owner, schemes)
+        now = self.clock()
+        rows = self._owner_rows(self.store.read(), urls)
+        return sorted(urls, key=lambda url: -owner_score(rows[url], now))   # sorted() is stable
+
+    def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int | None = None,
                 schemes=("http", "https", "udp")) -> list[str]:
-        """Owner trackers first, within the requested transport and hard budget."""
-        if type(limit) is not int or limit <= 0:
+        """Every owner tracker, best measured first, then managed ones up to ``MAX_ACTIVE`` in all.
+
+        With no ``limit`` the owner's whole list is returned even past ``MAX_ACTIVE``:
+        the owner chose them, so all are used (#9559). An explicit ``limit`` is a hard
+        budget for the whole answer and still never exceeds ``MAX_ACTIVE``.
+        """
+        if limit is not None and (type(limit) is not int or limit <= 0):
             return []
-        limit = min(limit, MAX_ACTIVE)
         self.bootstrap()
-        result: list[str] = []
-        for item in owner:
-            url = canonical(item)
-            if url is not None and urlsplit(url).scheme in schemes and url not in result:
-                result.append(url)
-                if len(result) >= limit:
-                    return result
+        result = self.owner_ranked(owner, schemes=schemes)
+        if limit is not None:
+            limit = min(limit, MAX_ACTIVE)
+            result = result[:limit]
+        budget = MAX_ACTIVE if limit is None else limit
+        if len(result) >= budget:
+            return result
         data = self.store.read()
         if data.get("enabled", True) is True:
             now = self.clock()
             rows = self._rows(data)
             for url, row in sorted(rows.items(), key=lambda kv: (-score(kv[1], now), kv[0])):
-                if len(result) >= limit:
+                if len(result) >= budget:
                     break
                 if (urlsplit(url).scheme in schemes and url not in result
                         and self.ready(row, now)):
                     result.append(url)
-        return result[:limit]
+        return result
 
     def held_lists(self) -> dict[str, dict]:
         """Per feed: the endpoint, its ETag and the list a "not modified" answer stands for."""
@@ -403,18 +461,55 @@ class Book:
 
         self.store.update(update)
 
-    def record_probe(self, url: str, *, ok: bool, peers: int = 0, millis: int = 0) -> None:
-        """Remember an active check: did it answer, and did the answer name any peers?"""
+    def record_probe(self, url: str, *, ok: bool, peers: int = 0, millis: int = 0,
+                     owner: list[str] | tuple[str, ...] | None = None) -> None:
+        """Remember an active check: did it answer, and did the answer name any peers?
+
+        ``owner`` is the owner's current list when the check was of one of theirs: the
+        result is then kept for it too, and results for trackers no longer listed are dropped.
+        """
         now = self.clock()
+        result = {"probed": now, "probe_ok": bool(ok), "probe_ms": _int(millis, 10**6),
+                  "probe_peers": _int(peers) if ok else 0}
 
         def update(data):
             rows = self._rows(data)
             if url in rows:
-                rows[url].update(probed=now, probe_ok=bool(ok), probe_ms=_int(millis, 10**6),
-                                 probe_peers=_int(peers) if ok else 0)
+                rows[url].update(result)
                 data["trackers"] = rows
+            if owner is not None:
+                listed = owner_list(owner)
+                kept = data.get("owner")
+                kept = {u: _entry(row) for u, row in (kept.items() if isinstance(kept, dict) else ())
+                        if u in listed}
+                if url in listed:
+                    kept.setdefault(url, _entry(None)).update(result)
+                data["owner"] = {u: {k: row[k] for k in ("probed", "probe_ok", "probe_ms", "probe_peers")}
+                                 for u, row in kept.items()}
 
         self.store.update(update)
+
+    def owner_due_for_probe(self, owner, limit: int = MAX_OWNER, *, every: float = OWNER_PROBE_EVERY) -> list[str]:
+        """The owner's trackers to check now: never checked first, then the longest unchecked."""
+        urls = owner_list(owner)
+        now = self.clock()
+        kept = self.store.read().get("owner")
+        kept = kept if isinstance(kept, dict) else {}
+        stale = [(_entry(kept.get(url))["probed"], index, url) for index, url in enumerate(urls)
+                 if now - _entry(kept.get(url))["probed"] >= every]
+        return [url for _, _, url in sorted(stale)[:max(0, limit)]]
+
+    def owner_snapshot(self, owner) -> list[dict]:
+        """The owner's trackers in order of use, with what was measured for each."""
+        now = self.clock()
+        urls = owner_list(owner)
+        rows = self._owner_rows(self.store.read(), urls)
+        ranked = sorted(urls, key=lambda url: -owner_score(rows[url], now))
+        return [{"url": url, "rank": place, "health": health(rows[url], now),
+                 "peers": rows[url]["probe_peers"], "probe_ms": rows[url]["probe_ms"],
+                 "probed": rows[url]["probed"], "score": round(owner_score(rows[url], now), 1),
+                 "measurable": urlsplit(url).scheme in ("http", "https") and url.endswith("/announce")}
+                for place, url in enumerate(ranked, 1)]
 
     def due_for_probe(self, limit: int = 8, *, every: float = 6 * 3600) -> list[str]:
         """Least recently probed first; a tracker in back-off is left alone."""

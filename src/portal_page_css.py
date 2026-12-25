@@ -165,7 +165,6 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .yt-info .muted{font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #findPanel #youtubeResults .queue-actions{width:auto}
 #findPanel #youtubeMore{width:100%;margin-top:var(--sc-space-sm)}
-#findPanel #youtubeResults:empty+#youtubeMore{display:none}
 @media(max-width:520px){#findPanel #youtubeResults .yt-thumb{flex-basis:64px;width:64px;height:36px}#findPanel #youtubeResults .queue-actions button{white-space:normal;max-width:6.5em;line-height:1.2}}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
@@ -447,7 +446,12 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .tracker-row-actions button{min-height:32px}
 #magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm);border-width:0 0 1px;border-radius:0;min-height:36px;font-size:.84rem}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
-#magnetSettingsPanel .tracker-manager #magnetTrackerImport{min-height:0;height:56px;font-size:.84rem}
+#magnetSettingsPanel .tracker-manager #magnetSettingTrackers{min-height:14rem;font:0.84rem/1.45 ui-monospace,monospace;white-space:pre;overflow:auto}
+#magnetSettingsPanel .tracker-manager .tracker-problems{margin:0;padding-left:1.1rem;color:var(--danger);font-size:.84rem;overflow-wrap:anywhere}
+#magnetSettingsPanel .tracker-manager .tracker-problems:empty{display:none}
+#magnetSettingsPanel .tracker-manager .tracker-measure{flex:0 1 auto;text-align:right}
+#magnetSettingsPanel .tracker-manager .tracker-measure[data-health="returning"]{color:var(--ok)}
+#magnetSettingsPanel .tracker-manager .tracker-measure[data-health="silent"]{color:var(--danger)}
 #magnetSettingsPanel .magnet-ticks{gap:0;min-width:0}
 #magnetSettingsPanel .magnet-ticks-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));column-gap:var(--sc-space-xl)}
 #magnetSettingsPanel .magnet-ticks li{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--sc-space-sm);border-bottom:var(--hair)}

@@ -20,6 +20,8 @@ GAIN_MAX_DB = 15.0
 DRIVE_DB = 12.0
 LIMITER = dialogue_compressor.LIMITER
 Q_MIN, Q_MAX = 0.1, 10.0
+# 16-bit input keeps ffmpeg's biquads in s16p, where a boost hard-clips before the limiter.
+HEADROOM_FORMAT = "aformat=sample_fmts=dbl"
 _GAINED = ("peak", "lowshelf", "highshelf")
 _OFF = (False, None, "false", "off", "no")  # stored encodings of a disabled band; 0 == False
 
@@ -342,4 +344,4 @@ def filter_args(name=DEFAULT, custom=None, bypass=False, *, limiter: bool = True
             raise ValueError(f"unsupported EQ filter type: {b['type']}")
     if limiter and _peak_boost_db(bands) + preamp > 0.051:  # boost let through: never clip silently
         chain.append(LIMITER)
-    return chain
+    return [HEADROOM_FORMAT, *chain] if chain else []

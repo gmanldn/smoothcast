@@ -8,8 +8,6 @@ import re
 import time
 from xml.etree import ElementTree
 
-import torznab_caps
-
 NS = "{http://torznab.com/schemas/2015/feed}"
 MAX_BYTES = 256 * 1024
 MAX_ELEMENTS = 4096
@@ -82,6 +80,7 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
 
     if stopped():
         return SearchResult((), False)
+    import torznab_caps
     try:
         caps = torznab_caps.parse(fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, deadline))
     except (OSError, ValueError):
@@ -161,7 +160,14 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     if not approved:
         return empty
     try:
-        result = search(query, endpoint.fetch, approved, cancelled, deadline, clock=clock)
+        # Reserve time for the mandatory second canonical read. Otherwise a
+        # later page timing out consumes the entire budget and discards even
+        # earlier approved observations. Never extend the endpoint deadline.
+        remaining = deadline - clock()
+        if cancelled() or remaining <= 0:
+            return empty
+        network_deadline = deadline - min(0.5, remaining / 4)
+        result = search(query, endpoint.fetch, approved, cancelled, network_deadline, clock=clock)
         if stopped() or read_policy() != policy:
             return ReviewedResult((), True, False)
         # Read the same canonical authority again: an index reply must not

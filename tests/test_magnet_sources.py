@@ -222,18 +222,24 @@ def test_bundled_tracker_defaults_are_distinct_canonical_https_and_preserve_owne
 
 
 def test_custom_tracker_capacity_preserves_managed_budget(tmp_path):
+    """#9559: every owner tracker is used; the managed list only tops up to the old budget."""
     import tracker_book
-    custom = [f"https://custom{i}.example.org/announce" for i in range(32)]
+    assert magnet_sources.MAX_TRACKERS == tracker_book.MAX_OWNER == 100
     managed = [f"https://managed{i}.example.org/announce" for i in range(100)]
-    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": custom}
+    few = [f"https://custom{i}.example.org/announce" for i in range(32)]
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": few}
     store = magnet_sources.Policy(tmp_path / "policy.json")
-    assert store.save(policy)["trackers"] == custom
+    assert store.save(policy)["trackers"] == few
     assert store.read() == policy
     endpoints = magnet_sources.tracker_options(policy, managed)[1].split("=", 1)[1].split(",")
-    assert endpoints == custom + managed[:tracker_book.MAX_ACTIVE - len(custom)]
-    with pytest.raises(ValueError, match="32"):
-        store.save({**policy, "trackers": custom + managed[:1]})
-    assert store.read() == policy
+    assert endpoints == few + managed[:tracker_book.MAX_ACTIVE - len(few)]
+    full = [f"https://custom{i}.example.org/announce" for i in range(magnet_sources.MAX_TRACKERS)]
+    full_policy = {**policy, "trackers": full}
+    assert store.save(full_policy)["trackers"] == full
+    assert magnet_sources.tracker_options(full_policy, managed)[1].split("=", 1)[1].split(",") == full
+    with pytest.raises(ValueError, match="100"):
+        store.save({**policy, "trackers": full + managed[:1]})
+    assert store.read() == full_policy
 
 
 def test_tracker_draft_merge_is_bounded_and_deduplicates_before_save():

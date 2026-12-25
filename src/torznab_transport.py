@@ -7,6 +7,8 @@ import threading
 import time
 from urllib.parse import urlencode
 
+import task_runtime
+
 
 def _interrupt(wire):
     # HTTPConnection may relinquish its socket when Connection: close is
@@ -88,9 +90,15 @@ class LocalEndpoint:
                 wire.settimeout(remaining())
                 # Buffered HTTP reads can hide both deadline and revocation
                 # checks until the peer finishes a protocol line.
-                watcher = threading.Thread(target=_watch, daemon=True, name="sc-torznab-watch",
-                                           args=(wire, finished, aborted, cancelled, deadline, clock))
-                watcher.start()
+                # A dedicated owned thread, never a pool slot: the guard must
+                # run now. Runtime shutdown revokes the scope and interrupts.
+                runtime = task_runtime.shared()
+                watcher = runtime.spawn_daemon(
+                    "torznab-watch", runtime.scope(), thread_name="sc-torznab-watch",
+                    fn=lambda scope: _watch(wire, finished, aborted,
+                                            lambda: scope.revoked or cancelled(), deadline, clock))
+                if watcher is None:
+                    raise OSError("Torznab watcher refused")
             conn.request("GET", target, headers={"Accept": "application/xml", "Connection": "close"})
             if conn.sock is not None:
                 conn.sock.settimeout(remaining())

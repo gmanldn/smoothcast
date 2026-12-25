@@ -496,6 +496,37 @@ def test_cast_port_observes_without_launching_an_app_and_backs_off(monkeypatch):
     assert down.external_info(now=10.0 + cast_receiver_port.ATTACH_RETRY) is not None
 
 
+def test_cast_port_sets_volume_and_mute_before_the_first_cast_over_its_own_connection(monkeypatch):
+    """#9539: nothing has routed the engine to this TV yet, so level and mute use the port's backend."""
+    import castctl
+    import pychromecast
+    launched, routed, shared, own = [], [], [], []
+    monkeypatch.setattr(pychromecast, "get_chromecast_from_host",
+                        lambda *_a, **_k: SimpleNamespace(wait=lambda timeout: None, start_app=launched.append))
+    monkeypatch.setattr(castctl, "set_backend", lambda backend: routed.append("backend"))
+    monkeypatch.setattr(castctl, "set_cast_helper", lambda builder: routed.append("helper"))
+    # The unrouted engine does not know the placeholder name.
+    monkeypatch.setattr(castctl, "command", lambda device, *args, **_k: shared.append(args) or (False, "not found"))
+    backend = SimpleNamespace(
+        scan=lambda timeout=0: [SimpleNamespace(name="Lounge TV")], close=lambda: None,
+        info=lambda device, timeout=8: dict(YOUTUBE),
+        command=lambda device, *args, **_k: own.append((device, *args)) or (True, ""))
+    port = cast_receiver_port.CastReceiverPort("192.168.1.20:8009", backend_factory=lambda d: backend)
+    assert port.external_info()
+    assert port.set_volume(0.22) and port.set_muted(True)
+    assert own == [("Lounge TV", "volume", "22"), ("Lounge TV", "volumemute", "true")]
+    assert port.audio() == {"volume": 22, "muted": True}
+    backend.info = lambda device, timeout=8: {**YOUTUBE, "volume_level": 0.22, "volume_muted": False}  # unmuted at the TV
+    assert port.refresh_audio()["muted"] is False  # a toggle reads our own connection
+    assert port.set_muted(True) and own.pop() == ("Lounge TV", "volumemute", "true")
+    assert shared == [] and routed == [] and launched == []
+    # Transport commands stay on the engine route: they never reach another sender's playback.
+    assert not port.pause() and not port.resume()
+    assert shared == [("pause",), ("play",)] and len(own) == 2
+    backend.command = lambda *_a, **_k: (_ for _ in ()).throw(OSError("gone"))
+    assert not port.set_volume(0.5) and port.audio()["volume"] == 22
+
+
 def _renderer():
     return dlna.Renderer(location="http://192.168.1.30/d.xml", transport_url="http://192.168.1.30/t",
                          transport_service="urn:schemas-upnp-org:service:AVTransport:1",

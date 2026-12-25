@@ -95,7 +95,7 @@ def test_manual_master_filters_use_validated_settings_and_preserve_default():
     manual = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_bass": 6,
                                                   "strip_mid": -3, "strip_trim": 2})
     assert streamer.master_strip_filters(manual) == [
-        "bass=g=6.0:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-3.0",
+        tone_knobs.HEADROOM_FORMAT, "bass=g=6.0:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-3.0",
         "volume=2.0dB", tone_knobs.LIMITER]
     cuts = settings.AudioSettings.from_config({"strip_mode": "manual", "strip_trim": -4})
     assert streamer.master_strip_filters(cuts) == ["volume=-4.0dB"]
@@ -111,7 +111,7 @@ def test_master_strip_session_roundtrip_rebuilds_safe_filters():
     state = streamer._checked_state(raw)
     saved = streamer._checked_state(dataclasses.asdict(state))
     assert streamer.master_strip_filters(streamer.state_master_strip(saved)) == [
-        "bass=g=3.5:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-2.0",
+        tone_knobs.HEADROOM_FORMAT, "bass=g=3.5:f=100:w=0.7", "equalizer=f=1000:t=q:w=0.8:g=-2.0",
         "treble=g=1.0:f=10000:w=0.7", "volume=-3.0dB", tone_knobs.LIMITER]
     damaged = streamer._checked_state({**raw, "strip_bass": "volume=100dB", "strip_trim": 999})
     assert streamer.state_master_strip(damaged).strip_bass == 0
@@ -152,6 +152,32 @@ def test_manual_master_changes_actual_decoded_audio(key, gain, frequency, expect
     assert 20 * math.log10(rms(filters, frequency) / rms([], frequency)) == pytest.approx(expected, abs=tolerance)
     if key in ("strip_bass", "strip_top"):
         assert 20 * math.log10(rms(filters, 1000) / rms([], 1000)) == pytest.approx(0, abs=0.5)
+
+
+@pytest.mark.parametrize("key,frequency", [("strip_mid", 1000), ("strip_top", 15000)])
+def test_boosted_manual_master_does_not_clip_16_bit_sources_inside_the_biquads(key, frequency):
+    """#9555: an s16 source left the biquad in s16p, so the limiter received a squared wave."""
+    import math
+    import shutil
+    import struct
+    import subprocess
+    import settings
+    import streamer
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("FFmpeg is required for decoded master-strip proof")
+    manual = settings.AudioSettings.from_config({"strip_mode": "manual", key: 12})
+    chain = ["volume=4", "aformat=sample_fmts=s16", *streamer.master_strip_filters(manual)]  # -6 dBFS
+    data = subprocess.check_output(
+        [ffmpeg, "-v", "error", "-f", "lavfi", "-i", f"sine=frequency={frequency}:sample_rate=48000:duration=1",
+         "-af", ",".join(chain), "-f", "f32le", "-"], timeout=10)
+    tail = [v[0] for v in struct.iter_unpack("<f", data)][24000:]
+    step = 2 * math.pi * frequency / 48000
+    cos = 2 * sum(v * math.cos(step * i) for i, v in enumerate(tail)) / len(tail)
+    sin = 2 * sum(v * math.sin(step * i) for i, v in enumerate(tail)) / len(tail)
+    residue = sum((v - cos * math.cos(step * i) - sin * math.sin(step * i)) ** 2 for i, v in enumerate(tail))
+    assert math.sqrt(residue / sum(v * v for v in tail)) < 0.05  # clipped: about 0.23
 
 
 def test_eq_settings_defaults_are_neutral_and_validated():
@@ -197,11 +223,25 @@ def test_eq_filters_flat_bypass_and_none_are_empty_and_eq_adds_no_limiter():
     import settings
     import streamer
     assert streamer.eq_filters(None) == [] and streamer.eq_filters(settings.AudioSettings()) == []
-    audio = _custom_eq_audio()
-    eq = streamer.eq_filters(audio)
-    assert eq and tone_knobs.LIMITER not in eq
     import dataclasses
+
+    import parametric_eq
+    audio = _custom_eq_audio()
+    bands = parametric_eq.flat()
+    bands[3]["gain"] = -5.0  # cut only: nothing can exceed full scale, so no limiter
+    cut = streamer.eq_filters(dataclasses.replace(
+        audio, eq_bands=settings.AudioSettings.from_config({"eq_bands": bands}).eq_bands))
+    assert cut and tone_knobs.LIMITER not in cut
     assert streamer.eq_filters(dataclasses.replace(audio, eq_bypass=True)) == []
+
+
+def test_eq_boost_reaches_the_output_under_one_final_limiter():
+    import streamer
+    eq = streamer.eq_filters(_custom_eq_audio())
+    # Harder EQ (#9382): the boost is not cancelled by a preamp; the limiter guards it.
+    assert any(part.endswith(":g=5.0") for part in eq)
+    assert not any(part.startswith("volume=") for part in eq)
+    assert eq[-1] == tone_knobs.LIMITER and eq.count(tone_knobs.LIMITER) == 1
 
 
 def test_custom_compressor_and_eq_survive_the_session_snapshot():

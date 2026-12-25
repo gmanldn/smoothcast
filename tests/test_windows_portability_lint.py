@@ -16,7 +16,9 @@ PATTERN = re.compile(
     r"|import (fcntl|pwd|grp|termios|resource)|from (fcntl|pwd|grp|termios|resource) import)\b")
 
 BASELINE = {
-    "cache_policy.py": 4, "cache_privacy.py": 2, "config_control.py": 1, "library_index.py": 1,
+    "cache_policy.py": 4, "cache_privacy.py": 2, "library_index.py": 1,
+    # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
+    "config_read.py": 1,
     "link_acquisition.py": 11,
     # os.geteuid root check in the Linux-only peer-sandbox prerequisites; unreachable on
     # Windows because unsupported_reason() returns first on any non-Linux platform (#7424).

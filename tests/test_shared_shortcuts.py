@@ -138,6 +138,12 @@ assert.equal(shortcutCommand("seek_forward30",state,50,0,steps).value,80);
 assert.equal(shortcutCommand("seek_back",state,50,0,{back:-8}).value,40);
 assert.equal(shortcutCommand("seek_forward",state,50,0,{forward:"60"}).value,60);
 assert.equal(shortcutCommand("seek_forward",{...state,can_seek:false},50,0,steps),null);
+// #9539: level and mute work with nothing playing; transport does not.
+const idle={...state,active:false,volume:35};
+assert.equal(shortcutCommand("mute",idle,0,35).action,"mute");
+assert.equal(shortcutCommand("volume_up",idle,0,35).value,40);
+assert.equal(shortcutCommand("mute",{...idle,volume:null},0,35),null);
+assert.equal(shortcutCommand("play_pause",idle,0,35),null);
 const command=extraTransportEnvelope("seek_back",state,50,0,steps);
 assert.deepEqual(command.payload,{value:45});
 assert.equal(command.expected_revision,4);

@@ -36,7 +36,7 @@ def compressor_stage(chain: object) -> dict | None:
     """The static post-compressor gain of a compressor-only chain, else None.
 
     Only a chain of exactly one ``acompressor`` plus plain ``volume=<dB>`` and
-    ``alimiter`` stages has a single declared makeup/output gain. Multiband
+    ``alimiter`` stages (``aformat`` adds no gain) has a single declared makeup/output gain. Multiband
     (``mcompand``) or EQ chains have none, so no reduction is claimed for them.
     """
     if not isinstance(chain, (list, tuple)):
@@ -56,7 +56,7 @@ def compressor_stage(chain: object) -> dict | None:
                 output += float(args[:-2])
             except ValueError:
                 return None
-        elif name != "alimiter":
+        elif name not in ("alimiter", "aformat"):
             return None
     return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
 
@@ -159,7 +159,7 @@ class Meter:
                 self._dynamics["capabilities"] = {"net_gain_db": True, "gain_reduction_db": False}
                 reduction = _gain_reduction(out_rms - in_rms, stage)
                 ref = getattr(sample, "ref_rms", None)
-                if type(ref) in (int, float) and math.isfinite(ref):
+                if isinstance(ref, (int, float)) and type(ref) in (int, float) and math.isfinite(ref):
                     reduction = round(max(0.0, min(-FLOOR_DB, ref - out_rms)), 1)
                 if reduction is not None:
                     self._dynamics["gain_reduction_db"] = reduction
@@ -301,6 +301,8 @@ class Sampler:
             if not meter.update(sample, at, stage=self.stage):
                 break
             row = meter.payload(at)
+            if row is None:  # nothing analysed yet: stop, never extrapolate
+                break
             dyn = row.get("dynamics", {})
             out.append([row["l"], row["r"], row["peak_l"], row["peak_r"], int(row["clip"]),
                         dyn.get("in_l"), dyn.get("in_r"), dyn.get("net_gain_db"),
@@ -342,7 +344,8 @@ class Levels:
         if not self._sampler.sample(position, now):
             self.meter.reset()  # a gap must not retain another position's peak or clip
         payload = self.meter.payload(now)
-        if payload is not None:
+        # A payload survives only a numeric position; the check restates that for the type gate.
+        if payload is not None and isinstance(position, (int, float)):
             payload["frames"] = self._sampler.frames(float(position))
             payload["frame_s"] = FRAME_S
         return payload

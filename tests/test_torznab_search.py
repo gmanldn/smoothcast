@@ -242,3 +242,52 @@ def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatc
         assert result.attempted and result.complete == (case == "complete")
         assert len(result.rows) == (50 if case == "overcap" else 3)
         assert len({row["id"] for row in result.rows}) == len(result.rows)
+
+
+@pytest.mark.parametrize("event", ["timeout", "cancelled", "policy", "removed", "recheck_late"])
+def test_late_page_preserves_only_still_authorised_earlier_results(monkeypatch, event):
+    from torznab_search import ReviewedResult, search_reviewed_catalogue
+    from torznab_transport import LocalEndpoint
+
+    now = [0.0]
+    revoked = [False]
+    policy = {"archive": True, "result_limit": 8}
+    rows = [{"id": A, "provider": "archive", "title": "Open film"},
+            {"id": B, "provider": "archive", "title": "Another edition"}]
+    calls, reads = [], []
+
+    class Catalogue:
+        def search(self, query, *, providers, limit):
+            reads.append(now[0])
+            if len(reads) == 2 and event == "recheck_late":
+                now[0] = 10.0
+            return list(rows)
+
+    def fetch(self, params, size, cancelled, deadline):
+        calls.append(deadline)
+        if params["t"] == "caps":
+            return CAPS
+        if params["offset"] == "0":
+            return feed([item(A)] * 50, total=51)
+        # A second page reaches its transport deadline. Its newly observed
+        # hash must not be accepted; the earlier page has already passed.
+        now[0] = deadline
+        if event == "cancelled":
+            revoked[0] = True
+        elif event == "policy":
+            policy["archive"] = False
+        elif event == "removed":
+            rows.clear()
+        return feed([item(B)], offset=50, total=51)
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+    result = search_reviewed_catalogue(
+        "Open film", LocalEndpoint("prowlarr", "7", 9696, "x" * 32),
+        Catalogue(), lambda: policy, lambda: revoked[0], 10.0,
+        clock=lambda: now[0])
+    assert calls == [9.5] * 3
+    if event == "timeout":
+        assert result == ReviewedResult((rows[0],), True, False)
+        assert reads == [0.0, 9.5]
+    else:
+        assert result == ReviewedResult((), True, False)

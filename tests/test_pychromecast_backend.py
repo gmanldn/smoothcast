@@ -1148,21 +1148,63 @@ def test_explicitly_disconnected_receiver_rejects_commands_until_reconnect():
         backend.close()
 
 
-def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+def _stream_receiver(reply, *, level=0.3, muted=True):
+    """A TV at 90% whose live media session is attenuated and muted on its own."""
     cast = FakeCast()
     cast.status = SimpleNamespace(volume_level=0.9, volume_muted=False, app_id="CC1AD845")
-    cast.media_controller.status.supports_stream_volume = True
+    status = cast.media_controller.status
+    status.media_session_id, status.supports_stream_volume, status.supports_stream_mute = 7, True, True
+    status.volume_level, status.volume_muted = level, muted
     sent = []
-    cast.media_controller.send_message = lambda data, **kw: sent.append((data, kw))
+
+    def send_message(data, *, inc_session_id=False, callback_function=None):
+        sent.append(data)
+        callback_function(True, reply)
+
+    cast.media_controller.send_message = send_message
     backend, _browser = discovered_backend([cast])
     backend.scan(timeout=0)
+    return cast, backend, sent
+
+
+def test_volume_sets_the_stream_not_the_receiver_master_when_supported():
+    """Owner 2026-12-25 reverses #588: the TV's volume moves; the stream is only
+    returned to 1.0 so nothing stays secretly attenuated."""
+    cast, backend, sent = _stream_receiver({"type": "MEDIA_STATUS"})
+    assert backend.command("Living Room", "volume", "25") == (True, "")
+    assert [call[0] for call in cast.volume_calls] == [0.25]
+    # A receiver ignores a media command that does not name the media session.
+    assert sent == [{"type": "SET_VOLUME", "mediaSessionId": 7, "volume": {"level": 1.0}},
+                    {"type": "SET_VOLUME", "mediaSessionId": 7, "volume": {"muted": False}}]
+    sent.clear()
+    assert backend.command("Living Room", "volumemute", "true") == (True, "")
+    assert cast.volume_calls[1][:2] == ("mute", True)
+    assert sent == [{"type": "SET_VOLUME", "mediaSessionId": 7, "volume": {"muted": False}}]
+    info = backend.info("Living Room")
+    assert info["volume_level"] == 0.9 and info["volume_muted"] is False  # the TV's own
+
+
+def test_volume_and_mute_refused_on_the_stream_still_reach_the_receiver():
+    cast, backend, _sent = _stream_receiver({"type": "INVALID_REQUEST"})
     assert backend.command("Living Room", "volume", "25") == (True, "")
     assert backend.command("Living Room", "volumemute", "true") == (True, "")
-    assert sent == [({"type": "SET_VOLUME", "volume": {"level": 0.25}}, {"inc_session_id": True}),
-                    ({"type": "SET_VOLUME", "volume": {"muted": True}}, {"inc_session_id": True})]
-    assert cast.volume_calls == []                      # receiver master untouched
-    info = backend.info("Living Room")
-    assert info["volume_level"] == 0.6 and info["master_volume_level"] == 0.9
+    assert cast.volume_calls[0][0] == 0.25
+    assert cast.volume_calls[1][:2] == ("mute", True)
+
+
+def test_an_unattenuated_stream_is_left_alone():
+    cast, backend, sent = _stream_receiver({"type": "MEDIA_STATUS"}, level=1.0, muted=False)
+    assert backend.command("Living Room", "volume", "25") == (True, "")
+    assert backend.command("Living Room", "volumemute", "true") == (True, "")
+    assert sent == [] and len(cast.volume_calls) == 2
+
+
+def test_status_never_invents_a_volume_the_tv_has_not_reported():
+    """No stream level and no default 100% may stand in for the TV's volume."""
+    cast, backend, _sent = _stream_receiver({"type": "MEDIA_STATUS"})
+    cast.status = SimpleNamespace(volume_level=None, volume_muted=None, app_id="CC1AD845")
+    info = backend.info("Living Room") or {}
+    assert "volume_level" not in info and "volume_muted" not in info
 
 
 def test_volume_falls_back_to_receiver_without_stream_volume():

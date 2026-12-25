@@ -309,6 +309,7 @@ def test_stage_is_declared_only_for_compressor_only_chains():
         ["acompressor=threshold=-24.0dB:ratio=3.00:makeup=2.000:mix=1.00", "volume=3.0dB",
          "alimiter=limit=0.89:level=disabled"])
     assert round(stage["makeup_db"], 1) == 6.0 and stage["output_gain_db"] == 3.0
+    assert live_levels.compressor_stage(["aformat=sample_fmts=dbl", "acompressor=makeup=2.000", "volume=3.0dB"]) == stage
     assert live_levels.compressor_stage([]) is None
     assert live_levels.compressor_stage("acompressor") is None
     assert live_levels.compressor_stage(["acompressor=ratio=2", "equalizer=f=1000:g=3"]) is None
@@ -374,3 +375,10 @@ def test_invalid_playhead_never_samples_or_republishes_old_window():
         assert levels.payload(invalid, now=0.1) is None
         assert monitor.sample_calls == calls
     assert levels.payload(3, now=0.2)["l"] == -8
+
+
+def test_frames_stop_at_an_unanalysed_first_window():
+    sampler = live_levels.Sampler(live_levels.Meter())
+    sampler.monitor = SimpleNamespace(series=lambda *_args: [None, _sample(-12.0, -12.0, -6.0)])
+
+    assert sampler.frames(0.0) == []
