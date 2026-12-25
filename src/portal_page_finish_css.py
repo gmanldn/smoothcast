@@ -236,7 +236,7 @@ CSS += r"""
    states, rather than pushing the timeline and transport down on every refresh. */
 @media(max-width:480px){
   #playback .room-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:center}
-  #playback #state{min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
+  #playback #state{justify-self:end;min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
 }
 """
 
