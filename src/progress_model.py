@@ -127,7 +127,7 @@ def parse_progress(text: str) -> Progress:
     lines. An unfinished line cannot prove a timestamp or completion.
     """
     fields: dict[str, str] = {}
-    completed: Progress | None = None
+    completed: dict[str, str] | None = None
     for line in text.splitlines(keepends=True):
         if not line.endswith("\n"):
             continue
@@ -138,6 +138,6 @@ def parse_progress(text: str) -> Progress:
         fields[key] = value
         if key == "progress":
             if value in ("continue", "end"):
-                completed = progress_from_fields(fields)
+                completed = fields
             fields = {}
-    return completed if completed is not None else progress_from_fields(fields)
+    return progress_from_fields(completed if completed is not None else fields)
