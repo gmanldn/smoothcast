@@ -69,7 +69,7 @@ html[data-sc-reduce-motion] #appBar .home-btn:active{transform:none}
 #dashboard nav a:focus-visible{outline:3px solid var(--button-focus);outline-offset:-3px}
 #dashboard nav a[aria-current="page"]{background:var(--nav-selected);border-color:var(--nav-active);color:var(--nav-active);box-shadow:inset 0 -2px var(--nav-active),0 0 5px var(--nav-active),0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent)}
 #dashboard>section,#login,.invite,#advancedPanel{border-radius:var(--sc-radius-sm);box-shadow:none}
-/* #5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
+/* issue 5492: the masthead blue frames every pane and marks its sections; --accent stays on actions and selections. */
 :root{--pane-edge:color-mix(in srgb,var(--nav-outline) 58%,var(--line));--pane-rule:color-mix(in srgb,var(--info) 22%,var(--line));--pane-tint:color-mix(in srgb,var(--info) 6%,var(--card))}
 #dashboard>section:not(#homePanel){background:linear-gradient(180deg,var(--pane-tint),var(--card) 9rem);border-color:var(--pane-edge);box-shadow:inset 0 2px var(--nav-outline)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:800;letter-spacing:-.028em;color:var(--info)}
@@ -236,7 +236,7 @@ CSS += r"""
    states, rather than pushing the timeline and transport down on every refresh. */
 @media(max-width:480px){
   #playback .room-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:center}
-  #playback #state{min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
+  #playback #state{justify-self:end;min-width:0;min-block-size:calc(2.6em + 2 * var(--sc-space-xs));line-height:1.3;display:flex;align-items:center;justify-content:flex-end;text-align:right;overflow-wrap:anywhere}
 }
 """
 
@@ -247,6 +247,10 @@ CSS += r"""
 #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{order:-1;width:min(100%,360px);max-width:360px;max-height:none;aspect-ratio:16/9;height:auto;margin:0 auto;justify-self:center;object-fit:contain}
 #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{width:100%;text-align:center;min-width:0;box-sizing:border-box}
 @media(max-width:480px){
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
+}
+/* issue 4155: short wide windows keep the centred lead small enough for Play to stay on screen. */
+@media(min-width:768px) and (max-height:880px){
  #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
 }
 """
@@ -554,12 +558,19 @@ CSS += r"""
 #playback .np-time-labels>span{display:block;min-width:0;font-variant-numeric:tabular-nums}
 #playback .np-time-labels>span:first-child{grid-column:1;grid-row:1;font-size:.82em}
 #playback .np-time-labels>span:nth-child(2){grid-column:2;grid-row:1;text-align:left}
+#playback:not([data-mirror="true"]) .np-time-labels>span:first-child{border-inline-end:1px solid var(--line);padding-inline-end:var(--sc-space-sm)}
+#playback:not([data-mirror="true"]) .np-time-labels #timelineStart{color:var(--muted);font-weight:500}
 #playback .np-time-labels>span:last-child{grid-column:4;grid-row:1;text-align:right}
 #playback .np-time-labels small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #playback .np-timeline>#timelineTrack{grid-column:3;grid-row:1;width:100%;margin:0;min-width:0}
 #playback #timelineTrack>:is(#progress,#seek){width:100%;margin:0;min-width:0}
 #playback #timelineTrack>:is(#progress,#seek)[hidden]{display:none}
 #playback #timelineTrack>#progress:not([hidden])~#timelineResumeMarker{top:50%}
+"""
+
+# Short labels stay on one line in the looper's three narrow columns (#9626).
+CSS += r"""
+#playback #abRepeatRow button{white-space:nowrap;padding-inline:var(--sc-space-xs)}
 """
 
 # Final queue layer retains the exact owner-approved cascade order.

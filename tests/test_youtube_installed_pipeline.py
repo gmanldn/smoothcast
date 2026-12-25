@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -43,7 +44,7 @@ assert "--no-cookies-from-browser" in args
 assert args[-2] == "--"
 if "--dump-json" in args:
     assert "--skip-download" in args
-    assert args[-1] in ("ytsearch10:fixture video",
+    assert args[-1] in ("ytsearch30:fixture video",
                          "https://www.youtube.com/watch?v=abcdefghijk")
     print(json.dumps({"id": "abcdefghijk", "title": "Fixture video",
                       "channel": "Local test", "duration": 90}))
@@ -154,7 +155,10 @@ def test_installed_youtube_default_qualification_to_verified_room_queue(tmp_path
         status, response, _ = rig.request("POST", "/api/search/youtube",
                                           {"q": "fixture video"}, **auth)
         assert status == 200
-        assert decode(response)["results"] == [
+        results = decode(response)["results"]
+        # The page never contacts YouTube: thumbnails are private local receipts.
+        assert re.fullmatch(r"/api/external/artwork\?token=[0-9a-f]{32}", results[0].pop("thumb"))
+        assert results == [
             {"id": GOOD, "title": "Fixture video", "channel": "Local test", "duration": 90}]
         assert rig.request("POST", "/api/link-jobs", body, origin=auth["origin"])[0] == 403
         status, response, _ = rig.request("POST", "/api/link-jobs", body, **auth)

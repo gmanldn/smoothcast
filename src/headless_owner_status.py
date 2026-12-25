@@ -15,6 +15,7 @@ from __future__ import annotations
 import error_log
 import headless_recovery
 import native_youtube
+from headless_youtube_reattach import YouTubeReattachMixin
 import web_recovery
 from headless_takeover import PLAY_NOW, RETRY
 
@@ -29,7 +30,7 @@ def _record_failure() -> None:
     install_store.record_event("cast_failed")
 
 
-class ReceiverStatusMixin:
+class ReceiverStatusMixin(YouTubeReattachMixin):
     """Needs the owner's ``_port``, ``_lock``, ``_spawn``, ``room``, ``last_error``,
     ``_send`` and ``_play``; sets ``_status``, ``settings``, ``on_change``, ``recovery``. The takeover mixin keeps
     a displaced caster's offer beside this one (#8818)."""
@@ -49,6 +50,7 @@ class ReceiverStatusMixin:
         self._recovery_revision: int | None = None
         self._recovery_evidence = None  # private; never part of room status
         self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
+        self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
 
     def _close_status(self) -> None:
         if self._status is not None:
@@ -93,6 +95,16 @@ class ReceiverStatusMixin:
             return
         self._status.start(device)
 
+    _restarting = False
+
+    def _restart_play(self, port, media: str, start: float) -> dict:
+        """LOAD the same cast again (seek, subtitles, lighter picture); hold ``_lock``."""
+        self._restarting = True
+        try:
+            return self._play(port, media, start=start)
+        finally:
+            self._restarting = False
+
     def _on_status_event(self, event) -> None:
         """Called on the status feed's thread: act on the owner's worker, never there."""
         generation = getattr(event, "generation", None)
@@ -124,6 +136,7 @@ class ReceiverStatusMixin:
             if (port is None or state["owner"] != OWNER_ID or state["item"] != event.item
                     or state["status"] == "idle"):
                 return  # superseded: the user stopped, switched or the receiver went away
+            self._ran_out = event.ran_out
             how = ("failed" if event.kind == receiver_watch.FAILED and not event.tv_away
                    else "stopped" if event.stopped_at_receiver else "ended")
             failure = ("" if event.kind == receiver_watch.FINISHED
@@ -133,6 +146,9 @@ class ReceiverStatusMixin:
                 port = None  # a waiting cast owns the stream now: nothing to retire
                 if event.kind == receiver_watch.FAILED:
                     _record_failure()
+            elif event.kind == receiver_watch.FINISHED and self._ab_replay_finished(
+                    port, event.item, event.stopped_at_receiver):
+                port = None  # the replay from A owns the stream now
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
                 youtube = native_youtube.video_id(event.item) is not None
@@ -146,7 +162,7 @@ class ReceiverStatusMixin:
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
                     if youtube:
-                        getattr(port, "end_youtube", _ignore)()  # or it autoplays
+                        getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays
                     self._send("stop")  # nothing plays now; the receiver stays ours
             else:
                 self.last_error = event.detail or "The receiver stopped playing."
@@ -192,7 +208,7 @@ class ReceiverStatusMixin:
             media, items, {**self.settings(), "autonext": True, "loop": False},
             successor=self.room.successors.after(media, items))
         if not following or following == media or failures + 1 >= SKIP_LIMIT:
-            getattr(port, "end_youtube", _ignore)()
+            getattr(port, "end_youtube", _ignore)(self._ran_out)
             return False
         self._advance_locked(port, following, failures + 1)
         self.last_error = "Skipped an item that did not start."
@@ -222,7 +238,7 @@ class ReceiverStatusMixin:
                 return
             if not port.pace.step_down(media):
                 return
-            self._play(port, media, start=position)
+            self._restart_play(port, media, position)
         if self.on_change is not None:
             self.on_change()
 

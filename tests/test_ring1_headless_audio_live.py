@@ -12,10 +12,13 @@ from headless_owner import HeadlessOwner
 
 class Session:
     def __init__(self, loads):
-        self.loads, self.state = loads, None
+        self.loads = loads
+        self.state = None
 
     def start_transcode(self, info, start, **kwargs):
         self.loads.append((start, kwargs))
+        self.state = SimpleNamespace(stream_url="http://192.0.2.1/stream.m3u8", file="", mode="transcode",
+                                     offset=start, duration=600.0, speed=1.0, device="tv")
 
     def stop(self, *args, **kwargs):
         return True
@@ -34,6 +37,10 @@ def cast(monkeypatch, tmp_path):
     monkeypatch.setattr(port, "_connect", lambda: "tv")
     monkeypatch.setattr(port, "_stop_session", lambda *a, **k: None)
     monkeypatch.setattr(port, "position", lambda: 42.0)
+    url = "http://192.0.2.1/stream.m3u8"
+    tv = {"content_id": url, "player_state": "PLAYING"}
+    port._device = "tv"
+    monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: dict(tv) if tv else None)
 
     def schedule(delay, work):
         entry = [work]
@@ -49,7 +56,7 @@ def cast(monkeypatch, tmp_path):
             if work is not None:
                 work()
 
-    return SimpleNamespace(owner=owner, port=port, cfg=cfg, loads=loads, timers=timers, settle=settle)
+    return SimpleNamespace(owner=owner, port=port, cfg=cfg, loads=loads, timers=timers, settle=settle, tv=tv)
 
 
 def edit(cast, **values):
@@ -83,6 +90,59 @@ def test_paused_cast_applies_the_edit_on_resume(cast, monkeypatch):
     assert len(cast.loads) == 1
     assert cast.owner.handle("resume", {})["accepted"]
     assert [start for start, _ in cast.loads] == [0.0, 42.0]
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_audio_restart_keeps_the_same_cast(cast, monkeypatch, paused):
+    """#8530: a new cast session would drop generated captions and end the TV opt-in."""
+    session = cast.owner.cast_session
+    monkeypatch.setattr(cast.port, "pause", lambda: True)
+    if paused:
+        assert cast.owner.handle("pause", {})["accepted"]
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    if paused:
+        assert cast.owner.handle("resume", {})["accepted"]
+    assert len(cast.loads) == 2 and cast.owner.cast_session == session
+
+
+def test_a_tv_remote_pause_is_not_restarted_until_the_tv_plays_again(cast):
+    cast.tv["player_state"] = "PAUSED"
+    edit(cast, audio_gain=12.0)
+    cast.timers.pop()[0]()
+    assert len(cast.loads) == 1 and len(cast.timers) == 1
+    cast.tv["player_state"] = "PLAYING"
+    cast.settle()
+    assert len(cast.loads) == 2
+
+
+def test_a_pause_already_seen_in_status_waits_without_reading_the_tv(cast, monkeypatch):
+    monkeypatch.setattr(cast.port, "playback_display", lambda media: (42.0, 1.0, "PAUSED"))
+    monkeypatch.setattr(cast.port, "live_state", lambda media: pytest.fail("no read while paused"))
+    edit(cast, audio_gain=12.0)
+    for _ in range(headless_audio_live.ATTEMPTS + 5):
+        cast.timers.pop()[0]()
+    assert len(cast.loads) == 1 and len(cast.timers) == 1
+
+
+@pytest.mark.parametrize("now_on_tv", [
+    {"content_id": "http://other.example/film.mp4", "player_state": "PLAYING"},
+    {"content_id": "http://other.example/film.mp4", "player_state": "BUFFERING"},
+    {"player_state": "IDLE"},
+], ids=["another sender", "another sender loading", "idle"])
+def test_a_tv_that_left_our_stream_is_not_loaded_over(cast, now_on_tv):
+    cast.tv.clear()
+    cast.tv.update(now_on_tv)
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    assert len(cast.loads) == 1
+
+
+def test_an_unreadable_tv_is_retried_then_left_alone(cast):
+    cast.tv.clear()
+    edit(cast, audio_gain=12.0)
+    cast.settle()
+    assert len(cast.loads) == 1
 
 
 def test_no_confirmed_position_waits_then_gives_up_without_restarting_at_zero(cast, monkeypatch):

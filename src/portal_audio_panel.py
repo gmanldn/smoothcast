@@ -53,6 +53,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter.live .audio-meter-peak{opacity:.85}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{background:var(--line)}
 #audioPanel .audio-meter-fill.clipping{background:var(--danger)}
+#audioPanel .audio-meter.unmeasurable :is(.audio-meter-ladder,.audio-meter-row,.audio-meter-scale),#audioPanel .audio-dynamics.unmeasurable .audio-dynamics-bank{display:none}
 #audioPanel .audio-meter-scale{display:flex;justify-content:space-between;margin:0 0 0 calc(1.1rem + var(--sc-space-sm));font-size:.68rem;color:var(--muted);font-variant-numeric:tabular-nums}
 #audioPanel .audio-clip{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--danger)}
 #audioPanel .audio-levels{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -91,7 +92,7 @@ STYLE = r"""<style>
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
-#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master" "scope master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
@@ -147,8 +148,8 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text);transition:inset 40ms linear}
 #audioPanel .audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}
 #audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
-#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
-@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
+#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings" "scope"}
+@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings" "scope"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill,#audioPanel .audio-meter-peak{transition:none!important}}
 @media(forced-colors:active){#audioPanel .audio-console,#audioPanel .audio-card{border:2px solid CanvasText;box-shadow:none;background:Canvas}#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
@@ -242,6 +243,10 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-track{height:3.5rem}
 #audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
 #audioPanel .audio-knob{width:2.4rem;height:2.4rem}
+@media(max-width:560px){#audioPanel .audio-dynamics{grid-template-columns:2.75rem minmax(0,1fr) 2.75rem}#audioPanel .audio-dynamics-dial{column-gap:var(--sc-space-sm)}#audioPanel .audio-dynamics-dial :is(strong,output){font-size:.68rem}}
+@media(min-width:761px){#audioPanel .audio-row:has(#audioSetting-compressor_preset){grid-column:span 2}}
+#audioPanel #audioEqPlot .audio-dial-scale text:first-child{transform:translate(10px,-3px)}
+#audioPanel #audioEqPlot .audio-dial-scale text:last-child{transform:translate(-10px,-3px)}
 #audioPanel .audio-status:empty{display:none}
 </style>"""
 
@@ -549,7 +554,7 @@ def _dynamics_display() -> str:
         '<output id="audioDynReduction" aria-live="off">Unavailable</output>'
         '<small>Compressor stage only. Only shown when available for this source.</small></div>'
         + bars("Out", "OUT") +
-        '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
+        '<p id="audioDynStatus" class="audio-levels">Input and output readings appear during playback</p></div>')
 
 
 def _compressor_preset_readout() -> str:
@@ -815,7 +820,7 @@ SCRIPT = r"""<script>
       if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));const said=new RegExp(side==="L"?"left ([^,\u00b7]+)":"right ([^,\u00b7]+)","i").exec(reading);bar.setAttribute("aria-valuetext",(side==="L"?"Left ":"Right ")+(said?said[1].trim():pct+" percent of the meter scale"))}
       else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
     }
-    mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
+    mark(meter,"unmeasurable",!!live?.classList?.contains("unmeasurable"));mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     const levelsPct=["L","R"].map(side=>parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10));
     const silent=metered&&levelsPct.every(v=>Number.isFinite(v)&&v<=0);
     meter.dataset.state=!metered?"unavailable":silent?"silent":"live";
@@ -1395,7 +1400,7 @@ SCRIPT = r"""<script>
 
   // Retain only the latest validated sample; repaint through the existing
   // coalesced visible-tab sync. No new timer or meter request.
-  let dynamics=null,fenced=null;
+  let dynamics=null,fenced=null,unmeasured="";
   // Compressor reduction is drawn only when the host declares the capability,
   // the number is finite and >= 0, and the source/position/generation fence is
   // well formed and does not contradict the last accepted one (the same
@@ -1410,7 +1415,9 @@ SCRIPT = r"""<script>
     fenced={source:sample.source,generation:sample.generation};
     return value;
   }
-  window.scAudioDynamics=(sample,floor)=>{
+  window.scAudioDynamics=(sample,floor,note)=>{
+    unmeasured=typeof note==="string"?note:"";
+    get("audioDynamics")?.classList?.toggle("unmeasurable",!!unmeasured);
     const keys=["in_l","in_r","out_l","out_r","net_gain_db"];
     const valid=sample&&keys.every(key=>typeof sample[key]==="number"&&Number.isFinite(sample[key]));
     dynamics=valid&&typeof floor==="number"&&Number.isFinite(floor)&&floor<0?
@@ -1446,7 +1453,7 @@ SCRIPT = r"""<script>
         " dBFS / Output L "+dynamics.out_l.toFixed(1)+" · R "+dynamics.out_r.toFixed(1)+" dBFS");
     }else{
       text(get("audioDynGain"),"Unavailable");
-      text(get("audioDynStatus"),"No analysed input/output reading yet");
+      text(get("audioDynStatus"),unmeasured||"Input and output readings appear during playback");
     }
   }
   let queued=false;

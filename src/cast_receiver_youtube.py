@@ -5,10 +5,14 @@ Split from ``cast_receiver_port`` as a mixin; same methods, same ``self`` contra
 from __future__ import annotations
 
 import math
+import time
 
 import castctl
 import error_log
 import native_youtube
+import youtube_captions
+
+READ_FAILURES = 4  # tries at a TV that fails to answer after a restart
 
 
 class CastReceiverYouTubeMixin:
@@ -17,8 +21,78 @@ class CastReceiverYouTubeMixin:
     def note_length(self, media: str, seconds: float) -> None:
         """The catalogue length of the loaded video (see ``StreamClock.note_length``)."""
         with self._lock:
+            self._youtube_length = (media, seconds)
             if self._youtube_item == media:
                 self.clock.note_length(seconds)
+
+    _youtube_length: tuple[str, float] | None = None  # latest catalogue length told to us
+
+    def youtube_evidence(self, media: str) -> dict | None:
+        """What a restarted daemon needs to recognise this video again; cached, no I/O."""
+        with self._lock:
+            session = self._youtube_session
+            if session is None or self._youtube_item != media:
+                return None
+            known = self._youtube_length
+            return {"receiver": self.name, "app_session": session[1], "media_session": session[2], "position": self.position(),
+                    "known": known[1] if known and known[0] == media else None,
+                    "length": self.clock.duration()}
+
+    def read_youtube(self, video: str, app_session: str, *, wait=time.sleep) -> dict | None:
+        """Status only, after a restart: what the TV says when it still runs our ``video``
+        in our app session, playing or finished, else None (stopped or replaced there
+        too). A failed read is retried. Never launches, loads or commands anything."""
+        if self._reservation is not None:
+            return None
+        device, failures = None, 0
+        for _attempt in range(20):  # a new connection learns the media status late
+            try:
+                device = device or self._attach()
+                info = self._own_backend("info")(device, timeout=2) or {}
+            except Exception:  # noqa: BLE001 - an unreadable TV is left alone
+                failures += 1
+                if failures >= READ_FAILURES:
+                    error_log.log("YouTube could not be read back after a restart", exc_info=True,
+                                  code="cast.backend_failure")
+                    return None
+                wait(1.0)
+                continue
+            current = native_youtube.session(info)
+            if current is not None:
+                if current[:2] != (video, app_session):
+                    return None
+                state = info.get("player_state")
+                if state in native_youtube.PLAYING | {"BUFFERING"}:
+                    return dict(info)
+                if state == "IDLE":  # cancelled or interrupted is someone's choice
+                    return dict(info) if info.get("idle_reason") == "FINISHED" else None
+            elif info.get("app_id") not in (None, native_youtube.APP):
+                return None
+            wait(0.25)
+        return None
+
+    def adopt_youtube(self, media: str, info: dict, known: float | None) -> bool:
+        """Take transport of the video ``read_youtube`` confirmed. Sends nothing."""
+        identity = native_youtube.session(info)
+        if identity is None:
+            return False
+        try:  # no retry: already attached by the read, and the owner holds its lock
+            self._connect()
+        except Exception:  # noqa: BLE001 - not adopted; the TV plays on
+            error_log.log("YouTube could not be adopted after a restart", exc_info=True,
+                          code="cast.backend_failure")
+            return False
+        duration = info.get("duration")
+        runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
+        with self._lock:
+            self._youtube_item, self._youtube_session = media, identity
+            self._youtube_captions = self._native_unconfirmed = False
+            self.clock.start(0.0, runtime)
+            self.clock.observe(info, info.get("player_state") in native_youtube.PLAYING | {"BUFFERING"})
+            self.clock.native_player()
+        if known:
+            self.note_length(media, known)
+        return True
 
     def _follow_youtube(self, info: dict | None) -> None:
         """Keep transport on our video when the TV gives it a new media session."""
@@ -42,8 +116,12 @@ class CastReceiverYouTubeMixin:
         return app is not None and (app != native_youtube.APP
                                     or info.get("receiver_session_id") != left[1])
 
-    def end_youtube(self) -> bool:
-        """Nothing more will play: close the app before its up-next does."""
+    _youtube_attempt: str | None = None  # sent to the TV, not yet confirmed
+
+    def end_youtube(self, up_next: bool = False) -> bool:
+        """Nothing more will play: close the app before its up-next does. Never while it
+        shows, or may be playing, a video we did not send it, unless ours had just run out
+        (``up_next``): then that video is the app's autoplay."""
         session = self._youtube_session or self._left_youtube
         if session is None:
             return False
@@ -52,6 +130,10 @@ class CastReceiverYouTubeMixin:
             if (info.get("app_id") != native_youtube.APP
                     or info.get("receiver_session_id") != session[1]):
                 return False  # another app or app session is someone else's
+            shown = native_youtube.shown_video(info)
+            if (not up_next and shown not in (session[0], self._youtube_attempt) if shown
+                    else info.get("player_state") in native_youtube.PLAYING | {"BUFFERING"}):
+                return False
             self._cast.quit_app()
             self._left_youtube = None
             return True
@@ -70,6 +152,7 @@ class CastReceiverYouTubeMixin:
             self._left_youtube = self._youtube_session or self._left_youtube
             self.retire()  # retire the local HLS generation; never STOP another app
             self._native_unconfirmed = True
+            self._youtube_attempt = video
 
             def read():
                 return self._own_backend("info")(device, timeout=2)
@@ -90,7 +173,7 @@ class CastReceiverYouTubeMixin:
             runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
             with self._lock:
                 self._youtube_item, self._youtube_session = media, identity
-                self._left_youtube = None
+                self._left_youtube = self._youtube_attempt = None
                 self._native_unconfirmed = False
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)
@@ -111,7 +194,7 @@ class CastReceiverYouTubeMixin:
     def set_youtube_captions(self, wanted: bool) -> str | None:
         """Ask the TV's YouTube app to show or hide captions.
 
-        Returns a ``native_youtube.CAPTIONS_*`` outcome, or None when it was not asked.
+        Returns a ``youtube_captions.CAPTIONS_*`` outcome, or None when it was not asked.
         """
         session = self._youtube_session
         if session is None:
@@ -119,9 +202,14 @@ class CastReceiverYouTubeMixin:
         info = self._own_backend("info")(self._device, timeout=2)
         if native_youtube.session(info) != session:
             return None  # never change a replacement video or another app
-        language = (native_youtube.caption_language(self._cfg.get("preferred_subtitle_languages"))
-                    if wanted else "")
-        outcome = native_youtube.set_captions(self._cast, session[0], language)
-        if outcome == native_youtube.CAPTIONS_SENT:
-            self._youtube_captions = wanted
-        return outcome
+        language = ""
+        if wanted:
+            preferred = self._cfg.get("preferred_subtitle_languages")
+            language = youtube_captions.choose_captions(session[0], preferred)
+            language = language or youtube_captions.caption_language(preferred)  # no track known
+
+        def taken() -> None:  # may run after this call returns
+            if self._youtube_session == session:
+                self._youtube_captions = wanted
+
+        return youtube_captions.set_captions(self._cast, session[0], language, on_sent=taken)

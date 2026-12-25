@@ -18,16 +18,17 @@ def section_html() -> str:
 _HTML = r"""
 <div class="tracker-manager torznab-manager" id="torznabSection">
 <div class="tracker-heading"><h5 id="__ANCHOR__" tabindex="-1" title="__TOOLTIP__">Your own indexer (Torznab)</h5><span id="torznabCount" class="field-hint"></span></div>
-<p class="field-hint">Torznab is the standard way indexer apps answer searches. If you run <strong>Prowlarr</strong> or <strong>Jackett</strong> on this computer, connect one of its indexers here and Find will also ask it on every search. Its answers confirm titles that the catalogues below already list; they do not add other titles, and searching never downloads anything. Only this computer is contacted.</p>
+<p class="field-hint">Torznab is the standard way indexer apps answer searches. If you run <strong>Prowlarr</strong>, <strong>Jackett</strong> or another Torznab app (NZBHydra2 and bitmagnet are two) on this computer, connect it here and Find will also ask it on every search. Its answers confirm titles that the catalogues below already list; they do not add other titles, and searching never downloads anything. Only this computer is contacted.</p>
 <ul id="torznabRows" aria-label="Connected indexers"></ul>
 <form id="torznabForm" autocomplete="off">
+<div class="torznab-paste"><label for="torznabPaste"><strong>Quickest: paste the app's Torznab address</strong></label><input id="torznabPaste" type="text" maxlength="600" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabPasteNote" placeholder="Paste the address the app gives you for one indexer" title="Why use it: fills the four boxes below for you, so nothing is mistyped. Prowlarr: Indexers, click the indexer, copy its Torznab Url. Jackett: press Copy Torznab Feed on the indexer. Other apps: copy the Torznab address from their settings or help page. If the address carries a key it goes into the API key box and the pasted text is cleared at once. Nothing is saved or contacted until you press Connect and test."><small id="torznabPasteNote" class="field-hint" role="status" aria-live="polite">Or fill in the four boxes yourself.</small></div>
 <div class="host-setting-grid">
-<label class="host-setting" for="torznabService"><strong>1. App</strong><select id="torznabService" aria-describedby="torznabServiceHelp"><option value="prowlarr">Prowlarr</option><option value="jackett">Jackett</option></select><span id="torznabServiceHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: tell SmoothCast which indexer app you run, because each one puts its Torznab address in a different place. Use case: you already use Prowlarr with other apps and want Find to ask it too. Only Prowlarr and Jackett are accepted for now.</span></label>
-<label class="host-setting" for="torznabPort"><strong>2. Port</strong><input id="torznabPort" type="number" min="1024" max="65535" step="1" required inputmode="numeric" aria-describedby="torznabPortHelp"><span id="torznabPortHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: the number after the colon in the app's own address on this computer. Prowlarr: 9696 unless you changed it under Settings, General, Port Number. Jackett: 9117, shown in the address bar of its page. Only this computer is ever contacted, never another machine or a website.</span></label>
-<label class="host-setting" for="torznabIndexer"><strong id="torznabIndexerName">3. Indexer number</strong><input id="torznabIndexer" type="text" maxlength="64" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabIndexerHelp"><span id="torznabIndexerHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: one indexer inside the app is connected at a time, so you choose exactly which. Prowlarr: open Indexers, click the indexer, and copy the number that comes just before /api in its Torznab Url, for example 3. Jackett: press Copy Torznab Feed on the indexer and take the short name that follows /indexers/, for example internetarchive. Jackett's combined feed called all is not accepted; add each indexer by name.</span></label>
-<label class="host-setting" for="torznabKey"><strong>4. API key</strong><input id="torznabKey" type="password" minlength="16" maxlength="128" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabKeyHelp"><span id="torznabKeyHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: the app only answers requests that carry its key. Prowlarr: Settings, General, Security, API Key. Jackett: the API Key box at the top right of its page. It is saved in a private file only your account on this computer can open. It is never shown again, never sent to guests or other computers, and never written to a log. To replace it later use Change key.</span></label>
+<label class="host-setting" for="torznabService"><strong>1. App</strong><select id="torznabService" aria-describedby="torznabServiceHelp"><option value="prowlarr">Prowlarr</option><option value="jackett">Jackett</option><option value="torznab">Another Torznab app</option></select><span id="torznabServiceHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: tell SmoothCast which indexer app you run, because each one puts its Torznab address in a different place. Use case: you already use Prowlarr or Jackett with other apps and want Find to ask it too. Choose Another Torznab app for any program whose Torznab address ends in a name and then /api, such as NZBHydra2 or bitmagnet (both use torznab).</span></label>
+<label class="host-setting" for="torznabPort"><strong>2. Port</strong><input id="torznabPort" type="number" min="1024" max="65535" step="1" required inputmode="numeric" aria-describedby="torznabPortHelp"><span id="torznabPortHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: the number after the colon in the app's own address on this computer. Prowlarr: 9696 unless you changed it under Settings, General, Port Number. Jackett: 9117, shown in the address bar of its page. NZBHydra2: 5076. bitmagnet: 3333. Running the app in Docker: use the port you published to this computer. Only this computer is ever contacted, never another machine or a website.</span><small id="torznabPortHint" class="field-hint"></small></label>
+<label class="host-setting" for="torznabIndexer"><strong id="torznabIndexerName">3. Indexer number</strong><input id="torznabIndexer" type="text" maxlength="64" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabIndexerHelp"><span id="torznabIndexerHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: one indexer inside the app is connected at a time, so you choose exactly which. Prowlarr: open Indexers, click the indexer, and copy the number that comes just before /api in its Torznab Url, for example 3. Jackett: press Copy Torznab Feed on the indexer and take the short name that follows /indexers/, for example internetarchive. Jackett's combined feed called all is not accepted; add each indexer by name. Another Torznab app: the name that comes just before /api in its address, usually torznab.</span><small id="torznabIndexerHint" class="field-hint"></small></label>
+<label class="host-setting" for="torznabKey"><strong>4. API key</strong><input id="torznabKey" type="password" minlength="16" maxlength="128" required spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="torznabKeyHelp"><span id="torznabKeyHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: the app only answers requests that carry its key. Prowlarr: Settings, General, Security, API Key. Jackett: the API Key box at the top right of its page. It is saved in a private file only your account on this computer can open. It is never shown again, never sent to guests or other computers, and never written to a log. To replace it later use Change key. Another Torznab app: leave it empty only if the app has no key, as bitmagnet does not; NZBHydra2 shows its key under Config, Main, API key.</span><small id="torznabKeyHint" class="field-hint"></small></label>
 </div>
-<div class="queue-actions"><button type="submit" id="torznabAdd" title="Why use it: save this indexer on this computer and start asking it on Find searches. Nothing is contacted when you save; use Test connection afterwards to check it answers.">Connect this indexer</button></div>
+<div class="queue-actions"><button type="submit" id="torznabAdd" title="Why use it: save this indexer on this computer, then ask the app straight away whether it answers and accepts the key. The result appears under the indexer. It is turned on only when the test passes; otherwise the indexer stays saved but off, so you can correct the key, remove it, or press Turn on to ask it anyway.">Connect and test</button></div>
 </form>
 <p id="torznabStatus" role="status" aria-live="polite"></p>
 <details class="help"><summary title="Why use it: read how the pieces fit before you connect anything.">How Torznab works here</summary>
@@ -37,6 +38,7 @@ _HTML = r"""
 <li><strong>What SmoothCast does with the answer.</strong> It keeps only results whose fingerprint matches a title in the catalogues ticked below. Nothing else from the indexer is shown or downloaded, and its links are never followed.</li>
 <li><strong>What Test connection tells you.</strong> Whether the app answered, whether it accepted the key, and what the indexer offers. It runs only when you press it.</li>
 <li><strong>Turning one off.</strong> Off keeps the indexer and its key but stops asking it. Remove deletes both.</li>
+<li><strong>Apps in Docker or on another machine.</strong> SmoothCast asks this computer only. Publish the app's port to this computer and use that port. An app that can only be reached on another machine cannot be connected.</li>
 <li><strong>Without a browser.</strong> The same list can be managed in a terminal; the command is <code>smoothcast-torznab list</code></li>
 </ul></details>
 <script type="text/javascript">
@@ -45,17 +47,68 @@ const el=id=>document.getElementById(id);
 const panel=el("magnetSettingsPanel"),rows=el("torznabRows"),form=el("torznabForm"),status=el("torznabStatus");
 if(!panel||!rows||!form||!status)return;
 const service=el("torznabService"),port=el("torznabPort"),indexer=el("torznabIndexer"),key=el("torznabKey"),count=el("torznabCount"),add=el("torznabAdd");
-const NAMES={prowlarr:"Prowlarr",jackett:"Jackett"};
+const NAMES={prowlarr:"Prowlarr",jackett:"Jackett",torznab:"Torznab app"};
+const paste=el("torznabPaste"),pasteNote=el("torznabPasteNote");
 const MODES={"search":"text","tv-search":"TV","movie-search":"film","audio-search":"music","book-search":"book"};
 let loaded=false,retryAt=0,busy=false,ports={prowlarr:9696,jackett:9117},limit=8,portTouched=false,tests={},editing="",confirming="",current=[];
 const idOf=e=>e.service+"/"+e.indexer+"/"+e.port;
 const make=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
+const WORDS={
+  prowlarr:{name:"3. Indexer number",example:"for example 3",indexer:"Prowlarr: the number just before /api in the indexer's Torznab Url.",key:"Prowlarr: Settings, General, Security, API Key.",port:"Prowlarr uses 9696 unless you changed it."},
+  jackett:{name:"3. Indexer name",example:"for example internetarchive",indexer:"Jackett: the short name after /indexers/ in Copy Torznab Feed.",key:"Jackett: the API Key box at the top right of its page.",port:"Jackett uses 9117 unless you changed it."},
+  torznab:{name:"3. Address name",example:"usually torznab",indexer:"The name just before /api in the app's Torznab address.",key:"Leave empty only if the app has no key.",port:"NZBHydra2 uses 5076 and bitmagnet 3333."}};
 function fieldWords(){
-  const jackett=service.value==="jackett";
-  el("torznabIndexerName").textContent=jackett?"3. Indexer name":"3. Indexer number";
-  indexer.placeholder=jackett?"for example internetarchive":"for example 3";
-  indexer.inputMode=jackett?"text":"numeric";
-  if(!portTouched)port.value=ports[service.value];
+  const words=WORDS[service.value];
+  el("torznabIndexerName").textContent=words.name;
+  indexer.placeholder=words.example;
+  indexer.inputMode=service.value==="prowlarr"?"numeric":"text";
+  el("torznabIndexerHint").textContent=words.indexer;el("torznabKeyHint").textContent=words.key;el("torznabPortHint").textContent=words.port;
+  key.required=service.value!=="torznab";key.minLength=service.value==="torznab"?0:16;
+  if(!portTouched)port.value=ports[service.value]||"";
+}
+function readTorznabAddress(text){
+  let raw=String(text||"").trim();
+  if(!raw)return {problem:""};
+  if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw))raw="http:"+"//"+raw;
+  let url;try{url=new URL(raw)}catch(e){return {problem:"That is not an address. Copy the whole Torznab address from the app."}}
+  if(!/^https?:$/.test(url.protocol))return {problem:"That is not a web address. Copy the Torznab address from the app."};
+  const found={notes:[]};
+  const name=url.hostname.replace(/^\[|\]$/g,"").toLowerCase();
+  if(!url.port)return {problem:"That address has no port number after the name, so the app cannot be found. Copy it again from the app."};
+  found.port=Number(url.port);
+  if(found.port<1024||found.port>65535)return {problem:"Port "+found.port+" cannot be used. The app must listen on a port from 1024 to 65535."};
+  if(!["localhost","127.0.0.1","::1"].includes(name))return {problem:"That address names "+name+", which is not this computer, so nothing was filled in. SmoothCast only asks this computer. If the app is published on this computer, fill in the four boxes yourself."};
+  const path=url.pathname.replace(/\/+$/,"");
+  let match;
+  if((match=/^\/api\/v2\.0\/indexers\/([^/]+)\/results\/torznab(?:\/api)?$/.exec(path))){found.service="jackett";try{found.indexer=decodeURIComponent(match[1]).toLowerCase()}catch(e){return {problem:"That Jackett indexer name cannot be used. Copy the Torznab Feed again."}}}
+  else if((match=/^\/([1-9][0-9]{0,8})(?:\/api)?$/.exec(path))){found.service="prowlarr";found.indexer=match[1]}
+  else if((match=/^\/([a-z0-9][a-z0-9_-]{0,63})\/api$/i.exec(path))||(match=/^\/([a-z0-9][a-z0-9_-]{0,63})$/i.exec(path))){found.service="torznab";found.indexer=match[1].toLowerCase()}
+  else if(path===""){found.service=found.port===9117?"jackett":found.port===9696?"prowlarr":"";found.indexer="";found.notes.push("That is the app's own address, not one indexer's. The port is filled in; add the indexer yourself.")}
+  else return {problem:"That does not look like a Torznab address. It should end in an indexer number or name, then /api."};
+  if(found.service==="jackett"&&found.indexer==="all")return {problem:"That is Jackett's combined feed. Copy the Torznab Feed of one indexer instead."};
+  if(found.service==="jackett"&&found.indexer&&!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(found.indexer))return {problem:"That Jackett indexer name cannot be used. Copy the Torznab Feed again."};
+  const carried=url.searchParams.get("apikey")||"";
+  if(carried&&/^[A-Za-z0-9]{16,128}$/.test(carried))found.key=carried;
+  else if(carried)found.notes.push("The key in the address is not usable; copy the API key from the app.");
+  return found;
+}
+function usePasted(){
+  const text=paste.value;
+  if(!text.trim())return;
+  paste.value="";   // it may carry a key: cleared before anything can fail
+  const found=readTorznabAddress(text);
+  if(found.problem!==undefined){pasteNote.textContent=found.problem;pasteNote.dataset.ok="false";return}
+  if(found.service)service.value=found.service;
+  portTouched=true;port.value=found.port;fieldWords();
+  indexer.value=found.indexer;
+  if(found.key)key.value=found.key;
+  const filled=["port "+found.port];
+  if(found.service)filled.unshift(found.service==="torznab"?"another Torznab app":NAMES[found.service]);
+  if(found.indexer)filled.push((found.service==="prowlarr"?"indexer ":"name ")+found.indexer);
+  if(found.key)filled.push("the key");
+  pasteNote.textContent=["Filled in: "+filled.join(", ")+".",found.key||service.value==="torznab"?"":"Now paste the API key in box 4.",...found.notes].filter(Boolean).join(" ");
+  pasteNote.dataset.ok="true";status.textContent="";
+  (found.indexer?(found.key?add:key):indexer).focus();
 }
 function testWords(t){
   const d=t.detail,parts=[t.message];
@@ -79,7 +132,7 @@ function render(data){
   if(!current.length)rows.append(make("li","No indexer connected yet. Fill in the four boxes below, in order.","field-hint"));
   for(const e of current){
     const id=idOf(e),li=make("li",null,"tracker-row torznab-row"),name=make("div",null,"torznab-name");
-    name.append(make("strong",NAMES[e.service]+" · indexer "+e.indexer+" · port "+e.port));
+    name.append(make("strong",NAMES[e.service]+(e.service==="torznab"?" · name ":" · indexer ")+e.indexer+" · port "+e.port));
     const state=make("span",e.enabled?"On: asked on every Find search":"Off: kept, but not asked","field-hint");
     state.dataset.on=String(e.enabled);name.append(state);
     const actions=make("div",null,"tracker-row-actions");
@@ -114,17 +167,26 @@ async function act(action,e,extra){
     if(action==="remove")delete tests[idOf(e)];
     if(action==="rotate")editing="";
     busy=false;render(data);
-    status.textContent={enrol:"Connected. Press Test connection to check that it answers.",rotate:"New key saved. Press Test connection to check it.",enable:"Turned on.",disable:"Turned off. Its details are kept.",remove:"Removed, and its key deleted.",test:data.test?.ok?"Test passed.":"Test finished: see the line under the indexer."}[action];
+    status.textContent={enrol:"Saved, off until the test passes. Testing…",rotate:"New key saved. Press Test connection to check it.",enable:"Turned on.",disable:"Turned off. Its details are kept.",remove:"Removed, and its key deleted.",test:data.test?.ok?"Test passed.":"Test finished: see the line under the indexer."}[action];
     return true;
   }catch(error){busy=false;render({endpoints:current,limit,ports});status.textContent=error.message||"That did not work. Nothing was changed.";return false}
 }
 service.addEventListener("change",fieldWords);
+paste.addEventListener("paste",()=>setTimeout(usePasted,0));
+paste.addEventListener("change",usePasted);
+paste.addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();usePasted()}});
 port.addEventListener("input",()=>{portTouched=true});
 form.addEventListener("submit",async event=>{
   event.preventDefault();
   const value=key.value.trim();key.value="";
-  const done=await act("enrol",{service:service.value,indexer:indexer.value.trim(),port:Number(port.value)},{api_key:value});
-  if(done){indexer.value="";portTouched=false;fieldWords()}
+  const target={service:service.value,indexer:indexer.value.trim().toLowerCase(),port:Number(port.value)};
+  const done=await act("enrol",target,{api_key:value});
+  if(done){
+    indexer.value="";portTouched=false;fieldWords();pasteNote.textContent="Or fill in the four boxes yourself.";pasteNote.dataset.ok="";
+    if(!await act("test",target))return;
+    if(!tests[idOf(target)]?.ok)status.textContent="Saved but off, because the test did not pass: see the line under the indexer. Press Turn on to ask it anyway.";
+    else if(await act("enable",target))status.textContent="Connected, answering and on.";
+  }
 });
 async function load(){
   try{

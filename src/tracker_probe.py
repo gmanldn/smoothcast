@@ -1,9 +1,10 @@
-"""Active health check for public HTTP(S) announce trackers (#8129).
+"""Active health check for public HTTPS announce trackers (#8129).
 
 A tracker answers a BEP 48 *scrape* for the CC-BY film Sintel's infohash: a
 well-formed reply means it is **responding**; seeders or leechers in it mean it is
 **returning** peers. The request carries no user data and goes through the caller's
-qualified egress ``fetch``. UDP trackers cannot be reached that way and stay unchecked.
+qualified egress ``fetch``, which speaks HTTPS only. UDP and plain HTTP trackers cannot be
+reached that way: they are still used, and stay unchecked.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ PER_RUN = 6
 
 def scrape_url(announce: str, infohash: bytes = PROBE_INFOHASH) -> str | None:
     parts = urlsplit(announce)
-    if parts.scheme not in ("http", "https") or not parts.path.endswith("/announce"):
+    if parts.scheme != "https" or not parts.path.endswith("/announce"):
         return None
     path = parts.path[:-len("announce")] + "scrape"
     return f"{parts.scheme}://{parts.netloc}{path}?info_hash={quote_from_bytes(infohash)}"
@@ -77,20 +78,20 @@ def probe_due(fetch, book, *, limit: int = PER_RUN, cancelled=lambda: False) -> 
     return checked
 
 
-def probe_owner(fetch, book, owner, *, force: bool = False, cancelled=lambda: False) -> int:
+def probe_owner(fetch, book, owner, *, force: bool = False, before: float = float("inf"),
+                cancelled=lambda: False) -> int:
     """Check the owner's own scrapable trackers (#9559); returns how many were checked.
 
-    ``force`` checks all of them now (the owner pressed Test); otherwise only those not
-    checked for a while. A tracker that cannot be scraped (UDP, or no ``/announce``
-    path) is skipped: it stays "not measured" and is still used.
+    ``force`` checks now (the owner pressed Test) all not checked since ``before``, by
+    default every one; otherwise only those not checked for a while. The longest unchecked
+    go first. A tracker that cannot be scraped is never due: it stays "not measured" and
+    is still used.
     """
-    due = list(owner) if force else book.owner_due_for_probe(owner)
+    due = book.owner_due_for_probe(owner, before=before if force else None)
     checked = 0
     for url in due:
         if cancelled():
             break
-        if scrape_url(url) is None:
-            continue
         ok, peers, millis = probe(fetch, url)
         if cancelled():
             break

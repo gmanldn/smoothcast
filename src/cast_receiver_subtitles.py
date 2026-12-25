@@ -21,6 +21,8 @@ import subtitle_style
 
 SIDECAR = 4096  # picker index of the sidecar file; embedded tracks keep their own index
 OFF = 8191      # picker index of "Subtitles off"
+GENERATED = 8190  # picker index of speech-recognised captions, offered only on request (#8530)
+GENERATED_LABEL = "Generated (may be wrong)"  # the picker keeps 24 characters
 
 
 def _stageable(path: pathlib.Path) -> bool:
@@ -55,6 +57,35 @@ class CastReceiverSubtitlesMixin:
 
     _subtitle_choice: tuple[str, int | None, int | None] = ("", None, None)  # media, index, delay
     _subtitle_loaded: dict | None = None
+    _generated: tuple[str, pathlib.Path] | None = None  # media, file written from the transcript
+    captions_failed = False  # this cast lost its generated captions to a failed LOAD
+
+    def offer_generated(self, media: str, path: pathlib.Path | None) -> bool:
+        """Add a generated subtitle file to a film that can burn one in. Selects nothing.
+        Without a path, only says whether this film can."""
+        loaded = self._subtitle_loaded
+        if loaded is None or loaded["media"] != media:
+            return False
+        if path is None:
+            return True
+        if not _stageable(path):
+            return False
+        self._generated, self.captions_failed = (media, path), False
+        loaded["generated"] = path
+        return True
+
+    def forget_generated(self) -> None:
+        """A new cast session: an earlier viewer's captions are never burned into it."""
+        self._generated, self.captions_failed = None, False
+        media, index, delay = self._subtitle_choice
+        if index == GENERATED:
+            self._subtitle_choice = (media, None, delay)
+
+    def _generated_for(self, media: str) -> pathlib.Path | None:
+        offered = self._generated
+        if offered is None or offered[0] != media or not offered[1].is_file():
+            return None
+        return offered[1]
 
     def _subtitle_args(self, media: str, info, cfg: dict) -> dict:
         """``start_transcode`` keywords for this LOAD; remembers what was applied."""
@@ -79,25 +110,43 @@ class CastReceiverSubtitlesMixin:
                 elif mode == "embedded":
                     track = streamer.preferred_embedded_subtitle(info)
                     index = None if track is None else track.index
-            if index == SIDECAR and sidecar is None:
+            generated = self._generated_for(media)
+            if generated is not None and not _stageable(generated):
+                generated = None
+            if (index == SIDECAR and sidecar is None) or (index == GENERATED and generated is None):
                 index = None
-            elif index not in (None, SIDECAR, OFF) and index not in [t.index for t in tracks]:
+            elif index not in (None, SIDECAR, GENERATED, OFF) and index not in [t.index for t in tracks]:
                 index = None
             selected = OFF if index is None else index
             self._subtitle_loaded = {"media": media, "selected": selected, "delay": delay,
-                                     "sidecar": sidecar, "tracks": tracks}
+                                     "sidecar": sidecar, "tracks": tracks,
+                                     "generated": generated}
             if selected == OFF:
                 return plain
-            args = {**plain, "burn_subs": True, "subtitle_delay_ms": delay,
+            # Recognised captions are already in film time: the film's delay stays for its own tracks.
+            args = {**plain, "burn_subs": True, "subtitle_delay_ms": 0 if selected == GENERATED else delay,
                     "subtitle_preset": subtitle_style.from_config(cfg)}
             if selected == SIDECAR:
                 args["subs_file"] = sidecar
+            elif selected == GENERATED:
+                args["subs_file"] = generated
             else:
                 args["embedded_subtitle_index"] = selected
             return args
         except Exception:  # noqa: BLE001 - captions must never stop the film from casting
             error_log.log("Headless subtitle selection failed", exc_info=True, code="cast.backend_failure")
             return plain
+
+    def _drop_failed_subtitles(self, media: str, cancel) -> bool:
+        """The encoder refused a LOAD that had captions: turn them off. True when the
+        caller should try once more without them, so the film is not ended by captions."""
+        loaded = self._subtitle_loaded
+        if (cancel is not None and cancel.is_set()) or not loaded or loaded["selected"] == OFF:
+            return False
+        self.captions_failed = loaded["selected"] == GENERATED
+        self._subtitle_choice = (media, OFF, loaded["delay"])
+        self._subtitle_loaded = None
+        return True
 
     def subtitle_view(self, media: str) -> dict | None:
         """Cached picker facts for the loaded film; None when it cannot take subtitles. No I/O."""
@@ -109,6 +158,8 @@ class CastReceiverSubtitlesMixin:
             rows.append({"index": SIDECAR, "label": f"File: {loaded['sidecar'].name}"})
         rows += [{"index": t.index, "label": t.label, "codec": t.codec, "forced": t.forced}
                  for t in loaded["tracks"][:32]]
+        if loaded.get("generated") is not None:
+            rows.append({"index": GENERATED, "label": GENERATED_LABEL})
         if len(rows) == 1:
             return None
         return {"rows": rows, "selected": loaded["selected"], "delay_ms": loaded["delay"]}
@@ -123,13 +174,15 @@ class CastReceiverSubtitlesMixin:
         available = [row["index"] for row in view["rows"] if row["index"] != OFF]
         if toggle:
             index = OFF if current != OFF else available[0]
-        if delay_ms is not None and current == OFF:
+        if delay_ms is not None and current in (OFF, GENERATED):
             return False
         index = current if index is None else index
         if index != OFF and index not in available:
             return False
         loaded = self._subtitle_loaded
         if index == SIDECAR and not _stageable(loaded["sidecar"]):
+            return False
+        if index == GENERATED and self._generated_for(media) is None:
             return False
         self._subtitle_choice = (media, index, view["delay_ms"] if delay_ms is None else delay_ms)
         return True

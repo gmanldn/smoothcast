@@ -882,7 +882,8 @@
           "service": {
             "enum": [
               "prowlarr",
-              "jackett"
+              "jackett",
+              "torznab"
             ],
             "type": "string"
           }
@@ -892,6 +893,25 @@
           "service",
           "indexer",
           "port"
+        ],
+        "type": "object"
+      },
+      "Transcript": {
+        "properties": {
+          "op": {
+            "enum": [
+              "status",
+              "start",
+              "stop",
+              "install",
+              "tv_on",
+              "tv_off"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "op"
         ],
         "type": "object"
       },
@@ -4215,6 +4235,50 @@
         "summary": "Turn the light local-network scan on or off (host only)",
         "tags": [
           "mesh"
+        ]
+      }
+    },
+    "/api/transcript": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Transcript"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Read the local speech transcript; starting, stopping, TV captions and installing are host only",
+        "tags": [
+          "room"
         ]
       }
     },

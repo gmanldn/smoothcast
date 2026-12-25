@@ -11,6 +11,7 @@ portal reads (host, state, has_info, active).
 from __future__ import annotations
 
 import functools
+import math
 import pathlib
 import sys
 import threading
@@ -28,6 +29,7 @@ from cast_receiver_subtitles import CastReceiverSubtitlesMixin
 from cast_receiver_youtube import CastReceiverYouTubeMixin
 import config_defaults
 import error_log
+import growing_http
 import headless_pace
 import headless_position
 import reliability_metrics
@@ -62,6 +64,14 @@ def hls_window_contains(encoded: float, stream: float, *, finished: bool = False
     """Whether stream second ``stream`` is safely inside the retained window that ends at
     ``encoded`` stream seconds (FFmpeg's ``out_time``). A finished encode deletes nothing
     more and its tail is complete, so only the segments already deleted are out of reach."""
+    if (type(finished) is not bool
+            or type(encoded) not in (int, float) or type(stream) not in (int, float)):
+        return False
+    try:
+        if not math.isfinite(encoded) or not math.isfinite(stream) or encoded <= 0 or stream < 0:
+            return False
+    except OverflowError:
+        return False
     retained = streamer.HLS_SEGMENT_SECONDS * streamer.HLS_PLAYLIST_SEGMENTS
     oldest = max(0.0, encoded - retained)
     if finished:
@@ -435,6 +445,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         if cancel is not None and cancel.is_set():
             return False
         session = None
+        retry = False
+        self._subtitle_loaded = None  # only this LOAD's captions may be blamed for its failure
         try:
             session = self._session_factory()
             if recovery_guard is not None:
@@ -458,6 +470,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             else:
                 error_log.log("Headless receiver load failed", exc_info=True,
                               code="cast.backend_failure")
+                retry = (not self._load_superseded  # a newer LOAD has the TV: never replay this one
+                         and self._drop_failed_subtitles(media, cancel) and recovery_guard is None)
             # Startup may have created an encoder, HLS server or helper before
             # raising. Retire that candidate while this LOAD still owns cleanup;
             # no remote STOP when the receiver's ownership is uncertain.
@@ -466,6 +480,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
                     self._cancelled_load_stopped = (
                         getattr(session, "cancelled_load_stopped", False) is True)
                 self._stop_session(session, send_stop=False)
+            if retry:  # same position, no captions; the choice is now off, so only once
+                return self._load(media, start, mesh_source=mesh_source, attempt=attempt)
             return False  # the LOAD entry point records the failed attempt
         state = getattr(session, "state", None)
         offset, speed = getattr(state, "offset", None), getattr(state, "speed", None)
@@ -473,9 +489,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         path = getattr(info, "path", None)
-        if (isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None
-                and getattr(session, "_growing_input_path", None) is None):
-            self._meter.start(path, session)  # before publication, so any retire stops it
+        if isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None:
+            # An arriving upload is read through the same loopback URL as its encoder.
+            self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
             self._session, self._retired = session, None
             self._mesh_source = mesh_source
@@ -573,7 +589,7 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return False  # a direct cast is one seekable file
         try:
             progress = session.progress()
-            encoded, finished = float(progress.out_time), bool(progress.done)
+            encoded, finished = progress.out_time, progress.done
         except Exception:  # noqa: BLE001 - unreadable progress is unknown, never "seekable"
             return True
         return not hls_window_contains(encoded, stream, finished=finished)
@@ -623,6 +639,19 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
             return None
         position, _rate, state = self.clock.display()
         return self._meter.view(session, position, paused=state == "PAUSED")
+
+    def levels_note(self, media: str) -> str | None:
+        """Why the matching loaded source cannot be metered; None when it can be."""
+        with self._lock:
+            if not self._loaded.is_set():
+                return None
+            youtube, info = self._youtube_item, self._loaded_media
+        if youtube == media:
+            return session_meter.YOUTUBE_NOTE
+        if (getattr(info, "browser_source", None) is not None
+                and str(getattr(info, "path", None)) == str(pathlib.Path(media))):
+            return session_meter.RELAY_NOTE
+        return None
 
     def pace_view(self, media: str) -> dict | None:
         """The loaded stream's encode pace for the room status (cached; no I/O)."""

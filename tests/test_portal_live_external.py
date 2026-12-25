@@ -302,14 +302,9 @@ def test_live_keeps_primary_actions_visible_and_discloses_fine_controls(external
         transport = page.locator('#playback [data-action="play_pause"]').bounding_box()
         assert preview and 100 < preview["width"] <= 400, preview
         assert abs(preview["height"] - preview["width"] * 9 / 16) <= 2, preview
-        if width >= 768:
-            assert preview["width"] <= 288, preview
-            assert preview["x"] + preview["width"] <= title["x"] + 1, (preview, title)
-            assert title["y"] < preview["y"] + preview["height"], (preview, title)
-        else:
-            assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
-            assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
-            assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
+        assert min(card["width"] - 40, 240) <= preview["width"], (preview, card)
+        assert preview["y"] + preview["height"] <= title["y"] + 1, (preview, title)
+        assert abs((preview["x"] + preview["width"] / 2) - (card["x"] + card["width"] / 2)) <= 2
         if width <= 390:
             labels = page.locator("#playback .np-time-labels small").evaluate_all("""elements => elements.map(el => {
                 const range = document.createRange();
@@ -774,6 +769,12 @@ def test_refined_cinematic_live_geometry_preserves_controls(external_page):
         page.emulate_media(color_scheme=scheme)
         for width in (1024, 1280):
             page.set_viewport_size({"width": width, "height": 800})
+            # Compare resting paint: the pointer left by the login click can sit
+            # over an entry and give it the (intended) hover glow (#9634).
+            page.mouse.move(0, 0)
+            page.wait_for_function("""() => ['uploadCastNow','openLocalNow','homeChooseScreen','homeAddToggle',
+              'identifyExternal'].every(id => !document.getElementById(id).matches(':hover')
+              && document.getElementById(id).getAnimations().length === 0)""")
             geometry = page.evaluate("""() => {
               const card=document.getElementById('playback');
               const quick=document.getElementById('quickCastCard');
@@ -869,18 +870,48 @@ def test_external_preview_geometry_and_navigation_brand_across_widths(external_p
             leads:r.bottom<=title.top,beside:r.right<=title.left+1};
         }""")
         assert 0 < geometry["w"] <= 400, geometry
-        if width >= 768:
-            # #5291 compact Live: the poster sits beside the description, not centred above it.
-            assert geometry["w"] <= 288 and geometry["beside"], geometry
-        else:
-            assert width_limit - 2 <= geometry["w"] <= width_limit, geometry
-            assert geometry["centerError"] <= 2 and geometry["leads"], geometry
+        # #4155 owner rule: centred and leading at every width, never a side column.
+        assert width_limit - 2 <= geometry["w"] <= width_limit, geometry
+        assert geometry["centerError"] <= 2 and geometry["leads"], geometry
         assert abs(geometry["w"] / geometry["h"] - 16 / 9) < .05, geometry
         assert geometry["overflow"] <= 0, geometry
         assert len(geometry["nav"]) >= 8
         assert all(n["weight"] >= 700 and n["border"] >= 1 and n["style"] == "solid"
                    and n["height"] >= 44 for n in geometry["nav"]), geometry
         expect(page.locator("#uploadCastNow")).to_be_visible()
+
+
+@pytest.mark.parametrize("external", ("true", "false"))
+def test_now_playing_poster_leads_centred_and_small_at_phone_tablet_desktop(external_page, external):
+    """#4155: a small centred 16:9 preview leads Now Playing; never a thumbnail column."""
+    from playwright.sync_api import expect
+
+    page = external_page.page
+    expect(page.locator("#livePoster")).to_have_attribute("data-external", "true")
+    # Hold the room still, then select the external or own-cast styling.
+    page.evaluate("""external => { window.refresh = async () => {};
+        document.querySelector('#livePoster').dataset.external = external; }""", external)
+    for width in (390, 800, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        seen = page.evaluate("""() => {
+          const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
+          const o=p.closest('.np-overview').getBoundingClientRect();
+          return {w:r.width, h:r.height,
+            centerError:Math.abs((r.left+r.right-o.left-o.right)/2),
+            leads:r.bottom<=document.querySelector('#title').getBoundingClientRect().top};
+        }""")
+        assert 200 <= seen["w"] <= 400, (width, seen)
+        assert abs(seen["w"] / seen["h"] - 16 / 9) < .05, (width, seen)
+        assert seen["centerError"] <= 2 and seen["leads"], (width, seen)
+    # A short wide window keeps the lead centred and Play on screen without scrolling.
+    page.set_viewport_size({"width": 1280, "height": VIEWPORT_HEIGHT})
+    poster = page.locator("#livePoster").bounding_box()
+    play = page.locator('#playback [data-action="play_pause"]').bounding_box()
+    assert 200 <= poster["width"] <= 400, poster
+    assert play["y"] + play["height"] <= VIEWPORT_HEIGHT, (poster, play)
+    # #9388: queued local playback stays a separate, closed disclosure.
+    expect(page.locator("details#localPreview")).to_have_count(1)
+    expect(page.locator("#localPreview")).not_to_have_attribute("open", "")
 
 
 def test_owner_external_film_length_appears_without_manual_refresh(external_page, tmp_path, monkeypatch):

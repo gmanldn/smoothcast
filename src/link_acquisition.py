@@ -18,6 +18,7 @@ import find_schema
 import find_classify
 import find_seasons
 import guest_messages
+import youtube_captions
 import hashlib
 import json
 import math
@@ -79,7 +80,9 @@ SEARCH_LIMIT = 10
 SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SECONDS
 SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten a page (#9510)
 SEARCH_OUTPUT_LIMIT = 512 * 1024
+EXACT_OUTPUT_LIMIT = 4 * 1024 * 1024  # one full record lists ~160 caption tracks (#9530)
 SEARCH_SECONDS = 20
+SEARCH_SETTLE_SECONDS = 0.5
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
@@ -611,9 +614,9 @@ class SearchRows(list):
     more = False
 
 
-def youtube_results(raw: bytes) -> list[dict]:
+def youtube_results(raw: bytes, *, limit: int = SEARCH_OUTPUT_LIMIT) -> list[dict]:
     """Project flat metadata onto a small, safe, single-video result contract."""
-    return [row for _, row in _youtube_rows(raw)[:SEARCH_LIMIT]]
+    return [row for _, row in _youtube_rows(raw, limit)[:SEARCH_LIMIT]]
 
 
 def youtube_page(raw: bytes, offset: int = 0) -> SearchRows:
@@ -631,9 +634,9 @@ def youtube_page(raw: bytes, offset: int = 0) -> SearchRows:
     return page
 
 
-def _youtube_rows(raw: bytes) -> list[tuple[int, dict]]:
+def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[int, dict]]:
     """Every playable single video in rank order, with its line position."""
-    if len(raw) > SEARCH_OUTPUT_LIMIT:
+    if len(raw) > limit:
         raise LinkError(502, "YouTube returned too much search data.")
     results: list[tuple[int, dict]] = []
     seen: set[str] = set()
@@ -670,6 +673,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
     if exact_video and cancelled():
         return []
     slot = _DURATION_SLOT if exact_video else _SEARCH_SLOT
+    budget = EXACT_OUTPUT_LIMIT if exact_video else SEARCH_OUTPUT_LIMIT
     if not slot.acquire(blocking=False):
         raise LinkError(429, "YouTube search is busy. Try again shortly.")
     try:
@@ -692,14 +696,19 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                             raise LinkError(403, guest_messages.ACCESS_REMOVED)
                         if time.monotonic() >= deadline:
                             raise LinkError(504, "YouTube search timed out. Try again.")
-                        if os.fstat(output.fileno()).st_size > SEARCH_OUTPUT_LIMIT:
+                        if os.fstat(output.fileno()).st_size > budget:
                             raise LinkError(502, "YouTube returned too much search data.")
                         time.sleep(0.05)
                     if process.returncode:
                         raise LinkError(502, "YouTube search is unavailable right now.")
                     output.seek(0)
-                    found = output.read(SEARCH_OUTPUT_LIMIT + 1)
-                    return youtube_results(found) if exact_video else youtube_page(found, offset)
+                    found = output.read(budget + 1)
+                    if not exact_video:
+                        return youtube_page(found, offset)
+                    rows = youtube_results(found, limit=budget)
+                    if len(rows) == 1 and rows[0]["id"] == text:
+                        youtube_captions.remember_captions(text, json.loads(found))
+                    return rows
                 finally:
                     if process.poll() is None:
                         try:
@@ -1081,6 +1090,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     if not _archive_query_params(text):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_METADATA_RESERVE, pages=ARCHIVE_MAX_PAGES)
@@ -1092,6 +1103,9 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
@@ -1134,6 +1148,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
     """
     if not _archive_query_params(text, texts=True):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_TEXT_METADATA_RESERVE, pages=ARCHIVE_TEXT_MAX_PAGES, texts=True)
@@ -1145,6 +1161,9 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive book search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
@@ -1206,7 +1225,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 continue
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            limit = min(deadline, time.monotonic() + budget)
+            # A worker must finish before the coordinator stops waiting, or the
+            # rows it verified are thrown away as a timeout.
+            limit = min(deadline - SEARCH_SETTLE_SECONDS, time.monotonic() + budget)
 
             def work(worker_scope, search=search, limit=limit):
                 # Runtime returns results, not exceptions; preserve typed provider
@@ -1819,6 +1840,8 @@ class CommandProvider:
         if (not found.unavailable_sources and not found.partial_sources
                 and found.indexer_coverage in (None, "complete")):
             _MAGNET_CACHE.put(key, found)
+        else:  # never replayed for a query; submit still needs the listed title and size
+            _MAGNET_CACHE.put(("rows", *key), found)
         self._warm_public_catalogue(policy)
         return found
 
@@ -1901,7 +1924,12 @@ class CommandProvider:
         """Re-harvest reviewed feeds without delaying search or room maintenance."""
         self.refresh_daily(active=active)
         book = tracker_book.Book()
-        if not active() or not book.enabled():
+        if not active():
+            return
+        owner = magnet_sources.Policy().read()["trackers"]
+        if book.owner_due_for_probe(owner, 1):   # re-measured every few hours, managed list on or off
+            self.test_trackers(owner, force=False, active=active)
+        if not book.enabled():
             return
         launcher, curl = self.launcher, str(self.archive_curl)
 
@@ -1916,9 +1944,6 @@ class CommandProvider:
                                   time.monotonic() + 8, etag=etag)
 
         tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
-        owner = magnet_sources.Policy().read()["trackers"]
-        if book.owner_due_for_probe(owner, 1):   # the owner's own list is re-measured every few hours
-            self.test_trackers(owner, force=False, active=active)
 
     def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
         """Measure the owner's own announce trackers in the background (#9559); True when started.

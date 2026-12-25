@@ -141,6 +141,8 @@ def test_owner_routes_a_guest_scrub_by_the_window(target, expected):
         _play=lambda port_, item, start=0.0: (played.append((item, start))
                                               or {"accepted": True, "command": "play"}))
     owner._keep_paused = lambda port_, playback: headless_owner.HeadlessOwner._keep_paused(owner, port_, playback)
+    owner._restart_play = lambda port_, media, start: headless_owner.HeadlessOwner._restart_play(
+        owner, port_, media, start)
     reply = headless_owner.HeadlessOwner._receiver_command(owner, port, "seek", {"position": target})
     assert reply == {"accepted": True, "command": "seek"}
     if expected == "reload":

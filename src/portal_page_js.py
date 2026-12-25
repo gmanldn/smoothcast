@@ -288,6 +288,7 @@ function enterRoom(d){
   $("login").hidden=true;
   void syncRemoteWakeLock();
   void restoreUpload();
+  window.scExpectLiveTone?.(d.room?.can_rename===true);
   // The cached card can hydrate Live, but holds no Queue or other pane data.
   const anchor=location.hash.slice(1);
   const liveRoute=!anchor||anchor==="roomTop"||$(anchor)?.closest("#homePanel");
@@ -1896,7 +1897,7 @@ function meterPaint(id,percent){
 // reading carries the analysed windows that follow it; step through those in time
 // with playback. Measured audio only: past the last frame the meter becomes unavailable.
 let levelsAnim=null;
-function levelsFrame(l,row){
+function levelsFrame(l,row,index){
   const [left,right,peakLeft,peakRight,clip,inL,inR,net,reduction,clipL,clipR]=row;
   const out={...l,l:left,r:right,peak_l:peakLeft,peak_r:peakRight,clip:!!clip,
     clip_l:clipL===undefined?!!clip&&peakLeft>=-1:!!clipL,
@@ -1907,6 +1908,8 @@ function levelsFrame(l,row){
     out.dynamics={in_l:inL,in_r:inR,out_l:left,out_r:right,net_gain_db:net,
       capabilities:{net_gain_db:true,gain_reduction_db:hasReduction}};
     if(hasReduction)out.dynamics.gain_reduction_db=reduction;
+    // The reduction meter ignores a reading that does not name its source and generation.
+    const f=l.fence;if(f)Object.assign(out.dynamics,{source:f.source,generation:f.generation,position:f.position+index*l.frame_s});
   }
   return out;
 }
@@ -1914,21 +1917,23 @@ function levelsStep(){
   const a=levelsAnim;if(!a)return;
   const index=Math.floor((a.age+(performance.now()-a.at)/1000*a.rate)/a.levels.frame_s);
   if(index>=a.levels.frames.length){levelsAnim=null;paintLevels(null,true);return;}
-  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index]),say)}
+  if(index!==a.index&&index>=0){const say=Math.floor(index/10)!==Math.floor(a.index/10);a.index=index;paintLevels(levelsFrame(a.levels,a.levels.frames[index],index),say)}
   a.timer=setTimeout(levelsStep,50);
 }
 function renderLevels(levels,status){
   if(levelsAnim){clearTimeout(levelsAnim.timer);levelsAnim=null}
   const l=levels&&typeof levels==="object"?levels:null;
-  paintLevels(l,true);
+  paintLevels(l,true,status?.levels_note);
   if(l&&Array.isArray(l.frames)&&l.frames.length&&l.frame_s>0&&status&&status.state==="PLAYING"){
     levelsAnim={levels:l,at:performance.now(),age:(Number(status.snapshot_age_ms)||0)/1000,rate:Number(status.rate)||1,index:-1};
     levelsStep();
   }
 }
-function paintLevels(l,say){
+function paintLevels(l,say,note){
   const box=$("masterLevels");if(!box)return;
-  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor);
+  const why=!l&&typeof note==="string"?note:""; // a source we can never meter says so
+  if(typeof window!=="undefined")window.scAudioDynamics?.(l?.dynamics??null,l?.floor,why);
+  box.classList.toggle("unmeasurable",!!why);
   const floor=l?l.floor:null;
   const left=meterPercent(l&&l.l,floor),right=meterPercent(l&&l.r,floor);
   const peakLeft=meterPercent(l&&l.peak_l,floor),peakRight=meterPercent(l&&l.peak_r,floor);
@@ -1941,7 +1946,7 @@ function paintLevels(l,say){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):"Metering unavailable");
+  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
 // App presence is separate from actual playback and never changes transport.
@@ -2682,6 +2687,7 @@ window.scSavePictureDefaults=async (entries)=>{
 function renderRoomIdentity(room){
   window.scRenderHostAccess?.(room);
   const canRename=room?.can_rename===true;
+  if(!canRename)window.scExpectLiveTone?.(false);
   const hostControls=$("hostSettingsControls"),shareFolder=$("queueShareFolder");
   if(shareFolder)shareFolder.hidden=!canRename;
   if(!canRename&&hostControls)hostControls.hidden=true;
@@ -3123,26 +3129,43 @@ $("subtitlesOpen").addEventListener("click",()=>{
   $("subtitleFeedback").textContent="";
   $("subtitlesDialog").showModal();
 });
-let subtitlePending=false;
+let subtitlePending=false,captionsNext=null;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
   const feedback=$("subtitleFeedback"),dialog=$("subtitlesDialog");
-  if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
+  if(subtitlePending){
+    // #9530: the newest captions press made while one is being sent goes next; never dropped.
+    if(typeof payload.value!=="boolean"||!dialog.open)return;
+    captionsNext=payload.value;
+    feedback.textContent="Captions "+(payload.value?"on":"off")+" will be sent next.";
+    return;
+  }
+  if(!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
       !smartSubtitleState(state).available)return;
   subtitlePending=dialog.commandPending=true;
+  captionsNext=null;
+  let session=state.session_id,revision=state.revision;
+  const shown=()=>[state.session_id,session,subtitleSession].includes(shortcutState?.session_id);
   try{
-    const response=await post("/api/action",{
-      action,payload,client_id:extraTransportClient,
-      command_id:"subtitle-"+(++extraTransportSequence),
-      expected_session_id:state.session_id,expected_revision:state.revision
-    });
-    if(subtitleSession!==state.session_id)return;
-    dialog.commandFrom=state.session_id;
-    subtitleSession=response.session_id||state.session_id;
-    if(shortcutState?.session_id===state.session_id||shortcutState?.session_id===subtitleSession)
-      feedback.textContent=response.message||"Subtitle command accepted.";
-  }catch(err){
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
+    for(;;){
+      try{
+        const response=await post("/api/action",{
+          action,payload,client_id:extraTransportClient,
+          command_id:"subtitle-"+(++extraTransportSequence),
+          expected_session_id:session,expected_revision:revision
+        });
+        if(subtitleSession!==session)return;
+        dialog.commandFrom=session;
+        subtitleSession=response.session_id||session;
+        revision=response.revision??revision;
+        if(shown())feedback.textContent=response.message||"Subtitle command accepted.";
+      }catch(err){
+        if(shown()&&subtitleSession===session)feedback.textContent=err.message;
+      }
+      if(captionsNext===null||captionsNext===payload.value||!dialog.open||stalePage)return;
+      action="subtitle_toggle";payload={value:captionsNext};captionsNext=null;
+      session=subtitleSession;
+    }
   }
   finally{subtitlePending=dialog.commandPending=false;}
 }
@@ -4393,7 +4416,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         info.className="yt-info";
 
         title.textContent=result.title||"YouTube video";meta.className="muted";
-        meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
+        const channel=document.createElement("span"),length=document.createElement("span");
+        const lasts=Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):"";
+        channel.className="yt-channel";channel.textContent=result.channel||"";
+        length.className="yt-len";length.textContent=lasts&&result.channel?" · "+lasts:lasts;
+        meta.append(channel,length);
         info.append(title,meta);
         const actions=document.createElement("div");actions.className="queue-actions";
         const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
@@ -5116,11 +5143,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         response.results=response.results.concat(shownResults.filter(r=>r&&!have.has(r.id)));
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
+      // A title sharing no word with the search goes below those that do.
+      const titleWords=t=>String(t||"").toLowerCase().match(/[\p{L}\p{N}]+/gu)||[],asked=new Set(titleWords(job.q));
+      const unrelated=r=>Number(asked.size>0&&!titleWords(r.title).some(w=>asked.has(w)));
       const results=boundedMagnetRows(response).map((r,i)=>{
         const rank=r&&Object.prototype.hasOwnProperty.call(ranks,r.id)?ranks[r.id]:null;
         const row=r?{...r,seed_clock:response.seed_clock}:r;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
-      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
+      }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       if(job.q!==shownQuery||job.session!==shownSession)forget();
       shownQuery=job.q;shownSession=job.session;shownResults=results.slice();
@@ -5202,7 +5232,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(rows.size&&job.q===shownQuery){staleNote="Seed counts could not be refreshed ("+message+"); the counts shown are from the previous search.";applyKind();if(!status.textContent.includes(staleNote))status.textContent=staleNote}
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
-      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete");
+      paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
+      // A failed first answer continues by itself, after the retry wait.
+      if([429,502,503,504].includes(err?.status)){
+        lastStatus=status.textContent;
+        if(job.q!==shownQuery||job.session!==shownSession)shownResults=[];  // never merge another search's rows
+        if(harvestOn({...job,pass:1,idle:0},{}))status.textContent+=" Checking will retry.";
+      }
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

@@ -17,6 +17,8 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import wait
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from urllib.parse import quote, urlencode
@@ -68,11 +70,14 @@ class Session:
 
 _SESSIONS: OrderedDict[tuple, Session] = OrderedDict()
 _LOCK = threading.Lock()
+MAX_PAGE_FITS = 64
+_PAGE_FITS: OrderedDict[str, int] = OrderedDict()  # listing query -> page size which fitted
 
 
 def clear() -> None:
     with _LOCK:
         _SESSIONS.clear()
+        _PAGE_FITS.clear()
 
 
 def session_for(key: tuple, create, *, clock=time.monotonic) -> Session:
@@ -98,6 +103,12 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
     Returns (rows, total, items consumed). rows is None when even one item without
     its description is too big: that item is skipped so the walk still advances.
     """
+    words = dict(params)["q"]  # page weight depends on the words and fields, so remember per query
+    with _LOCK:
+        known = _PAGE_FITS.get(words)
+    if known is not None and known < at.rows:  # sizes divide each other: the offset stays aligned
+        at.rows, at.fit = known, max(known, PAGE_SIZES[-2])
+    shrunk = False
     while True:
         size = at.rows
         query = [(key, str(size) if key == "rows" else value) for key, value in params
@@ -108,8 +119,15 @@ def read_page(links, launcher, curl, params, at: Cursor, cancelled, limit):
             listed, total = links._archive_page(links._archive_fetch(
                 launcher, curl, "https://archive.org/advancedsearch.php?" + urlencode(query),
                 links.SEARCH_OUTPUT_LIMIT, cancelled, limit))
+            if shrunk:
+                with _LOCK:
+                    _PAGE_FITS[words] = max(size, PAGE_SIZES[-2])
+                    _PAGE_FITS.move_to_end(words)
+                    while len(_PAGE_FITS) > MAX_PAGE_FITS:
+                        _PAGE_FITS.popitem(last=False)
             return listed, total, size
         except links.OversizedResponse:
+            shrunk = True
             smaller = next((step for step in PAGE_SIZES if step < size), None)
             if smaller:  # remembered, but one heavy item must not drop the walk to single rows
                 at.rows, at.fit = smaller, max(smaller, PAGE_SIZES[-2])
@@ -129,13 +147,20 @@ def _advance(at: Cursor, size: int) -> None:
 
 
 def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, pages, texts=False):
-    """A first answer's catalogue rows: exact words, then fuzzy only if exact lists nothing usable.
+    """A first answer's catalogue rows: title words, then every field, then fuzzy words.
 
+    Each wider search runs only if the one before lists nothing usable. Title pages
+    are small and leave time to read torrents. When they answer without filling
+    the candidate list, the source is partial; the continuation passes walk the
+    wider searches either way.
     Returns (rows, partial, failure). Only an outage is a failure.
     """
-    exact = links._archive_query_params(text, texts=texts)
-    fuzzy = links._archive_query_params(text, texts=texts, fuzzy=True)
-    for params in (exact, fuzzy) if fuzzy != exact else (exact,):
+    stages = [links._archive_query_params(text, texts=texts, fuzzy=fuzzy,
+                                          **({"fields": fields} if fields else {}))
+              for _, fields, fuzzy in STAGES]
+    for stage, params in enumerate(stages):
+        if stage > 1 and params == stages[1]:
+            continue
         at, rows, total, partial, failure = Cursor(), [], None, False, None
         while at.offset < pages * PAGE_SIZES[0]:
             if at.offset:
@@ -168,7 +193,10 @@ def first_listing(links, launcher, curl, text, cancelled, deadline, *, reserve, 
             _advance(at, size)
         if total is not None:  # books report only the pages they set out to read
             partial = partial or len(rows) < (min(total, pages * PAGE_SIZES[0]) if texts else total)
-        if partial or links._rank_archive_candidates(rows, text):
+        usable = links._rank_archive_candidates(rows, text)
+        if not stage and 0 < len(usable) < links.ARCHIVE_CANDIDATE_LIMIT:
+            partial = True  # wider searches could add candidates: left to the continuation
+        if usable or (partial and stage):
             break
     return rows, partial, failure
 
@@ -348,6 +376,56 @@ def _position(session: Session) -> tuple:
         for c in session.cursors.values()))
 
 
+@contextmanager
+def _indexers(links, text: str, cancelled):
+    """Ask the enrolled indexers alongside one pass; yields collect() -> (rows, coverage).
+
+    Currency is judged against the stored policy, not the pass policy: a source
+    which has nothing left to read is not a change of authority.
+    """
+    registry = links.torznab_enrollment.Registry()
+    try:
+        enrolled, unread = registry.active(), None
+    except (OSError, ValueError):
+        enrolled, unread = (), "unavailable"
+    if not enrolled:
+        yield lambda: ((), unread)
+        return
+    runtime = links.task_runtime.shared()
+    scope = runtime.scope(deadline=links.SEARCH_SECONDS)
+    deadline = time.monotonic() + links.SEARCH_SECONDS
+    read_policy = links.magnet_sources.Policy().read
+    stored = read_policy()
+
+    def work(worker):
+        catalogue = links.magnet_catalogue.Catalogue(
+            links.paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
+        return links.torznab_search.search_enrolled_catalogues(
+            text, registry, enrolled, catalogue, read_policy,
+            lambda: worker.cancelled or cancelled(), deadline)
+
+    future = runtime.submit("catalogue", scope, work)
+
+    def collect():
+        if future is None or not wait((future,), max(0.0, deadline - time.monotonic())).done:
+            return (), "unavailable"
+        try:
+            outcome = None if future.cancelled() else future.result()
+            if registry.active() != enrolled or read_policy() != stored:
+                return (), "not_checked"
+        except (OSError, ValueError):
+            return (), "unavailable"
+        if not isinstance(outcome, links.torznab_search.ReviewedResult):
+            return (), "unavailable"
+        return outcome.rows, ("complete" if outcome.complete else
+                              "incomplete" if outcome.attempted else "not_checked")
+
+    try:
+        yield collect
+    finally:
+        scope.cancel()
+
+
 def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, registry,
         on_source=None, measure=None):
     """One further pass; returns every row collected so far plus per-source state.
@@ -384,19 +462,24 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
     # that was never contacted must not be reported as not answering.
     resting = {name for name in ("webtorrent", *ARCHIVES)
                if registry is not None and live.get(name) and not registry.ready(name)}
-    if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
-        try:
-            found = links._archive_search_command(
-                launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
-                on_source=on_source, result_cap=MAX_ROWS, continuation=True,
-                adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
-            unavailable, partial_sources = found.unavailable_sources, found.partial_sources
-        except links.LinkError as exc:
-            if exc.status not in (429, 502, 503, 504) or not session.rows:
-                raise
-            busy = exc.status == 429
-            if not busy:
-                unavailable = tuple(name for name in ARCHIVES if live.get(name))
+    with _indexers(links, text, cancelled) as indexed:
+        if any(live.get(name) for name in ("webtorrent", *ARCHIVES)):
+            try:
+                found = links._archive_search_command(
+                    launcher, curl, text, cancelled, registry=registry, policy=live, observe=observe,
+                    on_source=on_source, result_cap=MAX_ROWS, continuation=True,
+                    adapters={name: partial(archive_pass, links, session, name) for name in ARCHIVES})
+                unavailable, partial_sources = found.unavailable_sources, found.partial_sources
+            except links.LinkError as exc:
+                if exc.status not in (429, 502, 503, 504) or not session.rows:
+                    raise
+                busy = exc.status == 429
+                if not busy:
+                    unavailable = tuple(name for name in ARCHIVES if live.get(name))
+        indexer_rows, indexer_coverage = indexed()
+    if cancelled():
+        raise links.LinkError(403, guest_messages.ACCESS_REMOVED)
+    commit(session, "torznab", indexer_rows)
     with _LOCK:
         fresh = [row for ident, row in session.rows.items() if ident not in known]
     if measure is not None and fresh:
@@ -419,6 +502,7 @@ def run(links, launcher: str, curl: str, text: str, cancelled, policy: dict, *, 
         too_large = sum(cursor.too_large for cursor in session.cursors.values())
     rows.sort(key=lambda row: find_query.title_order(text, row.get("title")))
     result = links.MagnetSearchResults(rows, unavailable, partial_sources)
+    result.indexer_coverage = indexer_coverage
     result.harvest = {"sources": states, "progress": progress, "too_large": too_large,
                       "more": any(s in ("more", "cooling", "unavailable") for s in states.values())}
     return result

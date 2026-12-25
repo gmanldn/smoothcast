@@ -3,6 +3,8 @@ import http.client
 import json
 import os
 import time
+import types
+from types import SimpleNamespace
 
 import pytest
 
@@ -279,6 +281,18 @@ def test_status_says_starting_until_the_receiver_load_settles():
     assert settled["state"] == "PLAYING" and settled["state_label"] == "Playing"
 
 
+def test_status_says_why_the_loaded_source_has_no_meter():
+    path, why = "/m/a.wav", "No level meter here."
+    h = host()
+    h.owner.attach(SimpleNamespace(name="TV", load=lambda *_: True,
+                                   levels_note=lambda item: why if item == path else None))
+    h._enqueue([path])
+    assert h.status()["levels_note"] is None  # nothing is playing yet
+    assert h.owner.handle("play", {"media": path})["accepted"]
+    status = h.status()
+    assert status["levels_note"] == why and status["levels"] is None
+
+
 def test_headless_status_publishes_and_revokes_real_preview_capabilities(tmp_path):
     from types import SimpleNamespace
     import portal_cover
@@ -379,3 +393,16 @@ def test_a_transport_press_during_a_slow_start_is_refused_in_words_not_stalled()
         assert refused.value.message == transport.STILL_STARTING
     assert receiver.calls == calls
     assert budgets and max(budgets) <= transport.OWNER_LOAD_WAIT < 4
+
+
+def test_a_publish_with_no_page_open_ends_the_transcript_of_a_stopped_film():
+    stopped = []
+    engine = types.SimpleNamespace(item="/a.mkv", stop=lambda **kw: stopped.append(kw))
+    owner = headless_owner.HeadlessOwner()
+    served = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
+    served._speech = engine
+    with owner._lock:  # a publish from inside an owner change must not deadlock or judge
+        served._publish_portal_status()
+    assert stopped == []
+    served._publish_portal_status()
+    assert stopped == [{"discard": True}]

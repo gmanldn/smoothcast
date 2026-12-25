@@ -1,0 +1,323 @@
+"""Local speech transcript (#8530): install on request only, cues follow playback, honest states."""
+import io
+import json
+import pathlib
+import queue
+import subprocess
+import threading
+import wave
+from types import SimpleNamespace
+
+import pytest
+
+import portal_transcript
+import subtitle_engine
+import subtitle_transcribe
+from portal_errors import PortalRequestError
+
+
+class Child:
+    def __init__(self, rows):
+        self.stdout = [json.dumps(row) + "\n" for row in rows]
+        self.stdin = io.StringIO()
+        self.killed = False
+
+    def wait(self):
+        return 0
+
+    def kill(self):
+        self.killed = True
+
+
+def engine(tmp_path, *, present=True, ready=True, rows=(), free=10**10, ran=None):
+    folder = tmp_path / "model"
+    if ready:
+        folder.mkdir()
+        (folder / "ready").write_text("tiny")
+    child = Child(rows)
+    built = subtitle_engine.SpeechEngine(
+        run=lambda command, **_kw: ran.append(command), popen=lambda *a, **kw: child,
+        present=lambda: present, can_install=lambda: False, folder=lambda: folder, free_bytes=lambda: free)
+    return built, child
+
+
+def test_missing_engine_is_said_plainly_and_nothing_is_installed(tmp_path):
+    ran = []
+    speech, _child = engine(tmp_path, present=False, ready=False, ran=ran)
+    assert speech.view(None, None)["state"] == "unavailable"
+    assert speech.install() is False and ran == []
+    assert "not installed" in speech.start("/x.mkv", 0, 0, "ffmpeg")
+
+
+def test_cues_show_at_the_playback_position_and_stop_with_the_film(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path, rows=[{"cue": {"start": 10, "end": 12, "text": " hello  there "}}])
+    assert speech.start(str(film), 10, 100, "ffmpeg") == ""
+    for thread in __import__("threading").enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    assert speech.view(str(film), 11.0)["line"] == "hello there"
+    assert speech.view(str(film), 40.0)["line"] == ""
+    assert speech.view(None, None)["cues"] == 0
+
+
+def test_low_memory_refuses_and_child_emits_cues_in_film_time(tmp_path, monkeypatch, capsys):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, _child = engine(tmp_path, free=1)
+    assert "memory" in speech.start(str(film), 0, 0, "ffmpeg")
+    chunks = iter([True, False])
+    monkeypatch.setattr(subtitle_transcribe, "extract", lambda *a: next(chunks))
+    samples = ("samples",)  # stands in for the array, so this runs without numpy
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda path: samples)
+    segment = SimpleNamespace(start=1.0, end=2.0, text=" hi ", avg_logprob=-0.1)
+    heard = []
+    model = SimpleNamespace(transcribe=lambda audio, **kw: heard.append(audio) or (
+        [segment], SimpleNamespace(language="fr", language_probability=0.9)))
+    subtitle_transcribe.run(model, str(film), 50.0, "ffmpeg", queue.Queue())
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[0]["cue"]["start"] == 51.0 and rows[0]["cue"]["language"] == "fr"
+    assert rows[-1] == {"finished": True}
+    assert heard[0] is samples  # what was loaded, never the WAV's path
+    chunks = iter([True, False])
+    seek: queue.Queue = queue.Queue()
+    seek.put(600.0)
+    subtitle_transcribe.run(model, str(film), 50.0, "ffmpeg", seek)
+    assert json.loads(capsys.readouterr().out.splitlines()[0])["cue"]["start"] == 601.0
+
+
+def test_install_is_host_only_and_needs_the_background_room(tmp_path):
+    assert portal_transcript.OPS["install"] == "room:host"
+    with pytest.raises(PortalRequestError):
+        portal_transcript.apply(SimpleNamespace(), {"op": "status"})
+    errors = []
+    server = SimpleNamespace(session_participant=lambda t: "p", _session_key=lambda t: "k",
+                             session_key_has_capability=lambda key, cap: cap == "room:write",
+                             dispatch=lambda *a: pytest.fail("a guest must not install"))
+    handler = SimpleNamespace(server=server, _cookie_token=lambda: "t",
+                              _error=lambda status, message: errors.append(status))
+    portal_transcript.respond(handler, {"op": "install"})
+    assert errors == [403]
+
+
+def test_the_engine_gets_samples_not_a_path(tmp_path, monkeypatch, capsys):
+    numpy = pytest.importorskip("numpy")  # arrives with faster-whisper, not with SmoothCast
+    heard = []
+
+    def extract(_ffmpeg, _source, start, target, _seconds):
+        if start:
+            return False
+        with wave.open(target, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(16000)
+            audio.writeframes((16384).to_bytes(2, "little", signed=True) * 1600)
+        return True
+
+    def transcribe(audio, **_kw):
+        heard.append(audio)
+        return [], SimpleNamespace(language="en", language_probability=1.0)
+
+    monkeypatch.setattr(subtitle_transcribe, "extract", extract)
+    model = SimpleNamespace(transcribe=transcribe)
+    subtitle_transcribe.run(model, "film", 0.0, "ffmpeg", queue.Queue())
+    subtitle_transcribe.check(model)
+    for audio in heard:
+        assert isinstance(audio, numpy.ndarray) and audio.dtype == numpy.float32 and audio.ndim == 1
+    assert [len(audio) for audio in heard] == [1600, 16000] and heard[0][0] == 0.5
+
+
+def test_a_failed_self_check_never_marks_the_engine_ready(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **_kw: logged.append(message))
+
+    def run(command, **_kw):
+        if "--check" in command:
+            raise subprocess.CalledProcessError(1, command, stderr=b"TypeError: metadata_errors")
+
+    speech = subtitle_engine.SpeechEngine(run=run, present=lambda: True, folder=lambda: tmp_path / "model")
+    speech._install()
+    assert not speech.ready() and "metadata_errors" in logged[0]
+
+
+def test_the_page_keeps_following_until_playback_passes_the_last_cue(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, _child = engine(tmp_path, rows=[{"cue": {"start": 10, "end": 12, "text": "hi"}},
+                                            {"finished": True}])
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    early = speech.view(str(film), 2.0)
+    assert early["state"] == "finished" and early["follow"] is True
+    assert speech.view(str(film), None)["follow"] is True  # a LOAD window must not end polling
+    assert speech.view(str(film), 14.0)["follow"] is False
+    script = portal_transcript.panel_html()
+    assert "!probed||running||follow||" in script and "asking=false;probed=true" in script
+
+
+def segment(start, end, text):
+    return SimpleNamespace(start=start, end=end, text=text, avg_logprob=-0.1)
+
+
+def test_long_segments_are_split_and_keep_every_word():
+    text = " ".join(f"w{n}" for n in range(40))
+    rows = list(subtitle_transcribe.cues([segment(0.0, 29.0, text)], 100.0, "en"))
+    assert " ".join(row["text"] for row in rows) == text
+    assert all(row["end"] - row["start"] <= 7.0 for row in rows)
+    assert rows[0]["start"] == 100.0 and rows[-1]["end"] == pytest.approx(129.0)
+
+
+def test_chunks_end_in_silence_and_the_next_starts_there(monkeypatch, capsys):
+    numpy = pytest.importorskip("numpy")
+    audio = numpy.ones(20 * 16000, dtype=numpy.float32)
+    audio[17 * 16000:17 * 16000 + 1600] = 0.0
+    starts, heard = [], []
+    monkeypatch.setattr(subtitle_transcribe, "extract",
+                        lambda _f, _s, start, _t, _n: starts.append(start) or len(starts) == 1)
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: audio)
+    model = SimpleNamespace(transcribe=lambda samples, **_kw: heard.append(len(samples)) or (
+        [], SimpleNamespace(language="en", language_probability=1.0)))
+    subtitle_transcribe.run(model, "film", 0.0, "ffmpeg", queue.Queue())
+    assert starts == [0.0, 17.05] and heard == [int(17.05 * 16000)]
+
+
+@pytest.mark.parametrize("reported,first", [(50.0, 50.0), (58.0, 58.0), (20.0, 50.0)])
+def test_the_first_chunk_is_short_and_starts_at_the_playhead(monkeypatch, capsys, reported, first):
+    asked = []
+    monkeypatch.setattr(subtitle_transcribe, "extract",
+                        lambda _f, _s, start, _t, seconds: bool(asked.append((start, seconds))))
+    waited: queue.Queue = queue.Queue()
+    waited.put(reported)
+    subtitle_transcribe.run(None, "film", 50.0, "ffmpeg", waited)
+    assert asked == [(first, 10.0)]
+
+
+def test_short_chunks_build_a_lead_without_a_hole(monkeypatch, capsys):
+    numpy = pytest.importorskip("numpy")
+    rate = 16000
+    film = numpy.ones(90 * rate, dtype=numpy.float32)
+    film[6 * rate:6 * rate + 1600] = 0.0  # an early pause makes the first chunk as short as it gets
+    asked, positions, languages, heard, playhead = [], queue.Queue(), [], [], []
+    chunk = []
+
+    def extract(_ffmpeg, _source, start, _target, seconds):
+        asked.append((start, seconds))
+        chunk[:] = [film[int(start * rate):int((start + seconds) * rate)]]
+        return len(asked) < 6
+
+    def transcribe(samples, language, **_kw):
+        languages.append(language)
+        heard.append(len(samples) / rate)
+        playhead.append(sum(heard) * 0.35)  # a slow computer: playback runs on meanwhile
+        positions.put(playhead[-1])
+        return [], SimpleNamespace(language="fr", language_probability=0.9)
+
+    monkeypatch.setattr(subtitle_transcribe, "extract", extract)
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: chunk[0])
+    subtitle_transcribe.run(SimpleNamespace(transcribe=transcribe), "film", 0.0, "ffmpeg", positions)
+    done = [json.loads(line)["done"] for line in capsys.readouterr().out.splitlines() if "done" in line]
+    assert 6.0 <= done[0] <= 6.1  # the cut falls in the pause
+    starts = [start for start, _ in asked]
+    assert starts[1:] == done  # nothing is jumped over
+    assert all(start >= now for start, now in zip(starts[1:], playhead[1:]))  # never overtaken
+    assert [seconds for _start, seconds in asked][:2] == [10.0, 10.0] and asked[-1][1] == 20.0
+    assert languages[:3] == [None, None, None] and languages[-1] == "fr"  # short chunks do not fix it
+
+
+def test_a_film_without_audio_is_not_logged_as_a_backend_failure(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **kw: logged.append(kw.get("code")))
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    for reason, expected in (("no_audio", []), ("extract", ["cast.backend_failure"])):
+        folder = tmp_path / reason
+        folder.mkdir()
+        speech, child = engine(folder, rows=[{"failed": reason, "detail": "x"}])
+        speech._child, logged[:] = child, []
+        speech._read(child, None, io.BytesIO())
+        assert logged == expected and speech.view(None, None)["error"] == subtitle_engine.FAILURES[reason]
+
+
+@pytest.mark.parametrize("stderr,reason", [(b"Stream map '' matches no streams.", "no audio track"),
+                                           (b"Invalid data found", "could not be read")])
+def test_failed_extraction_is_never_a_complete_transcript(tmp_path, monkeypatch, capsys, stderr, reason):
+    monkeypatch.setattr(subtitle_transcribe.subprocess, "run",
+                        lambda command, **_kw: subprocess.CompletedProcess(command, 1, stderr=stderr))
+    subtitle_transcribe.run(None, "film", 0.0, "ffmpeg", queue.Queue())
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda *_a, **_kw: None)
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, _child = engine(tmp_path, rows=rows)
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    view = speech.view(str(film), 1.0)
+    assert view["state"] != "finished" and reason in view["error"]
+
+
+def test_the_hub_cache_stays_in_the_data_directory(tmp_path, monkeypatch):
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE"):
+        monkeypatch.setenv(name, "/elsewhere")
+    subtitle_transcribe.keep_cache_beside(str(tmp_path / "speech-model-tiny"))
+    for name in ("HF_HOME", "HF_HUB_CACHE", "HF_XET_CACHE"):
+        assert subtitle_transcribe.os.environ[name].startswith(str(tmp_path / "speech-hub"))
+
+
+def test_the_parent_removes_the_film_audio_of_a_killed_child(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path)
+    child.stdout = iter(queue.Queue().get, None)  # still running
+    seen = {}
+    speech._popen = lambda _command, **kw: seen.update(kw["env"]) or child
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    scratch = pathlib.Path(seen["TMPDIR"])
+    (scratch / "chunk.wav").write_bytes(b"audio")
+    speech.stop()
+    assert child.killed and not scratch.exists()
+
+
+def test_closing_kills_a_running_install_and_never_marks_it_ready(tmp_path, monkeypatch):
+    logged, killed, running = [], threading.Event(), threading.Event()
+    monkeypatch.setattr(subtitle_engine.error_log, "log", lambda message, **_kw: logged.append(message))
+
+    class Installer:
+        returncode = -9
+
+        def __init__(self, _command, **_kw):
+            running.set()
+
+        def communicate(self, timeout):
+            assert killed.wait(5)
+            return b"", b""
+
+        def kill(self):
+            killed.set()
+
+    monkeypatch.setattr(subtitle_engine.subprocess, "Popen", Installer)
+    speech = subtitle_engine.SpeechEngine(present=lambda: True, folder=lambda: tmp_path / "model")
+    worker = threading.Thread(target=speech._install)
+    worker.start()
+    assert running.wait(5)
+    speech.close()
+    worker.join(5)
+    assert killed.is_set() and not (tmp_path / "model" / "ready").exists() and logged == []
+    assert speech.install() is False
+
+
+def test_the_film_audio_of_a_child_that_dies_by_itself_is_removed(tmp_path):
+    film = tmp_path / "a.mkv"
+    film.write_bytes(b"x")
+    speech, child = engine(tmp_path)
+    seen = {}
+    speech._popen = lambda _command, **kw: seen.update(kw["env"]) or child
+    assert speech.start(str(film), 0, 100, "ffmpeg") == ""
+    for thread in threading.enumerate():
+        if thread.name == "sc-speech-cues":
+            thread.join(2)
+    assert not pathlib.Path(seen["TMPDIR"]).exists() and not child.killed

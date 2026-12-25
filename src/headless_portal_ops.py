@@ -11,12 +11,14 @@ from headless_mesh_cast import HeadlessMeshCastMixin
 from headless_portal_subtitles import SUBTITLE_OPERATIONS, HeadlessSubtitlesMixin
 from headless_portal_youtube import HeadlessYouTubeMixin
 from headless_takeover import Caster
+from headless_portal_transport import NO_RECEIVER_REASON, OWNER_LOAD_WAIT, STILL_STARTING
 import portal_cast_upload
 import portal_dispatch
 import portal_host_ops
 import portal_external_identify
 import portal_host_receivers
 import portal_sender_http
+import portal_transcript
 from cast_portal_queue import PortalQueueController
 from portal_errors import PortalRequestError
 from settings import RoomSettings
@@ -97,6 +99,21 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
                 except PortalRequestError:
                     pass  # reported through the room's last error and its recovery offer
 
+    def _ab_repeat(self, op: object) -> str:
+        """Mark or clear the A-B loop (#9611); the same fenced room route as Seek."""
+        if op not in ("mark_a", "mark_b", "clear"):
+            raise PortalRequestError(400, "A–B loop requires mark_a, mark_b or clear")
+        reply = self.owner.handle("ab_repeat", {"op": op}, load_wait=OWNER_LOAD_WAIT)
+        self._publish_portal_status()
+        if reply.get("accepted"):
+            return reply["message"]
+        reason = reply.get("reason")
+        raise PortalRequestError(409, reply.get("message") or (
+            STILL_STARTING if reason == "loading"
+            else NO_RECEIVER_REASON if reason == "no_receiver_owner"
+            else "This stream cannot be looped from SmoothCast" if reason == "not_seekable"
+            else "There is nothing playing"))
+
     def set_selection(self, path: str) -> None:
         """Select a cast-now upload, adding it to Up Next for its guest if needed."""
         if path not in self.queue:
@@ -156,8 +173,12 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
             return self._cast_upload(payload)
         if operation == "status":
             return self.status()
+        if operation == "transcript":
+            return portal_transcript.apply(self, payload)
         if operation in SUBTITLE_OPERATIONS:
             return self._subtitle_command(operation, payload)
+        if operation == "ab_repeat":
+            return self._ab_repeat(payload.get("op"))
         if operation in TRANSPORT_OPERATIONS:
             return self._transport(operation, payload)
         if operation == "recover":  # the room page's one-click recovery (#3579, #3062)
