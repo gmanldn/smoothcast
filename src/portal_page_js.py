@@ -4151,6 +4151,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
   // Thumbnails load one at a time, inside the artwork fetch slots and read throttle.
   const thumbs=[];let thumbBusy=false;
   function nextThumb(){
+    while(thumbs.length&&thumbs[0][2]!==generation)thumbs.shift();  // a replaced search's pictures
     if(thumbBusy||!thumbs.length)return;
     const [image,source]=thumbs.shift();thumbBusy=true;
     const done=()=>{thumbBusy=false;nextThumb()};
@@ -4165,7 +4166,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     moreButton.textContent=label||"More YouTube results";
   }
   function invalidate(){
-    generation++;pending=null;paging=null;thumbs.length=0;showMore("");panel.hidden=true;out.replaceChildren();
+    generation++;pending=null;paging=null;showMore("");panel.hidden=true;out.replaceChildren();
   }
   input.addEventListener("input",invalidate);
   input.addEventListener("sc-find-submit",invalidate);
@@ -4174,7 +4175,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     if(!session)return;
     panel.hidden=false;out.replaceChildren();
     const current=++generation;
-    pending=null;paging=null;thumbs.length=0;showMore("");
+    pending=null;
     if(!q){status.textContent="Type something to search on YouTube.";input.focus();return}
     if(!(linkCapabilities.youtube_search??linkCapabilities.youtube)){
       status.textContent=$("youtubeAvailability").textContent;
@@ -4194,6 +4195,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
     const page=pending,{q,session,current,offset,seen}=page;pending=null;
     youtubeSearchBusy=true;updateLinkControls();
     status.textContent=offset?"Loading more YouTube results…":"Searching YouTube…";
+    if(!offset){paging=null;showMore("")}
     try{
       const response=await post("/api/search/youtube",offset?{q,offset}:{q});
       if(current!==generation||csrf!==session)return;
@@ -4234,7 +4236,7 @@ window.scReleaseMediaSession=()=>{try{syncMediaSession(shortcutState)}catch(_){}
         actions.append(add);row.append(info,actions);out.append(row);
         if(typeof result.thumb==="string"&&result.thumb.startsWith("/api/external/artwork?token=")){
           const thumb=document.createElement("img");thumb.className="yt-thumb";thumb.alt="";thumb.width=96;thumb.height=54;
-          row.prepend(thumb);thumbs.push([thumb,result.thumb]);
+          row.prepend(thumb);thumbs.push([thumb,result.thumb,current]);
         }
       }
       nextThumb();
