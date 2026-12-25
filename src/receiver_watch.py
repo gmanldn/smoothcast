@@ -30,6 +30,7 @@ import castctl
 import native_youtube
 import youtube_playhead
 import playback_state
+from headless_youtube_reattach import HeldEndMixin
 import settings
 from receiver_status_feed import (
     CONFIRM_INTERVAL as CONFIRM_INTERVAL,
@@ -103,7 +104,7 @@ def next_item(item: str, queue: Sequence[str], cfg: dict,
         repeat_all=loops.loop_all, successor=successor)
 
 
-class ReceiverWatch:
+class ReceiverWatch(HeldEndMixin):
     """Classify status for one armed item; reports each outcome at most once."""
 
     def __init__(self, on_event: Callable[[WatchEvent], None], *,
@@ -164,16 +165,6 @@ class ReceiverWatch:
         with self._lock:
             if item == self._item:
                 self._head.note(seconds)
-
-    def seed(self, info: dict) -> None:
-        """A status already read. A video it shows as finished is held: nothing happens
-        until the TV changes."""
-        self.feed(info)
-        identity = native_youtube.session(info)
-        with self._lock:
-            if (identity and identity[0] == native_youtube.video_id(self._item)
-                    and castctl.player_state(info) == "IDLE" and info.get("idle_reason") == "FINISHED"):
-                self._youtube_session, self._youtube_held = identity, True
 
     def bind_content(self, content: str, *, generation: int) -> bool:
         """Bind the actual HLS URL before LOAD; a superseded worker cannot rebind."""
@@ -360,19 +351,6 @@ class ReceiverWatch:
         elif reason in ("", "INTERRUPTED"):
             return self._idle_event({"idle_reason": "FINISHED"})
         return self._idle_event(info)
-
-    def _after_held_end(self, identity: tuple | None, info: dict | None, state: str) -> WatchEvent | None:
-        """Any change releases the room, except the app's autoplay: that is our video
-        ending, so the queue takes over."""
-        mine, info = self._youtube_session, info or {}
-        same_app = (info.get("app_id") in (None, native_youtube.APP)
-                    and info.get("receiver_session_id") in (None, mine[1]))
-        if state in ("IDLE", "UNKNOWN") and identity in (None, mine) and same_app:
-            return None
-        if identity is not None and identity[1] == mine[1] and identity[0] != mine[0]:
-            event = self._idle_event({"idle_reason": "FINISHED"})
-            return replace(event, ran_out=True) if event.kind == FINISHED else event
-        return WatchEvent(LOST, self._item, "The TV moved on from the finished video.", allow_recovery=False)
 
     def _observe_youtube(self, info: dict | None) -> None:
         self._youtube_advert = self._head.advert(info or {})

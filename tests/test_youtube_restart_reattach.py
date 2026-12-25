@@ -207,6 +207,7 @@ def held(tmp_path, monkeypatch):
 def test_autoplay_after_a_held_end_hands_on_to_the_queue(tmp_path, monkeypatch):
     tv, owner, watch = held(tmp_path, monkeypatch)
     assert watch.feed(ENDED) is None and watch.feed({"app_id": yt.APP}) is None
+    assert watch.feed({"app_id": yt.APP, "player_state": "BUFFERING"}) is None
     event = watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
     assert event.kind == rw.FINISHED and event.ran_out
     assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]

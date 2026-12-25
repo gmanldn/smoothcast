@@ -870,6 +870,7 @@ py-modules = [
     "win_console",
     "youtube_order",
     "youtube_playhead",
+    "headless_youtube_reattach",
     "youtube_queue_metadata",
     "zoom_pan",
 ]
