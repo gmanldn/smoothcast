@@ -22,14 +22,14 @@ def test_neutral_clamped_and_chained_before_speech_stages():
     assert nr.filter_args(5) == ["afftdn=nr=24.0:nf=-45"]
     assert audio_chain.from_settings() == []
     chain = audio_chain.from_settings(noise=0.5, deess=0.5, normalise_peak=0.5)
-    assert [c.split("=")[0] for c in chain] == ["afftdn", "deesser", "speechnorm", "alimiter"]
+    assert [c.split("=")[0] for c in chain] == ["afftdn", "asoftclip", "deesser", "speechnorm", "alimiter"]
 
 
 def _noise_then_tone(filters):
     src = "aevalsrc='0.05*random(0)*2-0.05+if(gte(t,1),0.3*sin(2*PI*440*t),0)':s=48000:d=2"
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src]
     cmd += (["-af", ",".join(filters)] if filters else []) + ["-f", "s16le", "-ac", "1", "-"]
-    data = subprocess.run(cmd, capture_output=True, check=True).stdout
+    data = subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout
     return struct.unpack(f"<{len(data) // 2}h", data)
 
 
