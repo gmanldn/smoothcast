@@ -68,6 +68,7 @@ import portal_room_access
 import portal_reduce_motion
 import room_presence
 from mdns_names import FRIENDLY_NAME_MAX as FRIENDLY_NAME_MAX, friendly_name, valid_friendly_name
+import superquiz_name
 import room_activity
 import room_event_replay
 import portal_screen_page
@@ -688,7 +689,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
         self.room.expire_inactive(self.clock())
 
     def host_allowed(self, host: str) -> bool:
-        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host))
+        return bool(host) and (host.lower() in self._allowed_hosts or lan_guard.is_entry_host(host)
+                               or superquiz_name.is_superquiz_host(host))
 
     def origin_allowed(self, origin: str, host: str) -> bool:
         try:
@@ -1195,7 +1197,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not lan_guard.is_lan_address(self.client_address[0]):
             self.send_error(403)
             return False
-        return True
+        return superquiz_name.admit(self)
 
     def handle_one_request(self) -> None:
         import portal_route_label

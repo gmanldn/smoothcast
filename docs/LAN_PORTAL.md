@@ -100,6 +100,27 @@ port. Demotion and shutdown cancel pending retries. Diagnostics distinguish
 `entry.mdns.registration_failed`; repeated identical failures in a primary
 session are logged once. Numeric node access remains available during recovery.
 
+### SuperQuiz at `superquiz.local`
+
+The computer that holds `smoothcast.local` also publishes `superquiz.local`
+with the same address, a few seconds after start. `http://superquiz.local/`
+redirects to `http://superquiz.local:666/`, then to `/superquiz/`, with no PIN.
+It uses the same port-80 and port-666 listeners, so Linux needs only the helper
+below, once: `python3 ~/.local/opt/smoothcast/setup/lan80_install.py`. Nothing
+else is installed; quitting withdraws the name.
+
+Under this name only `/superquiz` answers; portal pages and APIs return 404.
+That is scoping by `Host`, not a second security boundary: the numeric address
+and `smoothcast.local` on the same port remain the portal with its usual rules.
+
+If another device already answers for the name it is left alone, logged as
+`entry.superquiz_conflict`, and retried every 30 seconds; there is no
+numbered fallback. If port 666 is unavailable the redirect uses the port the
+room bound (`entry.superquiz_port`). If port 80 is unavailable, open
+`http://superquiz.local:666/`. Publishing does not need Avahi. Opening the name
+does need mDNS on the client: Apple devices have it, Linux needs
+`libnss-mdns`, and Windows and Android vary by version and browser.
+
 ### Receiver catalogue and real-LAN homepage acceptance
 
 The headless room scans Cast and DLNA independently of the open browser or
