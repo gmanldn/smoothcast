@@ -14,6 +14,29 @@ import native_youtube
 class CastReceiverYouTubeMixin:
     """Native YouTube LOAD on the receiver."""
 
+    def note_length(self, media: str, seconds: float) -> None:
+        """The catalogue length of the loaded video (see ``StreamClock.note_length``)."""
+        with self._lock:
+            if self._youtube_item == media:
+                self.clock.note_length(seconds)
+
+    def end_youtube(self) -> bool:
+        """Our video ended with nothing queued: close the app before its up-next plays."""
+        session = self._youtube_session
+        if session is None:
+            return False
+        try:
+            info = self._own_backend("info")(self._device, timeout=2) or {}
+            if (info.get("app_id") != native_youtube.APP
+                    or info.get("receiver_session_id") != session[1]):
+                return False  # another app or app session is someone else's
+            self._cast.quit_app()
+            return True
+        except Exception:  # noqa: BLE001 - the room still goes idle
+            error_log.log("YouTube could not be closed after the queue ended", exc_info=True,
+                          code="cast.backend_failure")
+            return False
+
     def _load_youtube(self, media: str, video: str, start: float, cancel) -> bool:
         # Do not feed provider identities to ffprobe/FFmpeg. The native YouTube
         # application handles playback, availability, authentication and adverts.
@@ -47,6 +70,7 @@ class CastReceiverYouTubeMixin:
                 self._youtube_captions = False
                 self.clock.start(0.0, runtime)
                 self.clock.observe(info, True)
+                self.clock.native_player()  # ``runtime`` may be a pre-roll advert's
                 if start > 0:
                     self.clock.transport("PLAYING", start)
             return True
