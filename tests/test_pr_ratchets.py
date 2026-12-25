@@ -1,7 +1,9 @@
 """A new ratchet hit holds a PR; red that develop already has does not (#2108)."""
 from __future__ import annotations
 
+import contextlib
 import importlib
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -213,3 +215,77 @@ def test_the_ship_lease_keeps_beating_while_the_ratchets_wait(busy_host, monkeyp
         lease.end()
     assert result.returncode == 0
     assert len(renewals) >= 3 and renewals[0] < 120.0
+
+
+@pytest.fixture
+def hand_run(monkeypatch):
+    """No parent permit, not CI; records every permit taken and released."""
+    for name in ("SMOOTHCAST_PERMIT_HELD", "CI", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(name, raising=False)
+    log = []
+
+    @contextlib.contextmanager
+    def acquire(slots, wait):
+        log.append(("acquire", wait))
+        try:
+            yield
+        finally:
+            log.append(("release",))
+
+    monkeypatch.setattr(pr_ratchets.process_budget, "acquire", acquire)
+    return log
+
+
+def test_run_limit_starts_after_the_permit_and_one_permit_covers_head_and_base(repo, hand_run, monkeypatch):
+    base = _commit(repo)
+    real, runs = subprocess.run, []
+
+    def run(cmd, **kwargs):
+        if "pytest" not in cmd:
+            return real(cmd, **kwargs)
+        hand_run.append(("pytest",))
+        runs.append((kwargs["timeout"], kwargs["env"].get("SMOOTHCAST_PERMIT_HELD")))
+        return subprocess.CompletedProcess(cmd, 1, "FAILED tests/test_ratchet.py::test_x - boom\n", "")
+
+    monkeypatch.setattr(pr_ratchets.subprocess, "run", run)
+    pr_ratchets.check(repo, base)
+    assert hand_run == [("acquire", 180.0), ("pytest",), ("pytest",), ("release",)]
+    assert runs == [(420, "1"), (420, "1")]
+    assert "SMOOTHCAST_PERMIT_HELD" not in os.environ
+
+
+def test_no_permit_is_unverified_and_runs_nothing(repo, hand_run, monkeypatch, capsys):
+    def busy(slots, wait):
+        raise pr_ratchets.process_budget.BudgetWaitExceeded("busy")
+
+    monkeypatch.setattr(pr_ratchets.process_budget, "acquire", busy)
+    _commit(repo)
+    ran = []
+    assert pr_ratchets.check(repo, "HEAD", runner=lambda *a: ran.append(a)) == 3
+    said = capsys.readouterr().out
+    assert not ran and "UNVERIFIED: no test permit within 180s" in said and "green" not in said
+
+
+@pytest.mark.parametrize("timed_out_run", [1, 2])
+def test_run_timeout_after_the_permit_is_unverified(repo, hand_run, capsys, timed_out_run):
+    _commit(repo)
+    calls = []
+
+    def runner(tree, files):
+        calls.append(tree)
+        if len(calls) == timed_out_run:
+            raise subprocess.TimeoutExpired("pytest", 420)
+        return 1, "", {"tests/test_ratchet.py::test_x": ()}
+
+    assert pr_ratchets.check(repo, "HEAD", runner=runner) == 3
+    said = capsys.readouterr().out
+    assert "UNVERIFIED: ratchet step exceeded its 420s run limit" in said and "NEW ratchet hit" not in said
+    assert hand_run[-1] == ("release",) and "SMOOTHCAST_PERMIT_HELD" not in os.environ
+
+
+@pytest.mark.parametrize("name", ["SMOOTHCAST_PERMIT_HELD", "CI", "GITHUB_ACTIONS"])
+def test_parent_permit_or_ci_takes_none(repo, hand_run, monkeypatch, name):
+    monkeypatch.setenv(name, "1")
+    _commit(repo)
+    assert pr_ratchets.check(repo, "HEAD", runner=lambda *a: (0, "", {})) == 0
+    assert hand_run == []
