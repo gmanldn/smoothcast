@@ -75,16 +75,12 @@ class CastReceiverYouTubeMixin:
         identity = native_youtube.session(info)
         if identity is None:
             return False
-        for attempt in range(1, READ_FAILURES + 1):
-            try:
-                self._connect()
-                break
-            except Exception:  # noqa: BLE001 - not adopted; the TV plays on
-                if attempt == READ_FAILURES:
-                    error_log.log("YouTube could not be adopted after a restart", exc_info=True,
-                                  code="cast.backend_failure")
-                    return False
-                time.sleep(0.5)
+        try:  # no retry: already attached by the read, and the owner holds its lock
+            self._connect()
+        except Exception:  # noqa: BLE001 - not adopted; the TV plays on
+            error_log.log("YouTube could not be adopted after a restart", exc_info=True,
+                          code="cast.backend_failure")
+            return False
         duration = info.get("duration")
         runtime = float(duration) if type(duration) in (int, float) and math.isfinite(duration) else 0.0
         with self._lock:

@@ -4,11 +4,15 @@ Mixins for ``ReceiverStatusMixin`` and ``ReceiverWatch``; same ``self`` contract
 """
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 
 import castctl
 import native_youtube
 import youtube_playhead
+
+# The app's autoplay follows an end within seconds; later, a new video is a person's.
+HELD_AUTOPLAY_WINDOW = 30.0
 
 
 class YouTubeReattachMixin:
@@ -73,11 +77,13 @@ class HeldEndMixin:
             if (identity and identity[0] == native_youtube.video_id(self._item)
                     and castctl.player_state(info) == "IDLE" and info.get("idle_reason") == "FINISHED"):
                 self._youtube_session, self._youtube_held = identity, True
+                self._youtube_held_at = time.monotonic()
 
     def _after_held_end(self, identity: tuple | None, info: dict | None, state: str):
         import receiver_watch as rw  # deferred: it imports this module
         change = youtube_playhead.after_end(self._youtube_session, identity, info or {}, state)
-        if change == "autoplay":  # that is our video ending, so the queue takes over
+        if change == "autoplay" and time.monotonic() - self._youtube_held_at <= HELD_AUTOPLAY_WINDOW:
+            # that is our video ending, so the queue takes over
             event = self._idle_event({"idle_reason": "FINISHED"})
             return replace(event, ran_out=True) if event.kind == rw.FINISHED else event
         return (rw.WatchEvent(rw.LOST, self._item, "The TV moved on from the finished video.", allow_recovery=False)

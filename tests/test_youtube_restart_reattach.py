@@ -213,6 +213,13 @@ def test_autoplay_after_a_held_end_hands_on_to_the_queue(tmp_path, monkeypatch):
     assert state(owner)[1] == SECOND and tv.commands == [("load", SECOND)]
 
 
+def test_a_video_picked_long_after_a_held_end_is_not_taken_over(tmp_path, monkeypatch):
+    tv, owner, watch = held(tmp_path, monkeypatch)
+    watch._youtube_held_at -= 60.0
+    watch.feed(status(video=OTHER, media=2, current_time=0.0, duration=200.0))
+    assert state(owner)[0] == "idle" and tv.commands == []
+
+
 @pytest.mark.parametrize("change", [
     {"app_id": "CC1AD845"}, at(5), at(5, media=2), status(video=OTHER, receiver="receiver-2"),
     at(FILM, "IDLE", idle_reason="FINISHED", is_stand_by=True, media=2),
