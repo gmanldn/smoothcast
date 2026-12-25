@@ -249,6 +249,10 @@ CSS += r"""
 @media(max-width:480px){
  #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
 }
+/* #4155: short wide windows keep the centred lead small enough for Play to stay on screen. */
+@media(min-width:768px) and (max-height:880px){
+ #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"],#dashboard #homePanel #playback .np-overview #nowArt{width:min(100%,240px);max-width:240px}
+}
 """
 
 

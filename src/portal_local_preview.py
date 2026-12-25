@@ -75,11 +75,6 @@ CSS = """
 #dashboard #homePanel #playback .np-description #title.big{margin:0;font-size:clamp(1.15rem,1.8vw,1.5rem);line-height:1.18}
 #dashboard #homePanel #playback .np-description p{margin-block:2px}
 #dashboard #homePanel #playback .np-description #nowFilename{font-size:.7rem}
-@media(min-width:768px){
- #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]):not([data-portrait="true"]),#nowArt:not([hidden])){grid-template-columns:minmax(0,clamp(160px,26%,288px)) minmax(0,1fr);align-items:center;justify-items:stretch}
- #dashboard #homePanel #playback .np-overview #livePoster[data-idle="false"]:not([data-portrait="true"]),#dashboard #homePanel #playback .np-overview #nowArt{width:100%;max-width:288px;margin:0;justify-self:start}
- #dashboard #homePanel #playback .np-overview:has(#livePoster[data-idle="false"]:not([hidden]),#nowArt:not([hidden]))>.np-description{text-align:left;justify-content:center;align-self:center;min-height:0}
-}
 #dashboard #homePanel #playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}
 @media(forced-colors:none){
  #dashboard #homePanel #playback #seek::-webkit-slider-runnable-track{height:6px;border-radius:3px}
