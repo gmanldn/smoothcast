@@ -163,8 +163,7 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
                 # over, so a finished video always hands on to the queue.
                 config = {**self.settings(), "autonext": True} if youtube else self.settings()
                 successor = self.room.successors.after(event.item, items)
-                if (successor is None and items and config.get("loop_all")
-                        and self.room.successors.removed(event.item)):
+                if successor is None and items and config.get("loop_all") and self.room.successors.removed(event.item):
                     successor = items[0]  # the removed item was last: repeat all wraps
                 following = receiver_watch.next_item(event.item, items, config, successor=successor)
                 if following and self._stop_asked != generation:  # Stop means nothing follows
@@ -210,8 +209,7 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
 
     def just_advanced(self) -> bool:
         """A Next now was aimed at the item the queue has only just left."""
-        return (time.monotonic() - self._advanced_at < ADVANCE_GRACE
-                and self._load_generation <= self._advanced_load)  # no newer cast since
+        return time.monotonic() - self._advanced_at < ADVANCE_GRACE and self._load_generation <= self._advanced_load
 
     def _skip_failed_locked(self, port, media: str) -> bool:
         """A LOAD the queue chose was refused: play what follows it, bounded. True when
