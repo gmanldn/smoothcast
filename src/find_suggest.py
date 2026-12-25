@@ -142,7 +142,10 @@ def film_prefix_urls(query: str) -> tuple[str, ...]:
     urls = tuple(find_film_wikidata._query_url(search, language) + "&gsrsort=incoming_links_desc"
                  for language in ("en", "mul"))
     for url in urls:
-        catalogue_https.endpoint(url)
+        try:
+            catalogue_https.endpoint(url)
+        except ValueError:  # case folding can outgrow the query limit: no fill-in (#9338)
+            return ()
     return urls
 
 
