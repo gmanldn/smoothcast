@@ -361,11 +361,13 @@ class ReceiverWatch:
 
     def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
         """The app moved on by itself as our video ended: the queue decides instead.
-        Anything started mid-video, in another app or another app session is a person's."""
+        Anything started mid-video, in another app or another app session is a person's.
+        Another video needs our end to be closer still (``Playhead.ran_out``)."""
         if (info or {}).get("app_id") != native_youtube.APP or not self._head.ended():
             return False
         if identity is not None:
-            return identity[1] == self._youtube_session[1]
+            mine = self._youtube_session
+            return identity[1] == mine[1] and (identity[0] == mine[0] or self._head.ran_out())
         return state == "IDLE" and str((info or {}).get("idle_reason") or "").upper() in ("", "FINISHED", "INTERRUPTED")
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:

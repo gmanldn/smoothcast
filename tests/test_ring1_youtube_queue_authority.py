@@ -106,6 +106,22 @@ def test_something_started_mid_video_is_left_alone(deliberate, length):
     assert room.loads == [ITEM] and room.playing is None and not room.ended
 
 
+@pytest.mark.parametrize("samples", [
+    [at(1), at(592), pick()],
+    [at(1), at(595, state="PAUSED"), pick()],
+], ids=["picked with seconds to spare", "picked while paused near the end"])
+def test_a_video_picked_near_the_end_is_left_alone(samples):
+    room = Room([ITEM, SECOND], True)
+    room.feed(*samples)
+    assert room.loads == [ITEM] and room.playing is None and not room.ended
+
+
+def test_up_next_after_a_pause_at_the_very_end_still_follows_the_queue():
+    room = Room([ITEM, SECOND], True)
+    room.feed(at(1), at(599, state="PAUSED"), pick())
+    assert room.loads == [ITEM, SECOND] and room.playing == SECOND
+
+
 def test_a_new_app_session_after_the_end_is_left_alone():
     room = Room([ITEM, SECOND], True)
     room.feed(*NEAR_END, pick(receiver="receiver-2"))
@@ -197,7 +213,7 @@ def test_watch_on_another_item_is_unaffected():
 
 
 @pytest.mark.parametrize("info, closed", [
-    (pick(), True), (status("IDLE"), True),
+    (status(), True), (status("IDLE"), True), (pick(), False), (status("BUFFERING", video=OTHER), False),
     (pick(receiver="receiver-2"), False), ({"app_id": "CC1AD845"}, False), (None, False),
 ])
 def test_cast_port_closes_only_our_youtube_app_session(monkeypatch, info, closed):

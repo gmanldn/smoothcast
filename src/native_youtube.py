@@ -41,17 +41,22 @@ def watch_url(video: str) -> str:
     return "https://www.youtube.com/watch?v=" + video
 
 
+def shown_video(info: dict) -> str:
+    """The id or address the app reports as loaded; empty when it reports none."""
+    content = info.get("content_id")
+    if not isinstance(content, str):
+        return ""
+    for prefix in ("https://www.youtube.com/watch?v=", "https://youtu.be/"):
+        if content.startswith(prefix):
+            return content[len(prefix):]
+    return content
+
+
 def session(info: dict | None) -> tuple[str, str, str] | None:
     """Require exact video AND both receiver/media session identities."""
     if not info or info.get("app_id") != APP:
         return None
-    content = info.get("content_id")
-    if not isinstance(content, str):
-        return None
-    for prefix in ("https://www.youtube.com/watch?v=", "https://youtu.be/"):
-        if content.startswith(prefix):
-            content = content[len(prefix):]
-            break
+    content = shown_video(info)
     receiver, media = info.get("receiver_session_id"), info.get("media_session_id")
     if (not VIDEO.fullmatch(content) or not isinstance(receiver, str) or not receiver
             or type(media) not in (int, str) or not str(media)):
@@ -168,7 +173,9 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
     return CAPTIONS_FAILED if failed else CAPTIONS_SENT
 
 
-END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
+END_WINDOW = 10.0  # within this of its end, an idle or restarted video has finished
+# Another video this close to our end is the app's up-next; earlier it is a person's pick.
+PICK_WINDOW = 5.0
 SLACK = 3.0
 # Without a catalogue length, a clip this short is taken for an advert: unskippable
 # ones run 30 s at most, and advancing on one would cut off the video behind it.
@@ -193,7 +200,7 @@ class Playhead:
     def __init__(self, clock=time.monotonic) -> None:
         self.clock = clock
         self.known = self.length = self.clip = self.position = self._seen = None
-        self._at, self._playing = 0.0, False
+        self._at, self._playing, self._paused = 0.0, False, False
 
     def note(self, seconds: float) -> None:
         self.known = _seconds(seconds) or self.known
@@ -242,9 +249,15 @@ class Playhead:
             position = reached  # a buffering app briefly reports zero
         self.position = position
         self._at, self._playing = self.clock(), state == "PLAYING"
+        self._paused = state == "PAUSED"
 
-    def ended(self) -> bool:
+    def ran_out(self) -> bool:
+        """Another video now can be the app's up-next: ours was all but over, and was
+        not left paused short of its end."""
+        return self.ended(PICK_WINDOW) and (not self._paused or self.ended(SLACK))
+
+    def ended(self, within: float = END_WINDOW) -> bool:
         reached = self._now_at()
         # The TV's own length beats a catalogue that is a little off or missing.
         end = self.length if self.length and self._own(self.length) else self.known
-        return bool(end and reached is not None and reached >= end - END_WINDOW)
+        return bool(end and reached is not None and reached >= end - within)
