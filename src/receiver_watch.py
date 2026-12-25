@@ -28,6 +28,7 @@ from dataclasses import dataclass, field, replace
 
 import castctl
 import native_youtube
+import youtube_playhead
 import playback_state
 import settings
 from receiver_status_feed import (
@@ -84,6 +85,8 @@ class WatchEvent:
     recovery: RecoveryEvidence | None = field(default=None, repr=False)
     # Explicit relinquishment is not a transient transport failure.
     allow_recovery: bool = True
+    # Our YouTube video was all but over: another one on the TV now is the app's up-next.
+    ran_out: bool = False
     # Someone stopped our media at the TV itself (remote or another controller).
     stopped_at_receiver: bool = field(default=False, compare=False)
     # The TV said it is on standby or another input: nothing may wake it by itself (#9160).
@@ -125,7 +128,7 @@ class ReceiverWatch:
         self._baseline = self._last
         self._baseline_youtube = self._last_youtube
         self._youtube_session: tuple[str, str, str] | None = None
-        self._head = native_youtube.Playhead()
+        self._head = youtube_playhead.Playhead()
         self._youtube_advert = False  # our latest status was an advert's
         self._youtube_replaced: set[tuple[str, str, str]] = set()
         self._idle_since_arm = (self._baseline is None
@@ -361,11 +364,13 @@ class ReceiverWatch:
 
     def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
         """The app moved on by itself as our video ended: the queue decides instead.
-        Anything started mid-video, in another app or another app session is a person's."""
+        Anything started mid-video, in another app or another app session is a person's.
+        Another video needs our end to be closer still (``Playhead.ran_out``)."""
         if (info or {}).get("app_id") != native_youtube.APP or not self._head.ended():
             return False
         if identity is not None:
-            return identity[1] == self._youtube_session[1]
+            mine = self._youtube_session
+            return identity[1] == mine[1] and (identity[0] == mine[0] or self._head.ran_out())
         return state == "IDLE" and str((info or {}).get("idle_reason") or "").upper() in ("", "FINISHED", "INTERRUPTED")
 
     def _idle_event(self, info: dict | None) -> WatchEvent | None:
@@ -385,7 +390,7 @@ class ReceiverWatch:
             return WatchEvent(LOST, item, "Receiver completion was not confirmed.", allow_recovery=False)
         if self._standby is True or self._active_input is False:
             return WatchEvent(LOST, item, "TV is on standby or another input; automatic playback stopped.", allow_recovery=False)
-        return WatchEvent(FINISHED, item)
+        return WatchEvent(FINISHED, item, ran_out=self._head.ran_out())
 
 
 class ReceiverStatus:
