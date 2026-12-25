@@ -430,8 +430,8 @@ HOST_CONTROLS: dict[str, HostControl] = {
     "external_duration_lookup": {
         "group": "Shared room",
         "title": "Look up external video duration",
-        "description": "Sends the exact public YouTube video ID to the isolated metadata worker. "
-                       "On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
+        "description": "Sends the exact public YouTube video ID to the isolated metadata worker, and lets "
+                       "the host fetch YouTube's caption text for a live transcript. On by default; disable to avoid sending public video IDs. Never sends private URLs or file paths.",
         "kind": "boolean", "default": True,
         "apply_timing": "Applies to the next external video.",
     },
