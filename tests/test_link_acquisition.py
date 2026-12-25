@@ -1601,10 +1601,37 @@ def test_magnet_discovery_has_independent_bounded_slot_and_releases_on_failure(m
                 acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
             assert exc.value.status == failure
         assert calls, "magnet search must reach its provider despite busy YouTube"
-        assert acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+        # A refusal is raised at once; the slot follows when the other source's worker stops.
+        assert acquisition._MAGNET_SEARCH_SLOT.acquire(timeout=5)
         acquisition._MAGNET_SEARCH_SLOT.release()
     finally:
         acquisition._SEARCH_SLOT.release()
+
+
+def test_refused_magnet_search_keeps_its_slot_until_every_source_worker_stops(monkeypatch):
+    monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ())
+    running, finish = threading.Event(), threading.Event()
+
+    def refuse(*_args):
+        assert running.wait(5)
+        raise acquisition.LinkError(403, "fixture refusal")
+
+    def straggle(*_args):
+        running.set()
+        finish.wait(10)
+        return []
+
+    try:
+        with pytest.raises(acquisition.LinkError) as exc:
+            acquisition._archive_search_command(
+                "launcher", "curl", "Open film", lambda: False,
+                adapters={"archive": refuse, "archive_texts": straggle})
+        assert exc.value.status == 403
+        assert not acquisition._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    finally:
+        finish.set()
+    assert acquisition._MAGNET_SEARCH_SLOT.acquire(timeout=5)
+    acquisition._MAGNET_SEARCH_SLOT.release()
 
 
 def test_catalogue_observation_precedes_ui_cap_and_cross_provider_dedup(monkeypatch):
