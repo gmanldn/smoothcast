@@ -20,10 +20,8 @@ ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
 CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
-# Outcomes of a captions request. The TV sends no caption receipt, so "sent" only means
-# the lounge took the request.
-CAPTIONS_SENT, CAPTIONS_UNCONFIRMED = "sent", "unconfirmed"
-CAPTIONS_FAILED, CAPTIONS_BUSY = "failed", "busy"
+# Captions outcomes. The TV sends no receipt, so "sent" only means the lounge took it.
+CAPTIONS_SENT, CAPTIONS_UNCONFIRMED, CAPTIONS_FAILED, CAPTIONS_BUSY = "sent", "unconfirmed", "failed", "busy"
 _captions_in_flight = threading.Lock()  # a late older request must not undo a newer one
 
 
