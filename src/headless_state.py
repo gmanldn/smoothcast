@@ -164,9 +164,11 @@ class QueueCheckpoint:
             self.save()  # drop the marker
             return False
         self._console("Resuming your cast after a restart")
-        reply = self.owner.handle("play", {"media": item, "start": position})
+        resumed = self.owner.resume_cast(item, position)
+        if not resumed:
+            self._console("The saved cast was not resumed; the TV was not shown to be free")
         self.save()
-        return bool(reply.get("accepted"))
+        return resumed
 
     def bind_portal(self, portal_host) -> None:
         """Use the hosted portal's server (upload pins) and display names; save on its edits."""
