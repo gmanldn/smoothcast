@@ -167,6 +167,9 @@ def keep_cache_beside(folder: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    # onnxruntime (pulled in by faster_whisper) otherwise writes a developer-tools
+    # cache and may phone home; the UI promises audio stays on this computer.
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     try:
         keep_cache_beside(argv[1])
         if argv[:1] == ["--download"]:
