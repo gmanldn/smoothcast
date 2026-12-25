@@ -400,11 +400,9 @@ def test_streamed_warm_cache_survives_availability_only_refresh_failure(monkeypa
     assert measured == [1]
 
 
-def _scrape_reply(url, *, one_per_request=False):
+def _scrape_reply(url):
     from urllib.parse import unquote_to_bytes
     asked = [unquote_to_bytes(part.split("=", 1)[1]) for part in url.split("?", 1)[1].split("&")]
-    if one_per_request:
-        asked = asked[:1]
     files = b"".join(b"20:" + h + b"d8:completei7ee" for h in sorted(asked))
     return b"d5:filesd" + files + b"ee"
 
@@ -432,10 +430,16 @@ def test_every_row_is_scraped_with_one_request_per_batch(monkeypatch):
     assert len(urls) == 3
 
 
-def test_a_tracker_which_answers_one_hash_per_request_is_asked_for_each():
+def test_a_batch_the_trackers_barely_know_costs_no_more_than_the_tries():
     import tracker_probe
 
-    hashes = [f"{n:040x}" for n in range(1, 5)]
-    counts = tracker_probe.seeders_many(lambda url, limit: _scrape_reply(url, one_per_request=True),
-                                        ["https://tracker.example.org/announce"], hashes)
-    assert counts == dict.fromkeys(hashes, 7)
+    hashes = [f"{n:040x}" for n in range(1, 41)]
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return _scrape(bytes.fromhex(hashes[0]), 4)
+
+    trackers = [f"https://{n}.example.org/announce" for n in range(3)]
+    assert tracker_probe.seeders_many(fetch, trackers, hashes) == {hashes[0]: 4}
+    assert len(asked) == 2

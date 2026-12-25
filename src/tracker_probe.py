@@ -133,10 +133,9 @@ def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None
 def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
     """Measured seeders for many infohashes, asking one BEP 48 scrape for all of them.
 
-    Each tracker is only asked for the hashes still without a positive count. A tracker
-    which answers one hash per request, or refuses several, is noticed, and the rest are
-    asked one at a time.
-    Hashes nobody answered for are left out: unknown, not zero.
+    Each tracker is only asked for the hashes still without a positive count, so there
+    are at most ``tries`` requests. A tracker which reads one hash per request answers
+    for one; hashes nobody answered for are left out: unknown, not zero.
     """
     wanted = {}
     for name in hashes:
@@ -147,7 +146,7 @@ def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
         if len(raw_hash) == 20:
             wanted[name] = raw_hash
     counts: dict[str, int] = {}
-    asked = most = 0
+    asked = 0
     for url in trackers:
         missing = [name for name in wanted if not counts.get(name)]
         if not missing or asked >= tries:
@@ -161,17 +160,8 @@ def seeders_many(fetch, trackers, hashes, *, tries: int = 2) -> dict[str, int]:
             raw = fetch(target, MAX_REPLY)
         except Exception:  # noqa: BLE001 - try the next tracker
             continue
-        answered = 0
         for name in missing:
             count = parse_scrape(raw, wanted[name], seeds_only=True) if isinstance(raw, bytes) else None
             if count is not None:
-                answered += 1
                 counts[name] = max(count, counts.get(name, 0))
-        most = max(most, answered if len(missing) > 1 else 2)
-    if asked and most <= 1:  # no tracker showed it takes several (or refused the request)
-        for name in wanted:
-            if name not in counts:
-                count = seeders(fetch, trackers, name, tries=tries)
-                if count is not None:
-                    counts[name] = count
     return counts

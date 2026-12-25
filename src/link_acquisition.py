@@ -1946,7 +1946,8 @@ class CommandProvider:
                     if stopped():
                         raise LinkError(504, "Seed observation expired.")
                     return _archive_fetch(launcher, curl, url, limit, stopped,
-                                          min(deadline, time.monotonic() + 3))
+                                          # ends before the publish cut: a slow tracker keeps earlier counts
+                                          min(deadline - 0.5, time.monotonic() + 3))
 
                 if stopped():
                     return None
