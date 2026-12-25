@@ -670,3 +670,119 @@ def test_confirmed_relinquishment_cannot_offer_retry_before_external_observation
         assert ("load", "b") not in r.calls and ("stop",) not in r.calls
         assert r.calls.count(("retire",)) == 1
         assert w.feed(sample) is None
+
+
+def _loading_owner():
+    class Audio(FakeReceiver):
+        muted = False
+
+        def set_muted(self, muted):
+            self.muted = muted
+            return self._do("muted", muted)
+
+        volume = 50
+
+        def set_volume(self, level):
+            self.volume = round(level * 100)
+            return self._do("volume", level)
+
+        def audio(self):
+            return {"muted": self.muted, "volume": self.volume}
+
+        def refresh_audio(self):
+            return self.audio()
+
+    work, r = [], Audio()
+    o = ho.HeadlessOwner(port=r, spawn=work.append)
+    assert o.handle("play", {"media": "a"})["accepted"]  # LOAD queued, not yet run
+    return o, r, work
+
+
+def test_volume_and_mute_during_a_load_are_held_and_the_latest_applies_after_it():
+    """#9579: an EQ or compressor restream must not answer "still starting this"."""
+    o, r, work = _loading_owner()
+    for level in (0.2, 0.3, 0.4):
+        assert o.handle("volume", {"level": level}) == {"accepted": True, "command": "volume"}
+    assert o.handle("mute", {"muted": None}) == {"accepted": True, "command": "mute"}
+    assert r.calls == []  # nothing races the LOAD
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", True), ("volume", 0.4)]  # mute on goes first
+    assert not o.loading()
+
+
+def test_two_mute_toggles_during_a_load_cancel_and_a_value_then_toggle_inverts():
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": None})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", False)]  # latest wins, as an explicit value
+    o, r, work = _loading_owner()
+    o.handle("mute", {"muted": True})
+    o.handle("mute", {"muted": None})
+    work.pop()()
+    assert r.calls == [("load", "a"), ("muted", False)]
+
+
+def test_a_held_volume_is_dropped_on_detach_and_a_refusal_is_reported():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    o.detach()
+    work.pop()()
+    assert not [call for call in r.calls if call[0] == "volume"]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.5})
+    r.set_volume = lambda level: False
+    work.pop()()
+    assert "volume change" in o.last_error and not o.loading()
+
+
+def test_stop_and_a_failed_load_forget_held_audio():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    assert o.handle("stop", {})["accepted"]
+    work.pop()()
+    assert not [call for call in r.calls if call[0] == "volume"]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    r.ok = False
+    work.pop()()
+    assert r.calls == [("load", "a")]
+
+
+def test_a_superseding_cast_forgets_held_audio_but_a_restream_keeps_it():
+    for media, applied in (("b", []), ("a", [("volume", 0.9)])):
+        o, r, work = _loading_owner()
+        o.handle("volume", {"level": 0.9})
+        assert o.handle("play", {"media": media})["accepted"]
+        work.pop()()
+        assert [call for call in r.calls if call[0] == "volume"] == applied
+
+
+def test_held_mute_on_goes_first_and_unmute_goes_last():
+    for muted, order in ((True, ["muted", "volume"]), (False, ["volume", "muted"])):
+        o, r, work = _loading_owner()
+        o.handle("volume" if muted else "mute", {"level": 0.3} if muted else {"muted": muted})
+        o.handle("mute" if muted else "volume", {"muted": muted} if muted else {"level": 0.3})
+        work.pop()()
+        assert [call[0] for call in r.calls[1:]] == order
+
+
+def test_a_stale_or_overtaken_volume_is_not_applied_and_an_earlier_error_survives():
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.9})
+    r.volume = 10  # turned down on the TV
+    work.pop()()
+    assert r.calls == [("load", "a")]
+    o, r, work = _loading_owner()
+    now = [0.0]
+    o._clock = lambda: now[0]
+    o.handle("volume", {"level": 0.3})
+    now[0] = 1000.0
+    work.pop()()
+    assert r.calls == [("load", "a")]
+    o, r, work = _loading_owner()
+    o.handle("volume", {"level": 0.3})
+    o.last_error = "earlier"
+    r.set_volume = lambda level: False
+    work.pop()()
+    assert o.last_error == "earlier"
