@@ -25,16 +25,16 @@ _PANEL = """
 <label class="host-setting" for="magnetSettingDht"><strong>Enable DHT peer discovery</strong><input id="magnetSettingDht" type="checkbox" aria-describedby="magnetDhtHelp"><span id="magnetDhtHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: finds peers without any tracker, so downloads still start when trackers are down. Default on; needs a qualified peer-capable worker.</span></label>
 </div>
 <div class="tracker-manager">
-<div class="tracker-heading"><h6>My trackers, in priority order</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
-<p class="field-hint">Your priority list. New authorised downloads try these before the managed list. Trackers are public announce endpoints, not title catalogues.</p>
-<ul id="magnetTrackerRows" aria-label="My trackers in priority order"></ul>
-<label class="host-setting" for="magnetTrackerImport"><strong>Add trackers</strong>
-<textarea id="magnetTrackerImport" title="Why use it: add public announce endpoints you trust to your priority list. Review and save before using them." rows="3" maxlength="8224" spellcheck="false" placeholder="Paste one public announce URL per line (HTTP, HTTPS or UDP)"></textarea></label>
-<div class="queue-actions"><button id="magnetTrackerAdd" title="Why use it: append validated entries to the unsaved priority list." type="button" class="secondary">Add to list</button><button id="magnetTrackerBundled" title="Why use it: restore missing bundled public trackers to your draft without deleting your own entries." type="button" class="secondary">Add bundled defaults</button></div>
+<div class="tracker-heading"><h6>My trackers</h6><span id="magnetTrackerCount" class="field-hint"></span></div>
+<p class="field-hint">One box for every announce tracker you want used. Paste anything: one per line, separated by commas or spaces, or whole magnet links (their trackers are taken out for you). Every tracker here is given to every authorised download, best measured first. Trackers find peers for a torrent you already chose; they cannot search by title.</p>
+<label for="magnetSettingTrackers" class="sr-only">My trackers, one announce address per line</label>
+<textarea id="magnetSettingTrackers" title="Why use it: keep every announce tracker you trust in one place. Paste a list, add a line or delete a line; nothing changes until you save." rows="14" maxlength="40000" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="magnetTrackerFeedback" placeholder="One announce address per line. Paste a whole list or magnet links; they are sorted out for you."></textarea>
+<div class="queue-actions"><button id="magnetTrackerTidy" title="Why use it: put one tracker on each line, merge repeats and unpack pasted magnet links. Lines that cannot be used are kept so you can fix them." type="button" class="secondary">Tidy the list</button><button id="magnetTrackerBundled" title="Why use it: add the bundled public trackers that are missing from your list, without removing any of yours." type="button" class="secondary">Add the bundled trackers</button><button id="magnetTrackerTest" title="Why use it: save this list, then measure each of your trackers now: how fast it answers and how many peers it returns. The order of use follows the result." type="button" class="secondary">Save and test my trackers</button></div>
 <p id="magnetTrackerFeedback" class="field-hint" role="status" aria-live="polite"></p>
-<details><summary>Bulk edit entire priority list</summary><label for="magnetSettingTrackers" class="field-hint">One announce URL per line. Changes are saved only when you select Save magnet settings.</label>
-<textarea id="magnetSettingTrackers" title="Why use it: edit or reorder the complete draft at once. Saving applies the changes." rows="5" maxlength="8224" spellcheck="false"></textarea></details>
-<p class="field-hint">HTTPS is preferred. UDP requires an explicit port. Each tracker learns your IP and selected infohash. Private addresses, credentials and URL parameters are rejected by the host.</p>
+<ul id="magnetTrackerProblems" class="tracker-problems" aria-label="Lines that cannot be used"></ul>
+<div class="tracker-heading"><h6>Order of use, as measured</h6><span id="magnetTrackerMeasured" class="field-hint"></span></div>
+<p class="field-hint">Best first: trackers that return peers, most peers and quickest answer on top; then those that answer; then those not measured; last, those not answering. All are still used. HTTPS is preferred; UDP needs a port and cannot be measured from this computer. Each tracker learns your IP address and the torrent you chose. Private addresses, sign-in details and address parameters are refused.</p>
+<ul id="magnetTrackerRows" aria-label="My trackers in order of use"></ul>
 <label class="host-setting" for="magnetSettingHarvested"><strong>Use the managed tracker list</strong><input id="magnetSettingHarvested" type="checkbox" aria-describedby="magnetHarvestedHelp"><span id="magnetHarvestedHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: adds a refreshed list of well-performing public trackers after yours, so more peers are found. <span id="magnetBookStatus"></span></span></label>
 <fieldset class="host-setting"><legend><strong>Published tracker lists to harvest</strong></legend><div id="magnetListRows"></div><span class="field-hint">Lists are cached and refreshed daily. Keep at least one on.</span></fieldset>
 <details><summary id="magnetManagedSummary">Managed tracker directory</summary><ul id="magnetManagedRows" aria-label="Managed trackers by priority"></ul></details>
@@ -50,7 +50,7 @@ def settings_script() -> str:
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
-let magnetTrackerLimit=32;
+let magnetTrackerLimit=100,magnetOwnerReport=[],magnetTestPolls=0;
 function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elements)el.disabled=!on;if(on)paintMagnetTrackers()}
 function trackerDraft(){return $("magnetSettingTrackers").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)}
 function trackerCandidate(value){
@@ -63,6 +63,57 @@ function trackerCandidate(value){
      (port!==null&&(port<1||port>65535))||(!port&&scheme==="udp")||(!m[4]&&scheme!=="udp"))return null;
   const show=port===null||(scheme==="https"&&port===443)||(scheme==="http"&&port===80)?"":":"+port;
   return scheme+"://"+host+show+(m[4]||"/announce");
+}
+function trackerProblem(value){
+  // Why a line cannot be used, in plain words. Only called when trackerCandidate refused it.
+  if(value.length>256)return "is longer than 256 characters";
+  if(/^wss?:\/\//i.test(value))return "is a WebTorrent (ws) tracker; only http, https and udp are used";
+  if(!/^[a-z][a-z0-9+.-]*:\/\//i.test(value))return "is not an address; it should start with https, http or udp, then a colon and two slashes";
+  if(!/^(https?|udp):\/\//i.test(value))return "uses a scheme that is not http, https or udp";
+  if(/@/.test(value))return "contains sign-in details, which are never sent to a tracker";
+  if(/[?#]/.test(value))return "has parameters after the address; remove everything from the ? or #";
+  if(/[^\x21-\x7e]|[,\\%\[\]]/.test(value))return "contains characters that are not allowed in a tracker address";
+  const m=/^(https?|udp):\/\/([^\/:]+)(?::([^\/]*))?(\/.*)?$/i.exec(value);
+  if(!m)return "is not a complete address";
+  const host=m[2].toLowerCase();
+  if(!host.includes(".")||/\.(?:local|localhost|internal|lan|home|onion|i2p)$/.test(host))return "is a private or local name; only public trackers are used";
+  if(m[3]!==undefined&&(!/^\d{1,5}$/.test(m[3])||Number(m[3])<1||Number(m[3])>65535))return "has a port that is not a number from 1 to 65535";
+  if(m[1].toLowerCase()==="udp"&&m[3]===undefined)return "is a UDP tracker without a port; add one, for example :6969";
+  if(m[1].toLowerCase()!=="udp"&&!m[4])return "has no path; most trackers end in /announce";
+  if(m[4]&&!/^\/[a-z0-9._\/-]{0,64}$/i.test(m[4]))return "has a path with characters that are not allowed, or longer than 64";
+  return "is not a public tracker address";
+}
+function trackerTokens(text){
+  // Everything pasted becomes candidate addresses: lines, commas, spaces, and the tr= entries of magnet links.
+  const out=[];
+  for(const [index,raw] of String(text).split(/\r?\n/).entries()){
+    const line=raw.trim();
+    if(!line||line.startsWith("#"))continue;
+    for(const part of line.split(/[\s,;]+/).filter(Boolean)){
+      if(/^magnet:\?/i.test(part)){
+        let found=0;
+        for(const pair of part.slice(part.indexOf("?")+1).split("&")){
+          if(!/^tr(\.\d+)?=/i.test(pair))continue;
+          let value=pair.slice(pair.indexOf("=")+1);
+          try{value=decodeURIComponent(value.replace(/\+/g," "))}catch(_error){/* kept as typed; reported below */}
+          out.push({line:index+1,text:value.trim()});found++;
+        }
+        if(!found)out.push({line:index+1,text:part.length>60?part.slice(0,57)+"…":part,reason:"is a magnet link with no trackers in it"});
+      }else out.push({line:index+1,text:part});
+    }
+  }
+  return out;
+}
+function tidyTrackers(text,limit){
+  // entries: usable, canonical, first-seen order. lines: the same with unusable text kept in place.
+  const entries=[],lines=[],problems=[],seen=new Set();let duplicates=0;
+  for(const token of trackerTokens(text)){
+    const url=token.reason?null:trackerCandidate(token.text);
+    if(!url){problems.push({line:token.line,text:token.text,reason:token.reason||trackerProblem(token.text)});lines.push(token.text);continue}
+    if(seen.has(url)){duplicates++;continue}
+    seen.add(url);entries.push(url);lines.push(url);
+  }
+  return {entries,lines,problems,duplicates,over:Math.max(0,entries.length-limit)};
 }
 function mergeTrackerDraft(current, additions, limit){
   const entries=[],seen=new Set();
@@ -78,32 +129,55 @@ function setTrackerDraft(entries){
   for(const value of entries){const url=trackerCandidate(value);if(url)magnetCatalogue.add(url)}
   $("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers();
 }
+function trackerMeasureText(row){
+  const when=row.probed?" · checked "+new Date(row.probed*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"";
+  if(row.health==="returning")return "Returning "+Number(row.peers).toLocaleString()+" peers · "+row.probe_ms+" ms"+when;
+  if(row.health==="responding")return "Answering, no peers for the test torrent · "+row.probe_ms+" ms"+when;
+  if(row.health==="silent")return "Not answering"+when;
+  if(row.measurable===false)return row.url.startsWith("udp:")?"Used · UDP cannot be measured from this computer":"Used · this address has no page to measure";
+  return "Not measured yet";
+}
 function paintMagnetTrackers(){
   paintTrackerTicks();
-  const list=$("magnetTrackerRows"),count=$("magnetTrackerCount");if(!list||!count)return;
-  const entries=trackerDraft();count.textContent=entries.length+" / "+magnetTrackerLimit;
-  list.replaceChildren();
-  for(const [i,url] of entries.entries()){
-    const row=document.createElement("li");row.className="tracker-row";
-    const name=document.createElement("span");name.className="tracker-url";name.textContent=(i+1)+". "+url;row.append(name);
-    const actions=document.createElement("div");actions.className="tracker-row-actions";
-    for(const [label,verb,disabled] of [["↑","Move up",i===0],["↓","Move down",i===entries.length-1],["Remove","Remove",false]]){
-      const button=document.createElement("button");button.type="button";button.className="tiny secondary";button.textContent=label;
-      button.setAttribute("aria-label",verb+" "+url);button.title=verb==="Remove"?"Why use it: exclude this endpoint from the draft.":"Why use it: change the order in which your trackers are tried.";button.disabled=disabled||$("magnetSettingsSave").disabled;
-      button.addEventListener("click",()=>{const next=trackerDraft();if(next[i]!==url)return;
-        if(verb==="Remove")next.splice(i,1);else{const j=i+(verb==="Move up"?-1:1);if(j<0||j>=next.length)return;[next[i],next[j]]=[next[j],next[i]]}
-        setTrackerDraft(next);$("magnetTrackerFeedback").textContent="Unsaved changes.";});
-      actions.append(button);
-    }
-    row.append(actions);list.append(row);
+  const list=$("magnetTrackerRows"),count=$("magnetTrackerCount"),box=$("magnetSettingTrackers");if(!list||!count||!box)return;
+  const tidy=tidyTrackers(box.value,magnetTrackerLimit);
+  count.textContent=tidy.entries.length+" of "+magnetTrackerLimit;
+  const problems=$("magnetTrackerProblems");problems.replaceChildren();
+  for(const item of tidy.problems.slice(0,12)){
+    const row=document.createElement("li");row.textContent="Line "+item.line+": "+item.text+" "+item.reason+".";problems.append(row);
   }
-  if(!entries.length){const row=document.createElement("li");row.textContent="No custom trackers. Managed discovery can still be used.";list.append(row)}
+  if(tidy.problems.length>12){const row=document.createElement("li");row.textContent="…and "+(tidy.problems.length-12)+" more.";problems.append(row)}
+  const saved=new Map(magnetOwnerReport.map(row=>[row.url,row]));
+  const known=magnetOwnerReport.filter(row=>tidy.entries.includes(row.url)),fresh=tidy.entries.filter(url=>!saved.has(url));
+  list.replaceChildren();
+  for(const [i,row] of [...known,...fresh.map(url=>({url,pending:true}))].entries()){
+    const item=document.createElement("li");item.className="tracker-row";
+    const name=document.createElement("span");name.className="tracker-url";name.textContent=(i+1)+". "+row.url;
+    const state=document.createElement("span");state.className="field-hint tracker-measure";
+    state.textContent=row.pending?"Not saved yet":trackerMeasureText(row);
+    if(!row.pending)state.dataset.health=row.health;
+    item.append(name,state);list.append(item);
+  }
+  if(!tidy.entries.length){const row=document.createElement("li");row.textContent="No trackers of your own. The managed list and DHT can still find peers.";list.append(row)}
+  const measured=known.filter(row=>row.health==="returning"||row.health==="responding").length;
+  $("magnetTrackerMeasured").textContent=known.length?measured+" of "+known.length+" answering":"";
+}
+function trackerDraftNote(){
+  const tidy=tidyTrackers($("magnetSettingTrackers").value,magnetTrackerLimit),parts=[];
+  if(tidy.problems.length)parts.push(tidy.problems.length+(tidy.problems.length===1?" line cannot be used; fix or delete it before saving":" lines cannot be used; fix or delete them before saving"));
+  if(tidy.over)parts.push(tidy.over+" over the limit of "+magnetTrackerLimit);
+  if(tidy.duplicates)parts.push(tidy.duplicates+(tidy.duplicates===1?" repeat will be merged":" repeats will be merged"));
+  return parts.length?parts.join(" · ")+".":"Unsaved changes.";
+}
+function tidyTrackerBox(){
+  const box=$("magnetSettingTrackers"),tidy=tidyTrackers(box.value,magnetTrackerLimit);
+  box.value=tidy.lines.join("\n");paintMagnetTrackers();
+  $("magnetTrackerFeedback").textContent=tidy.problems.length||tidy.over?trackerDraftNote():tidy.entries.length+" trackers, one per line"+(tidy.duplicates?" ("+tidy.duplicates+" repeats merged)":"")+". Save magnet settings to apply.";
 }
 function addMagnetTrackers(values,clearInput=false){
   const draft=trackerDraft(),merged=mergeTrackerDraft(draft,values,magnetTrackerLimit),feedback=$("magnetTrackerFeedback");
   if(merged.error){feedback.textContent=merged.error;return}
   setTrackerDraft(merged.entries);
-  if(clearInput)$("magnetTrackerImport").value="";
   feedback.textContent=(merged.entries.length-draft.length>0?"Trackers added.":"No new trackers (duplicates removed).")+" Save magnet settings to apply.";
 }
 function renderManagedTrackers(book){
@@ -150,6 +224,7 @@ function renderMagnetSettings(data){
     magnetSavedLinks=data.search_links.map(l=>({...l}));magnetLinkDraft=data.search_links.map(l=>({...l}));
     resetMagnetLinkEditor();paintMagnetLinks();
   }
+  if(Array.isArray(data.owner_trackers))magnetOwnerReport=data.owner_trackers;
   setTrackerDraft(policy.trackers);
   for(const url of data.tracker_catalogue||[])magnetCatalogue.add(url);
   paintTrackerTicks();
@@ -183,8 +258,10 @@ async function loadMagnetSettings(){
     }
   }finally{magnetSettingsLoading=false}
 }
-$("magnetSettingTrackers").addEventListener("input",paintMagnetTrackers);
-$("magnetTrackerAdd").addEventListener("click",()=>addMagnetTrackers($("magnetTrackerImport").value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),true));
+$("magnetSettingTrackers").addEventListener("input",()=>{paintMagnetTrackers();$("magnetTrackerFeedback").textContent=trackerDraftNote()});
+$("magnetSettingTrackers").addEventListener("paste",()=>setTimeout(tidyTrackerBox,0));
+$("magnetTrackerTidy").addEventListener("click",tidyTrackerBox);
+$("magnetTrackerTest").addEventListener("click",()=>saveMagnetSettings(true));
 $("magnetTrackerBundled").addEventListener("click",()=>{if(magnetDefaults)addMagnetTrackers(magnetDefaults.trackers||[])});
 $("magnetSettingsDefaults").addEventListener("click",()=>{if(magnetDefaults){renderMagnetSettings({policy:magnetDefaults});$("magnetTrackerFeedback").textContent="Defaults restored to draft; save to apply."}});
 $("magnetSettingsRefresh").addEventListener("click",async()=>{
@@ -195,16 +272,31 @@ $("magnetSettingsRefresh").addEventListener("click",async()=>{
     const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||"Provider health unavailable.");
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});renderManagedTrackers(data.tracker_book);status.textContent="Provider and tracker status refreshed. Unsaved settings preserved."}
+    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetHealth(data.health||{});renderManagedTrackers(data.tracker_book);if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}status.textContent="Provider and tracker status refreshed. Unsaved settings preserved."}
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not refresh provider health."}
   finally{button.disabled=false;magnetSettingsLoading=false}
 });
-$("magnetSettingsForm").addEventListener("submit",async event=>{
-  event.preventDefault();if(!csrf||stalePage||lastRoom?.can_rename!==true||!magnetSettingsLoaded)return;
+async function pollTrackerTest(session){
+  // The measuring runs on this computer in the background; show results as they land, for at most a minute.
+  if(session!==csrf||stalePage||lastRoom?.can_rename!==true||magnetTestPolls<=0)return;
+  magnetTestPolls--;
+  try{
+    const response=await fetch("/api/settings/magnets",{credentials:"same-origin",cache:"no-store",headers:clientHeaders});
+    const data=await response.json();
+    if(session!==csrf||!response.ok)return;
+    if(Array.isArray(data.owner_trackers)){magnetOwnerReport=data.owner_trackers;paintMagnetTrackers()}
+    if(data.tracker_testing&&magnetTestPolls>0){setTimeout(()=>pollTrackerTest(session),2500);return}
+    magnetTestPolls=0;$("magnetTrackerFeedback").textContent="Measured. The order of use below follows the result.";
+  }catch(_error){magnetTestPolls=0;$("magnetTrackerFeedback").textContent="Could not read the results; press Refresh status in a moment."}
+}
+$("magnetSettingsForm").addEventListener("submit",event=>{event.preventDefault();saveMagnetSettings(false)});
+async function saveMagnetSettings(test){
+  if(!csrf||stalePage||lastRoom?.can_rename!==true||!magnetSettingsLoaded)return;
   const save=$("magnetSettingsSave"),status=$("magnetSettingsStatus"),session=csrf;
   if(save.disabled)return;
-  const merged=mergeTrackerDraft([],trackerDraft(),magnetTrackerLimit);
-  if(merged.error){status.textContent=merged.error;return}
+  const tidy=tidyTrackers($("magnetSettingTrackers").value,magnetTrackerLimit);
+  if(tidy.problems.length||tidy.over){status.textContent="Not saved. "+trackerDraftNote();$("magnetTrackerFeedback").textContent=trackerDraftNote();$("magnetSettingTrackers").focus();return}
+  const merged={entries:tidy.entries};
   const lists=trackerListChoice();
   if(Object.keys(lists).length&&!Object.values(lists).some(Boolean)){status.textContent="Keep at least one published tracker list on.";return}
   magnetSettingsUsable(false);status.textContent="Saving magnet settings…";
@@ -212,13 +304,19 @@ $("magnetSettingsForm").addEventListener("submit",async event=>{
     dht:$("magnetSettingDht").checked,result_limit:Number($("magnetSettingLimit").value),
     trackers:merged.entries,
     use_harvested_trackers:$("magnetSettingHarvested").checked};
+  if(test)policy.test_trackers=true;
   if(Object.keys(lists).length)policy.tracker_lists=lists;
   policy.search_links=magnetLinkDraft;
   policy.find_features=Object.fromEntries([...document.querySelectorAll("input[data-find-feature]")].map(box=>[box.dataset.findFeature,box.checked]));
   try{
     const data=await post("/api/settings/magnets",policy);
-    if(session===csrf&&lastRoom?.can_rename===true){renderMagnetSettings(data);$("magnetTrackerFeedback").textContent="";status.textContent="Saved. Applies to new searches and acquisitions on this computer."}
+    if(session===csrf&&lastRoom?.can_rename===true){
+      renderMagnetSettings(data);status.textContent="Saved. Applies to new searches and acquisitions on this computer.";
+      if(!test)$("magnetTrackerFeedback").textContent="";
+      else if(data.tracker_test_started||data.tracker_testing){$("magnetTrackerFeedback").textContent="Saved. Measuring your trackers now…";magnetTestPolls=24;setTimeout(()=>pollTrackerTest(session),1500)}
+      else $("magnetTrackerFeedback").textContent="Saved. Measuring is not available on this computer right now, so the order is unchanged.";
+    }
   }catch(error){if(session===csrf)status.textContent=error.message||"Could not save magnet settings."}
   finally{if(session===csrf&&lastRoom?.can_rename===true)magnetSettingsUsable(true)}
-});
+}
 """

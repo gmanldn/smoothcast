@@ -77,6 +77,28 @@ def probe_due(fetch, book, *, limit: int = PER_RUN, cancelled=lambda: False) -> 
     return checked
 
 
+def probe_owner(fetch, book, owner, *, force: bool = False, cancelled=lambda: False) -> int:
+    """Check the owner's own scrapable trackers (#9559); returns how many were checked.
+
+    ``force`` checks all of them now (the owner pressed Test); otherwise only those not
+    checked for a while. A tracker that cannot be scraped (UDP, or no ``/announce``
+    path) is skipped: it stays "not measured" and is still used.
+    """
+    due = list(owner) if force else book.owner_due_for_probe(owner)
+    checked = 0
+    for url in due:
+        if cancelled():
+            break
+        if scrape_url(url) is None:
+            continue
+        ok, peers, millis = probe(fetch, url)
+        if cancelled():
+            break
+        book.record_probe(url, ok=ok, peers=peers, millis=millis, owner=owner)
+        checked += 1
+    return checked
+
+
 def seeders(fetch, trackers, infohash_hex: str, *, tries: int = 2) -> int | None:
     """First positive scrape; retain explicit zero only if no positive reply within budget."""
     try:
