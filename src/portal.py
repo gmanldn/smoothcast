@@ -78,6 +78,7 @@ import portal_update_http
 import portal_pwa
 import portal_host_welcome
 import portal_accents
+import portal_float_transport
 import portal_mesh_panel
 import portal_network_panel
 import portal_pool
@@ -3488,9 +3489,12 @@ def _page_template() -> str:
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
-                                  "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS + "</script><!--SC_REDUCE_MOTION-->")
+                                  "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS
+                                  + "</script><script>" + portal_float_transport.JS + "</script><!--SC_REDUCE_MOTION-->")
+                         .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
-                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS)
+                         .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
+                                  + portal_float_transport.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
