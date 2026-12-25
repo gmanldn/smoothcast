@@ -2172,13 +2172,12 @@ def wait_for_ship_leases(task: dict, files) -> bool:
         return agent_leases.ship_conflicts(paths, others, me, number, lease_paths, now=utcnow())
 
     queue = ship_queue()
-    ok = agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
-                                      issue=number, queue=queue,
-                                      max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
     if queue is not None:
         import atexit
         atexit.register(queue.leave, me)  # a refused or crashed ship never holds its place
-    return ok
+    return agent_leases.wait_for_leases(blockers, budget=budget, files=paths, agent=me,
+                                        issue=number, queue=queue, slot=ship_slots.current(),
+                                        max_poll=agent_leases.SHIP_WAIT_POLL_MAX)
 
 
 _SHIP_LEASE: "agent_leases.ShipLease | None" = None

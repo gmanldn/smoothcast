@@ -7,6 +7,8 @@ holder or waiter frees its place by itself). An urgent ship (``--urgent`` or
 ``SMOOTHCAST_SHIP_URGENT=1``) holds a locked marker that makes ordinary waiters stand aside,
 so it takes the next free slot. Waiting prints a status line at least every 15 s and a
 timeout (default 20 min) is UNVERIFIED, never a pass. Ship's checks and receipts are untouched.
+A ship waiting for another ticket's file lease gives its slot up and re-queues at its original
+arrival once the lease clears (``Slot``).
 """
 from __future__ import annotations
 
@@ -108,7 +110,7 @@ def _take_slot(root: Path, slots: int):
 
 def acquire(*, urgent: bool = False, slots: int | None = None, wait: float | None = None,
             root: Path | None = None, clock=time.monotonic, sleep=time.sleep,
-            say=None) -> pb.Permit:
+            say=None, since: int | None = None) -> pb.Permit:
     """Take a ship slot, FIFO; raises ``pb.BudgetWaitExceeded`` after *wait* seconds."""
     slots = slot_count() if slots is None else slots
     wait = wait_seconds() if wait is None else wait
@@ -124,7 +126,7 @@ def acquire(*, urgent: bool = False, slots: int | None = None, wait: float | Non
         marker_handle = open(marker, "a+b")
         pb._try_lock(marker_handle)
     else:
-        ticket = pb._Ticket(root)
+        ticket = pb._Ticket(root, since)
     next_status = clock()
     try:
         while True:
@@ -157,10 +159,44 @@ def acquire(*, urgent: bool = False, slots: int | None = None, wait: float | Non
                 pb._unlock(marker_handle)
 
 
+class Slot:
+    """One ship's slot, which it may give up while it cannot progress and take back.
+
+    ``take`` after ``release`` queues at this ship's original arrival, so later ships do
+    not overtake it. No queue ticket is held in between, so it blocks nobody meanwhile.
+    """
+
+    def __init__(self, **kwargs):
+        self._kwargs = kwargs
+        self._since = time.time_ns()
+        self.permit: pb.Permit | None = None
+
+    def take(self) -> None:
+        if self.permit is None:
+            self.permit = acquire(since=self._since, **self._kwargs)
+
+    def release(self) -> None:
+        permit, self.permit = self.permit, None
+        if permit is not None:
+            permit.release()
+
+
+_current: Slot | None = None
+
+
+def current() -> Slot | None:
+    """The slot this process is shipping under, if any."""
+    return _current
+
+
 @contextlib.contextmanager
 def ship_slot(*, urgent: bool = False, **kwargs):
-    permit = acquire(urgent=urgent, **kwargs)
+    global _current
+    slot = Slot(urgent=urgent, **kwargs)
+    slot.take()
+    previous, _current = _current, slot
     try:
-        yield permit
+        yield slot
     finally:
-        permit.release()
+        _current = previous
+        slot.release()
