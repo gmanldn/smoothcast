@@ -24,6 +24,7 @@ class StreamClock:
             self._speed = speed if math.isfinite(speed) and speed > 0 else 1.0
             self._display_base, self._display_at = offset, time.monotonic()
             self._display_state, self._sample = ("PLAYING" if confirmed else "BUFFERING"), None
+            self._capture: tuple[object, float, str] | None = None
 
     def clear(self) -> None:
         with self._lock:
@@ -31,6 +32,7 @@ class StreamClock:
             self._position = self._duration = None
             self._display_base, self._display_at = None, time.monotonic()
             self._display_state, self._sample = "IDLE", None
+            self._capture = None
 
     def observe(self, info: dict | None, active: bool) -> None:
         """Keep the latest confirmed position when playback goes idle or offline."""
@@ -51,6 +53,15 @@ class StreamClock:
             if seconds is None or not math.isfinite(seconds) or seconds < 0:
                 self._set_display_state(state)
                 return
+            stamp = (info or {}).get("status_stamp")
+            if stamp is not None:
+                # A cached status delivered again (a volume change republishes it)
+                # says nothing new, so it cannot move a later acknowledged place.
+                capture = (stamp, seconds, state)
+                if capture == self._capture:
+                    self._set_display_state(state)
+                    return
+                self._capture = capture
             position = playback_state.absolute_encoded_position(
                 self._offset, seconds, self._duration or 0.0, speed=self._speed)
             if position is not None:
