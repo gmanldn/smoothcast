@@ -862,13 +862,18 @@
               "enable",
               "disable",
               "remove",
-              "test"
+              "test",
+              "unverified",
+              "search"
             ],
             "type": "string"
           },
           "api_key": {
             "maxLength": 128,
             "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
           },
           "indexer": {
             "maxLength": 64,
@@ -878,6 +883,11 @@
             "maximum": 65535,
             "minimum": 1024,
             "type": "integer"
+          },
+          "q": {
+            "maxLength": 200,
+            "minLength": 3,
+            "type": "string"
           },
           "service": {
             "enum": [
@@ -889,10 +899,7 @@
           }
         },
         "required": [
-          "action",
-          "service",
-          "indexer",
-          "port"
+          "action"
         ],
         "type": "object"
       },
@@ -3953,7 +3960,7 @@
             "csrf": []
           }
         ],
-        "summary": "Connect, change key, switch, remove or test one own Torznab indexer (key write-only, host only)",
+        "summary": "Manage one own Torznab indexer, or switch on and read unverified results (key write-only, host only)",
         "tags": [
           "settings"
         ]

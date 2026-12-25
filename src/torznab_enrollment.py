@@ -155,6 +155,28 @@ class Registry:
         except OSError:
             raise OSError("Could not save Torznab enrollment") from None
 
+    def show_unverified(self) -> bool:
+        """The owner's opt-in (Refs #9754). Missing, unsafe or unreadable is off."""
+        path = self.path.with_name("show-unverified.json")
+        try:
+            if path.parent.is_symlink() or path.is_symlink():
+                return False
+            _check_file(path.stat())
+            with path.open("rb") as handle:
+                return json.loads(handle.read(64)) == {"show_unverified": True}
+        except (OSError, ValueError, RecursionError):
+            return False
+
+    def set_show_unverified(self, enabled: bool):
+        """A separate file, so the endpoint list keeps its strict schema."""
+        try:
+            if self.path.parent.is_symlink():
+                raise OSError("Unsafe Torznab enrollment storage")
+            write_private_json_atomic(self.path.with_name("show-unverified.json"),
+                                      {"show_unverified": enabled is True})
+        except OSError:
+            raise OSError("Could not save Torznab enrollment") from None
+
     def active(self):
         return tuple(e.endpoint for e in self.read() if e.enabled)
 
