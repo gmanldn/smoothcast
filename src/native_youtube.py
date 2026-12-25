@@ -12,13 +12,17 @@ import threading
 import time
 
 import error_log
+import task_runtime
 
 APP = "233637DE"
 VIDEO = re.compile(r"[A-Za-z0-9_-]{11}\Z")
 ITEM = re.compile(r"sc-youtube:([A-Za-z0-9_-]{11})\Z")
 PLAYING = frozenset({"PLAYING", "PAUSED"})
 CONFIRM_SECONDS = 25.0
-CAPTION_WAIT = 3.0  # under the page's 4 s command budget
+CAPTION_WAIT = 3.0  # under portal_dispatch.OWNER_WAIT_SECONDS (4 s)
+# Captions outcomes. The TV sends no receipt, so "sent" only means the lounge took it.
+CAPTIONS_SENT, CAPTIONS_UNCONFIRMED, CAPTIONS_FAILED, CAPTIONS_BUSY = "sent", "unconfirmed", "failed", "busy"
+_captions_in_flight = threading.Lock()  # a late older request must not undo a newer one
 
 
 def item(video: str) -> str:
@@ -110,6 +114,8 @@ def _send_captions(cast, video: str, language: str) -> None:
     cast.register_handler(controller)
     try:
         controller.start_session_if_none()
+        if not controller._screen_id:  # PyChromecast only logs its 10 s screen ID timeout
+            raise TimeoutError("The YouTube app did not give a screen ID")
         session = controller._session
         session._start_session()  # joins the playing session; never replaces its queue
         data = session._format_session_params(
@@ -123,15 +129,18 @@ def _send_captions(cast, video: str, language: str) -> None:
         cast.unregister_handler(controller)
 
 
-def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> bool:
-    """True when the request left without an error; the TV sends no caption receipt.
+def set_captions(cast, video: str, language: str, *, send=None, timeout: float = CAPTION_WAIT) -> str:
+    """Send one captions request and say what is known about it after ``timeout``.
 
-    The request runs off the caller so a slow lounge cannot hold the room: one still
-    running after ``timeout`` is reported as sent, a failed one as refused.
+    The request runs off the caller so a slow lounge cannot hold the room. One still
+    running is "unconfirmed" (it may yet arrive or fail), and until it ends a further
+    request is "busy" and not sent.
     """
     item(video)
     if send is None and os.environ.get("SMOOTHCAST_TEST_CONTEXT") == "1":
-        return False  # tests must inject a fake sender
+        return CAPTIONS_FAILED  # tests must inject a fake sender
+    if not _captions_in_flight.acquire(blocking=False):
+        return CAPTIONS_BUSY
     failed: list[Exception] = []
 
     def work() -> None:
@@ -140,11 +149,23 @@ def set_captions(cast, video: str, language: str, *, send=None, timeout: float =
         except Exception as exc:  # noqa: BLE001 - reported to the room as a refusal
             failed.append(exc)
             error_log.log("YouTube captions request failed", exc_info=True, code="cast.backend_failure")
+        finally:
+            _captions_in_flight.release()
 
-    worker = threading.Thread(target=work, name="youtube-captions", daemon=True)
-    worker.start()
+    try:
+        runtime = task_runtime.shared()
+        worker = runtime.spawn_daemon("youtube-captions", runtime.scope(), lambda _scope: work(),
+                                      thread_name="youtube-captions")
+    except RuntimeError:
+        _captions_in_flight.release()
+        raise
+    if worker is None:  # the runtime is shutting down; nothing was sent
+        _captions_in_flight.release()
+        return CAPTIONS_FAILED
     worker.join(timeout)
-    return not failed
+    if worker.is_alive():
+        return CAPTIONS_UNCONFIRMED
+    return CAPTIONS_FAILED if failed else CAPTIONS_SENT
 
 
 END_WINDOW = 10.0  # within this of its end, a change on the TV is the app's up-next
