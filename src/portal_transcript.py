@@ -97,6 +97,18 @@ def apply(w, payload: dict) -> dict:
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
+def follow(w) -> dict:
+    """A guest's poll, answered on its own thread so it never queues ahead of the host's
+    Pause or Stop. Takes no owner lock and never ends the running transcript."""
+    engine = w.speech
+    item = engine.item or None
+    display = w.owner.playback_display(item) if item else None
+    showing = not (display and display[2] == "BUFFERING" and native_youtube.video_id(item) is not None)
+    view = engine.view(item, display[0] if display else None, showing, discard=False)
+    tv = engine.tv.report()
+    return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": False}
+
+
 def respond(handler, body: dict) -> None:
     server = handler.server
     token = handler._cookie_token()
@@ -104,7 +116,8 @@ def respond(handler, body: dict) -> None:
         handler._error(401, "Session expired")
         return
     key = server._session_key(token or "")
-    capability = OPS.get(body.get("op"))
+    op = body.get("op")
+    capability = OPS.get(op) if isinstance(op, str) else None
     if capability is None:
         handler._error(400, "Unknown transcript action.")
         return
@@ -183,8 +196,8 @@ for(const [id,op] of [["transcriptInstall","install"],["transcriptStart","start"
 setInterval(async()=>{
   if(asking||document.hidden||typeof csrf==="undefined"||!csrf)return;
   if(!(!probed||running||follow||get("subtitlesDialog").open)){
-    const p=typeof lastRoom!=="undefined"&&lastRoom?lastRoom.playback:null;
-    if(!(!get("transcriptLine").hidden||p&&p.owner==="core"&&p.status!=="idle")||++idle<5)return;
+    const s=typeof shortcutState==="undefined"?null:shortcutState;  // the page's last status
+    if(!(!get("transcriptLine").hidden||s&&s.active&&!s.external_view)||++idle<5)return;
   }
   idle=0;asking=true;try{await ask("status")}finally{asking=false;probed=true}
 },1000);

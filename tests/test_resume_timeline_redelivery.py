@@ -85,6 +85,43 @@ def test_the_same_position_reported_anew_is_a_new_report(monkeypatch):
     assert tv.clock.display()[0] == 1000.0
 
 
+@pytest.mark.parametrize("cached,command", [("PLAYING", "PAUSED"), ("PAUSED", "PLAYING")])
+def test_a_redelivery_cannot_undo_an_acknowledged_pause_or_resume(monkeypatch, cached, command):
+    tv = Receiver(monkeypatch)
+    tv.status(cached, 1000.0)
+    tv.clock.transport(command)
+    before = tv.clock.display()
+    tv.now[0] += 300
+    tv.change_volume()
+    assert tv.clock.display()[2] == command
+    tv.now[0] += 300
+    assert tv.clock.display()[2] == command
+    if command == "PAUSED":
+        assert tv.clock.display() == before
+
+
+def test_a_tv_remote_resume_after_an_acknowledged_pause_is_followed(monkeypatch):
+    tv = Receiver(monkeypatch)
+    tv.status("PLAYING", 1000.0)
+    tv.clock.transport("PAUSED")
+    tv.change_volume()
+    monkeypatch.setattr(media_module, "datetime", _Later)
+    tv.status("PLAYING", 1000.0)
+    assert tv.clock.display()[2] == "PLAYING"
+
+
+@pytest.mark.parametrize("command", [None, "PAUSED"])
+def test_a_redelivery_after_a_dropout_restores_the_confirmed_state(monkeypatch, command):
+    tv = Receiver(monkeypatch)
+    tv.status("PLAYING", 1000.0)
+    if command:
+        tv.clock.transport(command)
+    tv.clock.observe(None, False)  # a missed status read
+    tv.seek_acknowledged(2000.0)  # the seek passes BUFFERING: not a commanded state
+    tv.change_volume()
+    assert tv.clock.display()[2] == (command or "PLAYING")
+
+
 class _Later:
     @staticmethod
     def now(tz=None):

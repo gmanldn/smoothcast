@@ -112,6 +112,10 @@ class TvCaptions:
     def wanted(self) -> bool:
         return self._job is not None
 
+    def report(self) -> dict:
+        """Where the TV's captions stand, without acting on it."""
+        return {"tv_wanted": self._job is not None, "tv_note": self._note}
+
     def expire(self, session: int) -> None:
         job = self._job
         if job is not None and job.session != session:
@@ -150,7 +154,7 @@ class TvCaptions:
                 self._busy.release()
         if self._job is None:
             engine.read_ahead_only()
-        return {"tv_wanted": self._job is not None, "tv_note": self._note}
+        return self.report()
 
     def _step(self, w, engine, job: _Job, position: float) -> None:
         from cast_receiver_subtitles import GENERATED  # first use: it loads the whole streamer

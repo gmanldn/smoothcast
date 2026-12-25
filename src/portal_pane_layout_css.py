@@ -11,7 +11,7 @@ MASTHEAD_HEIGHT_CSS = r"""
 @media(max-width:960px){
  :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
 }
-@media(max-width:760px){
+@media(min-width:560.02px) and (max-width:760px){
  :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
 }
 @media(max-width:560px){
