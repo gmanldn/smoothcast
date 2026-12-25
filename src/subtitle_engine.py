@@ -141,7 +141,7 @@ class SpeechEngine:
             self._run([sys.executable, CHILD, "--check", str(folder)],
                       check=True, capture_output=True, timeout=300)
             if not self._closed:
-                (folder / "ready").write_text("tiny\n")
+                (folder / "ready").write_text("tiny\n", encoding="utf-8")
         except Exception as exc:  # noqa: BLE001 - offline, no wheel, full disk: all one honest state
             if self._closed:
                 return  # killed by us, not a failure
