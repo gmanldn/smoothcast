@@ -161,6 +161,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             self._load_dispatched = self._on_tv = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -183,6 +184,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             self._load_generation += 1
             generation = self._load_generation
             self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if state["owner"] == OWNER_ID:
@@ -419,6 +421,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             if state["owner"] == OWNER_ID and state["status"] != "idle":
                 self._load_generation += 1
                 self._queued_load = self._pending_status = None
+                self._drop_held_audio_locked()
                 self._cancel_preparing_load(port)
                 if self._load_dispatched:  # something of ours was sent: it may be on the TV
                     self._owed_stop = port
@@ -668,6 +671,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
+        self._drop_held_audio_locked(keep_item=media)  # a restream keeps them
         self._load_generation += 1
         self._paused_load = self._load_generation if stay_paused else None
         self._load_origin = ((self._load_generation, media, float(start))
@@ -762,6 +766,7 @@ class HeadlessOwner(AudioLiveMixin, TakeoverMixin, ReceiverStatusMixin):
                 return
             if not ok:
                 _record("cast_failed")
+                self._drop_held_audio_locked()
             state = self.room.snapshot()["playback"]
             if ok:
                 if state["owner"] == OWNER_ID and state["item"] == media:
