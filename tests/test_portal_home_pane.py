@@ -301,7 +301,8 @@ def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
     assert "localPreview" not in page.ancestors["localPreviewChooser"]
     for ident, owner in (("localPreviewPlay", "localPreviewChooser"), ("localPreviewDevice", "localPreviewChooser"),
                          ("localPreviewItem", "localPreviewChooser"),
-                         ("seekBackTen", "npFine"), ("liveDiagnosticsLink", "nowMore")):
+                         ("liveDiagnosticsLink", "nowMore")):
         assert owner in page.ancestors[ident]
+    assert "npFine" not in page.ancestors["seekBackTen"]  # the skips sit under the transport (#9362)
     assert page.parent["homeFooter"] == "homePanel"
     assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="livePlaybackExtras"')
