@@ -160,3 +160,46 @@ def test_trickled_response_cannot_run_past_absolute_deadline(phase):
             stop.set()
             worker.join(timeout=4)
         assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("phase", ["header", "chunk"])
+def test_revocation_interrupts_buffered_protocol_reads(phase):
+    revoked = threading.Event()
+    complete = threading.Event()
+    stop = threading.Event()
+
+    class Handler(socketserver.StreamRequestHandler):
+        def handle(self):
+            while self.rfile.readline().strip():
+                pass
+            try:
+                if phase == "header":
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Drip: ")
+                else:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                for index in range(32):
+                    if stop.wait(.05):
+                        return
+                    self.wfile.write(b"x" if phase == "header" else b"0")
+                    self.wfile.flush()
+                    if index == 2:
+                        revoked.set()
+                complete.set()
+                self.wfile.write(b"\r\nContent-Length: 0\r\n\r\n" if phase == "header" else b"\r\n\r\n")
+            except OSError:
+                pass
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
+        server.timeout = 3
+        worker = threading.Thread(target=server.handle_request, daemon=True)
+        worker.start()
+        try:
+            endpoint = LocalEndpoint("jackett", "fixture", server.server_address[1], KEY)
+            with pytest.raises(OSError, match="^Local Torznab request failed$"):
+                endpoint.fetch({"t": "caps"}, 1024, revoked.is_set, time.monotonic() + 4)
+            assert revoked.is_set()
+            assert not complete.is_set(), "revocation must interrupt a buffered protocol read"
+        finally:
+            stop.set()
+            worker.join(timeout=4)
+        assert not worker.is_alive()

@@ -135,7 +135,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #magnetManualSearches{margin:var(--sc-space-sm) 0}
 #findPanel #magnetManualSearches>summary{cursor:pointer;min-height:44px;align-content:center}
 #findPanel .find-list .find-group{grid-column:1/-1;list-style:none}#findPanel .find-list .find-group .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}#findPanel #magnetResults .queue-item>div:first-child{flex:1 1 0}#findPanel #magnetResults .queue-item strong{display:block;overflow-wrap:break-word}#findPanel #magnetResults .queue-item .muted{overflow-wrap:anywhere}#findPanel #magnetResults .queue-item .queue-actions{max-width:100%}@media(max-width:520px){#findPanel #magnetResults .queue-item>div:first-child{flex-basis:100%}#findPanel #magnetResults .queue-actions{flex-wrap:wrap}}#findPanel .find-list .find-group-head{cursor:pointer;min-height:40px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}#magnetResultsPanel .find-kind{position:relative;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-kind-chip{min-height:40px;border-radius:var(--sc-radius-pill)}#magnetResultsPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}#magnetResultsPanel .find-kind-menu[hidden],#magnetResultsPanel .find-kind[hidden]{display:none}#magnetResultsPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}#findPanel .find-bar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;padding:var(--sc-space-sm);background:var(--card,Canvas);border-top:1px solid var(--muted)}#findPanel .find-bar[hidden]{display:none}#findPanel .find-pick{order:-1}#findPanel .find-pick,#findPanel .find-pick-all{margin:0 var(--sc-space-sm) 0 0;width:20px;flex:0 0 20px;min-width:20px;min-height:20px}#findPanel .find-list .find-season{list-style:none}#findPanel .find-list .find-season .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel .find-list .find-season-head{cursor:pointer;min-height:36px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:600;font-size:.85rem;color:var(--muted)}
-/* Compact Find work and acquisition lists, not the generic card grid (#8572). */
+/* Compact Find work and acquisition lists, not the generic card grid (issue 8572). */
 #findPanel .find-work-catalogue{border:1px solid var(--line);border-radius:var(--sc-radius-sm);margin:var(--sc-space-sm) 0;min-width:0}
 #findPanel .find-work-catalogue[hidden],#findPanel .find-work-group[hidden]{display:none}
 #findPanel .find-work-group+.find-work-group{border-top:1px solid var(--line)}
@@ -157,6 +157,16 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #magnetManualSearches .find-watch,#findPanel #findOnlineOffers .find-watch,#findPanel .find-work-details .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#findPanel #magnetManualSearches .find-watch:empty,#findPanel #findOnlineOffers .find-watch:empty,#findPanel .find-work-details .find-watch:empty{display:none}#findPanel #magnetManualSearches .find-watch-chip,#findPanel #findOnlineOffers .find-watch-chip,#findPanel .find-work-details .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
+/* One compact line per video at every width: thumbnail, two-line title, channel and time, action (issue 9363). */
+#findPanel #youtubeResults .queue-item{flex-wrap:nowrap;gap:var(--sc-space-sm);padding:var(--sc-space-xs) var(--sc-space-sm)}
+#findPanel #youtubeResults .yt-thumb{flex:0 0 96px;width:96px;height:54px;object-fit:cover;background:var(--line);border-radius:var(--sc-radius-sm)}
+#findPanel #youtubeResults .yt-info{flex:1 1 0;min-width:0}
+#findPanel #youtubeResults .queue-item strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:.9rem;line-height:1.25}
+#findPanel #youtubeResults .yt-info .muted{font-size:.8rem;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#findPanel #youtubeResults .queue-actions{width:auto}
+#findPanel #youtubeMore{width:100%;margin-top:var(--sc-space-sm)}
+#findPanel #youtubeResults:empty+#youtubeMore{display:none}
+@media(max-width:520px){#findPanel #youtubeResults .yt-thumb{flex-basis:64px;width:64px;height:36px}#findPanel #youtubeResults .queue-actions button{white-space:normal;max-width:6.5em;line-height:1.2}}
 #findPanel #libraries{margin-top:var(--sc-space-lg)}
 #findPanel #findEmpty{padding:18px;text-align:left}
 #findPanel #findEmpty p{margin:5px 0}

@@ -409,8 +409,9 @@ def test_live_unified_surface_retains_all_identity_and_preview_features(assemble
 # Independent owner-approved inventory: never discover membership by asking
 # for the very styling hook whose accidental removal we need to detect.
 _LIVE_ACTION_GROUPS = (
-    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeChooseScreen",
-                             "homeAddToggle", "identifyExternal")),
+    # Owner order: Add to Up Next precedes the TV destination (#9406).
+    ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
+                             "homeChooseScreen", "identifyExternal")),
     ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
     ("actions np-secondary", "id", ("seekBackTen", "seekForwardTen", "toggleMute", "pictureOpen")),
 )

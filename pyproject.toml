@@ -46,6 +46,7 @@ packaging = [
 [project.scripts]
 smoothcast = "cli:main"
 sc = "cli:main"
+smoothcast-torznab = "torznab_admin:main"
 
 [project.gui-scripts]
 smoothcast-gui = "cli:main"
@@ -366,6 +367,7 @@ py-modules = [
     "lyrics_sync",
     "magnet_cache",
     "magnet_catalogue",
+    "magnet_harvest",
     "magnet_index_migration",
     "magnet_provider_defs",
     "magnet_settings_view",
@@ -537,6 +539,7 @@ py-modules = [
     "portal_library_attach",
     "portal_library_http",
     "portal_live_poster",
+    "portal_live_tone",
     "portal_live_poster_js",
     "portal_live_poster_style",
     "portal_local_audio",
@@ -805,7 +808,9 @@ py-modules = [
     "torrent_search_links",
     "torrent_search_links_view",
     "torrent_swarm_sim",
+    "torznab_admin",
     "torznab_caps",
+    "torznab_enrollment",
     "torznab_search",
     "torznab_transport",
     "track_choices",
@@ -854,6 +859,7 @@ py-modules = [
     "web_scrub_preview",
     "wikimedia_duration",
     "win_console",
+    "youtube_order",
     "youtube_queue_metadata",
     "zoom_pan",
 ]

@@ -321,6 +321,7 @@ def _magnet_answer_cache_forgotten():
     module = sys.modules.get("link_acquisition")
     if module is not None:
         module._MAGNET_CACHE.clear()
+        module.magnet_harvest.clear()
     yield
 
 
