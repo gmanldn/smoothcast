@@ -45,6 +45,15 @@ def test_asking_for_a_kind_keeps_it_in_place():
     assert _order("song", lyric) == [1, 0]
 
 
+def test_other_versions_keep_youtubes_place():
+    kinds = ("Cover", "Remix", "Mashup", "Mash-up", "Parody", "Instrumental", "1 Hour Loop")
+    rows = _rows(*((f"Song ({kind})", "Fan", 200) for kind in kinds), ("Song", "Band - Topic", 200))
+    assert _order("song", rows) == [len(kinds), *range(len(kinds))]
+    copies = ("Karaoke", "Lyrics", "Sped up", "Slowed", "Reupload")
+    rows = _rows(*((f"Song ({kind})", "Fan", 200) for kind in copies), ("Song (Remix)", "Fan", 200))
+    assert _order("song", rows) == [len(copies), *range(len(copies))]
+
+
 def test_unrelated_rows_go_below_and_nothing_is_removed():
     rows = _rows(("She Got a Useless Degree", "Red Dawn Daily", 497),
                  ("WEB EXTRA: Underwater Pumpkin Carving Contest", "CBS Miami", 152),
