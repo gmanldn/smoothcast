@@ -1,18 +1,19 @@
-"""SuperQuiz easter egg served by the portal under ``/superquiz/`` (#9442).
+"""SuperQuiz easter egg served by the portal under ``/superquiz/`` (#9442, #9458).
 
-A port of the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later): the single
-page, the solo and table question API, and the in-memory Wi-Fi rooms and presence. It is
-reached from a quiet link at the foot of Settings.
+Began as a port of the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later): solo,
+table and Wi-Fi room play, reached from a quiet link at the foot of Settings. #9458 rebuilt
+the page and brought back the public question sources.
 
-Boundaries, all inherited from or matching the portal's own:
+Boundaries:
 - LAN peers only (the request handler refuses anything else before routing) and a valid
   ``Host``; every mutation must be a same-origin JSON request, so a hostile web page in a
   guest's browser cannot drive a room.
-- No SmoothCast session is needed and none is touched: quiz identity is the original's
-  per-room bearer token in a request header. Nothing here can reach the queue, receivers,
-  settings or media.
-- Offline: questions come only from the packaged catalogue. No outbound request, no
-  background thread, no file read or written. Rooms and presence are bounded and expire by themselves.
+- No SmoothCast session is needed and none is touched: quiz identity is a per-room bearer
+  token in a request header. Nothing here can reach the queue, receivers, settings or media.
+- The internet is reached only by ``superquiz_fetch`` (fixed public hosts, HTTPS, bounded),
+  only from the background top-up in ``superquiz_bank``, and never while a request waits.
+  The switch for it is ``/api/sources``. State on disk is the question bank, that switch
+  and the Daily 10 board, under the per-user state directory.
 """
 from __future__ import annotations
 
@@ -22,8 +23,10 @@ import re
 import socket
 import threading
 from functools import lru_cache
-from string import Template
 
+import superquiz_bank
+import superquiz_daily
+import superquiz_fetch
 import superquiz_page
 import superquiz_presence
 import superquiz_questions as questions
@@ -48,9 +51,23 @@ def presence_store() -> superquiz_presence.PresenceStore:
         return _STORES.setdefault("presence", superquiz_presence.PresenceStore())  # type: ignore[return-value]
 
 
+def daily_board() -> superquiz_daily.Board:
+    with _LOCK:
+        board = _STORES.get("daily")
+        if board is None:
+            directory = None
+            if not superquiz_fetch.under_test():
+                import paths
+                directory = paths.state_dir() / "superquiz"
+            board = _STORES["daily"] = superquiz_daily.Board(directory)
+        return board  # type: ignore[return-value]
+
+
 def reset_for_tests() -> None:
     with _LOCK:
         _STORES.clear()
+    superquiz_bank.install(None)
+    page_html.cache_clear()
 
 
 def _cache_buster() -> str:
@@ -59,20 +76,8 @@ def _cache_buster() -> str:
 
 @lru_cache(maxsize=1)
 def page_html() -> str:
-    """The single-page UI with its server-rendered player slots and topic list."""
-    slots = "\n".join(
-        '<label class="player-slot" for="player-{i}"><span class="player-slot-badge">P{i}</span>'
-        '<div class="player-slot-fields"><span class="player-slot-label">{label}</span>'
-        '<input id="player-{i}" type="text" value="{value}" placeholder="Player {i}" maxlength="32" autocomplete="nickname">'
-        '</div></label>'.format(i=i, label="Required player" if i == 1 else "Optional player",
-                                value="Player 1" if i == 1 else "")
-        for i in range(1, questions.MAX_TABLE_PLAYERS + 1))
-    options = '<option value="">All categories</option>' + "".join(
-        f'\n<option value="{html.escape(name)}">{html.escape(name)}</option>'
-        for name in questions._quiz_category_names())
-    template = Template(superquiz_page.HTML)
-    return template.substitute(player_slots=slots, category_options=options,
-                               version=html.escape(questions.VERSION), cache_buster=html.escape(_cache_buster()))
+    """The single-page UI. Topics and everything else arrive over the API."""
+    return superquiz_page.HTML.replace("__VERSION__", html.escape(questions.VERSION))
 
 
 def _lan_host() -> str:
@@ -115,6 +120,12 @@ def _version() -> dict[str, object]:
     size = questions.catalogue_size()
     return {"module": "smoothcast.superquiz", "version": questions.VERSION, "cache_buster": _cache_buster(),
             "cache_policy": "no-store", "cache_size": size, "cache_target_size": size}
+
+
+def _sources() -> dict[str, object]:
+    status = superquiz_bank.shared().status()
+    status.update(catalogue_size=questions.catalogue_size(), topics=questions.topic_names(), version=questions.VERSION)
+    return status
 
 
 def _json(handler, payload: object, status: int = 200, *, cookie: str | None = None) -> None:
@@ -218,6 +229,9 @@ def _create_room(handler) -> None:
     listed = payload.get("listed", True)
     if not isinstance(listed, bool):
         return _fail(handler, "listed must be true or false", 400)
+    timer = payload.get("timer_seconds", 0)
+    if isinstance(timer, bool) or timer not in superquiz_rooms.TIMER_CHOICES:
+        return _fail(handler, "The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds", 400)
     category = payload.get("category")
     category_name = category if isinstance(category, str) else None
     gathered = questions.gather_questions(category_name, count)
@@ -228,7 +242,7 @@ def _create_room(handler) -> None:
     room = room_store().create(
         batch, str(payload.get("host_name", "Host")), join_url_base=str(network["join_url"]),
         lan_enabled=bool(network["lan_enabled"]), lan_address_available=bool(network["lan_address_available"]),
-        reveal_seconds=reveal, listed=listed,
+        reveal_seconds=reveal, listed=listed, timer_seconds=timer,
         settings={"count": count,
                   "category": category_name.strip()[:80] if category_name and category_name.strip() else None,
                   "formats": questions._normalize_room_formats(payload.get("formats"))},
@@ -331,6 +345,13 @@ def _get(handler, rest: str) -> None:
         return _json(handler, _network(handler))
     if rest == "/api/lan":   # the original's own UDP discovery is not ported; SmoothCast's mesh finds computers
         return _json(handler, {"enabled": False, "servers": []})
+    if rest == "/api/sources":
+        superquiz_bank.shared().request_refill()
+        return _json(handler, _sources())
+    if rest == "/api/daily":
+        board = daily_board()
+        return _json(handler, {"day": board.day(), "questions": superquiz_daily.deck(board.day()),
+                               "scores": board.scores(), "max_score": superquiz_daily.MAX_SCORE})
     if rest == "/api/rooms":
         return _json(handler, {"rooms": room_store().list_open()})
     if rest == "/api/presence":
@@ -358,6 +379,25 @@ def _post(handler, rest: str) -> None:
         try:
             return _json(handler, presence_store().heartbeat(
                 handler.headers.get("X-SuperQuiz-Presence", ""), payload.get("name"), payload.get("dismiss")))
+        except ValueError as exc:
+            return _fail(handler, str(exc), 400)
+    if rest == "/api/sources":
+        payload = _body(handler)
+        if payload is None:
+            return
+        if not isinstance(payload.get("online"), bool):
+            return _fail(handler, "online must be true or false", 400)
+        bank = superquiz_bank.shared()
+        bank.set_online(payload["online"])
+        bank.request_refill()
+        return _json(handler, _sources())
+    if rest == "/api/daily":
+        payload = _body(handler)
+        if payload is None:
+            return
+        try:
+            return _json(handler, {"scores": daily_board().submit(
+                payload.get("name"), payload.get("score"), payload.get("correct"))})
         except ValueError as exc:
             return _fail(handler, str(exc), 400)
     if rest == "/api/presence/leave":

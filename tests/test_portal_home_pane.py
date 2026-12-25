@@ -287,3 +287,21 @@ def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     for element in ("videoFile", "uploadQueue", "uploadButton", "pauseUpload",
                     "cancelUpload", "transferJourney", "transferTech", "uploadStatus"):
         assert element in page.ids
+
+
+def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
+    page = _page()
+    assert page.parent["livePlaybackExtras"] == "playback"
+    for ident in ("localPreview", "npFine", "nowMore"):
+        assert page.parent[ident] == "livePlaybackExtras"
+        assert page.tags[ident] == "details"
+        assert page.ids.count(ident) == 1
+    assert page.tags["localPreviewChooser"] == "dialog"
+    assert page.ids.count("localPreviewChooser") == 1
+    assert "localPreview" not in page.ancestors["localPreviewChooser"]
+    for ident, owner in (("localPreviewPlay", "localPreviewChooser"), ("localPreviewDevice", "localPreviewChooser"),
+                         ("localPreviewItem", "localPreviewChooser"),
+                         ("seekBackTen", "npFine"), ("liveDiagnosticsLink", "nowMore")):
+        assert owner in page.ancestors[ident]
+    assert page.parent["homeFooter"] == "homePanel"
+    assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="livePlaybackExtras"')

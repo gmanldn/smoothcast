@@ -324,15 +324,20 @@ const event=type=>input.dispatchEvent(new Event(type));
   assert.match($("magnetSearchStatus").textContent,/1 result found/,"progress is announced while later sources are still pending");
   const progressiveList=created.find(element=>element.className.includes("find-progress-results"));
   assert.equal(progressiveList.children.length,1);
+  const sameRow=progressiveList.children[0];
+  staleSource({results:[{id:"c".repeat(40),title:"First streamed result"}]});
+  assert.equal(progressiveList.children.length,1,"repeated source event must not duplicate a row");
+  assert.equal(progressiveList.children[0],sameRow,"do not replace a streamed row");
   const firstCopy=progressiveList.children[0].children[1].children[0];
   assert.equal(firstCopy.textContent,"Copy magnet");
   firstCopy.dispatchEvent(new Event("click"));await tick();
   assert.deepEqual(copiedMagnets,["magnet:?xt=urn:btih:"+"c".repeat(40)]);
   assert.equal(firstCopy.textContent,"Copied");
   staleSource({results:Array.from({length:50},(_,i)=>({id:i.toString(16).padStart(40,"0"),title:"Fixture "+i}))});
-  assert.equal(progressiveList.children.length,50,"all source events share one cap");
+  const budget=50-$("magnetResults").querySelectorAll(".queue-item").length;
+  assert.equal(progressiveList.children.length,budget,"previous and incoming rows share one cap");
   staleSource({results:[{id:"c".repeat(40),title:"Updated existing row"},{id:"not-a-hash",title:"Invalid"}]});
-  assert.equal(progressiveList.children.length,50);
+  assert.equal(progressiveList.children.length,budget);
   assert.equal(progressiveList.children[0]._title.textContent,"Updated existing row");
   input.value="Replacement query";event("input");
   firstCopy.dispatchEvent(new Event("click"));await tick();
@@ -622,7 +627,8 @@ assert.equal(workSummary(null),"");
 """
     subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
     assert 'box.open=groupOpen[kind]??(kind!=="related")' in html
-    assert 'workSummary(response.work)+relatedOnly' in html
+    assert 'matched+relatedOnly' in html
+    assert 'summary.textContent=workSummary(response?.work)' in html
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")

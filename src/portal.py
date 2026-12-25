@@ -108,6 +108,7 @@ import portal_sender_http
 import sender_companion_files
 import portal_uploads
 import link_acquisition
+import youtube_order
 import magnet_sources
 import shortcut_map
 import version
@@ -2598,11 +2599,17 @@ class _Handler(BaseHTTPRequestHandler):
                         if not isinstance(query, str) or not 3 <= len(query.strip()) <= 200:
                             raise link_acquisition.LinkError(400, "Enter a search of 3 to 200 characters.")
                         raise link_acquisition.LinkError(503, unavailable)
+                    if handler_name == "search_youtube" and body.get("offset"):
+                        offset = link_acquisition._search_offset(body["offset"])
+                        return (search(owner, body.get("q"), offset) if jobs is not None
+                                else search(body.get("q"), cancelled, offset=offset))
+                    options = ({"more": True} if body.get("more") is True
+                               and handler_name != "search_youtube" else {})  # #9183 keep searching
+                    if progressive:
+                        options["on_source"] = on_source
                     if jobs is not None:
-                        return (search(owner, body.get("q"), on_source=on_source)
-                                if progressive else search(owner, body.get("q")))
-                    return (search(body.get("q"), cancelled, on_source=on_source)
-                            if progressive else search(body.get("q"), cancelled))
+                        return search(owner, body.get("q"), **options)
+                    return search(body.get("q"), cancelled, **options)
 
                 if handler_name in {"search_magnets", "search_magnets_stream"}:
                     lookup = getattr(self.server, "find_lookup", None)
@@ -2613,7 +2620,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if (portal_find_watch._title_lookup_allowed(self.server)
                             and portal_find_watch.available(self.server)):
                         tmdb_search = portal_find_watch.service(self.server).search_films
-                    if catalogue_ready or tmdb_search:
+                    if (catalogue_ready or tmdb_search) and body.get("more") is not True:  # already identified
                         def live_identity(name, stopped, deadline):
                             fetch = (portal_external_identify._fetcher(provider, stopped, deadline)
                                      if catalogue_ready else None)
@@ -2643,6 +2650,7 @@ class _Handler(BaseHTTPRequestHandler):
                     seed = getattr(self.server, "youtube_metadata_seed", None)
                     if callable(seed):
                         seed(results)
+                    results = youtube_order.ranked(body.get("q"), results)
                     payload = {"results": results}
                 if cancelled():
                     raise link_acquisition.LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -3312,12 +3320,14 @@ __SC_OPEN_LOCAL__
 <input id="volume" type="range" min="0" max="100" value="0" aria-describedby="volumeHelp" title="Change the TV or speaker volume" disabled></div>
 <div class="np-levels" id="masterLevels" hidden role="group" aria-labelledby="levelsLabel"><span class="np-levels-label" id="levelsLabel">Output level</span><span class="np-levels-pair"><span class="np-levels-track"><span class="np-levels-fill" id="levelsL"></span><span class="np-levels-peak" id="levelsPeakL"></span></span><span class="np-levels-track"><span class="np-levels-fill" id="levelsR"></span><span class="np-levels-peak" id="levelsPeakR"></span></span></span><span class="np-levels-clip" id="levelsClip" hidden>Clip</span><p class="np-levels-text" id="levelsText" title="Master output level measured from the file being sent to the TV or speaker; unavailable levels are shown as unavailable, never as zero.">Metering unavailable</p></div>
 </div>
+<div id="livePlaybackExtras" role="group" aria-label="Additional playback controls">
 __SC_LOCAL_PREVIEW__
 <details id="npFine" class="help np-fine"><summary title="Soundtrack, chapters, captions, picture, fine seeking and mute controls.">Playback options</summary><div class="help-body"><div id="chapterRow" hidden><label for="chapterJump">Chapter</label><select id="chapterJump" disabled title="Jump to a chapter of the current film"></select></div><div id="audioTrackRow" hidden><label for="audioTrackJump">Soundtrack</label><select id="audioTrackJump" disabled title="Change the soundtrack on the current TV or speaker"></select></div><div class="actions np-secondary" role="group" aria-label="Fine playback controls"><button data-entry-action="true" id="seekBackTen" type="button" class="secondary" disabled aria-label="Seek back 10 seconds" title="Move playback ten seconds earlier when the TV or speaker supports seeking.">−10 s</button><button data-entry-action="true" id="seekForwardTen" type="button" class="secondary" disabled aria-label="Seek forward 10 seconds" title="Move playback ten seconds later when the TV or speaker supports seeking.">+10 s</button><button data-entry-action="true" id="toggleMute" type="button" class="secondary" disabled title="Mute or unmute the selected TV or speaker, not this browser.">Toggle mute</button><button data-entry-action="true" id="pictureOpen" type="button" class="secondary" disabled title="Adjust supported picture settings for the current film.">Picture</button></div></div></details>
 <details id="nowMore" class="help np-diagnostics np-more"><summary title="View media information, playback guidance and a link to Mesh diagnostics.">Media info &amp; help</summary><div class="help-body"><p id="nowSynopsis" class="muted" hidden></p>
 <p class="quick-links"><a id="liveDiagnosticsLink" href="#meshStreamDiagnostics">Stream activity &amp; health in Mesh</a></p>
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>
 </div></details>
+</div>
 </section>
 </div>
 </div>
@@ -3434,8 +3444,9 @@ __SC_ROOM_GLANCE__
 <p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a></div></div><div id="findResults" aria-label="House search results"></div>
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
-<ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul><div id="magnetManualSearches"><h4>Manual website searches</h4><div id="magnetSearchLinks" class="find-watch" aria-label="Manual website searches; opens another site"></div></div></section>
+<ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul>
+<button id="youtubeMore" type="button" class="secondary" hidden>More YouTube results</button></section>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section><section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section><details id="magnetManualSearches" class="help"><summary>Manual website searches</summary><div id="magnetSearchLinks" class="find-watch" aria-label="Manual website searches; opens another site"></div></details>
 <!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>
@@ -3455,6 +3466,10 @@ __SC_PEOPLE_ACCESS__
 <label class="host-setting" for="lockControls"><strong>Lock-screen controls</strong><input id="lockControls" type="checkbox" checked aria-describedby="lockControlsHelp"><span id="lockControlsHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: pause, skip and play from your phone's lock screen or headphone buttons without unlocking. Applies while this page is open.</span></label>
 <label class="host-setting" for="keepScreenOn"><strong>Keep screen on</strong><input id="keepScreenOn" type="checkbox" aria-describedby="keepScreenOnHelp"><span id="keepScreenOnHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: stops the display sleeping while this device is your remote, for example an iPad on a stand. Your browser or device may not support it.</span></label>
 <label class="host-setting" for="reduceMotion"><strong>Reduce motion</strong><input id="reduceMotion" type="checkbox" aria-describedby="reduceMotionHelp"><span id="reduceMotionHelp" class="field-hint setting-tooltip" role="tooltip">Why use it: calms the splash, level meters and playhead animation if motion is uncomfortable or distracting. It never changes what plays.</span></label>
+<h4>Playback jumps</h4>
+<label class="host-setting" for="browserJumpBack"><strong>Short rewind</strong><select id="browserJumpBack" aria-describedby="browserJumpBackHelp"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option></select><span id="browserJumpBackHelp" class="field-hint setting-tooltip" role="tooltip">Sets the short rewind button, Left arrow and media-key fallback on this browser. Why use it: replay missed dialogue or choose a larger jump for long recordings. Default: 10 seconds. Applies immediately; fixed 30-second controls and explicit OS offsets are unchanged.</span></label>
+<label class="host-setting" for="browserJumpForward"><strong>Short fast-forward</strong><select id="browserJumpForward" aria-describedby="browserJumpForwardHelp"><option value="5">5 seconds</option><option value="10" selected>10 seconds</option><option value="15">15 seconds</option><option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">60 seconds</option></select><span id="browserJumpForwardHelp" class="field-hint setting-tooltip" role="tooltip">Sets the short forward button, Right arrow and media-key fallback on this browser. Why use it: skip a brief passage or move faster through long recordings. Default: 10 seconds. Applies immediately; fixed 30-second controls and explicit OS offsets are unchanged.</span></label>
+<p id="browserJumpStatus" class="field-hint" role="status" aria-live="polite"></p>
 <p id="remoteDimHint" role="status" hidden>Your browser may still dim the screen. For an iPad on a stand, turn on Guided Access in its Settings to keep it awake.</p>
 </section>
 <section aria-labelledby="roomNameHeading"><h3 id="roomNameHeading">Shared room</h3>
