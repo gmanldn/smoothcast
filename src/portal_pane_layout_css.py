@@ -13,6 +13,10 @@ MASTHEAD_HEIGHT_CSS = r"""
 @media(max-width:760px){
  :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
 }
+/* Phones: the two header rows need 46 + 4 + 48 px, not 112 (#9626). */
+@media(max-width:560px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])),:root:has(#appBar #barNow:not([hidden])){--bar-h:100px}
+}
 """
 
 CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wordmark/version group. It may

@@ -4397,7 +4397,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         info.className="yt-info";
 
         title.textContent=result.title||"YouTube video";meta.className="muted";
-        meta.textContent=[result.channel,Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):""].filter(Boolean).join(" · ");
+        const channel=document.createElement("span"),length=document.createElement("span");
+        const lasts=Number.isFinite(result.duration)&&result.duration>0?clock(result.duration):"";
+        channel.className="yt-channel";channel.textContent=result.channel||"";
+        length.className="yt-len";length.textContent=lasts&&result.channel?" · "+lasts:lasts;
+        meta.append(channel,length);
         info.append(title,meta);
         const actions=document.createElement("div");actions.className="queue-actions";
         const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to queue";
