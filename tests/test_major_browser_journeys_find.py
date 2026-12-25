@@ -16,7 +16,7 @@ import pytest
 
 import find_extras
 import magnet_sources
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
 from store import Store
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
@@ -764,3 +764,96 @@ def test_magnet_panel_never_contains_online_metadata_even_when_no_hashes_return(
             guest.assert_clean()
     finally:
         room.close()
+
+
+def test_a_reviewed_find_from_a_fake_torznab_indexer_reaches_the_queue_request(monkeypatch, tmp_path):
+    """Real Find route, search, enrolment, transport and catalogue; only the peers are fake (#9184)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    from urllib.parse import parse_qs, urlsplit
+
+    import link_acquisition
+    from magnet_catalogue import Catalogue
+    from test_add_queue_find_controls import _click_enabled, _enable_downloads
+    import paths
+    from torznab_enrollment import Enrollment, Registry
+    from torznab_transport import LocalEndpoint
+
+    listed, unlisted = "a" * 40, "c" * 40
+    asked: list[tuple[str, dict]] = []
+    caps = (b'<caps><searching><search available="yes" supportedParams="q"/></searching>'
+            b'<categories><category id="2000" name="Movies"/><category id="4000" name="PC"/>'
+            b'</categories></caps>')
+    items = "".join(f'<item><title>Indexer words</title><link>http://127.0.0.1:1/never</link>'
+                    f'<torznab:attr name="infohash" value="{h}"/></item>' for h in (unlisted, listed))
+    feed = ('<rss xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel>'
+            f'{items}</channel></rss>').encode()
+
+    class Indexer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            url = urlsplit(self.path)
+            params = parse_qs(url.query)
+            asked.append((url.path, params))
+            body = caps if params["t"] == ["caps"] else feed
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": True, "archive_texts": False, "webtorrent": False}
+    monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: policy)
+    monkeypatch.setattr(link_acquisition, "_archive_search_results", lambda *_: [])
+    catalogue = Catalogue(tmp_path / "magnet-catalogue" / "catalogue.sqlite")
+    assert catalogue.observe("archive", [{"id": listed, "title": "Open film", "size": 42,
+                                          "license": "https://creativecommons.org/licenses/by/3.0/"}]) == 1
+    indexer = ThreadingHTTPServer(("127.0.0.1", 0), Indexer)
+    threading.Thread(target=indexer.serve_forever, daemon=True).start()
+    registry = Registry(tmp_path / "private-torznab" / "endpoints.json")
+    registry.replace((Enrollment(LocalEndpoint("prowlarr", "7", indexer.server_address[1], "x" * 32), True),))
+
+    class TorznabProvider(FixtureProvider):
+        def search_magnets(self, value, cancelled, on_source=None) -> list[dict]:
+            # No retained lane is passed, so a shown row can only be the indexer's corroboration.
+            return link_acquisition._archive_search_command(
+                "launcher", "curl", value, cancelled, policy=policy, on_source=on_source,
+                indexer_registry=registry)
+
+    room = Room([])
+    room.server.link_readiness_provider = TorznabProvider()
+    room.server.library_search_stream = lambda text, limit: iter(
+        [("results", {"groups": [], "pending_origins": []}), ("done", {})])
+    queued: list[dict] = []
+    try:
+        with chromium() as browser:
+            ann = Guest(browser, room, "Ann", (1180, 900))
+
+            def accept(route):
+                if route.request.method != "POST":
+                    return route.fallback()
+                queued.append(route.request.post_data_json)
+                route.fulfill(content_type="application/json", body='{"message": "Download requested."}')
+
+            ann.page.route(re.compile(r".*/api/link-jobs$"), accept)
+            ann.open("findPanel")
+            _enable_downloads(ann.page)  # before rendering: a row drawn without a worker stays disabled
+            ann.page.locator("#findInput").fill("open film")
+            ann.page.locator("#magnetSearch").click()
+            row = ann.page.locator("#magnetResults .queue-item").filter(has_text="Open film")
+            row.wait_for(state="attached", timeout=8000)
+            button = row.locator(".queue-actions button.tiny:not(.secondary)")
+            _click_enabled(button)
+            wait_until(lambda: queued, "the queue request", pump=ann.page)
+            assert [job["url"] for job in queued] == ["magnet:?xt=urn:btih:" + listed]
+            assert "Indexer words" not in ann.page.locator("#magnetResults").inner_text()
+            searches = [params for _, params in asked if params["t"] == ["search"]]
+            assert {path for path, _ in asked} == {"/7/api"}
+            assert searches[0]["q"] == ["open film"] and searches[0]["cat"] == ["2000"]
+            ann.assert_clean()
+    finally:
+        room.close()
+        indexer.shutdown()
+        indexer.server_close()
