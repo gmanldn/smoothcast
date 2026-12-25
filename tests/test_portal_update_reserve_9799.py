@@ -40,7 +40,7 @@ def test_joining_the_room_holds_the_update_controls_place_in_node():
                     reason="browser journey: set SMOOTHCAST_BROWSER_SMOKE=1")
 @pytest.mark.parametrize("width,height", [(390, 100), (700, 112), (900, 112)])
 def test_browser_header_does_not_grow_when_the_update_answer_lands(width, height):
-    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
+    api = pytest.importorskip("playwright.sync_api")
     from test_portal import PortalRig
 
     rig = PortalRig()
@@ -49,10 +49,10 @@ def test_browser_header_does_not_grow_when_the_update_answer_lands(width, height
         {"state": "STOPPED", "active": False, "queue": []} if action == "status" else "accepted")
     origin = f"http://{rig.host}"
     try:
-        with sync_playwright() as pw:
+        with api.sync_playwright() as pw:
             try:
                 browser = pw.chromium.launch(headless=True, args=["--disable-background-networking"])
-            except Exception as exc:  # noqa: BLE001
+            except api.Error as exc:
                 pytest.skip(f"Chromium is not installed: {exc}")
             page = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block").new_page()
             held = []
