@@ -364,6 +364,59 @@ def test_a_busy_slot_asks_to_be_tried_again_without_blaming_a_source(archive):
     assert "unavailable" not in found.harvest["sources"].values()
 
 
+def test_a_page_size_which_fitted_is_where_the_next_search_of_those_words_starts(archive, monkeypatch):
+    archive.items = Archive(media=40).items
+    asked = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **_):
+        if "advancedsearch" in url:
+            rows = int(parse_qs(urlsplit(url).query)["rows"][0])
+            asked.append(rows)
+            if rows > 5:
+                raise links.OversizedResponse("too big")
+            monkeypatch.setattr(links, "ARCHIVE_PAGE_SIZE", rows)
+        try:
+            return archive.fetch(launcher, curl, url, limit, cancelled, deadline)
+        finally:
+            monkeypatch.setattr(links, "ARCHIVE_PAGE_SIZE", 30)
+
+    monkeypatch.setattr(links, "_archive_fetch", fetch)
+
+    def search():
+        asked.clear()
+        magnet_harvest.first_listing(links, "l", "c", "night", lambda: False, time.monotonic() + 20,
+                                     reserve=7.0, pages=1)
+        return asked[0]
+
+    assert search() == 30 and search() == 5
+    magnet_harvest.clear()
+    assert search() == 30
+
+
+def test_title_matches_are_listed_first_and_wider_words_are_left_to_later_passes(archive):
+    archive.items = Archive(media=3).items
+
+    first = links._archive_search_results("l", "c", "night", lambda: False, time.monotonic() + 20)
+
+    listings = [parse_qs(urlsplit(u).query)["q"][0] for u in archive.reads if "advancedsearch" in u]
+    assert len(first) == 3 and first.partial_sources == ("archive",)
+    assert len(listings) == 1 and "creator:" not in listings[0]
+
+
+def test_a_slow_last_read_does_not_throw_away_the_rows_already_verified(monkeypatch):
+    def slow(launcher, curl, text, cancelled, deadline):
+        while (left := deadline - time.monotonic()) > 0:  # reads right up to its own limit
+            time.sleep(min(left, .05))
+        return [{"id": "a" * 40, "title": "night"}]
+
+    monkeypatch.setattr(links, "SEARCH_SECONDS", 2)
+    found = links._archive_search_command(
+        "l", "c", "night", lambda: False,
+        adapters={name: slow for name in ("webtorrent", "archive", "archive_texts")})
+
+    assert [row["id"] for row in found] == ["a" * 40] and not found.unavailable_sources
+
+
 @pytest.mark.parametrize("complete", [True, False])
 def test_further_passes_still_ask_the_indexers_after_a_source_runs_out(archive, monkeypatch, complete):
     archive.items = Archive(media=40).items
@@ -396,3 +449,23 @@ def test_an_unreadable_indexer_list_stays_visible_on_a_further_pass(archive, mon
     monkeypatch.setattr(links.torznab_enrollment, "Registry", Unreadable)
 
     assert keep_searching(archive, passes=1).indexer_coverage == "unavailable"
+
+
+def test_slow_torrent_reads_end_the_first_answer_early_and_partial(archive, monkeypatch):
+    archive.items = Archive(media=12).items
+    clock = [1000.0]
+    monkeypatch.setattr(links.time, "monotonic", lambda: clock[0])
+    fetch = links._archive_fetch
+
+    def slow(*args, **kwargs):
+        data = fetch(*args, **kwargs)
+        if "advancedsearch" not in args[2]:
+            clock[0] += 4
+        return data
+
+    monkeypatch.setattr(links, "_archive_fetch", slow)
+
+    first = links._archive_search_results("l", "c", "night", lambda: False, clock[0] + 20)
+
+    assert len(first) == 4 and first.partial_sources == ("archive",)
+    assert clock[0] == 1016  # no read starts in the last fifth

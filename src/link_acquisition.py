@@ -82,6 +82,7 @@ SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten 
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 EXACT_OUTPUT_LIMIT = 4 * 1024 * 1024  # one full record lists ~160 caption tracks (#9530)
 SEARCH_SECONDS = 20
+SEARCH_SETTLE_SECONDS = 0.5
 _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
@@ -1089,6 +1090,8 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
                             deadline: float) -> list[dict]:
     if not _archive_query_params(text):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_METADATA_RESERVE, pages=ARCHIVE_MAX_PAGES)
@@ -1100,6 +1103,9 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
@@ -1142,6 +1148,8 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
     """
     if not _archive_query_params(text, texts=True):
         return []
+    # Reads stop starting in the last fifth: a partial answer beats the source limit.
+    last_fifth = (deadline - time.monotonic()) / 5
     rows, partial, failure = magnet_harvest.first_listing(
         sys.modules[__name__], launcher, curl, text, cancelled, deadline,
         reserve=ARCHIVE_TEXT_METADATA_RESERVE, pages=ARCHIVE_TEXT_MAX_PAGES, texts=True)
@@ -1153,6 +1161,9 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
             failure = LinkError(504, "Archive book search timed out before all candidates could be checked.")
+            break
+        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
+            partial = True
             break
         ident = quote(candidate["archive_id"], safe="")
         url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
@@ -1214,7 +1225,9 @@ def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
                 continue
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            limit = min(deadline, time.monotonic() + budget)
+            # A worker must finish before the coordinator stops waiting, or the
+            # rows it verified are thrown away as a timeout.
+            limit = min(deadline - SEARCH_SETTLE_SECONDS, time.monotonic() + budget)
 
             def work(worker_scope, search=search, limit=limit):
                 # Runtime returns results, not exceptions; preserve typed provider
@@ -1827,6 +1840,8 @@ class CommandProvider:
         if (not found.unavailable_sources and not found.partial_sources
                 and found.indexer_coverage in (None, "complete")):
             _MAGNET_CACHE.put(key, found)
+        else:  # never replayed for a query; submit still needs the listed title and size
+            _MAGNET_CACHE.put(("rows", *key), found)
         self._warm_public_catalogue(policy)
         return found
 
