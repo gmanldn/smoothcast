@@ -112,6 +112,23 @@ class HeldEndMixin:
         """A status that settles a held short clip may never be pushed: keep reading."""
         return self._item is not None and self._short_since is not None
 
+    def _up_next(self, info: dict | None, identity: tuple | None, state: str) -> bool:
+        """The app moved on by itself as our video ended: the queue decides instead.
+        Anything started mid-video, in another app or another app session is a person's.
+        Another video needs our end to be closer still (``Playhead.ran_out``)."""
+        if (info or {}).get("app_id") != native_youtube.APP:
+            return False
+        if identity is not None:
+            mine = self._youtube_session
+            if identity[1] != mine[1]:
+                return False
+            if identity[0] != mine[0]:  # a short clip may show no IDLE before it
+                return self._head.ran_out() or self._head.played_out()
+            return self._head.ended()
+        if not self._head.ended():
+            return False
+        return state == "IDLE" and str((info or {}).get("idle_reason") or "").upper() in ("", "FINISHED", "INTERRUPTED")
+
     def _short_end(self, video: str, identity: tuple | None, info: dict,
                    state: str) -> tuple:
         """A finished short clip of unknown length is an advert or the whole video (#9710).
