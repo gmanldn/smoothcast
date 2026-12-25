@@ -5,7 +5,7 @@ import shutil
 
 import pytest
 
-from test_find_portal import _run_find
+from test_find_portal import _check_find
 
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 
@@ -31,7 +31,7 @@ const start=async q=>{input.value=q;search.listeners.click[0]();await settle()};
 
 def _check_page(body: str) -> None:
     head, tail = PRELUDE.split("//CASE")
-    _run_find(head + body + tail)
+    _check_find(head + body + tail)
 
 
 def test_a_second_401_for_the_same_search_is_shown_not_retried_forever():
