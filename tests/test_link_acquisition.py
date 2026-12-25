@@ -1193,7 +1193,7 @@ def test_archive_search_checks_fallback_candidates_after_failures(monkeypatch):
     assert len(calls) == 1 + acquisition.ARCHIVE_CANDIDATE_LIMIT
 
 
-@pytest.mark.parametrize("status", [502, 504])
+@pytest.mark.parametrize("status", [502, 503])
 def test_archive_search_reports_provider_failure_instead_of_empty(monkeypatch, status):
     def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
         if "advancedsearch" in url:
@@ -1204,6 +1204,29 @@ def test_archive_search_reports_provider_failure_instead_of_empty(monkeypatch, s
     with pytest.raises(acquisition.LinkError) as exc:
         acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False)
     assert exc.value.status == status
+
+
+def test_slow_torrent_reads_answer_partial_without_cooling_the_source(monkeypatch):
+    recorded = []
+
+    class Recording:
+        def ready(self, _provider):
+            return True
+
+        def record(self, provider, *, success):
+            recorded.append((provider, success))
+
+    def fetch(_launcher, _curl, url, _limit, _cancelled, _deadline):
+        if "advancedsearch" in url:
+            return _archive_search_rows(2)
+        raise acquisition.LinkError(504, "Archive search timed out.")
+
+    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
+    found = acquisition._archive_search_command("launcher", "curl", "Open film", lambda: False, Recording())
+
+    assert not found and not found.unavailable_sources
+    assert "archive" in found.partial_sources
+    assert ("archive", True) in recorded and all(success for _, success in recorded)
 
 
 def test_archive_search_reports_cooling_sources_instead_of_empty(monkeypatch):

@@ -1131,7 +1131,7 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
-            failure = LinkError(504, "Archive search timed out before all candidates could be checked.")
+            partial = True
             break
         if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
             partial = True
@@ -1146,7 +1146,10 @@ def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
-            failure = exc
+            if exc.status == 504:
+                partial = True  # listed but slow to read: not an outage, no cooldown
+            else:
+                failure = exc
             continue
         try:
             row = archive_torrent_result(candidate, data)
@@ -1189,7 +1192,7 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if deadline - time.monotonic() < 1:
-            failure = LinkError(504, "Archive book search timed out before all candidates could be checked.")
+            partial = True
             break
         if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
             partial = True
@@ -1204,7 +1207,10 @@ def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled
         except LinkError as exc:
             if exc.status not in (502, 503, 504):
                 raise
-            failure = exc
+            if exc.status == 504:
+                partial = True  # listed but slow to read: not an outage, no cooldown
+            else:
+                failure = exc
             continue
         try:
             row = archive_text_result(candidate, data)
