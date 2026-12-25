@@ -45,13 +45,20 @@ PORT_RANGE = (20000, 32000)
 _handed_out: set[int] = set()  # a daemon binds late: a second probe would still find it free
 
 
+_PORT_SLOTS = 64
+
+
 def _port_slice() -> range:
     """This pytest-xdist worker's share of PORT_RANGE, so two workers never pick one port."""
-    workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
-    worker = int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
+    name = os.environ.get("PYTEST_XDIST_WORKER")
+    if not name:
+        return range(*PORT_RANGE)
+    # A replacement for a crashed worker is numbered past the worker count (gw4 of 4),
+    # so the slots are fixed; numbers wrap only after _PORT_SLOTS of them.
     low, high = PORT_RANGE
-    size = (high - low) // workers
-    return range(low + worker * size, low + (worker + 1) * size)
+    size = (high - low) // _PORT_SLOTS
+    start = low + int(name.removeprefix("gw")) % _PORT_SLOTS * size
+    return range(start, start + size)
 
 
 def free_port() -> int:
