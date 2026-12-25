@@ -22,6 +22,7 @@ def _walking_provider(monkeypatch, ranking):
 
     def launch(command, stdout=None, **kwargs):
         commands.append(command[-1])
+        assert "--playlist-items" not in command
         depth = int(command[-1].split(":")[0].removeprefix("ytsearch"))
         stdout.write(_walk(*ranking(depth)))
         return NS(poll=lambda: 0, returncode=0)
@@ -42,6 +43,14 @@ def _walk(numbers, live=()) -> bytes:
                       for n in numbers)
 
 
+def test_later_page_walks_deeper_and_emits_only_its_own_rows(monkeypatch):
+    page, commands = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
+    assert page(0) == (list(range(1, 11)), True)
+    assert page(20) == (list(range(21, 31)), True)
+    assert page(30) == (list(range(31, 41)), True)
+    assert commands == ["ytsearch30:song", "ytsearch60:song"]
+
+
 def test_a_reranked_deeper_search_neither_repeats_nor_skips_rows(monkeypatch):
     def ranking(depth):  # every deeper search promotes newcomers above rows already shown
         head = list(range(1, depth + 1))
@@ -57,7 +66,7 @@ def test_a_reranked_deeper_search_neither_repeats_nor_skips_rows(monkeypatch):
     assert page(90)[1] is False
 
 
-def test_filtered_rows_are_made_up_from_later_ranks_without_gaps(monkeypatch):
+def test_filtered_rows_are_made_up_from_later_ranks_without_repeats_or_gaps(monkeypatch):
     page, _ = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), range(1, 11)))
     assert page(0) == (list(range(11, 21)), True)
     assert page(10) == (list(range(21, 31)), True)
@@ -70,12 +79,19 @@ def test_batches_that_are_all_live_say_more_until_videos_appear(monkeypatch):
     assert sum(later, [])[:10] == list(range(51, 61))
 
 
-def test_more_stops_at_the_end_of_youtubes_ranking(monkeypatch):
+def test_more_stops_at_the_end_of_youtubes_ranking_and_at_the_depth_cap(monkeypatch):
     page, commands = _walking_provider(
         monkeypatch, lambda depth: (range(1, 13), ()))
     assert page(0) == (list(range(1, 11)), True)
     assert page(10) == ([11, 12], False)
     assert commands == ["ytsearch30:song"]
+    short, _ = _walking_provider(monkeypatch, lambda depth: (range(1, 11), range(1, 8)))
+    assert short(0) == ([8, 9, 10], False)
+    empty, _ = _walking_provider(monkeypatch, lambda depth: (range(1, 11), range(1, 11)))
+    assert empty(0) == ([], False)
+    deep, asked = _walking_provider(monkeypatch, lambda depth: (range(1, depth + 1), ()))
+    assert deep(90) == (list(range(91, 101)), False)
+    assert asked == ["ytsearch100:song"]
 
 
 @pytest.mark.parametrize("offset", [-10, 5, 100, "10", True, 10.0])
