@@ -37,7 +37,8 @@ class StreamClock:
             self._speed = speed if math.isfinite(speed) and speed > 0 else 1.0
             self._display_base, self._display_at = offset, time.monotonic()
             self._display_state, self._sample = ("PLAYING" if confirmed else "BUFFERING"), None
-            self._capture: tuple[object, float, str] | None = None
+            self._capture: tuple[object, float | None, str] | None = None
+            self._confirmed_state = self._display_state  # newest report or acknowledged command
             self._provider, self._known, self._doubtful = False, None, False
 
     def clear(self) -> None:
@@ -47,6 +48,7 @@ class StreamClock:
             self._display_base, self._display_at = None, time.monotonic()
             self._display_state, self._sample = "IDLE", None
             self._capture = None
+            self._confirmed_state = "IDLE"
             self._provider, self._known, self._doubtful = False, None, False
 
     def native_player(self) -> None:
@@ -119,18 +121,20 @@ class StreamClock:
             if self._advert((info or {}).get("duration"), seconds):
                 self._set_display_state("BUFFERING")  # the video is not advancing
                 return
-            if seconds is None:
-                self._set_display_state(state)
-                return
             stamp = (info or {}).get("status_stamp")
             if stamp is not None:
                 # A cached status delivered again (a volume change republishes it)
-                # says nothing new, so it cannot move a later acknowledged place.
+                # says nothing new, so it cannot undo a later acknowledged command.
+                # It may still end the BUFFERING shown while status was missing.
                 capture = (stamp, seconds, state)
                 if capture == self._capture:
-                    self._set_display_state(state)
+                    self._set_display_state(self._confirmed_state)
                     return
                 self._capture = capture
+            self._confirmed_state = state
+            if seconds is None:
+                self._set_display_state(state)
+                return
             position = playback_state.absolute_encoded_position(
                 self._offset, seconds, self._duration or 0.0, speed=self._speed)
             if position is not None:
@@ -170,6 +174,8 @@ class StreamClock:
             if self._display_base is None:
                 return
             self._set_display_state(state)
+            if state in ("PLAYING", "PAUSED"):  # a seek may pass BUFFERING through
+                self._confirmed_state = state
             position = _valid_source_seconds(position)
             if position is not None:
                 # A native player's unconfirmed length may be an advert's: never clamp to it.
