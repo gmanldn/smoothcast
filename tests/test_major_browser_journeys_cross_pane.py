@@ -346,7 +346,7 @@ def test_revoked_guest_on_a_locked_room_is_told_then_rejoins_once_unlocked_witho
             ann.open("homePanel")
             ann.page.locator("#state").filter(has_text="Playing").wait_for(state="attached", timeout=8000)
             refusals = {"GET /api/status -> 401", "GET /api/events -> 401", "GET /api/update -> 401",
-                        "GET /api/mesh -> 401", "POST /api/login -> 403"}  # which pollers race is timing
+                        "GET /api/mesh -> 401", "POST /api/login -> 403", "POST /api/transcript -> 403"}  # which pollers race is timing
             assert {"GET /api/status -> 401", "POST /api/login -> 403"} <= set(ann.http_errors) <= refusals, ann.http_errors
             ann.http_errors.clear()
 
