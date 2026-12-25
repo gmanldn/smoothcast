@@ -29,7 +29,7 @@ class Receiver(FakeReceiver):
     def taken_over(self):
         return self.taken
 
-    def end_youtube(self):
+    def end_youtube(self, *_):
         self.closed += 1
 
 

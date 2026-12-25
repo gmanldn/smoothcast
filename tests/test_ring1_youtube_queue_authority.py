@@ -10,6 +10,7 @@ import headless_owner
 import headless_portal
 import native_youtube as yt
 import receiver_watch as rw
+import youtube_playhead
 from test_ring1_native_youtube import ITEM, OTHER, NativeReceiver, Status, status
 
 SECOND = "sc-youtube:" + "B" * 11
@@ -49,7 +50,7 @@ class Room:
     def __init__(self, items, autonext, length=FILM):
         self.receiver, self.statuses = NativeReceiver(), []
         self.ended = []
-        self.receiver.end_youtube = lambda: self.ended.append(True)
+        self.receiver.end_youtube = lambda *_: self.ended.append(True)
         self.owner = headless_owner.HeadlessOwner(
             port=self.receiver, settings=lambda: {"autonext": autonext},
             status=lambda cb: self.statuses.append(NotingStatus(cb)) or self.statuses[-1])
@@ -195,7 +196,7 @@ def test_late_status_of_the_previous_video_does_not_disturb_the_next():
 
 def test_playhead_projects_sparse_status_and_ignores_redelivery():
     now = [0.0]
-    head = yt.Playhead(clock=lambda: now[0])
+    head = youtube_playhead.Playhead(clock=lambda: now[0])
     head.note(FILM)
     head.observe(at(0, status_stamp=1.0))
     now[0] = 595.0
@@ -223,6 +224,49 @@ def test_cast_port_closes_only_our_youtube_app_session(monkeypatch, info, closed
     port._youtube_session = yt.session(status())
     monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: info)
     assert port.end_youtube() is closed and bool(quits) is closed
+    # Once our video ran out, another one in our app session is the app's up-next.
+    up_next = bool(info and info.get("receiver_session_id") == "receiver-1" and info.get("content_id"))
+    assert port.end_youtube(up_next=True) is (closed or up_next)
+
+
+def real_close(room, monkeypatch, shows):
+    """Give the room the cast port's own end_youtube over a TV that shows ``shows``."""
+    port = cast_receiver_port.CastReceiverPort("127.0.0.1:8009")
+    quits = []
+    port._cast = type("Cast", (), {"quit_app": lambda _self: quits.append(1)})()
+    port._youtube_session = yt.session(status())
+    monkeypatch.setattr(port, "_own_backend", lambda _: lambda *a, **k: shows)
+    room.receiver.end_youtube = port.end_youtube
+    return quits
+
+
+@pytest.mark.parametrize("samples", [
+    [*NEAR_END, pick()],
+    [*NEAR_END, status("BUFFERING", video=OTHER, media=2)],
+    [*NEAR_END, at(600, state="IDLE", idle_reason="FINISHED")],
+], ids=["watch sees autoplay", "autoplay buffering", "autoplay already on the TV at the close"])
+def test_an_empty_queue_stops_the_autoplay_video_on_the_tv(monkeypatch, samples):
+    room = Room([ITEM], False)
+    quits = real_close(room, monkeypatch, pick())
+    room.feed(*samples)
+    assert room.playing is None and quits == [1]
+
+
+@pytest.mark.parametrize("samples, shows", [
+    ([at(1), at(592), pick()], pick()),
+    ([at(1), at(595, state="PAUSED"), pick()], pick()),
+    ([at(1), at(592), at(600, state="IDLE", idle_reason="FINISHED")], None),
+    ([*NEAR_END, at(600, state="IDLE", idle_reason="FINISHED")], {"app_id": yt.APP, "player_state": "PLAYING",
+                                                           "receiver_session_id": "receiver-1"}),
+    ([at(1), at(592), at(600, state="IDLE", idle_reason="FINISHED")], pick()),
+    ([*NEAR_END, pick()], pick(receiver="receiver-2")),
+], ids=["picked outside the window", "picked while paused", "tv unreadable", "unidentified playback",
+        "our end was outside the window", "another app session"])
+def test_an_empty_queue_leaves_what_it_cannot_call_autoplay(monkeypatch, samples, shows):
+    room = Room([ITEM], False)
+    quits = real_close(room, monkeypatch, shows)
+    room.feed(*samples)
+    assert not quits
 
 
 def test_room_status_hands_the_catalogue_length_to_the_watch():

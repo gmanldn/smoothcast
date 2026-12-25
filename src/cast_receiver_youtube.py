@@ -44,9 +44,10 @@ class CastReceiverYouTubeMixin:
 
     _youtube_attempt: str | None = None  # sent to the TV, not yet confirmed
 
-    def end_youtube(self) -> bool:
+    def end_youtube(self, up_next: bool = False) -> bool:
         """Nothing more will play: close the app before its up-next does. Never while it
-        shows, or may be playing, a video we did not send it."""
+        shows, or may be playing, a video we did not send it, unless ours had just run out
+        (``up_next``): then that video is the app's autoplay."""
         session = self._youtube_session or self._left_youtube
         if session is None:
             return False
@@ -56,7 +57,7 @@ class CastReceiverYouTubeMixin:
                     or info.get("receiver_session_id") != session[1]):
                 return False  # another app or app session is someone else's
             shown = native_youtube.shown_video(info)
-            if (shown not in (session[0], self._youtube_attempt) if shown
+            if (not up_next and shown not in (session[0], self._youtube_attempt) if shown
                     else info.get("player_state") in native_youtube.PLAYING | {"BUFFERING"}):
                 return False
             self._cast.quit_app()
