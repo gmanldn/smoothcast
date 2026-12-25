@@ -3,8 +3,9 @@
 The caller owns the enrolled endpoint, credentials and qualified transport.
 Index responses are untrusted observations, never licence or download authority.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
+import threading
 import time
 from xml.etree import ElementTree
 
@@ -15,12 +16,39 @@ PAGE_SIZE = 50    # what is asked for
 MAX_ITEMS = 100   # what is accepted: real Prowlarr ignores the asked size and sends its own page
 MAX_PAGES = 3
 _HASH = re.compile(r"[0-9a-fA-F]{40}")
+BACKOFF_SECONDS, MAX_BACKOFF_SECONDS = 30, 900
+MAX_RETRY_AFTER_SECONDS = 3600
+# Per enrolled endpoint: (failures in a row, monotonic time before which it is left alone).
+# Memory only; a changed key or port is a new endpoint and starts clean.
+_cooling: dict = {}
+_cooling_lock = threading.Lock()
+
+
+def _note(endpoint, fault, now):
+    """Record one answered (``fault`` None) or failed (the peer's Retry-After) request."""
+    with _cooling_lock:
+        if fault is None:
+            _cooling.pop(endpoint, None)
+            return
+        failures = min(8, _cooling.get(endpoint, (0, 0))[0] + 1)
+        delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
+                    min(MAX_RETRY_AFTER_SECONDS, fault))
+        _cooling[endpoint] = failures, now + delay
+
+
+def _rested(endpoints, now):
+    """The endpoints which may be asked now; forgets those no longer enrolled."""
+    with _cooling_lock:
+        for stale in set(_cooling) - set(endpoints):
+            del _cooling[stale]
+        return tuple(e for e in endpoints if now >= _cooling.get(e, (0, 0))[1])
 
 
 @dataclass(frozen=True)
 class SearchResult:
     hashes: tuple[str, ...]
     complete: bool
+    fault: int | None = field(default=None, compare=False)  # Retry-After seconds of a failure
 
 
 def parse_page(raw: bytes, offset: int) -> tuple[tuple[str, ...], bool]:
@@ -84,20 +112,28 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
     import torznab_caps
     try:
         caps = torznab_caps.parse(fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, deadline))
-    except (OSError, ValueError):
-        return SearchResult((), False)
+    except (OSError, ValueError) as exc:
+        # Running out of our own time share is not the indexer's failure.
+        fault = None if stopped() else getattr(exc, "retry_after", 0)
+        return SearchResult((), False, fault)
     if not caps.supports("search", "q") or stopped():
         return SearchResult((), False)
     found = {}
     complete = False
+    fault = None
     for page in range(MAX_PAGES):
         if stopped():
             break
         offset = page * PAGE_SIZE
         params = {"t": "search", "q": query.strip(), "limit": str(PAGE_SIZE), "offset": str(offset)}
+        if caps.categories:  # narrows the pages to media; never authority
+            params["cat"] = ",".join(map(str, caps.categories))
         try:
             hashes, page_complete = parse_page(fetch(params, MAX_BYTES, stopped, deadline), offset)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            # Our own budget never counts; past page one only a refusal to serve does.
+            if not stopped() and (page == 0 or getattr(exc, "status", 0) in (429, 503)):
+                fault = getattr(exc, "retry_after", 0)
             break
         if stopped():
             break
@@ -109,7 +145,7 @@ def search(query, fetch, approved, cancelled, deadline, *, clock=time.monotonic)
             break
     if cancelled():
         return SearchResult((), False)
-    return SearchResult(tuple(found), complete and not stopped())
+    return SearchResult(tuple(found), complete and not stopped(), fault)
 
 
 @dataclass(frozen=True)
@@ -117,6 +153,7 @@ class ReviewedResult:
     rows: tuple[dict, ...]
     attempted: bool
     complete: bool
+    fault: int | None = field(default=None, compare=False)
 
 
 def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled, deadline,
@@ -160,6 +197,7 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     approved = {row["id"] for row in candidates if row.get("provider") in providers}
     if not approved:
         return empty
+    fault = None
     try:
         # Reserve time for the mandatory second canonical read. Otherwise a
         # later page timing out consumes the entire budget and discards even
@@ -169,21 +207,22 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
             return empty
         network_deadline = deadline - min(0.5, remaining / 4)
         result = search(query, endpoint.fetch, approved, cancelled, network_deadline, clock=clock)
+        fault = result.fault
         if stopped() or read_policy() != policy:
-            return ReviewedResult((), True, False)
+            return ReviewedResult((), True, False, fault)
         # Read the same canonical authority again: an index reply must not
         # resurrect a removed/changed record or a now-disabled publisher.
         current = {row["id"]: row for row in
                    catalogue.search(query, providers=providers, limit=100)
                    if row.get("provider") in providers}
         if stopped() or read_policy() != policy:
-            return ReviewedResult((), True, False)
+            return ReviewedResult((), True, False, fault)
     except (OSError, sqlite3.Error, ValueError):
-        return ReviewedResult((), True, False)
+        return ReviewedResult((), True, False, fault)
     rows = tuple(current[digest] for digest in result.hashes if digest in current)
     complete = (result.complete and len(candidates) < 100 and len(current) < 100
                 and approved == set(current) and len(rows) <= limit)
-    return ReviewedResult(rows[:limit], True, complete)
+    return ReviewedResult(rows[:limit], True, complete, fault)
 
 
 def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_policy, cancelled, deadline,
@@ -206,16 +245,19 @@ def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_polic
         return ReviewedResult((), False, False)
     rows = {}
     attempted = False
-    complete = True
-    for index, endpoint in enumerate(endpoints):
+    ready = _rested(endpoints, clock())
+    complete = len(ready) == len(endpoints)  # a cooling indexer was not asked
+    for index, endpoint in enumerate(ready):
         if stopped() or not unchanged():
             return ReviewedResult((), attempted, False)
         # Reserve a fair share for the remaining endpoints even on a slow peer.
         now = clock()
-        budget = now + max(0.0, deadline - now) / (len(endpoints) - index)
+        budget = now + max(0.0, deadline - now) / (len(ready) - index)
         result = search_reviewed_catalogue(
             query, endpoint, catalogue, read_policy,
             lambda: cancelled() or not unchanged(), budget, clock=clock)
+        if result.attempted and not cancelled() and unchanged():
+            _note(endpoint, result.fault, clock())
         attempted |= result.attempted
         complete &= result.complete
         for row in result.rows:

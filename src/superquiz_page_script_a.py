@@ -394,6 +394,7 @@ const sourceSheet = () => {
   sheet("Question sources",
     h("p", {class: "muted", text: "SuperQuiz tops up from free public quiz sources while you play. Only the question request leaves this network; nothing about you or your library is sent."}),
     sources.forced_off ? h("div", {class: "banner warn", text: "Live sources are switched off for this computer by its owner."})
+      : sources.can_switch === false ? h("p", {class: "muted small", text: "Only the computer running SmoothCast can switch live sources on or off."})
       : toggle("Live sources", "Fetch new questions from the internet", sources.online, async (on) => {
         try { sources = await api("POST", "/sources", {online: on}); paintLive(); paint(); describe(); } catch (error) { toast(error.message); }
       }),

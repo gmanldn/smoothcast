@@ -265,6 +265,8 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         if youtube.get("duration"):
             self.owner.note_length(item, youtube["duration"])
         confirmed = self.owner.playback_duration(item) if active else 0.0
+        if confirmed > 0:  # the queue row shows the length Now Playing shows
+            self.queue_durations[item] = confirmed
         queue = self._portal_queue_status()
         name = getattr(self, "_portal_queue_display_names", {}).get(item)
         loaded = self.owner.preview_media(item) if active else None
@@ -345,7 +347,7 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)
-        if active and external is None and not starting:
+        if active and external is None:
             doc.update(self._subtitle_status(item))
         self._publish_preview(doc, room["item"] if active else None)
         return doc

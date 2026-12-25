@@ -406,3 +406,16 @@ def test_a_publish_with_no_page_open_ends_the_transcript_of_a_stopped_film():
     assert stopped == []
     served._publish_portal_status()
     assert stopped == [{"discard": True}]
+
+
+def test_queue_row_shows_the_length_now_playing_shows(tmp_path):
+    """A queued upload with no probed length must not read "Unknown" once the TV reports one."""
+    from test_headless_owner import FakeReceiver
+
+    port = FakeReceiver()
+    port.duration_for = lambda _media: 600.0
+    h = hp.HeadlessPortalHost(headless_owner.HeadlessOwner(port=port), cfg={}, save=lambda cfg: None)
+    h._enqueue([str(tmp_path / "a.wav")])
+    h._portal_queue_action("queue_play", {"id": h._portal_queue_status()[0]["id"]})
+    status = h.status()
+    assert status["duration"] == 600.0 == status["queue"][0]["duration"]

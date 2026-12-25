@@ -9,6 +9,8 @@ from xml.etree import ElementTree
 MAX_BYTES = 128 * 1024
 MAX_ELEMENTS = 2048
 MAX_CATEGORIES = 200   # shown to the owner; the rest are only counted
+# Film, audio, TV, books and "other": never console, PC software or adult (Refs #9184).
+MEDIA_CATEGORIES = (2000, 3000, 5000, 7000, 8000)
 _MODES = ("search", "tv-search", "movie-search", "audio-search", "book-search")
 _PARAMETERS = frozenset(("q", "imdbid", "tmdbid", "tvdbid", "rid", "season", "ep", "artist", "album", "author", "title"))
 
@@ -16,6 +18,7 @@ _PARAMETERS = frozenset(("q", "imdbid", "tmdbid", "tvdbid", "rid", "season", "ep
 @dataclass(frozen=True)
 class Capabilities:
     modes: tuple[tuple[str, frozenset[str]], ...]
+    categories: tuple[int, ...] = ()  # advertised media categories only, in fixed order
 
     def supports(self, mode: str, *parameters: str) -> bool:
         return any(name == mode and set(parameters) <= supported
@@ -55,7 +58,8 @@ def _modes(root) -> Capabilities:
             continue
         params = frozenset(p.strip() for p in nodes[0].get("supportedParams", "").split(","))
         modes.append((mode, params & _PARAMETERS))
-    return Capabilities(tuple(modes))
+    advertised = {_count(node.get("id")) for node in root.findall("categories/category")}
+    return Capabilities(tuple(modes), tuple(n for n in MEDIA_CATEGORIES if n in advertised))
 
 
 def _label(value: object, most: int = 60) -> str:
@@ -82,7 +86,7 @@ def describe(raw: bytes) -> dict:
     caps = _modes(root)
     server = root.find("server")
     limits = root.find("limits")
-    categories = []
+    categories: list[dict] = []
     total = 0
     for node in root.findall("categories/category"):
         total += 1

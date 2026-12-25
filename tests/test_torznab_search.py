@@ -291,3 +291,148 @@ def test_late_page_preserves_only_still_authorised_earlier_results(monkeypatch, 
         assert reads == [0.0, 9.5]
     else:
         assert result == ReviewedResult((), True, False)
+
+
+@pytest.mark.parametrize("advertised,sent", [
+    ((1000, 2000, 4000, 6000, 8000, 100001), "2000,8000"), ((4000, 6000), None), ((), None)])
+def test_search_asks_only_for_advertised_media_categories(advertised, sent):
+    from torznab_transport import LocalEndpoint
+
+    nodes = "".join(f'<category id="{number}" name="x"/>' for number in advertised)
+    caps = CAPS.replace(b"<caps>", f"<caps><categories>{nodes}</categories>".encode())
+    endpoint = LocalEndpoint("prowlarr", "7", 9696, "x" * 32)
+    asked = []
+
+    def fetch(params, *args):
+        if params["t"] == "caps":
+            return caps
+        endpoint._target(params)  # the real transport accepts what search sends
+        asked.append(params.get("cat"))
+        return feed([item(A)])
+
+    assert search("Open film", fetch, {A}, lambda: False, 10, clock=lambda: 0).hashes == (A,)
+    assert asked == [sent]
+
+
+@pytest.mark.parametrize("cat", ["4000", "2000,6000", "2000,2000", "", "2000&apikey=1", 2000])
+def test_transport_refuses_other_categories(cat):
+    from torznab_transport import LocalEndpoint
+
+    with pytest.raises(ValueError):
+        LocalEndpoint("prowlarr", "7", 9696, "x" * 32)._target(
+            {"t": "search", "q": "Open film", "limit": "50", "offset": "0", "cat": cat})
+
+
+def test_each_indexer_backs_off_alone_and_honours_retry_after(monkeypatch):
+    import torznab_search as a
+    from torznab_transport import LocalEndpoint, RequestFailed
+
+    monkeypatch.setattr(a, "_cooling", {})
+    bad, good = (LocalEndpoint("prowlarr", n, 9696, "x" * 32) for n in ("1", "2"))
+    now, calls, answer = [0.0], [], [RequestFailed("status", 500)]
+
+    class Registry:
+        def active(self):
+            return bad, good
+
+    class Catalogue:
+        def search(self, query, **_):
+            return [{"id": A, "provider": "archive", "title": "Open film"}]
+
+    def fetch(self, params, *_):
+        calls.append(self.indexer)
+        if self == bad and answer[0]:
+            raise answer[0]
+        return CAPS if params["t"] == "caps" else feed([item(A)])
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+
+    def ask(at):
+        now[0] = at
+        calls.clear()
+        result = a.search_enrolled_catalogues(
+            "Open film", Registry(), (bad, good), Catalogue(), lambda: {"archive": True, "result_limit": 8},
+            lambda: False, at + 10, clock=lambda: now[0])
+        return result, "1" in calls
+
+    result, asked = ask(0)
+    assert asked and not result.complete and result.rows  # the healthy one still answers
+    result, asked = ask(29)
+    assert not asked and not result.complete and result.rows
+    assert ask(30)[1]          # second failure: 60 seconds
+    assert not ask(89)[1]
+    answer[0] = RequestFailed("status", 429, 600)
+    assert ask(90)[1]          # the peer asks for longer than our own step
+    assert not ask(689)[1]
+    answer[0] = None
+    result, asked = ask(690)
+    assert asked and result.complete and a._cooling == {}
+
+
+def test_cancelled_request_is_not_held_against_an_indexer():
+    state = [False]
+
+    def fetch(*_):
+        state[0] = True
+        raise OSError("interrupted")
+
+    assert search("Open film", fetch, {A}, lambda: state[0], 10, clock=lambda: 0).fault is None
+
+
+def test_running_out_of_our_own_time_is_not_an_indexer_failure():
+    now = [0.0]
+
+    def fetch(*_):
+        now[0] = 10
+        raise OSError("our deadline")
+
+    assert search("Open film", fetch, {A}, lambda: False, 10, clock=lambda: now[0]).fault is None
+
+
+def test_an_indexer_only_row_comes_through_the_real_find_search_and_http(monkeypatch, tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+    from urllib.parse import parse_qs, urlsplit
+
+    import link_acquisition
+    from magnet_catalogue import Catalogue
+    import magnet_sources
+    import paths
+    from torznab_enrollment import Enrollment, Registry
+    from torznab_transport import LocalEndpoint
+
+    caps = CAPS.replace(b"<caps>", b'<caps><categories><category id="2000" name="Movies"/></categories>')
+    asked = []
+
+    class Indexer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            params = parse_qs(urlsplit(self.path).query)
+            asked.append(params)
+            body = caps if params["t"] == ["caps"] else feed([item(C), item(A)])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    monkeypatch.setattr(paths, "state_dir", lambda: tmp_path)
+    policy = {**magnet_sources.DEFAULT_POLICY, "archive": True, "archive_texts": False, "webtorrent": False}
+    monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: policy)
+    monkeypatch.setattr(link_acquisition, "_archive_search_results", lambda *_: [])
+    assert Catalogue(tmp_path / "magnet-catalogue" / "catalogue.sqlite").observe(
+        "archive", [{"id": A, "title": "Open film", "size": 42,
+                     "license": "https://creativecommons.org/licenses/by/3.0/"}]) == 1
+    with ThreadingHTTPServer(("127.0.0.1", 0), Indexer) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            registry = Registry(tmp_path / "private-torznab" / "endpoints.json")
+            registry.replace((Enrollment(LocalEndpoint("prowlarr", "7", server.server_address[1], "x" * 32),
+                                         True),))
+            rows = link_acquisition._archive_search_command(
+                "launcher", "curl", "open film", lambda: False, policy=policy, indexer_registry=registry)
+        finally:
+            server.shutdown()
+    assert [row["id"] for row in rows] == [A]
+    assert asked[1]["cat"] == ["2000"] and asked[1]["q"] == ["open film"]

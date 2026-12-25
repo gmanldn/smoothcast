@@ -214,7 +214,7 @@ def test_the_subtitle_picker_names_the_generated_row(room):
     room.heard(110, 800)
     room.ask()
     picker = HeadlessSubtitlesMixin()
-    picker.owner = SimpleNamespace(subtitle_view=room.port.subtitle_view, _load_generation=1)
+    picker.owner = SimpleNamespace(subtitle_view=room.port.subtitle_view, _load_generation=1, loading=lambda: False)
     status = picker._subtitle_status(room.media)
     labels = {row["label"]: row["id"] for row in status["subtitle_tracks"]}
     assert status["selected_subtitle_track"] == labels[subs.GENERATED_LABEL]
