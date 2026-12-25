@@ -130,6 +130,9 @@ class Journey:
     def _record(self, request) -> None:
         if request.method == "GET":
             return
+        # The transcript panel asks once after a load (#8530); any other op is a room command.
+        if request.url.split("?", 1)[0].endswith("/api/transcript") and request.post_data == '{"op":"status"}':
+            return
         if request.url.split("?", 1)[0].endswith("/api/update"):
             try:
                 if json.loads(request.post_data or "{}").get("action") in HOST_POLLS:

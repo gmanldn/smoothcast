@@ -66,7 +66,7 @@ def test_sub_sections_get_a_blue_rule_and_a_heading_marker():
 
 
 def test_actions_and_selection_keep_the_room_accent():
-    added = FINISH[FINISH.index("/* #5492"):FINISH.index("#dashboard>section section,#dashboard .room-card")]
+    added = FINISH[FINISH.index("/* issue 5492"):FINISH.index("#dashboard>section section,#dashboard .room-card")]
     added += FINISH[FINISH.index("#dashboard>section>.row>h2"):FINISH.index("#dashboard details.help>summary:hover")]
     assert "--accent" not in added.replace("--accent stays", "")
 

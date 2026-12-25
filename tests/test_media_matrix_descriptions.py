@@ -136,7 +136,8 @@ class SourceShapeTests(unittest.TestCase):
         Actual Session/FFmpeg output and device acceptance are separate gates.
         """
         self.assertEqual(len(media_matrix.SHAPES), 48)
-        self.assertEqual(len(PROFILES), 7)
+        self.assertEqual(len(PROFILES), 9)  # #9599 added the two Nest Hubs
+        self.assertLessEqual({"nest-hub", "nest-hub-max"}, set(PROFILES))
         for profile, spec in PROFILES.items():
             h264_heights = [
                 limit.max_height for limit in spec.codecs
