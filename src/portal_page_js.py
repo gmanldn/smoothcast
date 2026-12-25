@@ -4870,7 +4870,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
       typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
-      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":""].filter(Boolean).join(" ");
+      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
+      response.indexer_coverage==="unavailable"?"Enrolled local indexer checks unavailable.":
+        response.indexer_coverage==="incomplete"?"Enrolled local indexer checks incomplete.":
+        response.indexer_coverage==="not_checked"?"Enrolled local indexers not checked for this title.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
