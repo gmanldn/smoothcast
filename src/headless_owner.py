@@ -165,6 +165,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             self._load_dispatched = self._on_tv = False
             self._load_generation += 1
             self._queued_load = self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if port is not None and self.room.snapshot()["playback"]["owner"] == OWNER_ID:
@@ -187,6 +188,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             self._load_generation += 1
             generation = self._load_generation
             self._pending_status = None
+            self._drop_held_audio_locked()
             self._disarm()
             self._clear_takeover_locked()
             if state["owner"] == OWNER_ID:
@@ -372,6 +374,10 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             reply = self._withdraw_load(expected_port)
             if reply is not None:
                 return reply
+        if command in ("volume", "mute") and self._port is not None and not self._load_idle.is_set():
+            held = self._hold_audio(command, args, expected_port)
+            if held is not None:
+                return held
         observed = self._port
         generation = self._load_generation
         deadline = time.monotonic() + max(0.0, load_wait)
@@ -421,6 +427,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 self._load_generation += 1
                 self._new_cast_session()
                 self._queued_load = self._pending_status = None
+                self._drop_held_audio_locked()
                 self._cancel_preparing_load(port)
                 if self._load_dispatched:  # something of ours was sent: it may be on the TV
                     self._owed_stop = port
@@ -694,6 +701,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
             _record("cast_failed")
             return _refuse(claim["reason"] or "receiver_busy", "play")
         self.last_error = ""
+        self._drop_held_audio_locked(keep_item=media)  # a restream keeps them
         if not self._restarting:
             self._new_cast_session()
         self._load_generation += 1
@@ -742,17 +750,22 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
     def _drain_loads(self) -> None:
         """One worker per owner, one replaceable pending intent; no concurrent LOADs."""
         while True:
+            audio = None
             with self._lock:
                 owed, self._owed_stop = self._owed_stop, None  # before any newer LOAD
                 if owed is None:
                     request, self._queued_load = self._queued_load, None
                     if request is None:
-                        event, self._pending_status = self._pending_status, None
-                        self._withdrawn = False
-                        self._load_idle.set()
-                        break
+                        audio = self._take_held_audio_locked()
+                        if audio is None:
+                            event, self._pending_status = self._pending_status, None
+                            self._withdrawn = False
+                            self._load_idle.set()
+                            break
             if owed is not None:
                 self._send_owed_stop(owed)
+            elif audio is not None:
+                self._apply_held_audio(*audio)
             else:
                 self._finish_load(*request)
         if event is not None:
@@ -785,6 +798,7 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 return
             if not ok:
                 _record("cast_failed")
+                self._drop_held_audio_locked()
             state = self.room.snapshot()["playback"]
             if ok:
                 if state["owner"] == OWNER_ID and state["item"] == media:

@@ -23,9 +23,12 @@ def _tip(what: str, use: str) -> str:
 
 STYLE = r"""<style>
 #audioScope{display:block;min-width:0;margin-top:var(--sc-space-md);padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid color-mix(in srgb,var(--accent) 44%,var(--line));border-radius:var(--sc-radius-md);background:var(--card)}
+#audioPanel .audio-workspace>#audioScope{grid-area:scope;margin-top:0}
+/* Not listening: no empty plots, so the closed tab stays compact (issue 8362). */
+#audioScope:has(#audioScopeListen[aria-pressed="false"]) :is(.scope-grid,dl){display:none}
 #audioScope h3{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:0 0 var(--sc-space-xs);font-size:1rem}
 #audioScope .scope-bar{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center;margin:var(--sc-space-xs) 0}
-#audioScope .scope-bar button,#audioScope .scope-bar select{min-height:40px;margin:0}
+#audioScope .scope-bar button,#audioScope .scope-bar select{min-height:44px;margin:0}
 #audioScope .scope-bar label{display:flex;align-items:center;gap:var(--sc-space-xs);font-size:.8rem;font-weight:650}
 #audioScope .scope-bar button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 #audioScope .scope-grid{display:grid;grid-template-columns:5.5rem minmax(0,2fr) minmax(0,1fr);gap:var(--sc-space-sm);align-items:stretch}
@@ -94,6 +97,8 @@ SCRIPT = r"""<script>
   const get=id=>document.getElementById(id),template=get("audioScopeTemplate"),panel=get("audioPanel"),dash=get("dashboard");
   if(!template||!panel||!dash||get("audioScope"))return;
   panel.append(template.content.cloneNode(true));
+  // Inside the grid, so the sticky master stays in view while the scope is on screen (#9579).
+  panel.querySelector(".audio-workspace")?.append(get("audioScope"));
   const video=get("localPreviewVideo"),status=get("audioScopeStatus");
   const listen=get("audioScopeListen"),hold=get("audioScopeHold"),reset=get("audioScopeReset");
   const rangeSel=get("audioScopeRange"),speedSel=get("audioScopeSpeed");
