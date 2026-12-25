@@ -1822,6 +1822,8 @@ class CommandProvider:
         if (not found.unavailable_sources and not found.partial_sources
                 and found.indexer_coverage in (None, "complete")):
             _MAGNET_CACHE.put(key, found)
+        else:  # never replayed for a query; submit still needs the listed title and size
+            _MAGNET_CACHE.put(("rows", *key), found)
         self._warm_public_catalogue(policy)
         return found
 
