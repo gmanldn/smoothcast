@@ -12,11 +12,12 @@ _ARTIST_LEAD = re.compile(r"\s[-\u2013\u2014~|]\s|:\s")
 # Each group is one kind of derived upload; a query naming a kind keeps it in place.
 _DERIVED = re.compile(
     r"(?P<short>#shorts?\b|\bshorts?\b)|(?P<clip>\bclips?\b)|(?P<reaction>\breact(?:s|ion|ing)?\b)"
-    r"|(?P<compilation>\bcompilation\b)|(?P<reupload>\bre-?upload(?:ed)?\b)|(?P<cover>\bcover\b)"
+    r"|(?P<compilation>\bcompilation\b)|(?P<reupload>\bre-?upload(?:ed)?\b)"
     r"|(?P<fanmade>\bfan ?made\b)|(?P<spedup>\bsped[ -]up\b)|(?P<slowed>\bslowed\b)"
-    r"|(?P<nightcore>\bnightcore\b)|(?P<spatial>\b8d audio\b)|(?P<loop>\b(?:1 hour|1[02] hours?|loop)\b)"
-    r"|(?P<karaoke>\bkaraoke\b)|(?P<lyrics>\blyrics?\b)|(?P<instrumental>\binstrumental\b)"
-    r"|(?P<remix>\b(?:remix|mash-?up|parody)\b)", re.I)
+    r"|(?P<nightcore>\bnightcore\b)|(?P<spatial>\b8d audio\b)"
+    r"|(?P<karaoke>\bkaraoke\b)|(?P<lyrics>\blyrics?\b)", re.I)
+# Versions of their own, not copies (owner, #9656): never sunk, as a kind or as a repeat.
+_VERSION = re.compile(r"\b(?:cover|remix|mash-?up|parody|instrumental|loop|1 hour|1[02] hours?)\b", re.I)
 # Channels that only ever carry derived uploads, whatever one title says.
 _DERIVED_CHANNEL = re.compile(r"(?P<karaoke>karaoke)|(?P<lyrics>\blyrics?\b)", re.I)
 _FILLER = frozenset("a an and for in of on the to".split())
@@ -53,7 +54,7 @@ def ranked(query: object, rows: list[dict]) -> list[dict]:
         derived = bool((_kinds(_DERIVED, title) | _kinds(_DERIVED_CHANNEL, channel)) - asked
                        or (seconds and seconds <= _SHORT_SECONDS))
         official = bool(_OFFICIAL_CHANNEL.search(channel) or _artist(channel) in artists - {""})
-        same = " ".join(_words(re.sub(r"[(\[].*?[)\]]", " ", title)))
+        same = "" if _VERSION.search(title) else " ".join(_words(re.sub(r"[(\[].*?[)\]]", " ", title)))
         judged.append((title, channel, derived, official, same))
     taken = {same for _, _, derived, official, same in judged if official and not derived}
     keyed = []
