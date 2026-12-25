@@ -3056,34 +3056,40 @@ function renderSmartSubtitles(state){
   button.hidden=!view.active;button.disabled=false;
   hint.textContent=view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
-  if(dialog.open&&(!view.active||view.session!==subtitleSession))dialog.close();
+  // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
+  const ours=dialog.commandPending||view.session===subtitleSession||(view.session&&view.session===dialog.commandFrom);
+  if(dialog.open&&(!view.active||!ours))dialog.close();
 }
 $("subtitlesOpen").addEventListener("click",()=>{
   const view=smartSubtitleState(shortcutState);
   if(!view.active||stalePage||!csrf)return;
   subtitleSession=view.session;
+  $("subtitlesDialog").commandFrom=null;
   $("subtitleFeedback").textContent="";
   $("subtitlesDialog").showModal();
 });
 let subtitlePending=false;
 async function changeSubtitles(action,payload){
   const state=shortcutState;
-  const feedback=$("subtitleFeedback");
+  const feedback=$("subtitleFeedback"),dialog=$("subtitlesDialog");
   if(subtitlePending||!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
       !smartSubtitleState(state).available)return;
-  subtitlePending=true;
+  subtitlePending=dialog.commandPending=true;
   try{
     const response=await post("/api/action",{
       action,payload,client_id:extraTransportClient,
       command_id:"subtitle-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision
     });
-    if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)
+    if(subtitleSession!==state.session_id)return;
+    dialog.commandFrom=state.session_id;
+    subtitleSession=response.session_id||state.session_id;
+    if(shortcutState?.session_id===state.session_id||shortcutState?.session_id===subtitleSession)
       feedback.textContent=response.message||"Subtitle command accepted.";
   }catch(err){
     if(shortcutState?.session_id===state.session_id&&subtitleSession===state.session_id)feedback.textContent=err.message;
   }
-  finally{subtitlePending=false;}
+  finally{subtitlePending=dialog.commandPending=false;}
 }
 $("subtitlesToggle").addEventListener("click",()=>changeSubtitles("subtitle_toggle",{}));
 document.querySelectorAll("[data-subtitle-delay]").forEach(button=>{
