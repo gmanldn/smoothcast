@@ -177,3 +177,42 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     complete = (result.complete and len(candidates) < 100 and len(current) < 100
                 and approved == set(current) and len(rows) <= limit)
     return ReviewedResult(rows[:limit], True, complete)
+
+
+def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_policy, cancelled, deadline,
+                               *, clock=time.monotonic):
+    """One bounded aggregate worker; return only independently verified rows.
+
+    The snapshot is private. Any enrolment change invalidates the whole answer,
+    including key rotation; an empty or skipped check is not a live success.
+    """
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    def unchanged():
+        try:
+            return registry.active() == endpoints
+        except (OSError, ValueError):
+            return False
+
+    if not endpoints or stopped() or not unchanged():
+        return ReviewedResult((), False, False)
+    rows = {}
+    attempted = False
+    complete = True
+    for index, endpoint in enumerate(endpoints):
+        if stopped() or not unchanged():
+            return ReviewedResult((), attempted, False)
+        # Reserve a fair share for the remaining endpoints even on a slow peer.
+        now = clock()
+        budget = now + max(0.0, deadline - now) / (len(endpoints) - index)
+        result = search_reviewed_catalogue(
+            query, endpoint, catalogue, read_policy,
+            lambda: cancelled() or not unchanged(), budget, clock=clock)
+        attempted |= result.attempted
+        complete &= result.complete
+        for row in result.rows:
+            rows.setdefault(row["id"], row)
+    if stopped() or not unchanged():
+        return ReviewedResult((), attempted, False)
+    return ReviewedResult(tuple(rows.values())[:50], attempted, complete and len(rows) <= 50)
