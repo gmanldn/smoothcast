@@ -12,6 +12,14 @@ def _ids(markup):
     return re.findall(r'<button id="(\w+)"', markup)
 
 
+def test_play_locally_and_play_to_device_are_adjacent_and_lead_the_bar():
+    """Retain #5291 adjacency and leading order in the replacement modal."""
+    chooser = lp.HTML.split('<dialog id="localPreviewChooser"', 1)[1].split("</dialog>", 1)[0]
+    ids = _ids(chooser)
+    assert ids[:2] == ["localPreviewPlay", "localPreviewDevice"]
+    assert chooser.index("localPreviewItem") < chooser.index("localPreviewPlay")
+
+
 def test_play_locally_and_play_to_device_exist_only_in_the_dialog():
     player, chooser = lp.HTML.split('<dialog id="localPreviewChooser"', 1)
     assert "local-preview-bar" not in lp.HTML + lp.CSS
@@ -92,8 +100,9 @@ update({queue:[]},"new");assert.equal(running,false);assert.equal(root.open,true
 chooserOpen=true;window.scLocalPreview.reset();assert.equal(root.open,false);assert.equal(root.hidden,true);assert.equal(chooserOpen,false);
 update();assert.equal(root.open,false);
 """
-    subprocess.run(["node", "-"], input=harness + "window.scLocalPreview={" + controls + "};" + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run(["node", "-"], input=harness + "window.scLocalPreview={" + controls + "};" + checks,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
 
 
 def test_explicit_chooser_actions_never_start_playback_on_open_or_cancel():
@@ -124,5 +133,6 @@ running=true;click(disclosure);click(play);assert.equal(starts,1);
 closeQueueChooser();session=null;click(disclosure);assert.equal(chooser.open,false);
 session="auth";root.hidden=true;click(disclosure);assert.equal(chooser.open,false);
 """
-    subprocess.run(["node", "-"], input=harness + lp.SCRIPT[start:end] + checks,
-                   text=True, check=True, timeout=30)
+    result = subprocess.run(["node", "-"], input=harness + lp.SCRIPT[start:end] + checks,
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
