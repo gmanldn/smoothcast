@@ -3296,7 +3296,7 @@ __SC_PROJECT_PANEL__
 <p id="subtitleAvailability" class="field-hint" role="status">Caption controls depend on the current playback destination.</p>
 <div id="subtitleTrackRow" hidden><label for="subtitleTrackJump">Subtitles</label><select id="subtitleTrackJump" disabled title="Choose subtitles for the current film"></select></div>
 <p class="field-hint">YouTube videos on the TV can turn captions on or off here. A film cast from this computer offers its embedded tracks and a subtitle file next to it; they are drawn into the picture, so a change restarts it at the same point. Uploading a subtitle file and changing caption appearance are not available from this dialog yet.</p>
-<div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button></div>
+<div class="actions"><button data-entry-action="true" id="subtitlesToggle" type="button" disabled>Toggle captions</button><button data-entry-action="true" id="captionsOn" type="button" hidden disabled>Captions on</button><button data-entry-action="true" id="captionsOff" type="button" hidden disabled>Captions off</button></div>
 <p>Adjust subtitle timing in 100 ms steps.</p>
 <div class="actions"><button data-entry-action="true" type="button" data-subtitle-delay="-1" disabled>Earlier</button><button data-entry-action="true" type="button" data-subtitle-delay="1" disabled>Later</button><button data-entry-action="true" type="button" data-subtitle-delay="0" disabled>Reset timing</button></div>
 <p id="subtitleFeedback" role="status"></p>
