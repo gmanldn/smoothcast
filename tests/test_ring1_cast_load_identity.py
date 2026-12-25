@@ -428,6 +428,7 @@ def test_seek_cannot_restart_finished_owned_playback(status, owner_id, external,
             calls.append(("load", target, media, start)) or {"accepted": True, "command": "play"},
     )
     owner._keep_paused = lambda target, playback: HeadlessOwner._keep_paused(owner, target, playback)
+    owner._restart_play = lambda target, media, start: HeadlessOwner._restart_play(owner, target, media, start)
     reply = HeadlessOwner._receiver_command(owner, port, "seek", args)
     if expected == "external":
         assert reply == accepted
