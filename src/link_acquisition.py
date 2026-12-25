@@ -8,7 +8,6 @@ mesh scheduling and persistent cross-node job leases are separate concerns.
 from __future__ import annotations
 
 import base64
-import bisect
 from collections import OrderedDict
 from concurrent.futures import FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
@@ -79,6 +78,8 @@ REQUEST_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}\Z")
 SEARCH_LIMIT = 10
 SEARCH_MAX_OFFSET = 90  # "More results" depth: 100 ranked rows within SEARCH_SECONDS
 SEARCH_SURPLUS = 20  # extra ranked rows walked so filtered ones do not shorten a page (#9510)
+SEARCH_WALK_TTL = 900.0  # a new first page after this asks YouTube again
+SEARCH_WALKS = 8  # queries whose paging stays stable
 SEARCH_OUTPUT_LIMIT = 512 * 1024
 EXACT_OUTPUT_LIMIT = 4 * 1024 * 1024  # one full record lists ~160 caption tracks (#9530)
 SEARCH_SECONDS = 20
@@ -610,8 +611,9 @@ def _search_label(value: object, limit: int) -> str:
 
 
 class SearchRows(list):
-    """One page of results; ``more`` says a later page may still hold videos."""
+    """Result rows; ``more`` says a later page may still hold videos."""
     more = False
+    ranked = 0  # lines YouTube returned, filtered ones included
 
 
 def youtube_results(raw: bytes, *, limit: int = SEARCH_OUTPUT_LIMIT) -> list[dict]:
@@ -619,19 +621,44 @@ def youtube_results(raw: bytes, *, limit: int = SEARCH_OUTPUT_LIMIT) -> list[dic
     return [row for _, row in _youtube_rows(raw, limit)[:SEARCH_LIMIT]]
 
 
-def youtube_page(raw: bytes, offset: int = 0) -> SearchRows:
-    """The page at ``offset`` of one whole ranked walk, continuing where earlier pages stopped."""
-    found = _youtube_rows(raw)
-    ranks = [rank for rank, _ in found]
-    depth = SEARCH_MAX_OFFSET + SEARCH_LIMIT
-    start = 0
-    for earlier in range(0, offset, SEARCH_LIMIT):  # an earlier page saw only its own walk
-        start = min(start + SEARCH_LIMIT, bisect.bisect_left(ranks, earlier + SEARCH_LIMIT + SEARCH_SURPLUS))
-    page = SearchRows(row for _, row in found[start:start + SEARCH_LIMIT])
-    end = offset + SEARCH_LIMIT + SEARCH_SURPLUS
-    page.more = offset < SEARCH_MAX_OFFSET and (
-        len(found) > start + SEARCH_LIMIT or (end < depth and len(raw.splitlines()) >= end))
-    return page
+class SearchWalk:
+    """One query's append-only result list: YouTube re-ranks every deeper search,
+    so a page is cut from what was already collected, never from a fresh ranking."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+        self.seen: set[str] = set()
+        self.ends: dict[int, int] = {}  # where each served page stopped
+        self.depth, self.ended, self.born = 0, False, time.monotonic()
+
+    def start(self, offset: int) -> int:
+        return self.ends.get(offset - SEARCH_LIMIT, min(offset, len(self.rows)))
+
+    def wanted(self, offset: int) -> int:
+        """How deep to search before serving ``offset``; 0 when the list already covers it."""
+        if (self.ends.get(offset, 0) > self.start(offset) or self.ended or self.depth >= SEARCH_MAX_OFFSET + SEARCH_LIMIT
+                or len(self.rows) - self.start(offset) >= SEARCH_LIMIT):
+            return 0
+        return min(max(offset + SEARCH_LIMIT, self.depth) + SEARCH_SURPLUS,
+                   SEARCH_MAX_OFFSET + SEARCH_LIMIT)
+
+    def add(self, found: list[dict], depth: int, ranked: int) -> None:
+        for row in found:
+            if row["id"] not in self.seen:
+                self.seen.add(row["id"])
+                self.rows.append(row)
+        self.depth = max(self.depth, depth)
+        self.ended = ranked < depth
+
+    def page(self, offset: int) -> SearchRows:
+        start = self.start(offset)
+        end = self.ends.get(offset, 0)
+        if end <= start:  # a new page; an empty one still marks where the next begins
+            end = self.ends[offset] = max(start, min(start + SEARCH_LIMIT, len(self.rows)))
+        page = SearchRows(dict(row) for row in self.rows[start:end])  # callers decorate rows
+        page.more = offset < SEARCH_MAX_OFFSET and (
+            len(self.rows) > end or (not self.ended and self.depth < SEARCH_MAX_OFFSET + SEARCH_LIMIT))
+        return page
 
 
 def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[int, dict]]:
@@ -666,7 +693,7 @@ def _youtube_rows(raw: bytes, limit: int = SEARCH_OUTPUT_LIMIT) -> list[tuple[in
 
 
 def _youtube_search_command(launcher: str, executable: str, text: str, cancelled, *,
-                            exact_video: bool = False, offset: int = 0) -> list[dict]:
+                            exact_video: bool = False, depth: int = SEARCH_LIMIT + SEARCH_SURPLUS) -> list[dict]:
     """Metadata only, bounded by a global slot, time and output budget."""
     if exact_video and not VIDEO_ID.fullmatch(text):
         return []
@@ -685,7 +712,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                            "--skip-download", "--dump-json", "--no-warnings",
                            "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0",
                            "--", (f"https://www.youtube.com/watch?v={text}" if exact_video
-                                  else f"ytsearch{min(offset + SEARCH_LIMIT + SEARCH_SURPLUS, SEARCH_MAX_OFFSET + SEARCH_LIMIT)}:{text}")]
+                                  else f"ytsearch{depth}:{text}")]
                 kwargs = {"start_new_session": True} if os.name == "posix" else {}
                 process = subprocess.Popen(command, cwd=directory, stdin=subprocess.DEVNULL,
                                            stdout=output, stderr=subprocess.DEVNULL, **kwargs)
@@ -704,7 +731,9 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
                     output.seek(0)
                     found = output.read(budget + 1)
                     if not exact_video:
-                        return youtube_page(found, offset)
+                        rows = SearchRows(row for _, row in _youtube_rows(found))
+                        rows.ranked = len(found.splitlines())
+                        return rows
                     rows = youtube_results(found, limit=budget)
                     if len(rows) == 1 and rows[0]["id"] == text:
                         youtube_captions.remember_captions(text, json.loads(found))
@@ -1651,6 +1680,8 @@ class CommandProvider:
         self.probe = media_tools.find_media_tool("ffprobe")
         self.archive_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
+        self._walks: dict[str, SearchWalk] = {}
+        self._walk_lock = threading.Lock()
         self.playback_state = None  # optional callable -> playback dict (#8193); None keeps defaults
 
     def _isolation_verified(self, kind: str) -> bool:
@@ -1719,8 +1750,25 @@ class CommandProvider:
         text, offset = _search_text(value), _search_offset(offset)
         if not self.search_available():
             raise LinkError(503, guest_messages.YOUTUBE_OFF)
-        return _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled,
-                                       offset=offset)
+        key = text.casefold()
+        with self._walk_lock:
+            walk = self._walks.pop(key, None)
+            if walk is None or (not offset and time.monotonic() - walk.born > SEARCH_WALK_TTL):
+                walk = SearchWalk()
+            depth = walk.wanted(offset)
+        if depth:
+            found = _youtube_search_command(self.launcher, str(self.tools["youtube"]), text, cancelled,
+                                            depth=depth)
+        with self._walk_lock:
+            walk = self._walks.pop(key, walk)  # another guest may have stored it meanwhile
+            if depth:
+                walk.add(found, depth, getattr(found, "ranked", len(found)))
+            page = walk.page(offset)
+            if walk.rows or (walk.depth and not walk.ended):
+                self._walks[key] = walk
+                while len(self._walks) > SEARCH_WALKS:
+                    del self._walks[next(iter(self._walks))]
+        return page
 
     def youtube_metadata(self, video_id: str, cancelled) -> dict | None:
         """Exact public video display facts; no download or browser credentials."""
