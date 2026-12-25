@@ -153,3 +153,38 @@ def test_browser_jump_settings_are_compact_named_and_explained():
         assert 'role="tooltip"' in row and "Why use it:" in row and "Default: 10 seconds" in row
         for step in (5, 10, 15, 20, 30, 60):
             assert f'<option value="{step}"' in row
+
+
+def test_jump_preference_editor_updates_buttons_and_handles_storage_errors():
+    if not shutil.which("node"):
+        return
+    html = portal._HTML
+    start = html.index("function browserJumpSeconds(")
+    helpers = html[start:html.index("const mediaActions=", start)]
+    start = html.index('(()=>{\n  const status=$("browserJumpStatus");')
+    editor = html[start:html.index('(()=>{\n  const box=$("lockControls");', start)]
+    harness = r"""
+const assert=require("node:assert/strict"),store={},nodes={},events={};
+let blocked=false;
+const $=id=>nodes[id]??=( {value:"",textContent:"",attrs:{},listeners:{},
+  setAttribute(k,v){this.attrs[k]=v},addEventListener(k,f){this.listeners[k]=f}} );
+const localStorage={getItem:k=>{if(blocked)throw Error("denied");return store[k]??null},
+  setItem:(k,v)=>{if(blocked)throw Error("denied");store[k]=v}};
+const window={addEventListener:(n,f)=>{events[n]=f}};
+"""
+    checks = r"""
+assert.equal($("browserJumpBack").value,"10");
+$("browserJumpBack").value="5";$("browserJumpBack").listeners.change();
+$("browserJumpForward").value="20";$("browserJumpForward").listeners.change();
+assert.equal(store.sc_jump_back,"5");
+assert.equal($("seekForwardTen").attrs["aria-label"],"Seek forward 20 seconds");
+store.sc_jump_back="15";events.storage({key:"sc_jump_back"});
+assert.equal($("browserJumpBack").value,"15");
+assert.equal($("seekBackTen").textContent,"\u221215 s");
+store.sc_jump_back="invalid";events.storage({key:null});
+assert.equal($("browserJumpBack").value,"10");
+blocked=true;$("browserJumpForward").value="60";$("browserJumpForward").listeners.change();
+assert.equal($("browserJumpForward").value,"10");
+assert.match($("browserJumpStatus").textContent,/could not be saved/);
+"""
+    subprocess.run(["node", "-e", harness + helpers + editor + checks], check=True, timeout=30)
