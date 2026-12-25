@@ -17,6 +17,9 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
+if __name__ == "__main__":  # before src imports: they fix config and log paths (#9813)
+    import isolated_state
+    isolated_state.isolate()
 
 import pychromecast
 

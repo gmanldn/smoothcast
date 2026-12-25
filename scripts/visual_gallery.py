@@ -21,6 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests"), str(ROOT / "scripts")]
+if __name__ == "__main__":  # before src imports: they fix config and log paths (#9813)
+    import isolated_state
+    isolated_state.isolate()
 import visual_diff
 import visual_audio_reference
 import visual_baseline_integrity
