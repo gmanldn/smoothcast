@@ -5166,7 +5166,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         return [row&&[0,1,2].includes(rank)?{...row,title_match_rank:rank}:row,i];
       }).sort((a,b)=>(a[0]&&b[0]?((b[0].title_match_rank||0)-(a[0].title_match_rank||0))||unrelated(a[0])-unrelated(b[0])||seedRank(b[0])-seedRank(a[0]):0)||a[1]-b[1]).map(x=>x[0]);
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
-      if(job.q!==shownQuery||job.session!==shownSession)forget();
+      // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
+      if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;shownResults=results.slice();
       if(!job.pass){
       showKind(response.classification);
