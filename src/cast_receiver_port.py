@@ -573,6 +573,8 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
     def observe(self, info: dict | None, active: bool) -> None:
         """A status sample of the current stream (from ``receiver_watch``)."""
         self.clock.observe(info, active)
+        if active:
+            self._follow_youtube(info)
         self._note_audio(info)
         metrics = self._metrics
         if active and metrics is not None:
