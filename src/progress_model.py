@@ -121,10 +121,23 @@ def progress_from_fields(fields: Mapping[str, str]) -> Progress:
 
 
 def parse_progress(text: str) -> Progress:
-    """Parse the tail of an ffmpeg progress file; the last value of a key wins."""
+    """Read the newest completed report, not a mixture of concurrent writes.
+
+    Before the first report marker, retain the startup fallback from complete
+    lines. An unfinished line cannot prove a timestamp or completion.
+    """
     fields: dict[str, str] = {}
-    for line in text.splitlines():
+    completed: dict[str, str] | None = None
+    for line in text.splitlines(keepends=True):
+        if not line.endswith("\n"):
+            continue
         key, sep, value = line.partition("=")
-        if sep:
-            fields[key.strip()] = value.strip()
-    return progress_from_fields(fields)
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        fields[key] = value
+        if key == "progress":
+            if value in ("continue", "end"):
+                completed = fields
+            fields = {}
+    return progress_from_fields(completed if completed is not None else fields)
