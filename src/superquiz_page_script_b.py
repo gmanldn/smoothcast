@@ -107,13 +107,26 @@ document.getElementById("brand").addEventListener("click", () => {
 });
 const confirmLeave = () => window.confirm("Leave this game?");
 // SuperQuiz for SmoothCast: solo, pass-and-play and the Daily 10.
-const LENGTHS = [[5, "Quick 5"], [10, "Classic 10"], [20, "Long 20"], [50, "Marathon 50"]];
+const LENGTHS = [[5, "Quick 5"], [10, "Classic 10"], [20, "Long 20"], [50, "Marathon 50"], [100, "Solo 100"]];
 const LEVELS = [["mixed", "Mixed"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"], ["challenge", "Curated"]];
 const CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
 const POINTS = {correct: 100, speed: 50, streakStep: 10, streakMax: 50};
 const topicOptions = () => [["", "✨ Any topic"]].concat((sources.topics || []).map((name) => [name, (TOPIC_EMOJI[name] || "❓") + " " + name]));
 const sourceLabel = (q) => (q.source === "Local" || !q.source ? "SmoothCast deck" : q.source);
 const safeLink = (url) => (typeof url === "string" && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : "");
+
+function topicBreakdown(log) {
+  const topics = new Map();
+  for (const entry of log) {
+    const name = String(entry.q.category || "").trim() || "General";
+    if (!topics.has(name)) topics.set(name, {name, correct: 0, total: 0});
+    const row = topics.get(name);
+    row.total += 1;
+    if (entry.right === true) row.correct += 1;
+  }
+  return Array.from(topics.values()).sort((a, b) =>
+    a.correct * b.total - b.correct * a.total || a.name.localeCompare(b.name));
+}
 
 function setupSheet(mode) {
   const saved = Object.assign({topic: "", count: 10, level: "mixed", clock: 20, lifelines: true, names: ["", ""]}, store.get("setup", {}));
@@ -153,11 +166,13 @@ function setupSheet(mode) {
 }
 
 async function fetchDeck(topic, count, level) {
-  const reply = await api("POST", "/questions", {count: clamp(count, 1, 100), category: topic || null, difficulty: level || "mixed",
+  const requested = clamp(count, 1, 100);
+  const reply = await api("POST", "/questions", {count: requested, category: topic || null, difficulty: level || "mixed",
     exclude_questions: store.get("seen", []), last_opening: store.get("lastOpening", "")});
   const deck = (reply.questions || []).filter((q) => q && q.question && q.answer);
   if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty.");
   store.set("lastOpening", deck[0].question);
+  if (deck.length < requested) toast("Only " + deck.length + " of " + requested + " questions available for this mix. Playing the shorter round.");
   return deck;
 }
 
@@ -328,6 +343,12 @@ function startGame(config) {
     store.set("stats", stats);
     const great = solo ? me.correct / total >= 0.7 : true;
     if (great) { sfx.win(); confetti(solo ? 120 : 160); }
+    const topics = solo ? h("details", {class: "fold", open: true},
+      h("summary", {text: "Topic performance"}),
+      h("div", {class: "list"}, topicBreakdown(g.log).map((row) =>
+        h("div", {class: "item"}, h("span", {class: "grow", text: row.name}),
+          h("span", {class: "small muted", text: row.correct + "/" + row.total + " correct"}),
+          h("span", {class: "val", text: Math.round(100 * row.correct / row.total) + "%"}))))) : null;
     const review = h("details", {class: "fold"}, h("summary", {text: "Review the answers"}), h("div", {class: "list"}, g.log.map((entry, i) => {
       const link = safeLink(entry.q.source_url);
       return h("div", {class: "review " + (entry.right ? "good" : "poor")}, h("p", {text: (i + 1) + ". " + entry.q.question}),
@@ -350,7 +371,7 @@ function startGame(config) {
         : h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: "Final scores"}), podium(ranked.map((p) => ({name: p.name, score: p.score}))),
           h("div", {class: "list"}, ranked.map((p, i) => h("div", {class: "item"}, h("span", {class: "rank", text: String(i + 1)}), avatar(p.name), h("span", {class: "grow", text: p.name}),
             h("span", {class: "small muted", text: p.correct + " right · 🔥" + p.best}), h("span", {class: "val", text: fmt(p.score)}))))),
-      board, review,
+      board, topics, review,
       h("div", {class: "actions"},
         h("button", {class: "btn", type: "button", text: "Home", onclick: home}),
         h("button", {class: "btn", type: "button", text: "Share", onclick: () => copyText(share, "Result copied.")}),
