@@ -1358,7 +1358,7 @@ def test_whole_bar_drags_and_clicking_across_rows_does_not_miss():
             title = rows.nth(3).locator("strong").bounding_box()
             x, y = title["x"] + title["width"] + 60, box["y"] + box["height"] / 2
             page.mouse.move(x, y)
-            page.wait_for_timeout(400)
+            rows.nth(3).locator(".queue-row-inspect").wait_for(state="visible")
             assert page.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !e.closest('strong,button,input,.queue-position')&&e.closest('[data-queue-id] strong,[data-queue-id]').querySelector('strong').textContent}", [x, y]) == before[3]
             page.mouse.down()
             page.mouse.move(x, y - 12, steps=4)
