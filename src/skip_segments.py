@@ -42,6 +42,41 @@ def from_chapters(chapters: list[dict]) -> list[dict]:
     return out
 
 
+OPENING_SHARE = 0.20                                    # an intro starts in the first fifth of the file
+OFFERED = ("intro", "recap")
+
+
+def for_playback(chapters, duration: object) -> list[dict]:
+    """Skip marks safe to offer during playback, from chapter names alone (#9330).
+
+    A chapter counts when its title names an intro or recap, it starts in the first 20% of
+    the file, and it lasts 15 to 180 seconds. ``chapters`` may be objects with ``start``,
+    ``end`` and ``title`` attributes or dicts with those keys. Anything unparseable, an
+    unknown or non-finite duration, or a chapter outside those bounds offers nothing.
+    """
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+        return []
+    total = float(duration)
+    if not (total > 0 and total != float("inf")):
+        return []
+    rows = []
+    for c in list(chapters or ())[:512]:
+        if isinstance(c, dict):
+            rows.append(c)
+        else:
+            rows.append({"title": getattr(c, "title", ""), "start": getattr(c, "start", None),
+                         "end": getattr(c, "end", None)})
+    out = []
+    for m in from_chapters([r for r in rows if isinstance(r.get("title"), str)]):
+        s, e = m["start"], m["end"]
+        if not (s == s and e == e) or s < 0 or e > total + 1.0:
+            continue
+        if m["kind"] in OFFERED and s <= total * OPENING_SHARE and MIN_INTRO_S <= e - s <= MAX_INTRO_S:
+            out.append({"kind": m["kind"], "label": LABEL[m["kind"]],
+                        "start": round(s, 2), "end": round(min(e, total), 2)})
+    return out[:4]
+
+
 def common_segment(a: list[int], b: list[int], hop_s: float, min_s: float = MIN_INTRO_S, max_s: float = MAX_INTRO_S) -> dict | None:
     """Longest common run of equal hashes at the SAME offset in both openings (intro starts at similar times).
     Allows a start shift of up to 60 s between episodes (cold open lengths differ)."""

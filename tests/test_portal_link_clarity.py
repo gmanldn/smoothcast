@@ -116,12 +116,12 @@ linkPosting=false;updateLinkControls();assert.equal($("linkDismiss").disabled,fa
 def test_link_row_visibility_distinguishes_cancellation_interruption_and_authority():
     """Mixed host snapshots, independent of DOM layout or a preceding row transition."""
     page = portal._HTML
-    start = page.index("function renderLinkJobs(")
+    start = page.index("function hostLinkReadiness(")
     render = page[start:page.index("if(linkForm&&", start)]
     harness = r"""
 const assert=require("node:assert/strict");
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="",queueLinkJobs=[];
-const updateLinkControls=()=>{},paintIncomingSoon=()=>{};
+const updateLinkControls=()=>{},paintIncomingSoon=()=>{},$=()=>null;
 """
     checks = r"""
 for(const kind of ["youtube","magnet"]){
@@ -153,7 +153,7 @@ def test_download_progress_preserves_pending_cancel_control():
     from test_queue_cancel_transferring import DOM, _script
 
     page = portal._HTML
-    render = page[page.index("function renderLinkJobs("):
+    render = page[page.index("function hostLinkReadiness("):
                   page.index("if(linkForm&&", page.index("function renderLinkJobs("))]
     harness = r"""
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";

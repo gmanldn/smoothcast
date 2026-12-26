@@ -25,6 +25,7 @@ def download_model(*a, **k): pass
 def test_telemetry_is_disabled_before_the_engine_is_imported(tmp_path, mode):
     pytest.importorskip("numpy")
     (tmp_path / "faster_whisper.py").write_text(FAKE)
+    (tmp_path / "huggingface_hub.py").write_text("")  # the voice model is never really fetched here
     seen = tmp_path / "seen"
     env = {k: v for k, v in os.environ.items() if not k.endswith("_DISABLE_TELEMETRY")}
     env.update(SEEN_FILE=str(seen),

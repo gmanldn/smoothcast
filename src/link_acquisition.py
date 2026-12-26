@@ -43,6 +43,7 @@ import magnet_provider_defs
 import magnet_sources
 import magnet_catalogue
 import magnet_harvest
+import stremio_addons
 import torznab_enrollment
 import torznab_search
 from torrent_arrival import ArrivingFile
@@ -437,8 +438,12 @@ def _parse_torrent(data: bytes, identity: str, *, max_files: int = MAX_FILES) ->
     return parser.info, info, entries, pieces, total
 
 
-def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
+def inspect_torrent(data: bytes, identity: str, *, prefer: int | None = None) -> TorrentMedia:
     """Authenticate metadata; choose the largest supported media file.
+
+    ``prefer`` is a file number an addon named for this torrent (an episode in a
+    season pack), counted from zero as Stremio counts. It is only a hint: it is taken when it is a supported media
+    file that passed the same checks, and ignored otherwise.
 
     Refuse unsafe paths, symlinks, ambiguous duplicate filenames, excessive
     total size and file count before starting payload download. Root tracker
@@ -450,7 +455,8 @@ def inspect_torrent(data: bytes, identity: str) -> TorrentMedia:
                       if entry[0] and entry[2].suffix.lower() in MEDIA_SUFFIXES]
         if not candidates:
             raise LinkError(422, "Torrent contains no supported audio or video file.")
-        size, neg_index, relative, offset = max(candidates, key=lambda item: item[:2])
+        named = [entry for entry in candidates if prefer is not None and -entry[1] == prefer + 1]
+        size, neg_index, relative, offset = named[0] if named else max(candidates, key=lambda item: item[:2])
         return TorrentMedia(info_bytes, relative, -neg_index, size, offset,
                             info[b"piece length"], total, pieces,
                             tuple((path, start, length) for length, _, path, start in entries))
@@ -1868,14 +1874,19 @@ class CommandProvider:
         if not self.magnet_search_available():
             raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
         policy = magnet_sources.Policy().read()
+        addons = stremio_addons.Registry().active()
+        streams = any(addon["manifest"]["stream"] for addon in addons)
         if not any(policy.get(key) for key in magnet_sources.ORIGINS):
-            raise LinkError(503, "Magnet catalogues are disabled in host Settings.")
+            if not streams:
+                raise LinkError(503, "Magnet catalogues are disabled in host Settings.")
+            return self._addon_only(text, addons, policy, cancelled, on_source)
         self._refresh_trackers()
         if more:  # #9183: resume every source past the first answer, uncached
             return magnet_harvest.run(sys.modules[__name__], self.launcher, str(self.archive_curl), text, cancelled, policy,
                                       registry=magnet_sources.Registry(), on_source=on_source,
                                       measure=self._measure_seeds)
-        key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True))
+        key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True),
+               *([stremio_addons.signature(addons)] if streams else []))
         cached = _MAGNET_CACHE.get(key)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -1889,6 +1900,7 @@ class CommandProvider:
             on_source("retained", cached[:policy["result_limit"]])
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        addon_rows = self._addon_lane(text, addons, cancelled, on_source, policy["result_limit"])
         try:
             found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
                                             registry=magnet_sources.Registry(), policy=policy,
@@ -1898,6 +1910,9 @@ class CommandProvider:
         except LinkError as exc:
             if cancelled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
+            if exc.status in (429, 502, 503, 504) and addon_rows()[0]:
+                # The catalogues failed but the host's addons answered: their rows stand alone.
+                return self._addon_answer(MagnetSearchResults(()), addon_rows(), text, policy, None, cancelled)
             if (on_source is None or not cached or exc.status not in (429, 502, 503, 504)
                     or magnet_sources.Policy().read() != policy):
                 raise
@@ -1916,14 +1931,95 @@ class CommandProvider:
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
-        if (not found.unavailable_sources and not found.partial_sources
-                and found.indexer_coverage in (None, "complete")):
-            _MAGNET_CACHE.put(key, found)
-        else:  # never replayed for a query; submit still needs the listed title and size
-            _MAGNET_CACHE.put(("rows", *key), found)
+        found = self._addon_answer(found, addon_rows(), text, policy, key, cancelled)
         self._warm_public_catalogue(policy)
         return found
+
+    def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
+        """Ask the host's Stremio addons beside the catalogues (#9462).
+
+        Returns a call that waits for ``(rows, complete)``; it never raises for an
+        addon that failed, and it reports its rows to ``on_source`` once.
+        """
+        if not any(addon["manifest"]["stream"] for addon in addons):
+            return lambda: ([], True)
+        launcher, curl = self.launcher, str(self.archive_curl)
+        deadline = time.monotonic() + SEARCH_SECONDS - SEARCH_SETTLE_SECONDS
+        runtime = task_runtime.shared()
+        scope = runtime.scope(deadline=SEARCH_SECONDS)
+
+        def stopped():
+            return cancelled() or scope.revoked or time.monotonic() >= deadline
+
+        def fetch(url: str, limit: int) -> bytes:
+            return _archive_fetch(launcher, curl, url, limit, stopped, deadline, max_seconds=10)
+
+        def at_once(jobs):
+            futures = [runtime.submit("addons", scope, lambda _scope, job=job: job()) for job in jobs]
+            wait([future for future in futures if future is not None],
+                 timeout=max(0.0, deadline - time.monotonic()) + 1)
+            return [future.result() if future is not None and future.done() and not future.cancelled()
+                    else None for future in futures]
+
+        future = runtime.submit("catalogue", scope, lambda _scope: stremio_addons.search(
+            text, addons, fetch, stopped, at_once=at_once))
+        answer: list = []
+
+        def join():
+            if not answer:
+                rows, complete = [], False
+                if future is not None:
+                    wait([future], timeout=max(0.0, deadline - time.monotonic()) + 1)
+                    if future.done() and not future.cancelled():
+                        rows, complete = future.result()
+                scope.cancel()
+                answer.append((rows, complete))
+                if on_source is not None and rows and not cancelled():
+                    on_source("addons", [row.copy() for row in rows[:cap]])
+            return answer[0]
+
+        return join
+
+    def _addon_answer(self, found, addon, text: str, policy: dict, key, cancelled):
+        """Join addon rows to the catalogue answer, title matches first, and remember them."""
+        rows, complete = addon
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        listed = {row["id"] for row in found}
+        found.extend(row for row in rows if row["id"] not in listed)
+        found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
+        del found[policy["result_limit"]:]
+        if (key is not None and complete and not found.unavailable_sources and not found.partial_sources
+                and found.indexer_coverage in (None, "complete")):
+            _MAGNET_CACHE.put(key, found)
+        elif key is not None:  # never replayed for a query; submit still needs the listed title and size
+            _MAGNET_CACHE.put(("rows", *key), found)
+        else:
+            _MAGNET_CACHE.put(("rows", "addons", text), found)
+        return found
+
+    def _addon_only(self, text: str, addons: list[dict], policy: dict, cancelled, on_source):
+        """Every catalogue is off: the host's addons are the whole magnet search."""
+        _take_search_slot(False, cancelled)
+        try:
+            rows, complete = self._addon_lane(text, addons, cancelled, on_source, policy["result_limit"])()
+        finally:
+            _release_search_slot()
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if not rows and not complete:
+            raise LinkError(502, "Your addons did not answer. Try again shortly.")
+        return self._addon_answer(MagnetSearchResults(()), (rows, complete), text, policy, None, cancelled)
+
+    def addon_manifest(self, url: str) -> bytes:
+        """Fetch one addon manifest the host is installing, through the qualified curl."""
+        if not self._read_only_verified("curl", self.archive_curl):
+            raise OSError("Addons need the qualified search worker and curl on this computer.")
+        try:
+            return _archive_fetch(self.launcher, str(self.archive_curl), url, stremio_addons.MAX_MANIFEST_BYTES,
+                                  lambda: False, time.monotonic() + 8)
+        except LinkError as exc:
+            raise LinkError(502, "That addon address did not answer. Check the link and try again.") from exc
 
     def maintain_public_catalogue(self, active):
         """Room maintenance may refresh reviewed identities without a user query."""
@@ -2192,6 +2288,9 @@ class CommandProvider:
                 self._refresh_trackers()
             ranked = book.ordered(policy["trackers"]) if book.enabled() else book.owner_ranked(policy["trackers"])
             book.record_use([u for u in ranked if u not in policy["trackers"]])
+            # Trackers the addon listed for this torrent follow the owner's own (#9462).
+            hints = stremio_addons.hints_for(source.identity)
+            ranked = [*ranked, *(u for u in hints["trackers"] if u not in ranked)]
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",
                 *magnet_sources.tracker_options(policy, ranked),
@@ -2212,7 +2311,7 @@ class CommandProvider:
             torrent_file = directory / (source.identity + ".torrent")
             if not torrent_file.is_file() or torrent_file.is_symlink() or torrent_file.stat().st_size > 2 * 1024**2:
                 raise LinkError(422, "No valid BitTorrent metadata was received.")
-            selected = inspect_torrent(torrent_file.read_bytes(), source.identity)
+            selected = inspect_torrent(torrent_file.read_bytes(), source.identity, prefer=hints["file"])
             if selected.size > limit:
                 raise LinkError(413, "The download is larger than its allowance.")
             clean = directory / "verified-source.torrent"

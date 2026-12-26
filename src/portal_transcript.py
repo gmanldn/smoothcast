@@ -2,17 +2,34 @@
 from __future__ import annotations
 
 import contextlib
+import unicodedata
 
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
+READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
+
+
+NAME_CHARS, SPEAKERS = 40, 100
+BAD_NAME = f"A speaker name is plain text of up to {NAME_CHARS} characters."
+
+
+def _speaker_name(speaker: object, name: object) -> str:
+    """The name to keep for ``speaker``. No control or format characters and no markup:
+    it goes into the page and into downloaded subtitle files."""
+    if type(speaker) is not int or not 0 <= speaker < SPEAKERS or not isinstance(name, str):
+        raise PortalRequestError(400, BAD_NAME)
+    name = " ".join(name.split())
+    if len(name) > NAME_CHARS or any(c in "<>{}\\" or unicodedata.category(c).startswith("C") for c in name):
+        raise PortalRequestError(400, BAD_NAME)
+    return name
 
 
 @contextlib.contextmanager
@@ -39,7 +56,10 @@ def _current_item(w, engine) -> str | None:
 def watch(w) -> None:
     """Every status publish: a Stop, another film or a new cast ends the work for the old one."""
     engine = w._speech
-    if engine is None or not engine.item:
+    if engine is None:
+        return
+    engine.names(getattr(w.owner, "cast_session", 0))  # an ended cast forgets the speaker names
+    if not engine.item:
         return
     try:
         with _owner_settled(w.owner, 0) as settled:
@@ -62,7 +82,7 @@ def apply(w, payload: dict) -> dict:
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
     op, host = payload.get("op"), payload.get("_portal_host") is True
-    if op != "status" and not host:
+    if op not in READS and not host:
         raise PortalRequestError(403, HOST_ONLY)
     with _owner_settled(w.owner, 1.0) as settled:
         # Mid-change the room may look idle; a poll must not discard the job for that.
@@ -72,9 +92,16 @@ def apply(w, payload: dict) -> dict:
     youtube = native_youtube.video_id(item) is not None
     if op == "install":
         engine.install()
+    elif op == "whole":
+        engine.keep_whole()
+    elif op == "rename":
+        engine.rename(w.owner.cast_session, payload.get("speaker"),
+                      _speaker_name(payload.get("speaker"), payload.get("name")))
     elif op == "stop":
         engine.stop()
+        engine.held = (item, w.owner.cast_session)
     elif op == "start":
+        engine.held = None
         if item is None or position is None:
             raise PortalRequestError(409, "Start a film on the TV or speaker first.")
         if youtube:
@@ -93,11 +120,21 @@ def apply(w, payload: dict) -> dict:
     # A YouTube advert or buffering reads as BUFFERING: the video's captions would not match.
     showing = not (youtube and display and display[2] == "BUFFERING")
     view = engine.view(item, position, showing)
+    if op == "cues":  # a pure read: the status poll drives the TV captions
+        stopped = engine.held is not None and engine.held == (item, w.owner.cast_session)
+        return {**view, **_page(w, engine, payload, position if showing else None), "stopped": stopped,
+                "can_control": host}
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
-def follow(w) -> dict:
+def _page(w, engine, payload: dict, position: float | None) -> dict:
+    page = engine.page(payload.get("token", 0), payload.get("since", 0))
+    return {**page, "position": position if page["token"] else None,
+            "names": engine.names(getattr(w.owner, "cast_session", 0))}
+
+
+def follow(w, payload: dict) -> dict:
     """A guest's poll, answered on its own thread so it never queues ahead of the host's
     Pause or Stop. Takes no owner lock and never ends the running transcript."""
     engine = w.speech
@@ -105,6 +142,9 @@ def follow(w) -> dict:
     display = w.owner.playback_display(item) if item else None
     showing = not (display and display[2] == "BUFFERING" and native_youtube.video_id(item) is not None)
     view = engine.view(item, display[0] if display else None, showing, discard=False)
+    if payload.get("op") == "cues":
+        position = display[0] if display and showing else None
+        return {**view, **_page(w, engine, payload, position), "can_control": False}
     tv = engine.tv.report()
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": False}
 
@@ -127,8 +167,12 @@ def respond(handler, body: dict) -> None:
                        HOST_ONLY if capability == "room:host" else "This needs room control")
         return
     try:
+        where = {name: body[name] for name in ("token", "since")
+                 if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
+        if op == "rename":
+            where = {"speaker": body.get("speaker"), "name": body.get("name")}
         result = server.dispatch("transcript", {
-            "op": body["op"], "_portal_auth_key": key,
+            "op": body["op"], **where, "_portal_auth_key": key,
             "_portal_host": bool(server.session_key_has_capability(key, "room:host"))})
     except PortalRequestError as exc:
         handler._error(exc.status, str(exc))
@@ -148,7 +192,7 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">For a film file, speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen. For a YouTube video, Start fetches YouTube's own caption text instead (no audio or video download) when external video lookup is on in Settings; it is shown on this page only, is unofficial and may stop working.</p>
+<p class="field-hint">For a film file, speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions on the TV start where the transcript started, and the picture may restart again later if they run out. The part of the film before that is read after the rest, for the transcript. Keep this page open so that can happen. For a YouTube video, Start fetches YouTube's own caption text instead (no audio or video download) when external video lookup is on in Settings; it is shown on this page only, is unofficial and may stop working.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptStart" hidden disabled>Start transcript</button>
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
@@ -163,7 +207,8 @@ let running=false,asking=false,follow=false,probed=false,refusal="",state="",idl
 const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
-  running:"Transcribing from the current position.",finished:"Transcript complete."};
+  running:"Transcribing from the current position.",finished:"Transcript complete.",
+  upgrade:"A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer)."};
 function show(d){
   running=d.state==="running";follow=!!d.follow;
   if(d.state!==state)refusal="";  // a refusal holds until the state moves or another press
@@ -171,12 +216,13 @@ function show(d){
   const line=get("transcriptLine");
   const yt=!!d.youtube;
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
-  const host=!!d.can_control;
-  get("transcriptInstall").hidden=!host||d.state!=="missing";
+  const host=!!d.can_control,offer=host&&!!d.upgrade;
+  get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
+  get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";
   get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
-  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||words[d.state]||"";
+  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"");
   get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";

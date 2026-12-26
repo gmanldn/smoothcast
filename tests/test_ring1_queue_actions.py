@@ -83,7 +83,8 @@ def _seed(jobs, url, stage, owner, interrupted=False):
 
 
 def _client_program():
-    start = JS.index("function renderLinkJobs(")
+    # renderLinkJobs calls the readiness helpers defined just above it; run the real ones.
+    start = JS.index("function hostLinkReadiness(")
     render = JS[start:JS.index("if(linkForm&&", start)]
     return DOM + _script() + """
 let linkCapabilities={},linkOwnerEnabled=null,linkLocalPrerequisites=null,linkStorageAvailable=null,linkSignature="";
