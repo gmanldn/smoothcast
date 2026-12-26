@@ -12,7 +12,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data" / "devices"
+SOFTWARE_DIR = ROOT / "data" / "software_renderers"
 DOC = ROOT / "docs" / "DEVICE_COMPATIBILITY.md"
+SOFTWARE_FIELDS = ("renderer", "version", "protocol", "os", "date", "passed")
 STATUSES = {"passed", "failed", "not_tested"}
 REQUIRED = {"id", "model", "protocol", "firmware", "smoothcast_version",
             "os", "date", "tester", "scenarios", "notes"}
@@ -54,6 +56,21 @@ def load_records(directory: Path) -> list[dict[str, Any]]:
     return records
 
 
+def software_section() -> list[str]:
+    """Renderer programs driven by tests: real code, but not a physical device."""
+    lines = ["## Software renderers", "",
+             "Third-party renderer programs run headless by",
+             "`scripts/ci/run_gmediarender.sh`. They are not devices and qualify no receiver.", "",
+             "| Renderer | Version | Protocol | Computer OS | Date | Passed |",
+             "| --- | --- | --- | --- | --- | --- |"]
+    for path in sorted(SOFTWARE_DIR.glob("*.yaml")):
+        item = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(item, dict) or set(item) != set(SOFTWARE_FIELDS):
+            raise ValueError(f"{path}: needs exactly {', '.join(SOFTWARE_FIELDS)}")
+        lines.append("| " + " | ".join(str(item[field]).replace("|", "\\|") for field in SOFTWARE_FIELDS) + " |")
+    return [*lines, ""]
+
+
 def render(records: list[dict[str, Any]]) -> str:
     lines = [
         "# Device compatibility", "",
@@ -74,7 +91,7 @@ def render(records: list[dict[str, Any]]) -> str:
     for record in records:
         scenarios = record["scenarios"]
         icons = {"passed": "✅", "failed": "❌", "not_tested": "➖"}
-        def status(*keys: str) -> str:
+        def status(*keys: str, scenarios=scenarios, icons=icons) -> str:
             for key in keys:
                 if key in scenarios:
                     return icons[scenarios[key]]
@@ -98,6 +115,7 @@ def render(records: list[dict[str, Any]]) -> str:
               "**Compatible** (community report), **Qualified** (maintainer verified),",
               "or **Known issues** (a reproducible failure is recorded). This table does",
               "not imply broader model-family support.", "",
+              *software_section(),
               "Related: native DLNA hardware qualification is tracked in",
               "[#8](https://github.com/gmanldn/smoothcast/issues/8).", ""]
     return "\n".join(lines)
