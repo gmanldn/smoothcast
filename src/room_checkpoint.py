@@ -30,6 +30,8 @@ class LoadResult:
     error: str | None = None
     display_names: tuple[tuple[str, str], ...] = ()
     resume: tuple[str, float, float] | None = None  # (item, position seconds, saved-at epoch)
+    journaled: bool = False  # written while the queue journal held every edit (#9374)
+    payload: dict | None = None  # as read, with ``items`` from the journal when that was used
 
 
 def queue_display_names(items: Iterable[str], names: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -55,7 +57,7 @@ def resume_record(item: object, position: object, saved_at: object, items=()) ->
 
 def write_checkpoint(path: Path, items: Iterable[str], *,
                      display_names: Mapping[str, str] | None = None,
-                     resume: Mapping | None = None) -> None:
+                     resume: Mapping | None = None, journaled: bool = False) -> None:
     """Atomically save queue order without session or participant credentials."""
     values = list(islice(items, MAX_ITEMS + 1))
     if len(values) > MAX_ITEMS:
@@ -65,6 +67,8 @@ def write_checkpoint(path: Path, items: Iterable[str], *,
            for item in values):
         raise ValueError("Room queue checkpoint accepts absolute local file paths or canonical YouTube items only")
     payload = {"schema_version": SCHEMA_VERSION, "items": values}
+    if journaled:
+        payload["journaled"] = True
     names = queue_display_names(values, display_names or {})
     if names:
         payload["display_names"] = dict(names)
@@ -81,8 +85,20 @@ def write_checkpoint(path: Path, items: Iterable[str], *,
     cache_privacy.write_private_json_atomic(path, payload)
 
 
-def load_checkpoint(path: Path) -> LoadResult:
-    """Read a private checkpoint and retain only currently readable files."""
+def set_journaled(path: Path, payload: Mapping, journaled: bool) -> None:
+    """Rewrite a loaded checkpoint's journal mark, keeping every saved item (even unmounted ones)."""
+    marked = {key: value for key, value in payload.items() if key != "journaled"}
+    if journaled:
+        marked["journaled"] = True
+    cache_privacy.write_private_json_atomic(path, marked)
+
+
+def load_checkpoint(path: Path, journal=None) -> LoadResult:
+    """Read a private checkpoint and retain only currently readable files.
+
+    ``journal()`` returns the journal's queue, which supersedes the items of a checkpoint
+    that was written with that journal (never one written by the window or an older build).
+    """
     if not path.exists():
         return LoadResult()
     try:
@@ -119,7 +135,12 @@ def load_checkpoint(path: Path) -> LoadResult:
             or payload.get("schema_version") != SCHEMA_VERSION):
         return LoadResult(error="Checkpoint version is unsupported")
     values = payload.get("items")
-    if not isinstance(values, list) or len(values) > MAX_ITEMS:
+    journaled = payload.get("journaled") is True
+    recorded = journal() if journal is not None and journaled else None
+    if recorded is not None:
+        values = recorded
+        payload = {**payload, "items": recorded}
+    if not isinstance(values, list) or (recorded is None and len(values) > MAX_ITEMS):
         return LoadResult(error="Checkpoint queue is invalid")
 
     restored: list[str] = []
@@ -184,4 +205,5 @@ def load_checkpoint(path: Path) -> LoadResult:
               if isinstance(saved, dict) else None)
     return LoadResult(tuple(restored), unavailable,
                       display_names=queue_display_names(restored, restored_names),
-                      resume=(marker["item"], marker["position"], marker["saved_at"]) if marker else None)
+                      resume=(marker["item"], marker["position"], marker["saved_at"]) if marker else None,
+                      journaled=journaled, payload=payload)
