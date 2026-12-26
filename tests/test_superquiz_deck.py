@@ -126,11 +126,11 @@ def test_room_after_room_draws_different_questions_until_the_catalogue_runs_out(
 
 
 def test_a_deck_that_was_not_remembered_can_be_dealt_again():
-    first = questions._room_origin_signatures(questions.gather_questions("Animals", 8))
-    second = questions._room_origin_signatures(questions.gather_questions("Animals", 8))
-    assert first == second                                               # the topic has exactly eight
-    questions.remember_asked(questions.gather_questions("Animals", 8))
-    assert len(questions.gather_questions("Animals", 8)) == 8            # asked before, but still playable
+    first = questions._room_origin_signatures(questions.gather_questions("Animals", 60))
+    second = questions._room_origin_signatures(questions.gather_questions("Animals", 60))
+    assert first == second                                               # the topic has exactly sixty
+    questions.remember_asked(questions.gather_questions("Animals", 60))
+    assert len(questions.gather_questions("Animals", 60)) == 60            # asked before, but still playable
 
 
 def test_a_mixed_deck_is_spread_over_topics_and_ordered_for_play():
