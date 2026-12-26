@@ -64,7 +64,7 @@ class _Playback:
         self.stops = 0
         if self.ended and state in {"PLAYING", "PAUSED", "BUFFERING"}:  # restarted at the TV
             self.ended, self.near_end, self.on_end = False, False, None
-        elif state == "PLAYING":
+        elif info and state == "PLAYING":
             position, duration = info.get("current_time"), info.get("duration")
             # 0.0 is also what an unreadable clock parses to.
             self.near_end = bool(position and duration and duration - position <= END_WINDOW_S)
@@ -348,7 +348,7 @@ class DlnaStatusPoller:
         if not withhold:
             self._observe(self._port.name, info)
         self._publish()
-        if ended:
+        if ended and playback is not None and playback.on_end is not None:
             playback.on_end(playback.media)  # no lock held: the owner may LOAD inline
         return True
 

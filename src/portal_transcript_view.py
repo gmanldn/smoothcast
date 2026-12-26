@@ -15,8 +15,11 @@ BUTTON = ('<button id="transcriptOpen" data-entry-action="true" type="button" cl
           'aria-haspopup="dialog" aria-controls="transcriptDialog" '
           'title="Read the full transcript of this cast" hidden>Transcript...</button>')
 
-_LIGHT = "".join(f"#transcriptDialog .sp{n}{{background:{light}}}" for n, (light, _) in enumerate(SPEAKER_COLOURS))
-_DARK = "".join(f"#transcriptDialog .sp{n}{{background:{dark}}}" for n, (_, dark) in enumerate(SPEAKER_COLOURS))
+_MARK = ("#ffd84d", "#000")  # search hit (background, text), the same in both themes
+# Colours live in custom properties; the rules only reference them.
+_LIGHT = "".join(f"--speaker-{n}:{light};" for n, (light, _) in enumerate(SPEAKER_COLOURS))
+_DARK = "".join(f"--speaker-{n}:{dark};" for n, (_, dark) in enumerate(SPEAKER_COLOURS))
+_SPEAKERS = "".join(f"#transcriptDialog .sp{n}{{background:var(--speaker-{n})}}" for n in range(len(SPEAKER_COLOURS)))
 
 # grid-column: the narrow heading is a two-column grid, where this button takes its own row.
 _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;min-height:44px;font-size:.8rem}
@@ -41,10 +44,11 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
 #transcriptList .cue time{flex:0 0 auto;font-variant-numeric:tabular-nums}
 #transcriptList .cue span{min-width:0;overflow-wrap:anywhere}
 #transcriptList .cue[aria-current]{border-left-color:var(--text);font-weight:700}
-#transcriptList mark{background:#ffd84d;color:#000}
+#transcriptList mark{background:var(--mark);color:var(--on-mark)}
 #transcriptList .rollup{border-top:2px solid var(--border);padding-top:8px}
 #transcriptList .rollup ul{margin:4px 0;padding-left:20px}
-""" + _LIGHT + "\n@media(prefers-color-scheme:dark){" + _DARK + "}"
+""" + (f"#transcriptDialog{{--mark:{_MARK[0]};--on-mark:{_MARK[1]};{_LIGHT}}}" + _SPEAKERS
+       + "\n@media(prefers-color-scheme:dark){#transcriptDialog{" + _DARK + "}}")
 
 _SCRIPT = r"""(()=>{
 const get=id=>document.getElementById(id);
