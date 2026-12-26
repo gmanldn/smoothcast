@@ -6,6 +6,7 @@ is a normal answer, never a delay.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import itertools
 import math
@@ -36,6 +37,18 @@ def _clamp(value: object, floor: float) -> float:
     return max(floor, min(0.0, number))
 
 
+def _compressor_static_gain(args: str) -> float | None:
+    """Uncompressed dry/wet amplitude gain, including makeup."""
+    options = dict(item.partition("=")[::2] for item in args.split(":"))
+    try:
+        makeup, mix = float(options.get("makeup", "1")), float(options.get("mix", "1"))
+    except (ValueError, OverflowError):
+        return None
+    if not 1.0 <= makeup <= 64.0 or not 0.0 <= mix <= 1.0:
+        return None
+    return (1.0 - mix) + mix * makeup  # the checked ranges keep this finite and >= 1
+
+
 def compressor_stage(chain: object) -> dict | None:
     """The static post-compressor gain of a compressor-only chain, else None.
 
@@ -50,19 +63,18 @@ def compressor_stage(chain: object) -> dict | None:
         name, _, args = str(part).partition("=")
         if name == "acompressor":
             seen += 1
-            options = dict(item.partition("=")[::2] for item in args.split(":"))
-            try:
-                makeup = 20.0 * math.log10(float(options.get("makeup", "1")))
-            except (ValueError, OverflowError):
+            gain = _compressor_static_gain(args)
+            if gain is None:
                 return None
+            makeup = 20.0 * math.log10(gain)
         elif name == "volume" and args.endswith("dB"):
             try:
                 output += float(args[:-2])
-            except ValueError:
-                return None
+            except (ValueError, OverflowError):
+                return None  # a non-finite total is rejected below
         elif name not in ("alimiter", "aformat"):
             return None
-    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
+    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 and math.isfinite(makeup + output) else None
 
 
 def reference_chain(chain: object) -> list[str] | None:
@@ -79,12 +91,10 @@ def reference_chain(chain: object) -> list[str] | None:
         name, _, args = str(part).partition("=")
         if name == "acompressor":
             seen = True
-            options = dict(item.partition("=")[::2] for item in args.split(":"))
-            try:
-                makeup, mix = float(options.get("makeup", "1")), float(options.get("mix", "1"))
-            except ValueError:
+            gain = _compressor_static_gain(args)
+            if gain is None:
                 return None
-            out.append(f"volume={mix * makeup + 1.0 - mix:.4f}")
+            out.append(f"volume={gain:.4f}")
         elif name == "mcompand":
             seen = True
         elif name != "alimiter":
@@ -103,11 +113,9 @@ def _gain_reduction(net_db: float, stage: object) -> float | None:
         return None
     try:
         static = float(stage["makeup_db"]) + float(stage["output_gain_db"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    if not math.isfinite(static):
-        return None
-    return round(max(0.0, min(-FLOOR_DB, static - net_db)), 1)
+    return round(max(0.0, min(-FLOOR_DB, static - net_db)), 1) if math.isfinite(static) else None
 
 
 class Meter:
@@ -120,9 +128,9 @@ class Meter:
     def __init__(self, *, floor: float = FLOOR_DB, clock=time.monotonic) -> None:
         self._floor = float(floor)
         self._clock = clock
-        self._reset_state()
+        self.reset()
 
-    def _reset_state(self) -> None:
+    def reset(self) -> None:
         self._l = self._r = self._floor
         self._peak_l = self._peak_r = self._floor
         self._peak_at_l = self._peak_at_r = 0.0
@@ -191,9 +199,6 @@ class Meter:
         self._updated = moment
         return True
 
-    def reset(self) -> None:
-        self._reset_state()
-
     def rest(self, now: float | None = None) -> bool:
         """Settle a metered source at the floor (paused output is silence).
 
@@ -202,7 +207,7 @@ class Meter:
         """
         if self._updated is None:
             return False
-        self._reset_state()
+        self.reset()
         self._updated = self._clock() if now is None else now
         return True
 
@@ -318,10 +323,8 @@ class Sampler:
     def stop(self) -> None:
         monitor, self.monitor, self._key = self.monitor, None, None
         if monitor is not None:
-            try:
+            with contextlib.suppress(OSError, ValueError):
                 monitor.stop()
-            except (OSError, ValueError):
-                pass
 
 
 class Levels:
