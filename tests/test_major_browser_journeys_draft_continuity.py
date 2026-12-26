@@ -104,10 +104,12 @@ def test_unsent_drafts_and_live_add_focus_survive_navigation_resize_theme_and_pl
     "() => { document.getElementById('liveLinkGo').disabled = true; }",
 ], ids=["overlay", "disabled"])
 def test_the_live_add_oracle_rejects_a_planted_blocker(browser, joined_room, planted):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
     _room, guest = joined_room(browser, (390, 844), "STOPPED")
     guest.open("homePanel")
     _assert_live_add_keyboard(guest.page)
     guest.page.evaluate(planted)
-    with pytest.raises(Exception, match="(?i)timeout|focus"):
+    with pytest.raises((PlaywrightTimeout, AssertionError), match="(?i)timeout|focus"):
         _assert_live_add_keyboard(guest.page)
     guest.assert_clean()
