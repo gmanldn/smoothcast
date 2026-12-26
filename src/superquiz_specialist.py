@@ -355,7 +355,7 @@ What is the worst-case time complexity of binary search on a sorted array?|O(log
 What is the worst-case time complexity of quicksort?|O(n squared)|O(n log n)|O(n)|O(log n)
 What is the worst-case time complexity of merge sort?|O(n log n)|O(n squared)|O(n)|O(2 to the n)
 Which complexity class is defined as the decision problems a deterministic machine solves in polynomial time?|P|NP|EXPTIME|PSPACE
-Which shortest-path algorithm can handle negative edge weights from a single source?|Bellman-Ford|Dijkstra|Prim|Kruskal
+Which algorithm finds shortest paths between every pair of vertices by allowing one more intermediate vertex at each step?|Floyd–Warshall|Dijkstra|Prim|Kruskal
 Which algorithm builds optimal prefix codes from symbol frequencies?|Huffman coding|Run-length encoding|Lempel-Ziv|Delta encoding
 Who is credited with the relational model of databases?|Edgar F. Codd|Charles Bachman|Jim Gray|Larry Ellison
 In ACID transactions, what does the I stand for?|Isolation|Integrity|Indexing|Idempotence

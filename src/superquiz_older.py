@@ -160,8 +160,8 @@ What is the program used to view web pages called?|Browser|Compiler|Spreadsheet|
 # Technology:medium
 Which company bought Android Inc. in 2005?|Google|Microsoft|Amazon|Nokia
 Which company developed the Java programming language?|Sun Microsystems|Netscape|Borland|Hewlett-Packard
-What is software designed to harm a computer called?|Malware|Firmware|Freeware|Middleware
-What is a fraudulent message designed to steal login details called?|Phishing|Caching|Tethering|Mirroring
+What is software that locks files and demands payment to restore them called?|Ransomware|Firmware|Freeware|Middleware
+Which short-range radio technology is used for contactless phone payments?|NFC|GPS|Infrared|LTE
 What does a VPN create across a public network?|An encrypted tunnel|A faster processor|A printed copy|A second screen
 Which logic gate outputs true only when all of its inputs are true?|AND|OR|XOR|NOR
 How many values can a single bit take?|Two|Eight|Four|Sixteen
