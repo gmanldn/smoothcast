@@ -197,7 +197,7 @@ CSS += r"""
 #queuePanel #queue>.queue-item.pinned{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-xs) var(--sc-space-sm)}
 #queuePanel #queue>.queue-item.pinned>div:first-child{min-width:0}
 #queuePanel #queue>.queue-item>div:first-child>:is(strong,.muted){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
-#queuePanel #queue:not([data-dragging="true"])>.queue-item:is(:hover,:focus-within:not(:has(.queue-select:focus)))>div:first-child>:is(strong,.muted),
+#queuePanel #queue:not([data-dragging="true"])>.queue-item:is(:hover,:focus-within:not([data-pointer]))>div:first-child>:is(strong,.muted),
 #queuePanel #queue>.queue-item[data-expanded="true"]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
 #queuePanel #queue>.queue-item.pinned progress[hidden]{display:none}
 @container queue-pane (min-width:300px){

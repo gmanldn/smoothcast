@@ -1321,3 +1321,50 @@ def test_queue_chooser_groups_and_clear_file_review_without_submitting(width, sc
                 browser.close()
     finally:
         rig.close()
+
+
+@pytest.mark.skipif(not OPT_IN, reason="explicit opt-in: installed Playwright Chromium")
+def test_whole_bar_drags_and_clicking_across_rows_does_not_miss():
+    from playwright.sync_api import sync_playwright
+
+    rig = _RealQueueRig([f"/private/song{i}.mp3" for i in range(5)])
+    rig.host_obj.now_playing = "/private/current-film.mkv"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block")
+            page.goto(f"http://{rig.host}/", wait_until="domcontentloaded")
+            page.locator("#name").fill("Sam")
+            page.locator("#loginForm button").click()
+            page.locator('nav a[href="#queuePanel"]').click()
+            rows = page.locator("#queue [data-queue-id]")
+            rows.nth(4).wait_for()
+
+            def order():
+                return rows.locator("strong").all_text_contents()
+
+            # An action on row 1, then one on row 4: the second click must land.
+            first = order()
+            rows.nth(0).locator('[data-queue-action="move-later"]').click()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=first[0])
+            before = order()
+            rows.nth(3).locator('[data-queue-action="move-earlier"]').click(timeout=5000)
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[2].textContent === name", arg=before[3])
+
+            # Drag from an empty part of the bar (not the title or the grip), hover-expanded.
+            before = order()
+            # A real pointer: rest on the bar until it has opened, press there, and drag.
+            box = rows.nth(3).bounding_box()
+            title = rows.nth(3).locator("strong").bounding_box()
+            x, y = title["x"] + title["width"] + 60, box["y"] + box["height"] / 2
+            page.mouse.move(x, y)
+            page.wait_for_timeout(400)
+            assert page.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !e.closest('strong,button,input,.queue-position')&&e.closest('[data-queue-id] strong,[data-queue-id]').querySelector('strong').textContent}", [x, y]) == before[3]
+            page.mouse.down()
+            page.mouse.move(x, y - 12, steps=4)
+            target = rows.nth(1).bounding_box()
+            page.mouse.move(x, target["y"] + target["height"] / 2, steps=10)
+            page.mouse.up()
+            page.wait_for_function("name => document.querySelectorAll('#queue [data-queue-id] strong')[1].textContent === name", arg=before[3])
+        finally:
+            browser.close()

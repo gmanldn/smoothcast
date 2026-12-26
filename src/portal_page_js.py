@@ -784,7 +784,10 @@ queueElement.addEventListener("drop",event=>{
   $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
   void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
 });
+// Clicked focus must not hold a row open: it would collapse under the next click (#7791).
+queueElement.addEventListener("keyup",event=>{const row=event.target.closest?.(".queue-item");if(row)delete row.dataset.pointer});
 queueElement.addEventListener("pointerdown",event=>{
+  const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
 });
 function releaseQueuePointer(){
