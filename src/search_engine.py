@@ -96,6 +96,11 @@ def _filter_sql(filters: dict[str, str]) -> tuple[str, list]:
         clauses.append("e.kind='video' AND e.show IS NULL")
     elif kind == "show":
         clauses.append("e.kind='video' AND e.show IS NOT NULL")
+    show = filters.get("show")
+    if show:
+        # One show's episodes, by the exact name the Shows group listed (#9328).
+        clauses.append("e.show IS NOT NULL AND replace(e.show, '\"', '') = ?")
+        args.append(show)
     years = search_query.year_range(filters.get("year", ""))
     if years:
         clauses.append("e.year BETWEEN ? AND ?")
@@ -165,6 +170,13 @@ def run(conn: sqlite3.Connection, text: object, limit: int = 50, offset: int = 0
                     row = _row(r)
                     if row["content_key"] not in have:
                         rows.append((10.0, row))
+        elif query.filters.get("show"):
+            # A show page reads in viewing order, and pages on from there.
+            found = conn.execute(
+                f"SELECT {select} FROM {table} e WHERE 1=1{extra} ORDER BY e.season IS NULL, e.season, "
+                "e.episode IS NULL, e.episode, e.sort_title, e.content_key LIMIT ? OFFSET ?",
+                [*args, limit + 1, offset]).fetchall()
+            return [_row(r) for r in found], False
         elif query.filters:
             for r in conn.execute(
                     f"SELECT {select} FROM {table} e WHERE 1=1{extra} "
@@ -200,9 +212,16 @@ def _item(row: dict) -> dict:
 _BLANK = {c: None for c in (*REPLICA_COLS, "sort_title")}
 
 
+def episode_order(item: dict) -> tuple:
+    """Viewing order: season, then episode; specials (season 0) and unnumbered rows last."""
+    season, episode = item.get("season"), item.get("episode")
+    return (season is None, season == 0, season or 0, episode is None, episode or 0, str(item.get("title") or ""))
+
+
 def group(rows: list[dict]) -> list[dict]:
     rows = [{**_BLANK, **row} for row in rows]  # peers may omit optional fields
     films, songs, other = [], [], []
+    episodes: list[dict] = []
     shows: dict[str, dict] = {}
     artists: dict[str, int] = {}
     albums: dict[tuple, int] = {}
@@ -218,6 +237,7 @@ def group(rows: list[dict]) -> list[dict]:
             show = shows.setdefault(row["show"], {"id": "sh:" + row["show"].casefold(),
                                                    "name": row["show"], "count": 0, "episodes": []})
             show["count"] += 1
+            episodes.append(_item(row))
             if len(show["episodes"]) < 3:
                 show["episodes"].append(_item(row))
         elif row["kind"] == "video":
@@ -229,6 +249,10 @@ def group(rows: list[dict]) -> list[dict]:
         groups.append({"type": "films", "items": films})
     if shows:
         groups.append({"type": "shows", "items": list(shows.values())})
+    if len(shows) == 1 and episodes:
+        # One show in the results: list its episodes so each can be played or queued (#9328).
+        episodes.sort(key=episode_order)
+        groups.append({"type": "episodes", "show": next(iter(shows)), "items": episodes})
     if artists:
         groups.append({"type": "artists", "items": [
             {"id": "ar:" + a.casefold(), "name": a, "count": n}
