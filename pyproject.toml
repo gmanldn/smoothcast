@@ -852,6 +852,7 @@ py-modules = [
     "track_choices",
     "tracker_book",
     "tracker_probe",
+    "tracker_store",
     "transcript_tv",
     "transfer_gate",
     "transfer_journal",

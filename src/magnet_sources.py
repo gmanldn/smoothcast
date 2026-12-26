@@ -239,10 +239,10 @@ def tracker_list(policy: dict, harvested=()) -> list[str]:
     return owner_trackers.download_list(validate_policy(policy)["trackers"], harvested)
 
 
-def tracker_options(policy: dict, harvested=()) -> list[str]:
+def tracker_options(policy: dict, harvested=(), *, blocked=()) -> list[str]:
     """Worker options for ``tracker_list``; the worker must be qualified."""
     clean = validate_policy(policy)
-    trackers = tracker_list(clean, harvested)
+    trackers = [url for url in tracker_list(clean, harvested) if url not in blocked]
     options = ["--enable-dht=" + ("true" if clean["dht"] else "false")]
     if trackers:
         options += ["--bt-tracker=" + ",".join(trackers),
