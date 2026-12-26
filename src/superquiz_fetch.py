@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from link_egress import resolve_public
 
 HOSTS = frozenset({
-    "opentdb.com", "the-trivia-api.com", "jservice.io", "numbersapi.com",
+    "opentdb.com", "the-trivia-api.com", "query.wikidata.org",
     "en.wikipedia.org", "openlibrary.org", "pokeapi.co",
 })
 MAX_BYTES = 768 * 1024
@@ -86,13 +86,14 @@ def fetch_json(url: str, deadline: float) -> object:
         connection.request("GET", target, headers={
             "Accept": "application/json", "Accept-Encoding": "identity",
             "User-Agent": USER_AGENT, "Connection": "close"})
+        sock = connection.sock   # getresponse() lets go of it when the reply closes the connection
         response = connection.getresponse()
         with response:
             if response.status != 200:
                 raise OSError(f"question source answered {response.status}")
             data = bytearray()
-            while True:
-                connection.sock.settimeout(_left(deadline))
+            while not response.isclosed():   # a reply read to its length closes the socket
+                sock.settimeout(_left(deadline))
                 block = response.read(min(65536, MAX_BYTES + 1 - len(data)))
                 if not block:
                     break
