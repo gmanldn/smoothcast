@@ -2663,6 +2663,8 @@ def plan_checks(changed: list[str], tests: dict[str, str], extra: list[str] = ()
     if py:
         steps.append(("compile", [sys.executable, "-m", "compileall", "-q", *py]))
         steps.append(("ruff", ["ruff", "check", *py]))
+        # No pytest permit needed, so a busy host cannot queue a PR the hosted ratchet will hold (#8387).
+        steps.append(("ruff held rules", [sys.executable, str(ROOT / "scripts/ci/ruff_baseline.py"), "--check", *py]))
     if any(f.startswith("tests/") for f in changed):
         steps.append(("test-retention", [sys.executable, str(ROOT / "scripts/ci/ship_retention.py")]))
     gated = mypy_gated()
