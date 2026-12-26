@@ -31,6 +31,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tests"))
+if __name__ == "__main__":  # before src imports: they fix config and log paths (#9813)
+    import isolated_state
+    isolated_state.isolate()
 
 SAMPLE_EVERY = 10
 POLLS_PER_CYCLE = 10          # a rotating subset: every phone polls every ~3 cycles
