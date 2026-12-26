@@ -74,6 +74,7 @@ ROUTES: tuple[Route, ...] = (
     _post("/api/search/magnets/stream", "search_magnets_stream",
           throttle="mutation", body_schema="MagnetSearch"),
     _post("/api/find/suggest", "find_suggest", throttle="suggest", body_schema="FindSuggest"),
+    _post("/api/find/playlist", "find_playlist", throttle="mutation", body_schema="FindPlaylist"),
     _post("/api/find/watch", "find_watch", throttle="mutation", body_schema="FindWatch"),
     _get("/api/settings/tmdb", "tmdb_settings", throttle="read"),
     _post("/api/settings/tmdb", "tmdb_settings_update", throttle="mutation", body_schema="TmdbKey"),

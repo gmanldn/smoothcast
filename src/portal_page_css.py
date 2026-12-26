@@ -79,7 +79,8 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 .welcome h2{font-size:1.2rem;margin:6px 0}
 .quick-links{display:flex;gap:var(--sc-space-sm);flex-wrap:wrap;margin-top:var(--sc-space-md)}
 .quick-links a{display:inline-flex;align-items:center;min-height:44px;padding:var(--sc-space-sm) 14px;border-radius:var(--sc-radius-sm);border:1px solid var(--border);text-decoration:none;color:var(--text);background:var(--input);font-weight:650}
-.quick-links a:hover{background:var(--nav-hover)}
+.quick-links a:hover,.quick-links button:hover{background:var(--nav-hover)}
+.quick-links button{display:inline-flex;align-items:center;min-height:44px;padding:var(--sc-space-sm) 14px;border-radius:var(--sc-radius-pill);border:1px solid var(--line);color:var(--text);background:var(--card);font-weight:650;font-size:inherit}
 .room-link{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--sc-space-sm);align-items:end;border-top:1px solid var(--line);padding-top:var(--sc-space-md);margin-top:14px}
 .room-link label{grid-column:1/-1;margin:0;font-weight:650}
 .room-link input{min-width:0;margin:0;background:var(--input)}
@@ -188,7 +189,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #linkForm .toggle{border-top:1px solid var(--line);padding-top:10px}#linkAvailability{margin:var(--sc-space-sm) 0;overflow-wrap:anywhere}
 #libraryCopiesPanel,#linkJobPanel{margin:var(--sc-space-md) 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:none}
 .season-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-md) 0 var(--sc-space-xs)}
-.season-head h4{margin:0;font-size:1rem}.season-head button{margin-left:auto;min-height:44px}
+.season-head h4{margin:0;font-size:1rem}.season-head button{margin-left:auto;min-height:44px}.season-head button+button{margin-left:0}
 #libraryCopiesPanel h3,#linkJobPanel h4{margin:0 0 var(--sc-space-sm);font-size:.95rem}
 #queuePanel #clearQueue{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
 #queuePanel #queue{margin:var(--sc-space-md) 0 0}
