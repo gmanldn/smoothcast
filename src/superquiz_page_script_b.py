@@ -174,7 +174,7 @@ async function fetchDeck(topic, count, level) {
   const reply = await api("POST", "/questions", {count: requested, category: topic || null, difficulty: level || "mixed",
     exclude_questions: recentSeen(store.get("seen", [])), last_opening: store.get("lastOpening", "")});
   const deck = (reply.questions || []).filter((q) => q && q.question && q.answer);
-  if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty.");
+  if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty. Fresh questions may need replenishing.");
   store.set("lastOpening", deck[0].question);
   const reused = Number(reply.reused_count) || 0;
   if (deck.length < requested || reused > 0) {
