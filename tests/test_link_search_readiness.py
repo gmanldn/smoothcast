@@ -239,4 +239,4 @@ def test_peer_setup_preflight_preserves_existing_isolation(monkeypatch, tmp_path
 def test_peer_engine_preflight_does_not_require_youtube(monkeypatch, tmp_path):
     provider, _tools = _provider(monkeypatch, tmp_path)
     provider.tools["youtube"] = None
-    assert link_setup.peer_engine_preflight(provider) == ""
+    assert links.peer_engine_preflight(provider) == ""
