@@ -3199,6 +3199,19 @@ class LinkJobs:
                 self._release_journal()
 
 
+def peer_engine_preflight(provider) -> str:
+    """Missing native engines must not replace a working HTTP-only launcher."""
+    required = {"aria2c": provider.tools.get("magnet"),
+                "curl": provider.archive_curl, "ffprobe": provider.probe}
+    missing = [name for name, path in required.items() if not path]
+    if not missing:
+        return ""
+    packages = {"aria2c": "aria2", "curl": "curl", "ffprobe": "ffmpeg"}
+    return ("BitTorrent setup needs: " + ", ".join(missing)
+            + ". Install native packages " + ", ".join(packages[name] for name in missing)
+            + " on the SmoothCast host, then retry. Existing isolation is unchanged.")
+
+
 def diagnostics_main(argv=None) -> int:
     """Explicit local executable probes. Does not start the sandbox or download."""
     import argparse
@@ -3227,7 +3240,6 @@ def diagnostics_main(argv=None) -> int:
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
         if args.setup_peer:
-            from link_setup import peer_engine_preflight
             missing = peer_engine_preflight(CommandProvider())
             if missing:
                 print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))
