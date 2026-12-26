@@ -64,6 +64,7 @@ _READINESS_TEXT = {
     "ready": "Isolation qualified and this room can now download links.",
     "owner_off": "Isolation qualified, but link downloads are off in Settings. "
                  "Turn them on there; SmoothCast will not change it for you.",
+    "deferred": "Isolation qualified. The new worker will be rechecked when current downloads finish; playback is not interrupted.",
     "restart_needed": "Isolation qualified, but this room is still running with the old worker. "
                       "Restart SmoothCast on the host at a quiet moment to use it.",
     "search_only": "Isolation qualified, but this room can search only; downloads are not ready. "
@@ -82,6 +83,9 @@ def _peer_room_message(room) -> str:
     jobs = getattr(room, "link_jobs", None)
     if jobs is not None and jobs.capabilities().get("magnet") is True:
         return "BitTorrent worker qualified and available in this room."
+    if "magnet" in getattr(room, "link_deferred_kinds", ()):
+        return ("BitTorrent worker qualified. Current downloads are still using the existing worker. "
+                "The new worker will be rechecked when they finish; no restart is needed while waiting.")
     if "magnet" in getattr(room, "link_restart_kinds", ()):
         return ("BitTorrent worker qualified, but downloads are not available in this room: it is still "
                 "running with its earlier worker. Existing jobs were preserved. "
