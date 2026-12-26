@@ -3,13 +3,14 @@ import hashlib
 from pathlib import Path
 import sys
 import tarfile
-import tracemalloc
 import zipfile
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import archive_frozen_artifact as packaging
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from traced_peak import peak_bytes
 
 
 @pytest.mark.parametrize("system,folder", [("Linux", "SmoothCast"), ("Darwin", "SmoothCast.app"),
@@ -63,10 +64,9 @@ def test_hash_memory_bounded_for_large_file(tmp_path):
         for _ in range(32):
             stream.write(block)
             expected.update(block)
-    tracemalloc.start()
-    try:
-        assert packaging.sha256_file(path) == expected.hexdigest()
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
+    peak = peak_bytes("test_archive_frozen_artifact", "_check_hash", str(path), expected.hexdigest())
     assert peak < 4 * 1024 * 1024
+
+
+def _check_hash(path: str, digest: str) -> None:
+    assert packaging.sha256_file(Path(path)) == digest
