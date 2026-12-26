@@ -395,7 +395,9 @@ def get_questions(category: Optional[str], count: int, *,
     if excluded_openings:
         pool = [q for q in pool if _opening_key(q["question"]) not in excluded_openings]
     _request_refill(category)
-    return _randomize_unique_questions(pool, count, excluded_signatures=excluded)
+    drawn = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
+    # Balanced by topic, so "Any topic" is not ruled by whichever subjects hold the most questions.
+    return superquiz_deck.pick(drawn, count, {}, _question_signature)
 
 
 def catalogue_size() -> int:

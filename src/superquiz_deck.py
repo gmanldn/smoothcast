@@ -8,6 +8,7 @@ topics. ``arrange`` orders the result so topics rotate and the difficulty climbs
 from __future__ import annotations
 
 import hashlib
+import itertools
 import random
 import threading
 import time
@@ -88,22 +89,18 @@ def pick(pool: list[dict[str, Any]], count: int, asked: dict[str, int], signatur
     shuffled = list(pool)
     rng.shuffle(shuffled)
     shuffled.sort(key=lambda q: asked.get(fingerprint(signature(q)), 0))     # stable: ties stay shuffled
-    topics = {_topic(q) for q in shuffled}
-    share = -(-count // max(1, len(topics))) + 1                             # a fair share, with one to spare
     marks = [asked.get(fingerprint(signature(q)), 0) for q in shuffled]
     fresh = [q for q, mark in zip(shuffled, marks) if not mark]
     stale = [q for q, mark in zip(shuffled, marks) if mark]
     chosen: list[dict[str, Any]] = []
-    taken: dict[str, int] = {}
     for tier in (fresh, stale):               # freshness always beats balance: a tier is used up before the next
-        held: list[dict[str, Any]] = []
+        piles: dict[str, list[dict[str, Any]]] = {}
         for question in tier:
-            if taken.get(_topic(question), 0) < share:
-                taken[_topic(question)] = taken.get(_topic(question), 0) + 1
-                chosen.append(question)
-            else:
-                held.append(question)
-        chosen.extend(held)
+            piles.setdefault(_topic(question), []).append(question)
+        order = list(piles.values())          # stale: the topic waiting longest goes first
+        if tier is fresh:
+            rng.shuffle(order)                # a big topic gets no better place in the queue
+        chosen.extend(q for turn in itertools.zip_longest(*order) for q in turn if q is not None)
         if len(chosen) >= count:
             break
     return chosen[:count]
