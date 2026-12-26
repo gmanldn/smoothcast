@@ -159,17 +159,15 @@ def film_prefix_rows(query: str, pages: dict) -> list[dict]:
 class Lookups:
     """Room-wide bound on outbound suggestion lookups.
 
-    At most two main and two film-only requests in flight (their own slots, so a slow
-    fill-in never starves a main lookup, #9346), about two main reads and one film-only read a second,
-    a short reply cache, and a newer request from one session cancels that
-    session's older one.
+    At most two main and two film-only requests in flight (apart, so fill-ins never starve a
+    main lookup, #9346), about two main reads and one film-only read a second, a short reply
+    cache, and a newer request from one session cancels that session's older one.
     """
 
     def __init__(self, clock=time.monotonic, sleep=time.sleep):
         self._clock, self._sleep = clock, sleep
         self._lock = threading.Lock()
-        self._main_slots = threading.BoundedSemaphore(2)
-        self._slots = threading.BoundedSemaphore(2)  # the film-only pair's
+        self._main_slots, self._slots = (threading.BoundedSemaphore(2) for _ in range(2))  # _slots: films
         self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={
             "wikidata": (6.0, 2.0),
             "films": (4.0, 1.0),  # the fill-in never spends the main search's budget (#9297)
