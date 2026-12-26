@@ -6,10 +6,10 @@ from __future__ import annotations
 
 DATA = """
 # British History:easy
-Which castle beside the Thames in London was begun by William the Conqueror?|Tower of London|Windsor Castle|Dover Castle|Warwick Castle
-Who led the Norman conquest of England?|William the Conqueror|Harold Godwinson|Richard the Lionheart|Alfred the Great
+Which royal fortress houses the Crown Jewels?|Tower of London|Windsor Castle|Dover Castle|Warwick Castle
+Who won the Battle of Hastings in 1066?|William the Conqueror|Harold Godwinson|Harald Hardrada|Alfred the Great
 Which river flows through London?|Thames|Severn|Mersey|Tyne
-Which queen reigned for most of the Victorian era that bears her name?|Victoria|Anne|Mary I|Elizabeth I
+Which queen married Prince Albert in 1840?|Victoria|Anne|Mary I|Elizabeth I
 Who was British Prime Minister for most of the Second World War?|Winston Churchill|Neville Chamberlain|Clement Attlee|Anthony Eden
 Where did the Great Fire of London begin?|Pudding Lane|Fleet Street|Drury Lane|Downing Street
 Which plot did Guy Fawkes take part in?|Gunpowder Plot|Rye House Plot|Babington Plot|Cato Street Conspiracy
@@ -58,7 +58,7 @@ Which empress fought King Stephen for the English throne during the Anarchy?|Mat
 Which baron called a notable parliament in 1265?|Simon de Montfort|William Marshal|Roger Mortimer|Richard Neville
 Which 1284 statute settled English government in Wales?|Statute of Rhuddlan|Statute of Westminster|Statute of Marlborough|Statute of Kilkenny
 Which 1534 act declared the king head of the Church of England?|Act of Supremacy|Act of Uniformity|Act of Succession|Toleration Act
-What was the 1536 northern rising against Henry VIII's religious changes?|Pilgrimage of Grace|Kett's Rebellion|Prayer Book Rebellion|Northern Rising
+What was the 1536 northern rising against Henry VIII's religious changes?|Pilgrimage of Grace|Kett's Rebellion|Prayer Book Rebellion|Wyatt's Rebellion
 Which 1645 battle was a decisive defeat for Charles I's main field army?|Naseby|Edgehill|Marston Moor|Worcester
 Which 1701 act barred Roman Catholics from the throne?|Act of Settlement|Act of Union|Triennial Act|Habeas Corpus Act
 Who is generally regarded as the first British Prime Minister?|Robert Walpole|William Pitt the Elder|Lord North|Henry Pelham
@@ -66,10 +66,10 @@ Which Prime Minister was assassinated in the House of Commons lobby in 1812?|Spe
 In which city did the Peterloo Massacre occur in 1819?|Manchester|Birmingham|Liverpool|Leeds
 In which year did Parliament abolish the slave trade in the British Empire?|1807|1833|1787|1772
 Which Prime Minister repealed the Corn Laws in 1846?|Robert Peel|Lord John Russell|Benjamin Disraeli|Lord Palmerston
-Which movement of the 1830s and 1840s campaigned for a People's Charter?|Chartism|Luddism|Fabianism|Jacobitism
+Which working-class movement of the 1830s and 1840s demanded votes for all men and a secret ballot?|Chartism|Luddism|Fabianism|Jacobitism
 Which economist's 1942 report underpinned the post-war welfare state?|William Beveridge|John Maynard Keynes|R. A. Butler|R. H. Tawney
 Which act of 1944 reorganised secondary education in England and Wales?|Butler Education Act|Forster Education Act|Balfour Act|Fisher Act
-Which 1956 crisis led to Anthony Eden's political downfall?|Suez Crisis|Profumo affair|Berlin Blockade|Falklands War
+Which 1956 crisis led to Anthony Eden's political downfall?|Suez Crisis|Abdication Crisis|Cuban Missile Crisis|Berlin Crisis
 Who became Labour's first Prime Minister in 1924?|Ramsay MacDonald|Keir Hardie|Arthur Henderson|Philip Snowden
 Which document of 1320 asserted Scottish independence in a letter to the Pope?|Declaration of Arbroath|Treaty of Northampton|Solemn League and Covenant|Treaty of Perth
 At which meadow beside the Thames was Magna Carta sealed in 1215?|Runnymede|Smithfield|Tewkesbury|Evesham
@@ -137,7 +137,7 @@ Which war did the 1905 Treaty of Portsmouth end?|Russo-Japanese War|Sino-Japanes
 Which 1954 defeat ended French rule in Indochina?|Dien Bien Phu|Sedan|Algiers|Khe Sanh
 Which Ottoman sultan conquered Constantinople?|Mehmed II|Suleiman the Magnificent|Selim I|Bayezid I
 Which city did the Fourth Crusade sack in 1204?|Constantinople|Jerusalem|Acre|Damascus
-Which Peruvian site is a famous fifteenth-century Inca estate in the mountains?|Machu Picchu|Chichen Itza|Teotihuacan|Tikal
+At which battle of 1389 did an Ottoman army fight Prince Lazar of Serbia?|Kosovo|Nicopolis|Varna|Mohács
 What is the 1054 split between the Latin and Greek churches called?|East-West Schism|Avignon Papacy|Western Schism|Investiture Controversy
 Which writing system did Champollion decipher using the Rosetta Stone?|Egyptian hieroglyphs|Linear B|Cuneiform|Mayan glyphs
 Who deciphered Linear B in 1952?|Michael Ventris|Arthur Evans|Henry Rawlinson|Howard Carter
@@ -156,7 +156,7 @@ What is the lowest male singing voice?|Bass|Tenor|Baritone|Countertenor
 Which of these is a brass instrument?|Trumpet|Clarinet|Oboe|Flute
 Which of these is a woodwind instrument?|Clarinet|Trombone|Tuba|Timpani
 What is the highest female singing voice?|Soprano|Alto|Tenor|Baritone
-What is a drama set to music and sung throughout or largely called?|Opera|Sonata|Concerto|Etude
+What is a drama sung largely or wholly to music called?|Opera|Sonata|Concerto|Etude
 What is the large brass instrument that plays the lowest notes in an orchestra's brass section?|Tuba|Cornet|French horn|Flugelhorn
 Who wrote The Blue Danube waltz?|Johann Strauss II|Franz Lehár|Richard Strauss|Joseph Lanner
 How many players are in a string quartet?|Four|Three|Five|Six
@@ -164,7 +164,7 @@ Which plucked orchestral instrument has pedals and a tall triangular frame?|Harp
 Who composed the Pomp and Circumstance marches?|Edward Elgar|William Walton|Hubert Parry|Arthur Sullivan
 What does the musical term "forte" mean?|Loud|Soft|Slow|Fast
 What does the musical term "piano" mean as a dynamic?|Soft|Loud|Fast|Short
-Who composed the opera Faust?|Gounod|Massenet|Berlioz|Offenbach
+Who composed Eine kleine Nachtmusik?|Mozart|Haydn|Schubert|Salieri
 Which composer is famous for the Brandenburg Concertos?|J. S. Bach|Mozart|Telemann|Brahms
 # Classical Music:medium
 Who composed The Firebird?|Stravinsky|Prokofiev|Rachmaninoff|Scriabin
@@ -188,7 +188,7 @@ How many movements does a concerto of the Classical era typically have?|Three|Tw
 Who composed Water Music?|Handel|Vivaldi|Rameau|Purcell
 Who composed Finlandia?|Sibelius|Grieg|Nielsen|Rautavaara
 Who composed the Peer Gynt incidental music?|Grieg|Sibelius|Svendsen|Alfvén
-Which composer's Symphony No. 5 begins with a famous four-note motif?|Beethoven|Brahms|Tchaikovsky|Mahler
+Which composer's Symphony No. 5 begins with a famous four-note motif?|Beethoven|Brahms|Tchaikovsky|Bruckner
 # Classical Music:hard
 Which symphony by Mahler is nicknamed the Resurrection?|Second|First|Fifth|Eighth
 Which Beethoven piano sonata is Opus 13?|Pathétique|Moonlight|Appassionata|Waldstein
@@ -198,7 +198,7 @@ Which composer wrote the early opera L'Orfeo of 1607?|Monteverdi|Palestrina|Gabr
 Who composed the War Requiem?|Benjamin Britten|Michael Tippett|William Walton|Ralph Vaughan Williams
 Who composed the Quartet for the End of Time in a prisoner-of-war camp?|Olivier Messiaen|Francis Poulenc|Darius Milhaud|Arthur Honegger
 Who developed the twelve-tone method of composition most associated with the Second Viennese School?|Arnold Schoenberg|Paul Hindemith|Igor Stravinsky|Gustav Mahler
-Which composer wrote the opera Fidelio?|Beethoven|Mozart|Weber|Schubert
+Who composed the opera Bluebeard's Castle?|Bartók|Kodály|Janáček|Ligeti
 Which composer wrote the piece 4'33"?|John Cage|Philip Glass|Steve Reich|Morton Feldman
 What name did Liszt give to his one-movement programmatic orchestral works?|Symphonic poem|Concerto grosso|Divertimento|Cantata
 Which catalogue letter precedes numbers of Mozart's works?|K|BWV|D|Hob
@@ -222,14 +222,14 @@ What is a group of wolves called?|Pack|Pride|Flock|Pod
 What is a baby kangaroo called?|Joey|Kit|Calf|Cub
 What is a young swan called?|Cygnet|Gosling|Duckling|Eyas
 Which mammal can truly fly?|Bat|Flying squirrel|Colugo|Sugar glider
-What do bees build to store honey?|Honeycomb|Cocoon|Burrow|Silk web
+What do bees build from wax as rows of hexagonal cells?|Honeycomb|Cocoon|Burrow|Silk web
 Which animal mainly eats eucalyptus leaves?|Koala|Sloth|Panda|Lemur
 Which tree grows from an acorn?|Oak|Beech|Ash|Birch
 What is a tree that loses its leaves each autumn called?|Deciduous|Evergreen|Coniferous|Succulent
 Which bird is well known for mimicking human speech?|Parrot|Penguin|Pigeon|Flamingo
 In which ocean habitat do clownfish shelter among anemones?|Coral reefs|Deep trenches|Polar ice|Open surface
 Which animal builds dams from branches?|Beaver|Otter|Badger|Mole
-Which insect produces a silk used for fabric?|Silkworm moth|Firefly|Ladybird|Cricket
+Which insect's cocoons are unwound to make a fine fabric?|Silkworm moth|Firefly|Ladybird|Cricket
 What gives flamingos their pink colour?|Pigments in their food|Sunburn|Mud bathing|Cold water
 Which of these birds cannot fly?|Kiwi|Robin|Swift|Heron
 What is a female fox called?|Vixen|Doe|Sow|Jenny
@@ -244,7 +244,7 @@ What is a squirrel's nest called?|Drey|Sett|Form|Warren
 What is an otter's den called?|Holt|Lodge|Drey|Earth
 Which egg-laying mammal has a duck-like bill?|Platypus|Echidna|Wombat|Numbat
 What name is given to mammals that carry young in a pouch?|Marsupials|Monotremes|Primates|Rodents
-Which bird migrates between Arctic and Antarctic regions each year?|Arctic tern|Swallow|Cuckoo|Puffin
+Which bird is noted for making an almost pole-to-pole migration each year?|Arctic tern|Swallow|Cuckoo|Puffin
 Which bird is known for laying its eggs in other birds' nests in Europe?|Common cuckoo|Magpie|Jay|Starling
 Which tree do conkers come from?|Horse chestnut|Sweet chestnut|Sycamore|Hazel
 What is the process of an animal becoming dormant through winter?|Hibernation|Aestivation|Migration|Moulting
@@ -252,14 +252,14 @@ What is dormancy during a hot, dry season called?|Aestivation|Hibernation|Torpor
 Which part of a fungus forms the underground network of threads?|Mycelium|Gill|Cap|Spore
 What partnership of a fungus and an alga or cyanobacterium grows on rocks and bark?|Lichen|Moss|Liverwort|Mildew
 How do ferns reproduce without flowers or seeds?|Spores|Cones|Bulbs only|Fruit
-Which is the largest living land carnivore commonly found in the Arctic?|Polar bear|Walrus|Arctic wolf|Wolverine
+Which is the largest living land carnivore commonly found in the Arctic?|Polar bear|Arctic fox|Arctic wolf|Wolverine
 Which is the largest living species of fish?|Whale shark|Great white shark|Ocean sunfish|Basking shark
-What do owls regurgitate containing bones and fur?|Pellets|Casts|Galls|Cud
+What do owls regurgitate containing bones and fur?|Pellets|Scats|Galls|Cud
 Which sense do bats use with calls to locate prey?|Echolocation|Electroreception|Infrared vision|Magnetoreception
 What is an animal active mainly at dawn and dusk called?|Crepuscular|Nocturnal|Diurnal|Cathemeral
 Which conifer sheds all its needles in autumn?|Larch|Scots pine|Yew|Spruce
 # Nature:hard
-What is a young eel at the transparent stage commonly called?|Glass eel|Parr|Smolt|Alevin
+What is the flat, leaf-shaped larva of an eel called?|Leptocephalus|Elver|Alevin|Ammocoete
 What is a young salmon migrating to the sea called?|Smolt|Parr|Alevin|Kelt
 What is a newly hatched salmon still carrying its yolk sac called?|Alevin|Smolt|Grilse|Kelt
 Which tree species includes the tallest known living trees?|Coast redwood|Giant sequoia|Douglas fir|Mountain ash
@@ -271,19 +271,19 @@ What is the study of reptiles and amphibians called?|Herpetology|Ichthyology|Myc
 Which form of mimicry has a harmless species resembling a harmful one?|Batesian|Müllerian|Aggressive|Vavilovian
 Which species has an outsized effect on its ecosystem relative to its abundance?|Keystone species|Pioneer species|Indicator species|Invasive species
 What is the first community to colonise bare ground in succession called?|Pioneer community|Climax community|Understorey|Seral forest
-Which carnivorous plant snaps shut using trigger hairs?|Venus flytrap|Sundew|Pitcher plant|Butterwort
+Which carnivorous water plant sucks tiny prey in through tiny trapdoors?|Bladderwort|Sundew|Butterwort|Venus flytrap
 Which of these small African mammals is a close living relative of elephants?|Hyrax|Meerkat|Mongoose|Ground squirrel
 Which animals are the closest living relatives of whales?|Hippopotamuses|Manatees|Seals|Walruses
 What is the term for a plant that completes its life cycle over two years?|Biennial|Annual|Perennial|Ephemeral
 Which tissue layer produces new wood and bark in a tree?|Vascular cambium|Heartwood|Pith|Cuticle
 What is an abnormal growth on an oak caused by a wasp called?|Gall|Burr|Catkin|Canker
-Which bird of prey is the fastest in a dive?|Peregrine falcon|Golden eagle|Goshawk|Osprey
+What is the anatomical name for a bird's wishbone?|Furcula|Keel|Pygostyle|Syrinx
 What are the horny plates in the mouths of filter-feeding whales called?|Baleen|Radula|Gill rakers|Tusks
-Which marine zone lies between high and low tide?|Intertidal zone|Abyssal zone|Pelagic zone|Bathyal zone
+What name is given to the strip of shore between the high-water and low-water marks?|Intertidal zone|Abyssal zone|Pelagic zone|Bathyal zone
 What is the nitrogen-poor, acidic wetland where sphagnum builds peat?|Bog|Salt marsh|Estuary|Mangrove
 # Philosophy:easy
 Which Athenian philosopher was sentenced to drink hemlock?|Socrates|Plato|Aristotle|Epicurus
-Who wrote The Republic?|Plato|Aristotle|Socrates|Cicero
+Who wrote The Republic?|Plato|Aristotle|Socrates|Epicurus
 Who was Aristotle's teacher?|Plato|Pythagoras|Zeno|Thales
 Who wrote "I think, therefore I am" in its famous form?|René Descartes|John Locke|David Hume|Immanuel Kant
 Which Chinese thinker's sayings are collected in the Analects?|Confucius|Laozi|Sun Tzu|Mencius
@@ -321,7 +321,7 @@ Which fallacy attacks the person instead of the argument?|Ad hominem|Straw man|F
 Which fallacy misrepresents an opponent's view to attack it more easily?|Straw man|Ad hominem|Red herring|Begging the question
 Which paradox asks when removing grains stops something being a heap?|Sorites paradox|Liar paradox|Zeno's paradox|Russell's paradox
 Which French existentialist wrote Being and Nothingness?|Jean-Paul Sartre|Albert Camus|Maurice Merleau-Ponty|Gabriel Marcel
-Which Albert Camus novel opens with the death of the narrator's mother?|The Stranger|The Plague|The Fall|Nausea
+Which Albert Camus novel opens with the death of the narrator's mother?|The Outsider|The Plague|The Fall|Nausea
 Which Dutch philosopher wrote Ethics, demonstrated in geometrical order?|Spinoza|Grotius|Erasmus|Leibniz
 Which form of argument goes "If P then Q; P; therefore Q"?|Modus ponens|Modus tollens|Reductio ad absurdum|Disjunctive syllogism
 Who is traditionally regarded as the founder of Taoism?|Laozi|Confucius|Zhuangzi|Mozi
@@ -423,7 +423,7 @@ Which economic school led by Quesnay saw land as the source of wealth?|Physiocra
 Which famous tower in Italy is known for its tilt?|Tower of Pisa|Giotto's Campanile|St Mark's Campanile|Torre del Mangia
 In which city is the Colosseum?|Rome|Athens|Naples|Verona
 In which city is the Parthenon?|Athens|Rome|Sparta|Istanbul
-In which city is the Sydney Opera House?|Sydney|Melbourne|Auckland|Perth
+Which Australian city has a famous opera house with sail-like roofs?|Sydney|Melbourne|Brisbane|Perth
 In which city is the Brandenburg Gate?|Berlin|Vienna|Hamburg|Munich
 In which city is the Taj Mahal?|Agra|Delhi|Jaipur|Mumbai
 Which London cathedral did Christopher Wren design?|St Paul's|Westminster Abbey|Southwark|Canterbury
@@ -467,7 +467,7 @@ Which style is noted for massive exposed concrete forms?|Brutalism|Rococo|Regenc
 Which tower of a mosque is used for the call to prayer?|Minaret|Mihrab|Minbar|Iwan
 # Architecture:hard
 Which Roman author wrote the treatise De architectura?|Vitruvius|Pliny the Elder|Frontinus|Varro
-Which sixteenth-century architect's Four Books inspired Palladianism?|Andrea Palladio|Sebastiano Serlio|Giacomo Vignola|Inigo Jones
+Which sixteenth-century architect wrote I quattro libri dell'architettura?|Andrea Palladio|Sebastiano Serlio|Giacomo Vignola|Inigo Jones
 Who designed the Queen's House at Greenwich?|Inigo Jones|Christopher Wren|John Vanbrugh|Nicholas Hawksmoor
 Who was the principal original architect of Blenheim Palace, working with Hawksmoor?|John Vanbrugh|Robert Adam|James Gibbs|William Kent
 Who designed the Gothic Revival detail of the rebuilt Palace of Westminster with Charles Barry?|Augustus Pugin|George Gilbert Scott|John Ruskin|Alfred Waterhouse
@@ -482,7 +482,7 @@ Which architect is credited with designing the Parthenon alongside Callicrates?|
 What is the triangular gable above a classical portico called?|Pediment|Entablature|Frieze|Stylobate
 What is the middle band of a classical entablature called?|Frieze|Architrave|Cornice|Abacus
 What is the slight convex swelling of a column shaft called?|Entasis|Fluting|Batter|Camber
-Which vault has ribs spreading like the sticks of an open fan?|Fan vault|Barrel vault|Groin vault|Sail vault
+Which late English Gothic vault roofs King's College Chapel, Cambridge?|Fan vault|Barrel vault|Groin vault|Sail vault
 What triangular curved segment supports a circular dome over a square space?|Pendentive|Spandrel|Tympanum|Squinch
 Which Vienna architect wrote the essay "Ornament and Crime"?|Adolf Loos|Otto Wagner|Josef Hoffmann|Gottfried Semper
 Who coined the dictum "form ever follows function"?|Louis Sullivan|Frank Lloyd Wright|Mies van der Rohe|William Le Baron Jenney

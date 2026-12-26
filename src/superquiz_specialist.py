@@ -41,7 +41,7 @@ Which instrument measures electric current?|Ammeter|Voltmeter|Barometer|Hygromet
 Which particle in an atomic nucleus has no electric charge?|Neutron|Proton|Electron|Positron
 What is a particle of light called?|Photon|Phonon|Proton|Gluon
 Which instrument is used to measure atmospheric pressure?|Barometer|Thermometer|Hygrometer|Anemometer
-What bends light when it passes from air into glass?|Refraction|Reflection|Diffraction|Dispersion
+What is the bending of light as it passes from air into glass called?|Refraction|Reflection|Diffraction|Dispersion
 Through which of these can sound not travel?|A vacuum|Water|Steel|Air
 What is speed in a given direction called?|Velocity|Acceleration|Momentum|Impulse
 Which poles of two magnets attract each other?|Opposite poles|Two north poles|Two south poles|Identical poles
@@ -102,7 +102,7 @@ What is the chemical symbol for sodium?|Na|So|Sd|S
 What is the chemical symbol for helium?|He|H|Hl|Hm
 What is the chemical symbol for carbon?|C|Ca|Cr|Co
 What is the chemical symbol for zinc?|Zn|Z|Zi|Zc
-What is formed when water freezes?|Ice|Steam|Brine|Snow
+What is formed when water freezes?|Ice|Steam|Brine|Fog
 Which state of matter has a fixed volume but takes the shape of its container?|Liquid|Solid|Gas|Plasma
 What is the common name for sodium chloride?|Table salt|Baking soda|Chalk|Bleach
 Which of these is a metal?|Aluminium|Sulfur|Iodine|Argon
@@ -208,7 +208,7 @@ Which group of animals includes snails and octopuses?|Molluscs|Arthropods|Cnidar
 Which group includes jellyfish and corals?|Cnidarians|Echinoderms|Porifera|Crustaceans
 What is an organism that makes its own food called?|Autotroph|Heterotroph|Saprotroph|Detritivore
 How many chromosomes does a typical human body cell contain?|46|23|44|48
-What is the protective outer covering of a seed called?|Seed coat|Cotyledon|Radicle|Endosperm
+What is the botanical name for a seed's protective outer coat?|Testa|Cotyledon|Radicle|Endosperm
 # Biology:hard
 What is the synthesis of RNA from a DNA template called?|Transcription|Translation|Replication|Transduction
 Which molecule brings amino acids to the ribosome?|Transfer RNA|Messenger RNA|Ribosomal RNA|Small nuclear RNA
@@ -246,7 +246,7 @@ What is the common name for the sternum?|Breastbone|Shinbone|Collarbone|Spine
 Which bones protect the heart and lungs?|Ribs|Vertebrae|Pelvis|Skull
 Which joint connects the upper arm to the forearm?|Elbow|Knee|Wrist|Shoulder
 Which sense organ contains the retina?|Eye|Ear|Nose|Tongue
-Which part of the body contains the eardrum?|Ear|Eye|Throat|Nose
+The cochlea is part of which sense organ?|Ear|Eye|Nose|Tongue
 What hard tissue covers the crown of a tooth?|Enamel|Cartilage|Keratin|Marrow
 Which mineral is especially needed for strong bones and teeth?|Calcium|Potassium|Copper|Chlorine
 Which vitamin deficiency causes scurvy?|Vitamin C|Vitamin A|Vitamin D|Vitamin E
@@ -297,9 +297,9 @@ Which part of the brain contains the primary visual cortex?|Occipital lobe|Front
 Which bone in the neck does not articulate directly with any other bone?|Hyoid|Atlas|Axis|Vomer
 What is the name of the first cervical vertebra?|Atlas|Axis|Coccyx|Sacrum
 Which organism causes malaria?|Plasmodium|Trypanosoma|Leishmania|Giardia
-Which bacterium causes tuberculosis?|Mycobacterium tuberculosis|Vibrio cholerae|Yersinia pestis|Clostridium tetani
+Which bacterium causes plague?|Yersinia pestis|Vibrio cholerae|Mycobacterium tuberculosis|Clostridium tetani
 How many lobes does a typical human right lung have?|Three|Two|Four|Five
-Which muscle is the main driver of quiet breathing?|Diaphragm|Pectoralis major|Trapezius|Sternocleidomastoid
+Which cells in the stomach secrete hydrochloric acid?|Parietal cells|Chief cells|Goblet cells|G cells
 Which hormone, made mainly by the kidneys, stimulates red blood cell production?|Erythropoietin|Renin|Gastrin|Leptin
 # Computing:easy
 Which part of a computer displays images to the user?|Monitor|Router|Keyboard|Power supply
