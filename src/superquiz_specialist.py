@@ -2,11 +2,14 @@
 
 One question per line: ``prompt|answer|wrong|wrong|wrong``, in blocks headed ``# Category:level``.
 Easy is familiar recall, medium is educated recall or reasoning, hard is specialist knowledge
-or multi-step reasoning. Humanities live in ``superquiz_specialist_humanities``.
+or multi-step reasoning. Humanities live in ``superquiz_specialist_humanities``,
+AI, languages and screen in ``superquiz_specialist_culture``, sport and transport in ``superquiz_specialist_sport``.
 """
 from __future__ import annotations
 
+import superquiz_specialist_culture
 import superquiz_specialist_humanities
+import superquiz_specialist_sport
 
 
 def parse(block: str) -> list[dict[str, object]]:
@@ -372,4 +375,5 @@ Which data structure gives expected constant-time lookup by key?|Hash table|Bina
 Which HTTP status code means a gateway received an invalid response from an upstream server?|502|503|504|500
 """
 
-QUESTIONS = parse(_DATA) + parse(superquiz_specialist_humanities.DATA)
+QUESTIONS = parse(_DATA) + (parse(superquiz_specialist_humanities.DATA)
+                             + parse(superquiz_specialist_culture.DATA) + parse(superquiz_specialist_sport.DATA))

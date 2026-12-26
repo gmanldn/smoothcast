@@ -9,7 +9,8 @@ import superquiz_specialist
 
 LEVELS = ("easy", "medium", "hard")
 NAMES = ("Physics", "Chemistry", "Biology", "Medicine & Anatomy", "Computing", "British History",
-         "World History", "Classical Music", "Nature", "Philosophy", "Economics", "Architecture")
+         "World History", "Classical Music", "Nature", "Philosophy", "Economics", "Architecture",
+         "AI", "Languages", "Film", "Television", "Football", "Motor Sport", "Transport")
 
 
 @pytest.fixture(autouse=True)
