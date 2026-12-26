@@ -1393,8 +1393,9 @@ function linkWorkerExplanation(kind){
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
-  return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
+  const setup=kind==="magnet"?"BitTorrent peer setup (smoothcast --link-check --setup-peer)":"Set up link isolation";
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast.";
+  return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
 const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
