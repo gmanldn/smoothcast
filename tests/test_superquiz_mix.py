@@ -71,3 +71,9 @@ def test_counts_cover_every_offered_topic_and_bad_lists_are_refused(rig):
 
 def test_one_listed_topic_is_the_same_as_a_single_category():
     assert superquiz_mix.chosen({"categories": ["history"]}) == superquiz_mix.chosen({"category": "History"})
+
+
+def test_chips_are_touch_sized_and_result_actions_wrap_on_a_narrow_phone():
+    page = superquiz.page_html()
+    assert ".chip{min-height:44px;min-width:44px;" in page
+    assert ".actions{display:flex;flex-wrap:wrap;" in page
