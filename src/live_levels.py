@@ -36,6 +36,20 @@ def _clamp(value: object, floor: float) -> float:
     return max(floor, min(0.0, number))
 
 
+def _compressor_static_gain(args: str) -> float | None:
+    """Uncompressed dry/wet amplitude gain, including makeup."""
+    options = dict(item.partition("=")[::2] for item in args.split(":"))
+    try:
+        makeup = float(options.get("makeup", "1"))
+        mix = float(options.get("mix", "1"))
+    except (ValueError, OverflowError):
+        return None
+    if not 1.0 <= makeup <= 64.0 or not 0.0 <= mix <= 1.0:
+        return None
+    gain = (1.0 - mix) + mix * makeup
+    return gain if math.isfinite(gain) and gain > 0 else None
+
+
 def compressor_stage(chain: object) -> dict | None:
     """The static post-compressor gain of a compressor-only chain, else None.
 
@@ -50,19 +64,20 @@ def compressor_stage(chain: object) -> dict | None:
         name, _, args = str(part).partition("=")
         if name == "acompressor":
             seen += 1
-            options = dict(item.partition("=")[::2] for item in args.split(":"))
-            try:
-                makeup = 20.0 * math.log10(float(options.get("makeup", "1")))
-            except (ValueError, OverflowError):
+            gain = _compressor_static_gain(args)
+            if gain is None:
                 return None
+            makeup = 20.0 * math.log10(gain)
         elif name == "volume" and args.endswith("dB"):
             try:
                 output += float(args[:-2])
-            except ValueError:
+            except (ValueError, OverflowError):
+                return None
+            if not math.isfinite(output):
                 return None
         elif name not in ("alimiter", "aformat"):
             return None
-    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 else None
+    return {"makeup_db": makeup, "output_gain_db": output} if seen == 1 and math.isfinite(makeup + output) else None
 
 
 def reference_chain(chain: object) -> list[str] | None:
@@ -79,12 +94,10 @@ def reference_chain(chain: object) -> list[str] | None:
         name, _, args = str(part).partition("=")
         if name == "acompressor":
             seen = True
-            options = dict(item.partition("=")[::2] for item in args.split(":"))
-            try:
-                makeup, mix = float(options.get("makeup", "1")), float(options.get("mix", "1"))
-            except ValueError:
+            gain = _compressor_static_gain(args)
+            if gain is None:
                 return None
-            out.append(f"volume={mix * makeup + 1.0 - mix:.4f}")
+            out.append(f"volume={gain:.4f}")
         elif name == "mcompand":
             seen = True
         elif name != "alimiter":
@@ -103,7 +116,7 @@ def _gain_reduction(net_db: float, stage: object) -> float | None:
         return None
     try:
         static = float(stage["makeup_db"]) + float(stage["output_gain_db"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(static):
         return None
