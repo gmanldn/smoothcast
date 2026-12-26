@@ -1,22 +1,9 @@
-"""Link acquisition for the daemon-hosted web room (#3439, #2007). GTK-free.
+"""Daemon room acquisition (#3439, #2007), independent of playback.
 
-The desktop builds ``portal.Portal``, whose constructor gives the room server a
-``link_readiness_provider`` and, when a worker is ready, a ``LinkJobs``;
-``portal_service.PortalService`` then qualifies external search off the UI
-thread and publishes ``LinkJobs`` once it passes. The daemon binds the room
-server directly, so ``DaemonLinks`` does the same three things for it:
-
-- the provider comes from the same owner switches (``portal_link_youtube`` /
-  ``portal_link_magnet``, read once: they apply after a room restart);
-- finished downloads join Up Next through the server's own ``queue_add``
-  dispatch with the requesting session as owner; only an explicit "Cast now"
-  casts them, and only if the TV is then free (#8641);
-- search qualification (``link_setup.prepare_room``) runs on its own daemon
-  thread, never blocks serving and never raises into the daemon.
-
-Nothing external runs until a provider reports a capability. Under
-``SMOOTHCAST_TEST_CONTEXT=1`` qualification is skipped unless injected, as in
-``PortalService``.
+Owner permissions are captured at room creation. Completed downloads go to
+Up Next; only explicit Cast now can cast to a free TV (#8641). Qualification
+runs off-thread; tests skip it unless injected. The journal remains the
+single admission and delivery authority across worker refreshes.
 """
 from __future__ import annotations
 
@@ -140,7 +127,6 @@ class DaemonLinks:
         """One owned waiter, only while an existing acquisition prevents rebind."""
         busy = getattr(jobs, "rebind_busy", None)
         if not kinds or not callable(busy) or not busy():
-            self._clear_deferred_locked()
             return False
         if self._deferred_scope is not None and not self._deferred_scope.cancelled:
             self.server.link_deferred_kinds = kinds
