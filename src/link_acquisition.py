@@ -2042,8 +2042,7 @@ class CommandProvider:
     def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
         book = tracker_book.Book()
-        ranked = book.ordered(policy["trackers"], limit=6, schemes=("https",)) if book.enabled() \
-            else [u for u in policy["trackers"] if u.startswith("https://")][:6]
+        ranked = book.ordered(policy["trackers"], limit=6, schemes=("https",))
         if not ranked or not rows:
             return
         launcher, curl = self.launcher, str(self.archive_curl)
@@ -2124,7 +2123,7 @@ class CommandProvider:
             return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(),
                                   time.monotonic() + 8, etag=etag)
 
-        tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
+        tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled, blacklist=True)
 
     def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
         """Measure the owner's own announce trackers in the background (#9559); True when started.
@@ -2293,7 +2292,7 @@ class CommandProvider:
             ranked = [*ranked, *(u for u in hints["trackers"] if u not in ranked)]
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",
-                *magnet_sources.tracker_options(policy, ranked),
+                *magnet_sources.tracker_options(policy, ranked, blocked=book.blocked()),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
                 "--bt-max-peers=32",
