@@ -1,4 +1,7 @@
+import pytest
+
 import headless_owner as ho
+from headless_takeover import Caster
 
 
 class FakeReceiver:
@@ -844,3 +847,42 @@ def test_a_subtitle_change_restarts_where_the_film_is_not_at_the_last_report():
     owner.handle("play", {"media": "a"})
     assert owner.handle("subtitles", {"index": 0})["accepted"]
     assert port.starts[-1] == 81.0
+
+
+def test_a_casters_recast_of_a_removed_item_forgets_its_old_successor():
+    """#9835: the web page plays with a caster, which skips ``_receiver_command``."""
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    caster = Caster("session-1", "Bob")
+    assert o.handle("play", {"media": "a"}, caster=caster)["accepted"]
+    assert o.room.command({"kind": "remove", "key": "rm", "item": "a"})["ok"]
+    assert o.handle("play", {"media": "a"}, caster=caster)["accepted"]
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") not in r.calls
+
+
+@pytest.mark.parametrize("before,command,args", [
+    ((), "resume", {}), ((), "pause", {}), ((), "seek", {"position": 5.0}),
+    (("pause",), "pause", {}), (("pause",), "resume", {})])
+def test_the_queue_advances_again_after_a_refused_stop_and_a_later_command(before, command, args):
+    """#9835: whoever plays, pauses or seeks after a refused Stop is watching on."""
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    for first in before:
+        assert o.handle(first, {})["accepted"]
+    r.ok = False
+    assert not o.handle("stop", {})["accepted"]
+    r.ok = True
+    assert o.handle(command, args)["accepted"]
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") in r.calls
+
+
+def test_a_refused_stop_and_refused_later_command_still_do_not_advance():
+    o, r, status, rw = watched_owner(settings=lambda: {"autonext": True})
+    assert o.handle("play", {"media": "a"})["accepted"]
+    r.ok = False
+    assert not o.handle("stop", {})["accepted"]
+    assert not o.handle("seek", {"position": 5.0})["accepted"]
+    r.ok = True
+    status.on_event(rw.WatchEvent(rw.FINISHED, "a"))
+    assert ("load", "b") not in r.calls
