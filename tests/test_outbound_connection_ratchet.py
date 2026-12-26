@@ -31,7 +31,7 @@ ALLOWED = {
 # The one recorded banned-client exception, owner approved 26 Dec 2026: PyChromecast 13 offers no
 # per-request timeout and Python 3.10 stays supported, so native_youtube.py posts casttube's fixed
 # YouTube lounge URLs with its own timeout (#9814, #9888). One import and one post; nothing else.
-ALLOWED_IMPORTS = ["native_youtube.py:requests"]
+ALLOWED_IMPORTS = ["native_youtube.py:requests", "native_youtube.py:requests.post"]
 
 
 def _scan() -> tuple[dict[tuple[str, str], int], list[str]]:
@@ -44,6 +44,8 @@ def _scan() -> tuple[dict[tuple[str, str], int], list[str]]:
                 name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
                 if name in CALLS:
                     found[(path.name, name)] = found.get((path.name, name), 0) + 1
+            elif isinstance(node, ast.Attribute) and getattr(node.value, "id", "") in BANNED_IMPORTS:
+                imports.append(f"{path.name}:{node.value.id}.{node.attr}")
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
                 imports += [f"{path.name}:{n}" for n in names if n.split(".")[0] in BANNED_IMPORTS]
@@ -58,15 +60,8 @@ def test_outbound_connections_match_the_reviewed_inventory():
 def test_no_public_internet_client_is_built_outside_the_egress_policy():
     found, imports = _scan()
     assert not {key for key in found if key[1] in PUBLIC_CLIENTS}
-    assert imports == ALLOWED_IMPORTS
+    assert sorted(imports) == ALLOWED_IMPORTS
     assert not any(name == "egress.py" for name, _ in found)
-
-
-def test_the_requests_exception_covers_a_single_post():
-    tree = ast.parse((ROOT / "src" / "native_youtube.py").read_text(encoding="utf-8"))
-    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "requests"]
-    posts = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "post" and n.value in names]
-    assert len(names) == len(posts) == 1
 
 
 def test_scan_descends_into_source_subpackages(tmp_path, monkeypatch):
