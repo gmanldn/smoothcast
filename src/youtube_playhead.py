@@ -53,6 +53,7 @@ class Playhead:
         self.clock = clock
         self.known = self.length = self.clip = self.position = self._seen = None
         self._at, self._playing, self._paused = 0.0, False, False
+        self._rate = 1.0
 
     def note(self, seconds: float) -> None:
         self.known = _seconds(seconds) or self.known
@@ -60,7 +61,7 @@ class Playhead:
     def _now_at(self) -> float | None:
         if self.position is None or not self._playing:
             return self.position
-        return self.position + max(0.0, self.clock() - self._at)
+        return self.position + max(0.0, self.clock() - self._at) * self._rate
 
     def _own(self, length: float) -> bool:
         if not self.known:
@@ -111,6 +112,8 @@ class Playhead:
         self.position = position
         self._at, self._playing = self.clock(), state == "PLAYING"
         self._paused = state == "PAUSED"
+        rate = info.get("playback_rate")  # the viewer's speed; odd values read as normal
+        self._rate = float(rate) if type(rate) in (int, float) and 0.05 <= rate <= 4 else 1.0
 
     def played_out(self) -> bool:
         """A short clip of unknown length has just run out. A mid-roll advert's
