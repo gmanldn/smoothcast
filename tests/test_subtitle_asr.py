@@ -65,3 +65,13 @@ def test_overlap_trimmed_and_queue_bounded():
     assert s.cues[-1].start == 3
     assert not s.accept("m", g, a.Cue(1, 2, "c"))
     assert sum(s.try_enqueue() for _ in range(20)) == a.MAX_QUEUED_SEGMENTS
+
+
+def test_an_earlier_part_is_inserted_in_film_order_and_never_overlaps():
+    session = a.CueSession("film")
+    for start, end, text in ((50, 52, "later"), (10, 12, "early"), (11, 60, "too long"),
+                             (11, 20, "clipped"), (48, 55, "up to later"), (50, 51, "again")):
+        session.accept("film", 0, a.Cue(start, end, text))
+    assert [(c.start, c.end, c.text) for c in session.cues] == [
+        (10, 12, "early"), (12, 20, "clipped"), (48, 50, "up to later"), (50, 52, "later")]
+    assert [c.text for c in session.log] == ["later", "early", "clipped", "up to later"]

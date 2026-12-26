@@ -167,11 +167,13 @@ class TvCaptions:
                                                  or job.chosen not in (None, view["selected"])):
             return self._end(CHANGED if job.given is not None else RECHOSEN)
         cues, covered, finished, running = engine.transcript()
-        if job.given is not None and finished and covered <= job.given + 1 and showing:
-            return self._end("The TV was given the complete generated captions.")
+        complete = engine.read_to_end  # an earlier part still being read does not hold the TV back
+        if job.given is not None and complete and covered <= job.given + 1 and showing:
+            return self._end("The TV was given the complete generated captions." if finished else
+                             "The TV was given the generated captions to the end of the film.")
         if not (running or finished):
             return self._end(STOPPED)
-        far_enough = finished or covered - position >= LEAD
+        far_enough = complete or covered - position >= LEAD
         if job.given is None:
             due = far_enough
             self._note = (f"Preparing captions for the TV: transcribed to {_clock(covered)}. The picture "
