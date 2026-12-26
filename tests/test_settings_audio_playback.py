@@ -186,3 +186,15 @@ def test_audio_sync_defaults_clamps_and_is_honestly_saved_only():
     assert "per-film delay takes precedence" in item["description"]
     assert "audioSetting-audio_sync_ms" in portal_audio_panel.panel_html()
     assert config_control.sanitise_config({"audio_sync_ms": 99999}, DEFAULTS)["audio_sync_ms"] == 0.0
+
+
+def test_queue_autoplay_defaults_are_consistent_and_opt_out_survives():
+    from config_defaults import DEFAULTS
+    import settings_catalog
+
+    assert DEFAULTS["autonext"] is True
+    assert settings_catalog.HOST_CONTROLS["autonext"]["default"] is True
+    assert st.PlaybackSettings().auto_next is True
+    assert st.PlaybackSettings.from_config({}).auto_next is True
+    assert st.PlaybackSettings.from_config({"autonext": False}).auto_next is False
+    assert st.PlaybackSettings.from_config({"autonext": True}).auto_next is True
