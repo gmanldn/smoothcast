@@ -721,6 +721,9 @@ class PyChromecastBackend:
             applied = getattr(media_status, "last_updated", None)
             if isinstance(applied, datetime):
                 status["status_stamp"] = applied.timestamp()  # equal on redelivery
+            rate = getattr(media_status, "playback_rate", None)
+            if type(rate) in (int, float):
+                status["playback_rate"] = float(cast(float, rate))
             metadata = getattr(media_status, "media_metadata", {}) or {}
             title = metadata.get("title") if isinstance(metadata, dict) else None
             if title:
