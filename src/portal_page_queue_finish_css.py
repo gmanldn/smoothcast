@@ -188,3 +188,22 @@ CSS += r"""
   #queuePanel #linkAcquisition>#linkDismiss{grid-column:3}
 }
 """
+
+
+# Compact resting bars, including active and incoming rows. Keep the progress
+# meter and actionable controls visible; long titles and metadata reveal on
+# inspection rather than making every row taller. No hidden implicit grid track.
+CSS += r"""
+#queuePanel #queue>.queue-item.pinned{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-xs) var(--sc-space-sm)}
+#queuePanel #queue>.queue-item.pinned>div:first-child{min-width:0}
+#queuePanel #queue>.queue-item>div:first-child>:is(strong,.muted){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
+#queuePanel #queue:not([data-dragging="true"])>.queue-item:is(:hover,:focus-within)>div:first-child>:is(strong,.muted),
+#queuePanel #queue>.queue-item[data-expanded="true"]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
+#queuePanel #queue>.queue-item.pinned progress[hidden]{display:none}
+@container queue-pane (min-width:560px){
+ #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden]))){grid-template-columns:44px 2.4rem minmax(0,1fr) auto}
+ #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>strong{grid-column:3;grid-row:1}
+ #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.chip{grid-column:4;grid-row:1}
+ #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.muted{grid-column:3/5;grid-row:2}
+}
+"""
