@@ -758,3 +758,20 @@ CSS += r"""
 
 # The queue fragment stays last: tests pin that the finish CSS ends with it.
 CSS += QUEUE_FINISH_CSS
+
+# Settings: shared visual hierarchy, compact navigation and readable group guidance.
+CSS += r"""
+#advancedPanel :is(.preference-map>h4,#hostSettingsControls>section>h4){font-size:1rem;font-weight:700;letter-spacing:normal;text-transform:none;color:var(--text);line-height:1.3;margin:0 0 var(--sc-space-sm)}
+#advancedPanel #hostSettingsControls .settings-group{padding:var(--sc-space-xs) var(--sc-space-sm);margin:var(--sc-space-sm) 0;border:var(--hair);border-radius:var(--sc-radius-sm);min-width:0}
+#advancedPanel #hostSettingsControls .settings-group>h5{font-size:.88rem;letter-spacing:normal;text-transform:none;font-weight:700;line-height:1.3;margin:var(--sc-space-xs) 0}
+#advancedPanel .settings-group-description{font-size:.78rem;line-height:1.4;color:var(--muted);margin:0 0 var(--sc-space-sm);overflow-wrap:anywhere}
+#advancedPanel .settings-group>.host-setting-grid{margin:0}
+#advancedPanel .settings-jump-links{gap:2px}
+#advancedPanel .settings-jump-links a{border-color:transparent;background:transparent;border-radius:var(--sc-radius-sm);border-inline-start:3px solid transparent}
+#advancedPanel .settings-jump-links a[aria-current="true"]{background:var(--card);border-color:var(--line);border-inline-start-color:var(--accent)}
+#advancedPanel .settings-jump-links a:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#advancedPanel .settings-jump #settingsFilterStatus:empty{display:none}
+@media(max-width:480px){
+ #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
+}
+"""
