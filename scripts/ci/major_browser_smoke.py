@@ -77,6 +77,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_youtube_captions_browser.py",
     "tests/test_find_movies_first_browser.py",
     "tests/test_portal_home_dialogs.py",
+    "tests/test_portal_mute_state.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"
