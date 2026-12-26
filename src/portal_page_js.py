@@ -2976,11 +2976,13 @@ function renderSkipMark(state){
   const row=$("skipMarkRow"),button=$("skipMark");if(!row||!button)return;
   const mark=currentSkipMark(state);
   if(row.hidden!==!mark)row.hidden=!mark;
+  if(!state||!state.active)skipMarkDone="";
   if(!mark){skipMarkKey="";return}
   if(button.textContent!==mark.label)button.textContent=mark.label;
   const title=mark.label+": jump to "+clock(mark.end)+" for everyone.";
   if(button.title!==title)button.title=title;
-  const key=state.session_id+":"+mark.start;
+  // Keyed by the film, not the command session, which changes with every seek.
+  const key=String(state.title||"")+":"+mark.start+":"+mark.end;
   if(key!==skipMarkKey){skipMarkKey=key;skipMarkSince=Date.now()}
   // Opt-in automatic skip: wait a second so it is not jarring, and only once per intro.
   if(state.skip_auto===true&&skipMarkDone!==key&&Date.now()-skipMarkSince>=1000&&sendSkipMark(state,mark))skipMarkDone=key;

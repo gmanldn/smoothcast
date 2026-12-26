@@ -216,6 +216,7 @@
               "release_check_verify",
               "rotation",
               "show_cover_art",
+              "skip_intro_auto",
               "sleep_fade_seconds",
               "strip_bass",
               "strip_mid",

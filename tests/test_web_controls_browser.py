@@ -138,12 +138,15 @@ def test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end(r
                    timeout=15.0, pump=g.page)
         assert abs(room.app.position - 150.0) < 0.01, room.app.position
         expect(button).to_be_hidden(timeout=8000)           # past the intro: nothing left to skip
-        g.page.wait_for_timeout(1500)
         assert room.app.actions.count("seek") == before + 1, "exactly one seek for one press"
         room.app.position = 20.0
         room.app._changed()
-        g.page.wait_for_timeout(1500)
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^0:2\d$"), timeout=8000)
         expect(button).to_be_hidden()                       # before the intro: not offered either
+        room.app.position = 61.0
+        room.app._changed()
+        expect(button).to_be_visible(timeout=8000)          # and offered again on the way back in
+        assert room.app.actions.count("seek") == before + 1
         g.assert_clean()
 
 
@@ -163,14 +166,30 @@ def test_skip_intro_runs_by_itself_only_when_the_room_setting_is_on(room):
           });
         }""")
         assert overlap == [], f"Skip intro covers {overlap} on a phone"
-        g.page.wait_for_timeout(2500)
-        assert room.app.actions.count("seek") == 0 and room.app.position == 100.0, "off by default"
+        # Pretend the button has been on screen for five seconds, then deliver a fresh status.
+        aged = "() => { skipMarkSince = Date.now() - 5000; return skipMarkKey.length > 0; }"
+        assert g.page.evaluate(aged) is True
+        room.app.position = 110.0
+        room.app._changed()
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^1:5\d$"), timeout=8000)
+        assert room.app.actions.count("seek") == 0 and room.app.position == 110.0, "off by default"
         room.app.skip_auto = True
         room.app._changed()
         wait_until(lambda: room.app.actions.count("seek") == 1, "automatic skip", timeout=15.0, pump=g.page)
         assert abs(room.app.position - 150.0) < 0.01
-        g.page.wait_for_timeout(2000)
-        assert room.app.actions.count("seek") == 1, "once per intro"
+        expect(g.page.locator("#skipMark")).to_be_hidden(timeout=8000)
+        # Someone steps back into the same intro on purpose: it is offered, never skipped again.
+        g.page.locator("#seekBackTen").click()
+        wait_until(lambda: room.app.actions.count("seek") == 2, "the person's own seek", timeout=15.0, pump=g.page)
+        back = room.app.position
+        assert abs(back - 140.0) < 2.0, back                # the page estimates position between updates
+        expect(g.page.locator("#skipMark")).to_be_visible(timeout=8000)
+        assert g.page.evaluate(aged) is True
+        room.app.volume = 55                                # the volume readout proves a fresh status landed
+        room.app._changed()
+        expect(g.page.locator("#volumeText")).to_have_text("55%", timeout=8000)
+        expect(g.page.locator("#skipMark")).to_be_visible()
+        assert room.app.actions.count("seek") == 2 and room.app.position == back, "once per intro"
         g.assert_clean()
 
 
