@@ -3206,6 +3206,10 @@ async function act(action,value,extra={}){
   if(queueEdit&&extra.queue_revision===undefined){
     extra={...extra,queue_revision:queueRevision};
   }
+  // The item on screen at press time: a held or second browser's press moves only from it (#9821).
+  if((action==="next"||action==="previous")&&extra.current_id===undefined&&typeof shortcutState!=="undefined"&&shortcutState?.active){
+    extra={...extra,current_id:shortcutState.queue_playing_id||""};
+  }
   if(busy&&action==="queue_play"){showError("errorDash","Finish the current command before choosing Play to Device.");return}
   if(busy&&!queueEdit){
     // Stop supersedes waiting playback changes, not unrelated queue edits.

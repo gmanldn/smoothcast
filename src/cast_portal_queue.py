@@ -779,6 +779,10 @@ class PortalQueueController:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             if w.now_playing is None:
                 raise PortalRequestError(409, "There is nothing playing")
+            # Old pages send no current_id; "" is a playing item that is not in Up Next.
+            shown = payload.get("current_id")
+            if shown is not None and shown != (playing_queue_id(w.queue, w.now_playing) or ""):
+                return "Already moved on; nothing more was skipped."
             if operation == "next":
                 w.on_next()
             else:
