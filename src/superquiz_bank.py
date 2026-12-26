@@ -13,6 +13,8 @@ with something a home media player can carry:
 - a source that fails is left alone for a growing interval (five minutes up to six hours);
 - the bank is capped; when full, the oldest questions of the largest topic-and-difficulty
   groups make way, so a small topic is never pushed out by a big one;
+- what made way is remembered, so a source cannot bring it back as new, and each source's
+  turn, backoff and session token outlive a restart (#9864);
 - one switch turns all of it off (the page's "Live sources" toggle, kept on disk, or
   ``SMOOTHCAST_SUPERQUIZ_ONLINE=0`` to force it off for this computer).
 """
@@ -27,6 +29,7 @@ from typing import Callable, Optional
 from urllib.parse import urlsplit
 
 import store
+import superquiz_deck
 import superquiz_fetch
 import superquiz_providers as providers
 
@@ -41,7 +44,8 @@ FULL_INTERVAL = 6 * 3600.0
 THIN_TOPIC = 200             # fewer banked than this and a played topic is topped up early
 DEMAND_SECONDS = 1800.0      # how long a played topic stays wanted
 BACKOFF_FIRST, BACKOFF_MAX = 300.0, 6 * 3600.0
-FILE, SETTINGS = "question_bank.json", "settings.json"
+FILE, SETTINGS, SOURCES = "question_bank.json", "settings.json", "sources.json"
+DROPPED_CAP = 20_000         # trimmed questions remembered, as short marks; the oldest go first
 Signature = tuple[str, str, str]
 
 
@@ -82,8 +86,10 @@ def signature(question: dict[str, object]) -> Signature:
 class Bank:
     def __init__(self, directory: Optional[Path] = None, *, get_json: Optional[Callable[[str, float], object]] = None,
                  clock: Callable[[], float] = time.monotonic, spawn: Optional[Callable[[Callable[[], None]], bool]] = None,
-                 lanes: tuple[providers.Lane, ...] = providers.LANES) -> None:
+                 lanes: tuple[providers.Lane, ...] = providers.LANES, wall: Callable[[], float] = time.time) -> None:
         self._dir, self._get, self._clock, self._spawn, self._lanes = directory, get_json, clock, spawn, lanes
+        self._wall = wall   # for what must still mean something after a restart
+        self._dropped: dict[str, None] = {}   # marks of trimmed questions, oldest first
         self._lock = threading.RLock()
         self._questions: list[dict[str, object]] = []
         self._seen: set[Signature] = set()
@@ -111,7 +117,11 @@ class Bank:
         settings, saved = self._store(SETTINGS), self._store(FILE)
         if settings is not None:
             self._online = settings.read().get("online", True) is not False
-        entries = saved.read().get("questions") if saved is not None else None
+        record = saved.read() if saved is not None else {}
+        entries, dropped = record.get("questions"), record.get("dropped")
+        for mark_ in (dropped if isinstance(dropped, list) else [])[-DROPPED_CAP:]:
+            if isinstance(mark_, str) and len(mark_) == 16:
+                self._dropped[mark_] = None
         for entry in (entries if isinstance(entries, list) else [])[-CAP:]:
             question = providers.clean(entry, str(entry.get("source", "Online")) if isinstance(entry, dict) else "")
             if question is None:
@@ -124,11 +134,43 @@ class Bank:
             if mark not in self._seen:
                 self._seen.add(mark)
                 self._questions.append(question)
+        self._load_sources()
+
+    def _load_sources(self) -> None:
+        """Where each source had got to. Only reads disk; anything malformed is ignored."""
+        saved = self._store(SOURCES)
+        record = saved.read() if saved is not None else {}
+
+        def number(value: object, most: float) -> float:
+            return min(most, max(0.0, float(value))) if isinstance(value, (int, float)) else 0.0
+        turn, token = record.get("turn"), record.get("token")
+        self._turn = turn % max(1, len(self._lanes)) if isinstance(turn, int) else 0
+        if isinstance(token, str) and 16 <= len(token) <= 128 and token.isascii() and token.isalnum():
+            providers.SESSION.token = providers.SESSION.token or token
+        away = number(self._wall() - number(record.get("saved_at"), 1e12), 1e12)
+        lanes = record.get("lanes")
+        for key, state in self._lane_state.items():
+            entry = lanes.get(key) if isinstance(lanes, dict) else None
+            if not isinstance(entry, dict):
+                continue
+            state["wait"] = number(entry.get("wait"), BACKOFF_MAX)
+            left = number(number(entry.get("retry_in"), BACKOFF_MAX) - away, BACKOFF_MAX)
+            if left:
+                state.update(state="down", retry_at=self._clock() + left)
+
+    def _save_sources_locked(self) -> None:
+        saved = self._store(SOURCES)
+        if saved is not None:
+            now = self._clock()
+            saved.write({"turn": self._turn, "token": providers.SESSION.token, "saved_at": self._wall(),
+                         "lanes": {key: {"wait": state["wait"],
+                                         "retry_in": max(0.0, float(state["retry_at"]) - now)}  # type: ignore[arg-type]
+                                   for key, state in self._lane_state.items()}})
 
     def _save_locked(self) -> None:
         saved = self._store(FILE)
         if saved is not None:
-            saved.write({"questions": self._questions})   # a failed write leaves the old file; memory still serves
+            saved.write({"questions": self._questions, "dropped": list(self._dropped)})   # a failed write leaves the old file; memory still serves
 
     # ---- contents -----------------------------------------------------------------------
     def add(self, questions: list[dict[str, object]]) -> int:
@@ -136,13 +178,18 @@ class Bank:
             fresh = []
             for question in questions:
                 mark = signature(question)
-                if mark not in self._seen:
+                if mark not in self._seen and superquiz_deck.fingerprint(mark) not in self._dropped:
                     self._seen.add(mark)
                     fresh.append(question)
             self._questions.extend(fresh)
             if len(self._questions) > CAP:
                 self._questions = trimmed(self._questions, CAP - TRIM)
-                self._seen = {signature(q) for q in self._questions}
+                kept = {signature(q) for q in self._questions}
+                for mark in self._seen - kept:
+                    self._dropped[superquiz_deck.fingerprint(mark)] = None
+                for old in list(self._dropped)[:max(0, len(self._dropped) - DROPPED_CAP)]:
+                    del self._dropped[old]
+                self._seen = kept
             if fresh:
                 self._save_locked()
             return len(fresh)
@@ -293,6 +340,7 @@ class Bank:
         finally:
             with self._lock:
                 self._running = False
+                self._save_sources_locked()
                 if topic in self._wanted:
                     self._wanted[topic]["misses"] = 0.0 if gained else self._wanted[topic]["misses"] + 1
         return added

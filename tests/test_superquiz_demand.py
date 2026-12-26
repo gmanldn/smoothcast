@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import superquiz_bank
 import superquiz_providers as providers
+import superquiz_questions
 
 
 def _questions(topic, n, tag="q", difficulty="medium"):
@@ -140,3 +141,60 @@ def test_a_difficulty_reaches_only_the_sources_that_take_one():
         assert parameter in seen[-1]
         providers.pull(lane, "Science", lambda url: (seen.append(url), {})[1], difficulty="challenge")
         assert "difficult" not in seen[-1]
+
+
+def test_a_trimmed_question_is_not_added_again_even_after_a_restart(monkeypatch, tmp_path):
+    monkeypatch.setattr(superquiz_bank, "CAP", 40)
+    monkeypatch.setattr(superquiz_bank, "TRIM", 10)
+    flood = _questions("Science", 50)
+    bank = superquiz_bank.Bank(tmp_path)
+    bank.add(flood)
+    assert bank.size() == 30 and bank.add(flood) == 0
+    again = superquiz_bank.Bank(tmp_path)
+    assert again.size() == 30 and again.add(flood) == 0 and again.add(_questions("Science", 1, "new")) == 1
+    monkeypatch.setattr(superquiz_bank, "DROPPED_CAP", 5)   # bounded: the oldest marks go first
+    again.add(_questions("Science", 20, "more"))
+    assert len(again._dropped) == 5
+
+
+def test_source_turn_backoff_and_session_survive_a_restart_without_a_request(monkeypatch, tmp_path):
+    monkeypatch.setattr(providers.SESSION, "token", "")
+    now, wall, asked = [1000.0], [5_000_000.0], []
+
+    def down(topic, count, get_json):
+        asked.append("a")
+        providers.SESSION.token = "abcdef0123456789"
+        raise OSError
+    lanes = (providers.Lane("a", "A", "opentdb.com", down, 5),
+             providers.Lane("b", "B", "opentdb.com", lambda t, c, g: (asked.append("b"), [])[1], 5))
+
+    def start():
+        return superquiz_bank.Bank(tmp_path, lanes=lanes, clock=lambda: now[0], wall=lambda: wall[0],
+                                   get_json=lambda url, d: asked.append(url))
+    start().refill()
+    providers.SESSION.token, asked[:], now[0] = "", [], 7.0   # a new process has a new monotonic clock
+    wall[0] += 100
+    bank = start()
+    assert asked == [] and providers.SESSION.token == "abcdef0123456789"
+    assert bank._lane_state["a"]["retry_at"] == now[0] + superquiz_bank.BACKOFF_FIRST - 100
+    bank.refill()
+    assert asked == ["b"]   # "a" is still backed off
+    now[0] += superquiz_bank.BACKOFF_FIRST
+    asked.clear()
+    bank.refill()
+    assert asked == ["a", "b"] and bank._lane_state["a"]["wait"] == 2 * superquiz_bank.BACKOFF_FIRST
+
+
+def test_the_a_large_topic_is_used_up_before_anything_repeats(monkeypatch):
+    bank = superquiz_bank.Bank(None)
+    bank.add(_questions("Geography", 300))
+    monkeypatch.setitem(superquiz_bank._SHARED, "bank", bank)
+    seen: set = set()
+    total = len(superquiz_questions._pool("Geography", set()))
+    assert total > 300
+    while len(seen) < total:
+        deck = superquiz_questions.get_questions("Geography", 10, excluded_signatures=seen)
+        marks = {superquiz_bank.signature(q) for q in deck}
+        assert deck and len(marks) == len(deck) and not marks & seen
+        seen |= marks
+    assert superquiz_questions.get_questions("Geography", 10, excluded_signatures=seen) == []
