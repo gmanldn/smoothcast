@@ -58,6 +58,8 @@ def libraries(handler) -> None:
     rest = parts.path[len("/api/libraries"):].strip("/")
     if not rest:
         return handler._send(200, browser.libraries())
+    if rest == "recent":
+        return handler._send(200, browser.recent())
     origin, _, folder = rest.partition("/")
     query = parse_qs(parts.query)
     try:

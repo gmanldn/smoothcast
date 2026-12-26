@@ -4517,6 +4517,38 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     catch(err){if(current()){libLoaded=false;libraryStatus(err.message||"Could not load libraries.")}}
     finally{if(generation===libraryGeneration)libraryBusy=false}
   }
+  // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
+  const recentBox=$("findRecent"),recentList=$("findRecentList");
+  let recentLoaded=false,recentLoading=false,recentGeneration=0;
+  function ago(seconds){
+    const days=Math.floor((Date.now()/1000-seconds)/86400);
+    return days<=0?"added today":days===1?"added yesterday":"added "+days+" days ago";
+  }
+  async function loadRecent(){
+    if(!recentBox||!recentList||!csrf||recentLoading)return;
+    const generation=++recentGeneration,session=csrf;
+    recentLoading=true;
+    try{
+      const d=await getJSON("/api/libraries/recent");
+      if(generation!==recentGeneration||csrf!==session)return;
+      recentLoaded=true;
+      const rows=(d.items||[]).filter(it=>it&&typeof it.id==="string");
+      recentList.replaceChildren(...rows.map(it=>{
+        const label=it.show?it.show+" · "+(Number.isInteger(it.season)?"S"+String(it.season).padStart(2,"0"):"")+episodeTitle(it):it.title;
+        const row=item({...it,title:label},"recent");
+        row.dataset.findAnchor="library:recent:"+it.id;
+        const when=document.createElement("div");when.className="muted";when.textContent=Number.isFinite(it.added)?ago(it.added):"";
+        row.querySelector(".find-availability")?.before(when);
+        return row;
+      }));
+      recentBox.hidden=!rows.length;
+    }catch(err){if(generation===recentGeneration){recentLoaded=false;recentBox.hidden=true}}
+    finally{recentLoading=false}
+  }
+  if(recentBox&&empty&&"IntersectionObserver" in window)
+    new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!recentLoaded)void loadRecent()}).observe($("findPanel")||empty);
+  window.addEventListener("sc-rejoined",()=>{recentLoaded=false;if(empty&&empty.getClientRects().length)void loadRecent()});
+  window.addEventListener("hashchange",()=>{if(location.hash==="#findPanel"&&!recentLoaded)void loadRecent()});
   if(libRefresh)libRefresh.addEventListener("click",showAll);
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
