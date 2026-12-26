@@ -217,7 +217,7 @@ class AudioMonitor:
     # ---- lifecycle ----
 
     def start(self, media_path, chain, *, offset: float = 0.0, audio_track_index: int = 0,
-              reference=None) -> None:
+              reference=None, input_args: tuple[str, ...] = ()) -> None:
         """``reference`` is ``chain`` with dynamics bypassed; measuring it gives real gain reduction."""
         self.stop()
         self._offset = max(0.0, offset)
@@ -252,7 +252,7 @@ class AudioMonitor:
             if self._offset > 0:
                 args += ["-ss", f"{self._offset:.3f}"]
             args += [
-                "-i", str(media_path),
+                *input_args, "-i", str(media_path),
                 "-filter_complex", filter_complex,
                 "-map", "[o1]", "-map", "[o2]",
                 *([] if reference is None else ["-map", "[o3]"]), "-f", "null", "-",
