@@ -110,3 +110,33 @@ def test_an_offline_source_keeps_its_topic_questions():
     bank, _, _ = _bank(lanes=(providers.Lane("g", "G", "", offline, 2),))
     bank.request_refill("Science")
     assert asked == ["Science"] and bank.topics() == {"Science": 2}
+
+
+def test_a_short_deck_brings_the_next_top_up_forward_and_names_the_difficulty():
+    asked = []
+
+    def fetch(topic, count, get_json, difficulty=None):
+        asked.append((topic, difficulty))
+        get_json("https://opentdb.com/x")
+        return _questions(topic or "General Knowledge", 2, f"live{len(asked)}", difficulty or "medium")
+    bank, now, _ = _bank(lanes=(providers.Lane("a", "A", "opentdb.com", fetch, 5, True),))
+    bank.add(_questions("Geography", superquiz_bank.CAP - superquiz_bank.TRIM))
+    bank.add(_questions("Science", superquiz_bank.THIN_TOPIC))
+    assert bank.request_refill("Science") is True   # first time asked
+    now[0] += 31
+    assert bank.request_refill("Science") is False   # neither thin nor short: the full bank waits
+    assert bank.request_refill("Science", "hard", 4) is True and asked[-1] == ("Science", "hard")
+    assert bank.request_refill("Science", "hard", 4) is False   # never inside the 30s floor
+    bank.set_online(False)
+    now[0] += 31
+    assert bank.request_refill("Science", "hard", 4) is False and len(asked) == 2
+
+
+def test_a_difficulty_reaches_only_the_sources_that_take_one():
+    seen = []
+    for key, parameter in (("opentdb", "difficulty=hard"), ("trivia_api", "difficulties=hard")):
+        lane = next(lane for lane in providers.LANES if lane.key == key)
+        providers.pull(lane, "Science", lambda url: (seen.append(url), {})[1], difficulty="hard")
+        assert parameter in seen[-1]
+        providers.pull(lane, "Science", lambda url: (seen.append(url), {})[1], difficulty="challenge")
+        assert "difficult" not in seen[-1]

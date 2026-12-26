@@ -26,6 +26,8 @@ import superquiz_wikidata
 
 JsonGetter = Callable[[str], object]
 BATCH_LIMIT = 50
+FILTERED_LIMIT = 10
+LEVELS = ("easy", "medium", "hard")
 _RNG = random.SystemRandom()
 
 # One tidy topic list for the whole game. Keys are casefolded source labels.
@@ -139,8 +141,11 @@ class _OpenTdbSession:
 SESSION = _OpenTdbSession()
 
 
-def opentdb(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+def opentdb(topic: Optional[str], count: int, get_json: JsonGetter,
+            difficulty: Optional[str] = None) -> list[dict[str, object]]:
     params = {"amount": str(max(1, min(count, BATCH_LIMIT))), "type": "multiple"}
+    if difficulty:   # the site returns nothing at all when a category holds fewer than asked
+        params.update(difficulty=difficulty, amount=str(max(1, min(count, FILTERED_LIMIT))))
     if topic:
         if topic not in _OPENTDB_IDS:
             return []
@@ -165,8 +170,11 @@ _TRIVIA_API_SLUGS = {"General Knowledge": "general_knowledge", "Science": "scien
                      "Film & TV": "film_and_tv", "Society": "society_and_culture"}
 
 
-def trivia_api(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+def trivia_api(topic: Optional[str], count: int, get_json: JsonGetter,
+               difficulty: Optional[str] = None) -> list[dict[str, object]]:
     params = {"limit": str(max(1, min(count, BATCH_LIMIT)))}
+    if difficulty:
+        params["difficulties"] = difficulty
     if topic:
         if topic not in _TRIVIA_API_SLUGS:
             return []
@@ -268,14 +276,15 @@ class Lane:
     key: str
     label: str
     host: str
-    fetch: Callable[[Optional[str], int, JsonGetter], list[dict[str, object]]]
+    fetch: Callable[..., list[dict[str, object]]]   # (topic, count, get_json[, difficulty])
     share: int   # questions asked for in one top-up pass
+    by_difficulty: bool = False   # the source can be asked for one difficulty
 
 
 # Shares are deliberately level, so no one source (least of all a narrow one) fills the bank.
 NETWORK_LANES: tuple[Lane, ...] = (
-    Lane("opentdb", "Open Trivia DB", "opentdb.com", opentdb, 40),
-    Lane("trivia_api", "The Trivia API", "the-trivia-api.com", trivia_api, 40),
+    Lane("opentdb", "Open Trivia DB", "opentdb.com", opentdb, 40, True),
+    Lane("trivia_api", "The Trivia API", "the-trivia-api.com", trivia_api, 40, True),
     Lane("wikidata", superquiz_wikidata.LABEL, superquiz_wikidata.HOST, superquiz_wikidata.fetch, 20),
     Lane("wikipedia", "Wikipedia", "en.wikipedia.org", wikipedia, 4),
     Lane("openlibrary", "Open Library", "openlibrary.org", openlibrary, 10),
@@ -285,8 +294,10 @@ NETWORK_LANES: tuple[Lane, ...] = (
 LANES: tuple[Lane, ...] = (*NETWORK_LANES, Lane("generated", superquiz_generators.LABEL, "", generated, 12))
 
 
-def pull(lane: Lane, topic: Optional[str], get_json: JsonGetter, count: Optional[int] = None) -> list[dict[str, object]]:
+def pull(lane: Lane, topic: Optional[str], get_json: JsonGetter, count: Optional[int] = None,
+         difficulty: Optional[str] = None) -> list[dict[str, object]]:
     """One source's cleaned questions for a topic. Raises whatever the transport raised."""
-    raw = lane.fetch(topic, count or lane.share, get_json)
+    level = {"difficulty": difficulty} if lane.by_difficulty and difficulty in LEVELS else {}
+    raw = lane.fetch(topic, count or lane.share, get_json, **level)
     cleaned = [clean(item, lane.label, lane.host) for item in (raw if isinstance(raw, list) else [])]
     return [q for q in cleaned if q is not None and (not topic or q["category"] == topic)]

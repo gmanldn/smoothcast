@@ -92,6 +92,7 @@ class Bank:
         self._last_refill = float("-inf")
         self._turn = 0                                  # which source the next pass starts with
         self._wanted: dict[str, dict[str, float]] = {}  # played topics only, so bounded by TOPICS
+        self._levels: dict[str, Optional[str]] = {}   # the difficulty a short topic lacked
         self._lane_state: dict[str, dict[str, object]] = {
             lane.key: {"state": "idle", "added": 0, "retry_at": 0.0, "wait": 0.0, "note": ""} for lane in lanes}
         self._load()
@@ -191,11 +192,15 @@ class Bank:
     def _count(self, topic: str) -> int:
         return sum(1 for question in self._questions if question["category"] == topic)
 
+    def _short(self, topic: str) -> bool:
+        """Too few banked, or the last deck asked for more unseen ones than there were."""
+        return self._count(topic) < THIN_TOPIC or bool(self._wanted[topic].get("shortfall"))
+
     def _due(self, asked: Optional[str], now: float) -> Optional[str]:
         """The wanted topic that has waited longest: any thin one, or the one asked for now."""
         due = []
         for topic, want in self._wanted.items():
-            thin = self._count(topic) < THIN_TOPIC
+            thin = self._short(topic)
             if now - want["asked"] > DEMAND_SECONDS or not (thin or topic == asked):
                 continue
             # A thin topic no source can add to is asked for less and less often.
@@ -205,10 +210,12 @@ class Bank:
                 due.append((want["passed"], topic != asked, topic))
         return min(due)[2] if due else None
 
-    def request_refill(self, topic: Optional[str] = None) -> bool:
+    def request_refill(self, topic: Optional[str] = None, difficulty: Optional[str] = None, shortfall: int = 0) -> bool:
         """Start one background top-up if it is due. Never blocks; True when one was started.
 
         ``topic`` records that it is being played; a later call without one can still serve it.
+        ``shortfall`` is how many unseen questions a deck lacked: it shortens the wait, never
+        below ``MIN_INTERVAL`` or a source's backoff. ``difficulty`` is what it lacked.
         """
         with self._lock:
             now = self._clock()
@@ -217,16 +224,22 @@ class Bank:
             if topic in providers.TOPICS:
                 want = self._wanted.setdefault(topic, {"passed": float("-inf"), "misses": 0.0})
                 want["asked"] = now
+                if shortfall > 0:
+                    want["shortfall"] = float(shortfall)
+                    self._levels[topic] = difficulty
             if self._running or now - self._last_refill < MIN_INTERVAL:
                 return False
             chosen = self._due(topic, now)
-            if chosen is None and now - self._last_refill < self._interval():
+            if chosen is None and shortfall <= 0 and now - self._last_refill < self._interval():
                 return False
             self._running, self._last_refill = True, now
+            level = difficulty if shortfall > 0 else None
             if chosen is not None:
                 self._wanted[chosen]["passed"] = now
+                level = self._levels.pop(chosen, None)
+                self._wanted[chosen].pop("shortfall", None)
         def work() -> None:
-            self.refill(chosen)
+            self.refill(chosen, difficulty=level)
         started = False
         try:
             started = bool((self._spawn or _spawn)(work))
@@ -236,7 +249,8 @@ class Bank:
                     self._running = False
         return started
 
-    def refill(self, topic: Optional[str] = None, *, cancelled: Callable[[], bool] = lambda: False) -> int:
+    def refill(self, topic: Optional[str] = None, *, difficulty: Optional[str] = None,
+               cancelled: Callable[[], bool] = lambda: False) -> int:
         """Visit each healthy source once. Runs on the caller's thread; returns questions added."""
         added = gained = 0
         deadline = time.monotonic() + REFILL_DEADLINE
@@ -260,10 +274,10 @@ class Bank:
                     asked.append(url)
                     return get(url, d)
                 try:
-                    batch = providers.pull(lane, topic, fetch)
+                    batch = providers.pull(lane, topic, fetch, difficulty=difficulty)
                     wanted = bool(topic and (asked or batch))   # offline sources answer without a request
                     if topic and not wanted:   # a source without that topic still gets its general visit
-                        batch = providers.pull(lane, None, fetch)
+                        batch = providers.pull(lane, None, fetch, difficulty=difficulty)
                 except _Stopped:
                     break
                 except Exception as exc:  # noqa: BLE001 - any failure of a public source is the same: skip it for a while
