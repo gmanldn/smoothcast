@@ -30,6 +30,24 @@ def test_regressions_flags_growth_and_new_files_only():
     assert ruff_baseline.regressions("X", {"new.py": 1}, base) == {"new.py": (1, 0)}
 
 
+def test_named_file_check_reports_new_hits_and_ignores_everything_else(tmp_path, monkeypatch, capsys):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "tests/test_new.py").write_text("import os  # noqa: E402\nprint(os)\n", encoding="utf-8")
+    (tmp_path / "docs/sample.py").write_text("import os  # noqa: E402\nprint(os)\n", encoding="utf-8")
+    monkeypatch.setattr(ruff_baseline, "load", lambda: {"RUF100": {}, "B023": {}})
+    files = ["tests/test_new.py", "docs/sample.py", "tests/gone.py", "README.md"]
+    assert ruff_baseline.check(files, tmp_path) == ["tests/test_new.py: RUF100 1 hits, 0 allowed"]
+    monkeypatch.setattr(ruff_baseline, "load", lambda: {"RUF100": {"tests/test_new.py": 1}, "B023": {}})
+    assert ruff_baseline.check(files, tmp_path) == []          # an existing allowance still holds
+    assert ruff_baseline.check(["docs/sample.py"], tmp_path) == []
+    monkeypatch.setattr(ruff_baseline, "check", lambda files: ["tests/a.py: RUF100 1 hits, 0 allowed"])
+    assert ruff_baseline.main(["--check", "tests/a.py"]) == 1
+    assert "delete the comment" in capsys.readouterr().out
+    monkeypatch.setattr(ruff_baseline, "check", lambda files: [])
+    assert ruff_baseline.main(["--check", "tests/a.py"]) == 0
+
+
 _delta_spec = importlib.util.spec_from_file_location("ruff_delta", ROOT / "scripts/ci/ruff_delta.py")
 delta = importlib.util.module_from_spec(_delta_spec)
 _delta_spec.loader.exec_module(delta)
