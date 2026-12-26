@@ -50,7 +50,7 @@ class SuccessorMemory:
             following = self._successor.get(current)
             if following is None:  # it was last: whatever now follows the one before it
                 earlier = self._predecessor.get(current)
-                later = queue[list(queue).index(earlier) + 1:] if earlier in queue else []
+                later = queue[list(queue).index(earlier) + 1:] if earlier is not None and earlier in queue else []
                 return later[0] if later else None
             if following in queue:
                 return following

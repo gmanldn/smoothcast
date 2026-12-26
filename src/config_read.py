@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import errno
+import importlib
 import json
 from pathlib import Path
 import random
@@ -26,7 +27,11 @@ _LOCK_BYTE, _QUEUE_BYTE = 0, 1
 
 
 def _lock_byte(lock_file: Any, offset: int, deadline: float) -> None:
-    import msvcrt
+    # mypy only knows these names under win32; the other branch lets tests inject a fake.
+    if sys.platform == "win32":
+        import msvcrt
+    else:
+        msvcrt = importlib.import_module("msvcrt")
 
     while True:
         lock_file.seek(offset)
@@ -42,7 +47,10 @@ def _lock_byte(lock_file: Any, offset: int, deadline: float) -> None:
 
 
 def _unlock_byte(lock_file: Any, offset: int) -> None:
-    import msvcrt
+    if sys.platform == "win32":
+        import msvcrt
+    else:
+        msvcrt = importlib.import_module("msvcrt")
 
     lock_file.seek(offset)
     msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
