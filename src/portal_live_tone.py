@@ -86,7 +86,8 @@ LIVE_TONE_SCRIPT = r"""<script>
   if(!root||!dash)return;
   const gate=get("hostSettingsControls"),mode=get("liveToneMode"),status=get("liveToneStatus"),trim=get("audioMasterTrim");
   const source=key=>get("hostSetting-"+key),shown=(scope=root)=>dash.getAttribute("data-room-blade")===(scope===root?"homePanel":"audioPanel")&&!dash.hidden;
-  const host=()=>!!gate&&!gate.hidden;
+  // Guests share the sound controls: the settings gate stays hidden for them and flags guest audio.
+  const host=()=>!!gate&&(!gate.hidden||gate.dataset?.guestAudio==="1");
   const keys=["strip_mode","strip_bass","strip_mid","strip_top","strip_trim"];
   const ready=(key,scope=root)=>shown(scope)&&host()&&keys.every(k=>source(k)&&!source(k).disabled)&&!!source(key);
   const bands=[root,trim].filter(Boolean).flatMap(scope=>[...scope.querySelectorAll("[data-tone-input]")].map(input=>{
@@ -174,7 +175,7 @@ LIVE_TONE_SCRIPT = r"""<script>
   window.scAudioTabSync=()=>{original?.();request()};
   const watch=new MutationObserver(request);
   watch.observe(dash,{attributes:true,attributeFilter:["data-room-blade","hidden"]});
-  if(gate)watch.observe(gate,{subtree:true,attributes:true,attributeFilter:["hidden","disabled"]});
+  if(gate)watch.observe(gate,{subtree:true,attributes:true,attributeFilter:["hidden","disabled","data-guest-audio"]});
   request();
 })();
 </script>"""
