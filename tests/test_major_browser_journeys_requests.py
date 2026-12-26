@@ -172,12 +172,18 @@ def test_room_lock_first_load_backs_off_and_waits_while_hidden():
             page.reload(wait_until="domcontentloaded")
             page.locator("#playbackHeading").wait_for(state="attached")
             rec = Recorder(page, room.origin)
-            failing = [e for e in rec.window(page, 30) if e[1] == "POST /api/room/access {status}"]
+            seen = rec.window(page, 30)
+            failing = [e for e in seen if e[1] == "POST /api/room/access {status}"]
+            # Which gate of the lock poller is shut, so a zero-retry failure names its cause.
+            gates = page.evaluate(
+                "() => ({panelHidden: document.getElementById('roomLockPanel')?.hidden,"
+                " state: document.getElementById('roomLockState')?.textContent,"
+                " signedOut: typeof csrf === 'undefined' || !csrf, tabHidden: document.hidden})")
+            access = [e for e in seen if "/api/room/access" in e[1]]
             # Every 2 s without backoff would be 15; 2-4-8-16 s backoff is at most 5.
             assert 1 <= len(failing) <= 5, (
                 f"room lock retries without backoff: {failing}; refused {len(refused)}, "
-                f"panel hidden {page.locator('#roomLockPanel').get_attribute('hidden') is not None}, "
-                f"state {page.locator('#roomLockState').text_content()!r}")
+                f"gates {gates}, access requests {access}")
 
             page.evaluate(HIDE)
             quiet = [e for e in rec.window(page, 20) if e[1] == "POST /api/room/access {status}"]
