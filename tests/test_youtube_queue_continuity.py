@@ -1,12 +1,17 @@
 """The queue survives the new media session a TV can open after an advert (#9465)."""
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
+from pychromecast.controllers.media import MediaStatus
 
 import cast_receiver_port
 import native_youtube as yt
 import receiver_watch as rw
+import test_ring1_native_youtube as yt_video
 from cast_receiver_youtube import CastReceiverYouTubeMixin
+from pychromecast_backend import PyChromecastBackend
 from test_ring1_native_youtube import ITEM, OTHER, status
 
 FILM = 600.0
@@ -114,3 +119,39 @@ def test_another_video_is_left_alone_unless_our_short_clip_ran_out(elapsed, know
 def test_a_mid_roll_advert_running_out_is_not_our_video():
     watch = _short_clip(0, then=(at(300, FILM), at(0, 20)))
     assert watch.feed(_next_video()).kind == rw.LOST
+
+
+def _pushed(position, rate, video=yt_video.VIDEO, media=1, duration=FILM):
+    """A status as the push feed builds it from the TV's own MEDIA_STATUS message."""
+    reported = MediaStatus()
+    reported.update({"status": [{
+        "mediaSessionId": media, "playerState": "PLAYING", "currentTime": position,
+        "playbackRate": rate, "media": {"contentId": video, "duration": duration}}]})
+    app = SimpleNamespace(app_id=yt.APP, is_stand_by=False, is_active_input=True)
+    info = PyChromecastBackend._status_dict(None, reported, app)
+    return {**info, "receiver_session_id": "receiver-1"}
+
+
+def _then_another_video(rate, position=400.0, elapsed=99.0):
+    now = [0.0]
+    watch = rw.ReceiverWatch(lambda _event: None)
+    watch.arm(ITEM)
+    watch.note_length(ITEM, FILM)
+    watch._head.clock = lambda: now[0]
+    watch.feed(_pushed(position, rate))
+    now[0] = elapsed
+    return watch.feed(_pushed(0, 1, video=OTHER, media=2, duration=200))
+
+
+def test_the_queue_moves_on_after_a_video_watched_at_double_speed():
+    event = _then_another_video(2)
+    assert (event.kind, event.ran_out) == (rw.FINISHED, True)
+
+
+@pytest.mark.parametrize("rate, position, elapsed", [
+    (1, 400, 99), (2, 400, 90), (0, 400, 99), (100, 400, 6), ("2", 400, 99), (True, 400, 99),
+    (None, 400, 99), (float("nan"), 400, 99), (-2, 400, 99),
+], ids=["normal speed", "double speed, 20s short", "zero", "huge", "text", "boolean", "absent",
+        "not a number", "negative"])
+def test_a_pick_is_still_a_pick_whatever_rate_the_tv_reports(rate, position, elapsed):
+    assert _then_another_video(rate, position, elapsed).kind == rw.LOST

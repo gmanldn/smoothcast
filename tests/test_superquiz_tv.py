@@ -225,7 +225,7 @@ def test_the_tv_page_is_sized_for_a_television_and_respects_reduced_motion():
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
 def test_the_tv_script_parses(tmp_path):
     path = tmp_path / "tv.js"
-    path.write_text(SCRIPT)
+    path.write_text(SCRIPT, encoding="utf-8")
     assert subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, timeout=30).stderr == ""
 
 

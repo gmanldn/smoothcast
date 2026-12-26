@@ -400,12 +400,12 @@ def test_the_page_script_parses_and_words_a_test_result(tmp_path):
                + words + 'console.log(testWords({message:"Ready.",detail:{server:"Prowlarr",version:"1.2",'
                'modes:[{mode:"search"},{mode:"tv-search"},{mode:"odd"}],category_count:1,limit_max:100}}));'
                'console.log(testWords({message:"Refused."}))')
-    out = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    out = subprocess.run(["node", "-e", harness], capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert out.stdout.splitlines() == ["Ready. · Prowlarr 1.2 · Search types: text, TV, odd · 1 category · Up to 100 results a page",
                                        "Refused."] and out.stderr == ""
     whole = tmp_path / "section.js"
-    whole.write_text(script)
-    assert subprocess.run(["node", "--check", str(whole)], capture_output=True, text=True, timeout=30).stderr == ""
+    whole.write_text(script, encoding="utf-8")
+    assert subprocess.run(["node", "--check", str(whole)], capture_output=True, text=True, encoding="utf-8", timeout=30).stderr == ""
 
 
 # ------------------------------------------------- other Torznab apps (Refs #9593)
