@@ -3226,6 +3226,12 @@ def diagnostics_main(argv=None) -> int:
             print(json.dumps({"setup": "custom_launcher_configured",
                               "repair": "Remove the explicit launcher override before selecting a bundled launcher."}))
             return 1
+        if args.setup_peer:
+            from link_setup import peer_engine_preflight
+            missing = peer_engine_preflight(CommandProvider())
+            if missing:
+                print(json.dumps({"setup": "missing_peer_engines", "repair": missing}, indent=2))
+                return 1
         if args.setup_peer or args.setup_http:
             ok, setup_note = link_provision.install(peer=args.setup_peer)
         else:

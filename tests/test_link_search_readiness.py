@@ -200,3 +200,43 @@ def test_explicit_peer_setup_preserves_custom_launcher(monkeypatch):
     monkeypatch.setattr(link_setup.link_provision, "install",
                         lambda **kw: pytest.fail("custom launcher must not be replaced"))
     assert not link_setup.setup_and_qualify(peer=True)[0]
+
+@pytest.mark.parametrize("missing", [
+    ("aria2c",), ("curl",), ("ffprobe",), ("aria2c", "curl"),
+    ("aria2c", "ffprobe"), ("curl", "ffprobe"), ("aria2c", "curl", "ffprobe"),
+])
+def test_peer_setup_preflight_preserves_existing_isolation(monkeypatch, tmp_path, capsys, missing):
+    import json
+
+    provider, _tools = _provider(monkeypatch, tmp_path)
+    monkeypatch.delenv("SMOOTHCAST_LINK_SANDBOX", raising=False)
+    wrapper = Path(provider.launcher)
+    original = wrapper.read_bytes()
+    receipt = tmp_path / "receipt.json"
+    receipt.write_bytes(b"existing HTTP receipt")
+    if "aria2c" in missing:
+        provider.tools["magnet"] = None
+    if "curl" in missing:
+        provider.archive_curl = None
+    if "ffprobe" in missing:
+        provider.probe = None
+    monkeypatch.setattr(links, "CommandProvider", lambda *a, **kw: provider)
+    monkeypatch.setattr(link_setup.link_provision, "install",
+                        lambda **kw: pytest.fail("must not replace existing launcher"))
+    monkeypatch.setattr(probe, "qualify",
+                        lambda *a, **kw: pytest.fail("must not start qualification"))
+    monkeypatch.setattr(links.subprocess, "run",
+                        lambda *a, **kw: pytest.fail("must not run native tools"))
+    ok, detail = link_setup.setup_and_qualify(peer=True)
+    assert not ok and all(name in detail for name in missing)
+    assert links.diagnostics_main(["--setup-peer"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report == {"setup": "missing_peer_engines", "repair": detail}
+    assert wrapper.read_bytes() == original
+    assert receipt.read_bytes() == b"existing HTTP receipt"
+
+
+def test_peer_engine_preflight_does_not_require_youtube(monkeypatch, tmp_path):
+    provider, _tools = _provider(monkeypatch, tmp_path)
+    provider.tools["youtube"] = None
+    assert link_setup.peer_engine_preflight(provider) == ""
