@@ -413,7 +413,8 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostSleepStatus" class="field-hint" role="status"></span>
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
-<span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
+<span id="hostLinkLiveStatus" class="field-hint" role="status">Local downloads: checking…</span>
+<span class="field-hint">Last setup: <span id="hostLinkSetupStatus" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span></span>
 <span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
 <button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>

@@ -1450,6 +1450,9 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
+        if host:
+            deferred = getattr(self.server, "link_deferred_kinds", ())
+            state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]
         state["link_jobs"] = portal_queue_http.acquisition_rows(
             jobs, self.server._session_key(self._cookie_token() or ""), capabilities, host=host)
         activity = getattr(self.server, "mesh_acquisition_activity", None)
@@ -1527,6 +1530,8 @@ class _Handler(BaseHTTPRequestHandler):
                   for name, value in sorted(row.items()))
             for row in (directory.snapshot() if directory is not None else ())
             if isinstance(row, dict))
+        if getattr(self, "_stream_is_host", False):
+            fields += (jobs is not None, tuple(sorted(getattr(self.server, "link_deferred_kinds", ()))))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
                 activity.revision() if activity is not None else 0, transfers, screen_rows,
                 directory is not None, peer_rows)
@@ -2246,7 +2251,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update", "torznab_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "find_playlist", "tmdb_settings_update", "torznab_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2467,7 +2472,9 @@ class _Handler(BaseHTTPRequestHandler):
                                          magnet_sources.SETTINGS_MAX_BODY
                                          if handler_name == "magnet_settings_update" else
                                          torrent_intake.MAX_BODY
-                                         if handler_name == "link_jobs_inspect" else None))
+                                         if handler_name == "link_jobs_inspect" else
+                                         portal_find_suggest.PLAYLIST_MAX_BODY
+                                         if handler_name == "find_playlist" else None))
         except PortalRequestError as exc:
             if handler_name == "mix_projects" and self._throttle("mutation"):
                 return
@@ -2577,6 +2584,18 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "survey_prefs":
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
+            if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
+                import stremio_addons
+                fetch = getattr(getattr(self.server, "link_readiness_provider", None), "addon_manifest", None)
+                try:
+                    if not callable(fetch):
+                        raise OSError("Addons are unavailable on this computer.")
+                    stremio_addons.change(body["addon"], fetch)
+                except ValueError as exc:   # includes a manifest that could not be fetched or read
+                    return self._error(getattr(exc, "status", 400), str(exc))
+                except OSError as exc:
+                    return self._error(503, str(exc) or "Could not save the addon list.")
+                return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
             test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
                 saved = magnet_sources.save_settings(body)
@@ -3353,7 +3372,7 @@ __SC_TRANSCRIPT_PANEL__
 </dialog>
 <div class="home-workspace"><div class="home-player-column">
 <section id="playback" aria-labelledby="playbackHeading">
-<div class="room-heading"><h2 id="playbackHeading" class="pane-title" tabindex="-1">Now Playing</h2><span id="state" class="muted" title="Playback state reported by the TV or speaker; other apps may support only limited controls.">—</span><button id="subtitlesOpen" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="subtitlesDialog" title="Open caption controls for the current cast" hidden>Smart Subtitles…</button></div>
+<div class="room-heading"><h2 id="playbackHeading" class="pane-title" tabindex="-1">Now Playing</h2><span id="state" class="muted" title="Playback state reported by the TV or speaker; other apps may support only limited controls.">—</span><button id="subtitlesOpen" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="subtitlesDialog" title="Open caption controls for the current cast" hidden>Smart Subtitles…</button>__SC_TRANSCRIPT_OPEN__</div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <p id="takeoverWaiting" class="field-hint" role="timer" hidden></p><p id="takeoverAnnounce" class="sr-only" role="status" aria-live="polite"></p><p id="takeoverFailed" class="field-hint" role="status" aria-live="polite" hidden></p><div id="takeoverRemembered" hidden><p id="takeoverName" class="field-hint" role="status" aria-live="polite"></p><button type="button" id="takeoverPlayNow" class="secondary" title="Cast this remembered film or track now; it starts again from the beginning of the request.">Play now</button></div>
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
@@ -3369,7 +3388,7 @@ __SC_TRANSCRIPT_PANEL__
 <a class="home-action" id="homeFind" href="#findPanel" title="Search the house libraries and YouTube"><span class="home-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></span><strong>Find something</strong><span>Search the house and YouTube</span></a>
 </div>
 __SC_OPEN_LOCAL__
-<div class="np-overview"><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
+<div class="np-overview"><div id="skipMarkRow" class="np-skip-mark" hidden><button data-entry-action="true" id="skipMark" type="button" title="Jump past this part for everyone.">Skip intro</button></div><div class="np-description"><p id="title" class="big" title="Current media identity reported or resolved by SmoothCast.">Nothing playing</p><p id="nowSummary" hidden title="Reported release year and known or estimated runtime."></p><p id="nowTech" hidden title="Technical release tags reported in the media filename"></p><p id="nowFilename" hidden title="Original media identity as reported by the source"></p><p id="nowApp" class="np-app" hidden></p><p id="receiver" title="Current playback destination as reported by the room.">Playing on: —</p><p id="nowDetails" class="muted" hidden title="Known source, duration or media details. Missing evidence is not guessed."></p><p id="nowLinks" class="muted" hidden aria-label="Verified media information links"></p><p id="externalAppPresence" class="field-hint" role="status" hidden></p><p id="idleHint" class="field-hint">Find media or cast a file to get started.</p></div><figure id="livePoster" hidden></figure>__SC_LIVE_POSTER__<img id="nowArt" class="np-art" width="320" height="180" alt="" decoding="async" hidden></div>
 __SC_TRANSCRIPT_LINE__
 <div class="np-timeline">
 <div class="row np-time-labels"><span><small id="timelineStartLabel">Start</small><strong id="timelineStart" title="Zero-based origin of a known source timeline.">—</strong></span><span><small id="timelinePositionLabel">Play</small><strong id="elapsed" title="Current playback position, updated from the TV or speaker and estimated between updates.">0:00</strong></span><span><small id="timelineDurationLabel">End</small><strong id="duration" title="Known or estimated running time; unavailable values are not fabricated.">—</strong></span></div>
@@ -3401,6 +3420,7 @@ __SC_LOCAL_PREVIEW__
 </section>
 </div>
 </div>
+__SC_TRANSCRIPT_VIEW__
 __SC_ROOM_GLANCE__
 <div id="homeInviteSlot"></div>
 <div class="home-grid" id="homeFooter">
@@ -3511,7 +3531,7 @@ __SC_ROOM_GLANCE__
 <div id="findChips" role="group" aria-label="Filter search results"><button type="button" class="tiny secondary" data-kind="film" aria-pressed="false">Films</button><button type="button" class="tiny secondary" data-kind="show" aria-pressed="false">Shows</button><button type="button" class="tiny secondary" data-kind="music" aria-pressed="false">Music</button><button type="button" class="tiny secondary" data-kind="video" aria-pressed="false">Videos</button><button type="button" class="tiny secondary" data-available="1" aria-pressed="false">Available now</button></div>
 </div>
 <div class="find-results-head"><h3>Shared library results</h3><button id="findReset" class="tiny secondary" type="button" hidden>Reset filters</button></div>
-<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a></div></div><div id="findResults" aria-label="House search results"></div>
+<p id="findStatus" class="muted" role="status" aria-live="polite"></p><div id="findEmpty"><div class="quick-links"><a href="#libraries" id="findBrowse">Browse shared libraries</a><a href="#uploadCard">Add your own files</a><a href="#linkAcquisition">Paste a video link</a><button id="findPlaylistOpen" type="button" title="Why use it: play an M3U, PLS or XSPF playlist you already have. Its entries are matched by file name to the shared library; nothing is uploaded or downloaded.">Open a playlist file</button><input id="findPlaylistFile" type="file" accept=".m3u,.m3u8,.pls,.xspf" hidden></div><section id="findRecent" aria-labelledby="findRecentHead" hidden><h3 id="findRecentHead">Recently added</h3><ul id="findRecentList" class="find-list" aria-labelledby="findRecentHead"></ul></section></div><div id="findResults" aria-label="House search results"></div>
 <section id="youtubeResultsPanel" aria-labelledby="youtubeResultsHeading" hidden><h3 id="youtubeResultsHeading">YouTube results</h3>
 <p id="youtubeSearchStatus" role="status" aria-live="polite"></p>
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul>
@@ -3581,12 +3601,15 @@ def _page_template() -> str:
         with _HTML_LOCK:
             if _HTML_BUILT is None:
                 import magnet_sources
+                import portal_button_tags
                 import portal_float_transport
+                import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
                                   "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS
-                                  + "</script><script>" + portal_float_transport.JS + "</script><!--SC_REDUCE_MOTION-->")
+                                  + "</script><script>" + portal_float_transport.JS
+                                  + "</script><script>" + portal_button_tags.JS + "</script><!--SC_REDUCE_MOTION-->")
                          .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
                          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
@@ -3595,6 +3618,8 @@ def _page_template() -> str:
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
                          .replace("__SC_TRANSCRIPT_LINE__", portal_transcript.line_html())
+                         .replace("__SC_TRANSCRIPT_OPEN__", portal_transcript_view.BUTTON)
+                         .replace("__SC_TRANSCRIPT_VIEW__", portal_transcript_view.DIALOG)
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                                   + portal_room_access.panel_html() + portal_host_receivers.panel_html()

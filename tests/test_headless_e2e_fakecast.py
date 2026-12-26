@@ -945,9 +945,13 @@ def test_scenario8_sigterm_mid_play_stops_saves_state_and_restart_offers_checkpo
     assert term.status()["room"].get("checkpoint"), "restart did not offer the checkpoint"
 
 
-def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(main):
+def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(auto_advance_service):
+    # Own daemon: on a shared one, this play can supersede an earlier test's LOAD still in
+    # flight, whose cleanup STOP then lands after the baseline and reads as the restart's (#9922).
+    main = auto_advance_service
     import restart_scope
     assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()
     stops = len(main.calls("STOP"))
     reply = main.api("restart", {"scope": restart_scope.SCOPE_NONE})
     assert reply["ok"] and reply["result"]["accepted"] is True, reply
@@ -956,11 +960,13 @@ def test_scenario8_update_restart_scope_none_does_not_interrupt_live_playback(ma
     assert main.status()["room"]["playback"]["status"] in ("playing", "buffering")
 
 
-def test_update_restart_never_interrupts_live_playback_or_hides_the_queue(main):
+def test_update_restart_never_interrupts_live_playback_or_hides_the_queue(auto_advance_service):
     """Ring 2 guard (#7903): whatever an update does with a core restart while a cast is live,
     the stream must not be stopped, the daemon must stay up, and the queued row stays visible."""
     import restart_scope
+    main = auto_advance_service  # no earlier cast to supersede: any STOP is the restart's (#9922)
     assert main.play(main.media[0])["accepted"] is True
+    assert until(lambda: main.calls("LOAD"), LOAD_WAIT), main.failure()  # the TV has our stream
     assert main.api("queue.add", {"media": str(main.media[1])})["ok"]
     stops = len(main.calls("STOP"))
     before = list(main.status()["room"]["queue"])

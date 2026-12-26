@@ -134,6 +134,8 @@ DESKTOP_STATE = {
     "media_details": "",
     "length_label": "Length unknown",
     "chapters": [],
+    "skip_marks": [],
+    "skip_auto": False,
     "stream_health": {},
     "levels": None,
     "session_id": "sess-1",

@@ -1,9 +1,13 @@
 """Child process: local speech-to-text of one film's audio (#8530).
 
 A separate process keeps the model's memory out of the daemon and makes
-cancelling a kill. ``--download DIR`` fetches the model and ``--check DIR``
+cancelling a kill. ``--download DIR`` fetches the models (the small ``tiny`` one
+in ``DIR``, then, if it can, the more accurate ``base`` one in ``DIR/base`` and
+the one that tells speakers apart) and ``--check DIR``
 proves it can transcribe (only ever run by the host's install control); ``--run DIR SOURCE START FFMPEG`` prints one JSON
-object per cue. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
+object per cue: from ``START`` (or
+where playback has got to) to the end of the film, then whatever that left out,
+so a finished transcript covers the whole film. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
 seconds in front of playback and exits when the lines stop; an ``all`` line lifts
 that limit so the rest of the film is read (``limit``
 puts it back), until
@@ -11,6 +15,8 @@ the lines have stopped for ``WHOLE_IDLE_EXIT``.
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import math
 import os
@@ -23,9 +29,18 @@ import time
 import traceback
 import wave
 
+import speaker_voices
+import subtitle_asr
 import task_runtime
 
-MODEL = "tiny"
+MODEL = "tiny"  # in the install folder itself, where older installs have it
+MODEL_REVISION = "d90ca5fe260221311c53c58e660288d3deb8d356"
+# The default once fetched. Both are Systran's CTranslate2 Whisper conversions, MIT licensed.
+BETTER = "base"
+BETTER_REVISION = "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66"
+BETTER_SHA256 = "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"  # model.bin
+BETTER_FREE_BYTES = 900 * 1024 * 1024  # below this the smaller model leaves playback more room
+SLOWEST = 1.2  # seconds of film per second of work; under it twice running, use the smaller model
 CHUNK = 20.0
 RATE = 16000
 CUT_WINDOW = 6.0  # a full chunk ends at its quietest tenth of a second in this tail
@@ -34,6 +49,7 @@ SHORT_CUT_WINDOW = 4.0
 CUE_SECONDS = 7.0
 CUE_CHARS = 90
 AHEAD = 90.0
+SLIVER = 0.2  # an unread part shorter than this holds no words
 IDLE_EXIT = 30.0
 WHOLE_IDLE_EXIT = 600.0  # whole-film reading ends this long after the page last asked
 
@@ -70,6 +86,45 @@ def load(path: str):
     return numpy.frombuffer(frames, dtype="<i2").astype(numpy.float32) / 32768.0
 
 
+def download(folder: str) -> None:
+    """The host's install. Only the first model has to arrive."""
+    from faster_whisper import download_model
+    download_model(MODEL, output_dir=folder, revision=MODEL_REVISION)
+    better = pathlib.Path(folder) / BETTER
+    for optional in (lambda: _download_better(download_model, better),
+                     lambda: speaker_voices.download(folder)):
+        try:
+            optional()
+        except Exception:  # noqa: BLE001 - offline or full disk: the transcript still works
+            traceback.print_exc()
+
+
+def _download_better(download_model, target: pathlib.Path) -> None:
+    download_model(BETTER, output_dir=str(target), revision=BETTER_REVISION)
+    digest = hashlib.sha256()
+    with (target / "model.bin").open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != BETTER_SHA256:
+        (target / "model.bin").unlink()
+        raise ValueError("speech model does not match its pinned SHA-256")
+    (target / "ready").write_text(BETTER_REVISION, encoding="utf-8")
+
+
+def choose(folder: str) -> str:
+    """The better model if it arrived whole and memory allows, else the folder's own."""
+    better = pathlib.Path(folder) / BETTER
+    if not (better / "ready").is_file():
+        return folder
+    try:
+        import psutil
+        if psutil.virtual_memory().available < BETTER_FREE_BYTES:
+            return folder
+    except ImportError:
+        pass
+    return str(better)
+
+
 def check(model) -> None:
     """One second of silence through the same path as a film; raises if it cannot."""
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
@@ -84,9 +139,20 @@ def check(model) -> None:
         list(segments)  # recognition is lazy
 
 
-def cues(segments, offset: float, language: str):
+def voice_of(voices, samples, segment) -> "int | None":
+    """Who is speaking in one recognised segment of this chunk; None when unsure."""
+    if (voices is None or getattr(segment, "no_speech_prob", 0.0) > 0.5
+            or math.exp(min(0.0, float(segment.avg_logprob))) < subtitle_asr.MIN_CONFIDENCE):
+        return None  # a dropped or doubtful line must not take up a voice number
+    words = getattr(segment, "words", None)
+    start, end = ((words[0].start, words[-1].end) if words else (segment.start, segment.end))
+    return voices.label(samples[max(0, int(start * RATE)):int(end * RATE)])
+
+
+def cues(segments, offset: float, language: str, label=None):
     """Recognised segments in film time, long ones split at words so none is cut off."""
     for segment in segments:
+        speaker = label(segment) if label else None
         start, end = offset + float(segment.start), offset + float(segment.end)
         words = segment.text.split()
         wanted = max(math.ceil((end - start) / CUE_SECONDS),
@@ -95,10 +161,13 @@ def cues(segments, offset: float, language: str):
         step = (end - start) / parts
         for part in range(parts):
             at = start + part * step
-            yield {"start": at, "end": min(at + step, at + 14.9),
+            cue = {"start": at, "end": min(at + step, at + 14.9),
                    "text": " ".join(words[part * len(words) // parts:(part + 1) * len(words) // parts]),
                    "language": language,
                    "confidence": math.exp(min(0.0, float(segment.avg_logprob)))}
+            if speaker is not None:
+                cue["speaker"] = speaker
+            yield cue
 
 
 def silence_cut(samples, window: float = CUT_WINDOW) -> int:
@@ -111,14 +180,38 @@ def silence_cut(samples, window: float = CUT_WINDOW) -> int:
     return first + quietest * frame + frame // 2
 
 
-def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]") -> None:
+def cut(unread: list, first: float, last: float) -> None:
+    """Take ``first``..``last`` out of the unread parts of the film; slivers are dropped."""
+    unread[:] = [[a, b] for start, end in unread
+                 for a, b in ((start, min(end, first)), (max(start, last), end)) if b - a >= SLIVER]
+
+
+def pick(unread: list, start: float, position: float) -> "tuple[float, float, bool]":
+    """What to read next: (from, to, whether it is a part left out earlier).
+
+    Ahead of playback first. Parts left out come after the end of the film, the one
+    playback is in before the others."""
+    for first, last in unread:
+        if first >= start and last > position:
+            return max(first, position), last, False
+    for first, last in unread:
+        if first < position < last:
+            return position, last, True
+    return unread[0][0], unread[0][1], True
+
+
+def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
+        voices: "speaker_voices.Voices | None" = None, smaller=None) -> None:
+    """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead."""
     position, language, ahead = start, None, AHEAD
-    heard = time.monotonic()
+    heard, slow, warm = time.monotonic(), 0, False
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
-        at = start
-        while True:
-            while at - position > ahead or not positions.empty():
+        unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
+        while unread:
+            # What has already played, loading included, is not waited for: it is read later.
+            at, last, earlier = pick(unread, start, position)
+            if at - position > ahead or not positions.empty():
                 try:
                     latest = positions.get(timeout=IDLE_EXIT)
                 except queue.Empty:
@@ -130,35 +223,50 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 else:
                     position = latest
                     heard = time.monotonic()
-            if ahead == math.inf and time.monotonic() - heard > WHOLE_IDLE_EXIT:
+                continue
+            if (ahead == math.inf or earlier) and time.monotonic() - heard > WHOLE_IDLE_EXIT:
                 return  # the page has long gone
-            at = max(at, position)  # what has already played, loading included, is not waited for
             # A full chunk takes long enough to transcribe that playback would overtake a small lead.
-            wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW) if at == start or at - position < SHORT_CHUNK
+            wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW)
+                              if not earlier and (at == start or at - position < SHORT_CHUNK)
                               else (CHUNK, CUT_WINDOW))
+            whole = wanted <= last - at  # not cut short by a part already read
+            wanted = min(wanted, last - at)
             try:
-                if not extract(ffmpeg, source, at, wav, wanted):
-                    emit(finished=True)
-                    return
+                found = extract(ffmpeg, source, at, wav, wanted)
             except subprocess.CalledProcessError as exc:
                 detail = (exc.stderr or b"").decode("utf-8", "replace")
                 emit(failed="no_audio" if "matches no streams" in detail else "extract",
                      detail=detail[-2000:])
                 return
+            if not found:  # nothing there: past the end of the audio
+                cut(unread, at, last)
+                if last == math.inf and unread:
+                    emit(ended=True)
+                continue
             samples, length = load(wav), wanted
-            if len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
+            if whole and len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
+            began = time.monotonic()
             # Word times keep a line where it is spoken; without them it stretches over the pauses.
             segments, info = model.transcribe(samples, language=language, vad_filter=True, beam_size=1,
                                               condition_on_previous_text=False, word_timestamps=True)
             # Too little speech in a short chunk to fix the language for the film.
             if language is None and wanted >= CHUNK and info.language_probability >= 0.5:
                 language = info.language
-            for cue in cues(segments, at, info.language):
+            for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 emit(cue=cue)
-            at += length
-            emit(done=at)
+            cut(unread, at, at + length)
+            emit(done=at + length)
+            # The first chunk also warms the model up, so it says nothing about speed.
+            if whole:  # a sliver between two read parts says nothing about speed
+                slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
+            warm = True
+            if slow >= 2 and smaller is not None:
+                print("speech model too slow here; using the smaller one", file=sys.stderr)
+                model, smaller = smaller(), None
+        emit(finished=True)
 
 
 def _read_positions(positions: "queue.Queue[float | None]") -> None:
@@ -194,8 +302,7 @@ def main(argv: list[str]) -> int:
     try:
         keep_cache_beside(argv[1])
         if argv[:1] == ["--download"]:
-            from faster_whisper import download_model
-            download_model(MODEL, output_dir=argv[1])
+            download(argv[1])
             return 0
         checking = argv[:1] == ["--check"]
         folder = argv[1]
@@ -206,13 +313,16 @@ def main(argv: list[str]) -> int:
         if not checking:  # read while the model loads, so the first chunk starts at the playhead
             runtime = task_runtime.shared()
             runtime.spawn_daemon("speech-positions", runtime.scope(), lambda _scope: _read_positions(positions))
-        model = WhisperModel(folder, device="cpu", compute_type="int8", cpu_threads=2,
-                             local_files_only=True)
+        load_model = functools.partial(WhisperModel, device="cpu", compute_type="int8",
+                                       cpu_threads=2, local_files_only=True)
+        chosen = folder if checking else choose(folder)
+        model = load_model(chosen)
         if checking:
             check(model)
             return 0
         source, start, ffmpeg = argv[2:5]
-        run(model, source, float(start), ffmpeg, positions)
+        run(model, source, float(start), ffmpeg, positions, speaker_voices.open_voices(folder),
+            functools.partial(load_model, folder) if chosen != folder else None)
         return 0
     except Exception as exc:  # noqa: BLE001 - the parent reads an exit status and logs stderr
         traceback.print_exc()
