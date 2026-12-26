@@ -4,13 +4,14 @@ from __future__ import annotations
 import find_extras_view
 import magnet_settings_guide
 import magnet_tracker_box
+import stremio_addons_view
 import torrent_search_links_view
 import torznab_settings_view
 
 
 def panel_html() -> str:
     panel = _PANEL.replace("<!--SC_FIND_EXTRAS-->", find_extras_view.settings_html())
-    panel = panel.replace("<!--SC_MAGNET_GUIDE-->", magnet_settings_guide.map_html()
+    panel = panel.replace("<!--SC_MAGNET_GUIDE-->", stremio_addons_view.SECTION_HTML + magnet_settings_guide.map_html()
                           + torznab_settings_view.section_html(), 1)
     return magnet_settings_guide.decorate(panel)
 
@@ -53,7 +54,8 @@ _PANEL = """
 
 def settings_script() -> str:
     """Host Settings script for the magnet panel, spliced into the room page's main script scope."""
-    return torrent_search_links_view.script() + _SETTINGS_SCRIPT + find_extras_view.script()
+    return (torrent_search_links_view.script() + stremio_addons_view.SCRIPT + _SETTINGS_SCRIPT
+            + find_extras_view.script())
 
 
 _SETTINGS_SCRIPT = r"""let magnetSettingsLoaded=false,magnetSettingsLoading=false,magnetDefaults=null,magnetSettingsRetryAt=0;
@@ -91,6 +93,7 @@ function trackerListChoice(){
 function renderMagnetSettings(data){
   const policy=data.policy,health=data.health||{};
   if(data.defaults)magnetDefaults=data.defaults;
+  paintAddons(data.addons);
   if(!policy)return;
   $("magnetSettingArchive").checked=policy.archive;
   $("magnetSettingWebtorrent").checked=policy.webtorrent;
