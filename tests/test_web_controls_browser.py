@@ -39,6 +39,8 @@ class ControlsHost(RoomHost):
         self.offer = None
         self.recovered: list[int] = []
         self.takeover: dict = {}  # cast_takeover status fields (#8818)
+        self.skip_marks: list = []  # chapter-named intro marks (#9330)
+        self.skip_auto = False
 
     def dispatch(self, action, payload):
         if action == "ab_repeat":
@@ -65,6 +67,8 @@ class ControlsHost(RoomHost):
         out["ab_repeat"] = ab_repeat_marks.view(self.repeat)
         out["cast_recovery"] = self.offer
         out.update(self.takeover)
+        if self.skip_marks:
+            out["skip_marks"], out["skip_auto"] = self.skip_marks, self.skip_auto
         return out
 
 
@@ -112,6 +116,80 @@ def test_skip_30_buttons_send_the_fenced_seek(room):
                    timeout=15.0, pump=g.page)
         assert abs(room.app.position - 100.0) < 2.0, f"-30 s moved host to {room.app.position}"
         assert room.app.actions.count("seek") == 2
+        g.assert_clean()
+
+
+INTRO = [{"kind": "intro", "label": "Skip intro", "start": 60.0, "end": 150.0}]
+
+
+def test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end(room):
+    room.app.skip_marks = INTRO
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("homePanel")
+        button = g.page.locator("#skipMark")
+        expect(button).to_be_visible(timeout=8000)          # the room starts at 100 s, inside the intro
+        expect(button).to_have_text("Skip intro")
+        box = button.bounding_box()
+        assert box["height"] >= 44 and box["x"] >= 0 and box["x"] + box["width"] <= 1280
+        before = room.app.actions.count("seek")
+        button.click()
+        wait_until(lambda: room.app.actions.count("seek") == before + 1, "one seek on host",
+                   timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 150.0) < 0.01, room.app.position
+        expect(button).to_be_hidden(timeout=8000)           # past the intro: nothing left to skip
+        assert room.app.actions.count("seek") == before + 1, "exactly one seek for one press"
+        room.app.position = 20.0
+        room.app._changed()
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^0:2\d$"), timeout=8000)
+        expect(button).to_be_hidden()                       # before the intro: not offered either
+        room.app.position = 61.0
+        room.app._changed()
+        expect(button).to_be_visible(timeout=8000)          # and offered again on the way back in
+        assert room.app.actions.count("seek") == before + 1
+        g.assert_clean()
+
+
+def test_skip_intro_runs_by_itself_only_when_the_room_setting_is_on(room):
+    room.app.skip_marks = INTRO
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("homePanel")
+        expect(g.page.locator("#skipMark")).to_be_visible(timeout=8000)
+        overlap = g.page.evaluate("""() => {
+          const b = document.getElementById('skipMark').getBoundingClientRect();
+          return ['title', 'nowSummary', 'seek', 'seekBackTen'].filter(id => {
+            const e = document.getElementById(id); if (!e || !e.getClientRects().length) return false;
+            const range = document.createRange(); range.selectNodeContents(e);
+            const r = id === 'title' || id === 'nowSummary' ? range.getBoundingClientRect() : e.getBoundingClientRect();
+            return r.width && r.height && r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom;
+          });
+        }""")
+        assert overlap == [], f"Skip intro covers {overlap} on a phone"
+        # Pretend the button has been on screen for five seconds, then deliver a fresh status.
+        aged = "() => { skipMarkSince = Date.now() - 5000; return skipMarkKey.length > 0; }"
+        assert g.page.evaluate(aged) is True
+        room.app.position = 110.0
+        room.app._changed()
+        expect(g.page.locator("#elapsed")).to_have_text(re.compile(r"^1:5\d$"), timeout=8000)
+        assert room.app.actions.count("seek") == 0 and room.app.position == 110.0, "off by default"
+        room.app.skip_auto = True
+        room.app._changed()
+        wait_until(lambda: room.app.actions.count("seek") == 1, "automatic skip", timeout=15.0, pump=g.page)
+        assert abs(room.app.position - 150.0) < 0.01
+        expect(g.page.locator("#skipMark")).to_be_hidden(timeout=8000)
+        # Someone steps back into the same intro on purpose: it is offered, never skipped again.
+        g.page.locator("#seekBackTen").click()
+        wait_until(lambda: room.app.actions.count("seek") == 2, "the person's own seek", timeout=15.0, pump=g.page)
+        back = room.app.position
+        assert abs(back - 140.0) < 2.0, back                # the page estimates position between updates
+        expect(g.page.locator("#skipMark")).to_be_visible(timeout=8000)
+        assert g.page.evaluate(aged) is True
+        room.app.volume = 55                                # the volume readout proves a fresh status landed
+        room.app._changed()
+        expect(g.page.locator("#volumeText")).to_have_text("55%", timeout=8000)
+        expect(g.page.locator("#skipMark")).to_be_visible()
+        assert room.app.actions.count("seek") == 2 and room.app.position == back, "once per intro"
         g.assert_clean()
 
 
