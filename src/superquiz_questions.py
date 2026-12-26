@@ -126,17 +126,17 @@ def _randomize_unique_questions(
 
     excluded = excluded_signatures or set()
     unique: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[str] = {_opening_key(sig[0]) for sig in excluded}
     for question in questions:
         if not isinstance(question, dict):
             continue
         normalized = _normalize_question(question, str(question.get("source", "Local")))
         if not normalized["question"] or not normalized["answer"]:
             continue
-        signature = _question_signature(normalized)
-        if signature in seen or signature in excluded:
+        prompt = _opening_key(normalized["question"])
+        if prompt in seen:
             continue
-        seen.add(signature)
+        seen.add(prompt)
         unique.append(normalized)
 
     if not unique:
@@ -319,18 +319,13 @@ def gather_questions(category: Optional[str], count: int,
                      excluded_signatures: Optional[set[tuple[str, str, str]]] = None) -> list[dict[str, object]]:
     """A randomised, duplicate-free room deck from the live bank and the packaged catalogue.
 
-    Unseen questions come first; when the exclusions exhaust the pool the remainder is
-    filled from already-seen questions. Never waits for the internet: a top-up is only
-    requested for next time.
+    Previously seen prompts are never recycled. Never waits for the internet:
+    a top-up is requested for next time.
     """
     if count <= 0:
         return []
     excluded = excluded_signatures or set()
     gathered = _randomize_unique_questions(_pool(category, excluded), count)
-    if len(gathered) < count and excluded:
-        gathered.extend(_randomize_unique_questions(
-            _pool(category, set()), count - len(gathered),
-            excluded_signatures={_question_signature(q) for q in gathered}))
     superquiz_bank.shared().request_refill(_topic(category))
     return gathered
 
