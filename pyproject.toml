@@ -798,6 +798,8 @@ py-modules = [
     "superquiz_generators",
     "superquiz_mix",
     "superquiz_name",
+    "superquiz_older",
+    "superquiz_older_pinned",
     "superquiz_page",
     "superquiz_page_markup",
     "superquiz_page_script_a",

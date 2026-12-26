@@ -72,7 +72,7 @@ Which manager led Inter Milan's "Grande Inter" side of the 1960s?|Helenio Herrer
 Which Yorkshire club won three successive league titles in the 1920s?|Huddersfield Town|Leeds United|Sheffield United|Bradford City
 Which Scottish manager won the European Cup Winners' Cup with Aberdeen in 1983?|Alex Ferguson|Jim McLean|Jock Stein|Billy McNeill
 Which nation won the first Women's World Cup in 1991?|United States|Norway|Germany|China
-Which side beat England 1–0 at the 1950 World Cup in a famous upset?|United States|Spain|Chile|Sweden
+Which side beat England 1–0 at the 1950 World Cup in a famous upset?|United States|Chile|Sweden|Paraguay
 Which African nation reached the quarter-finals of the 1990 World Cup with Roger Milla?|Cameroon|Nigeria|Senegal|Morocco
 # Motor Sport:easy
 What flag is waved to show that a race has finished?|Chequered flag|Green flag|Yellow flag|Blue flag
