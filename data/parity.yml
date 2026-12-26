@@ -295,9 +295,9 @@ groups:
       status: partial
       source: recalled
     smoothcast:
-      status: module-only
+      status: partial
       issue: 8199
-      note: src/input_playlist_descriptor.py is tested but nothing imports it
+      note: a playlist file is matched to the room computer's shared library and can be queued whole; internet addresses in a playlist are not opened
 - name: Library
   rows:
   - feature: Poster wall
@@ -356,7 +356,7 @@ groups:
     smoothcast:
       status: partial
       issue: 9935
-      note: search groups artists and albums and lists an album's songs; not in track order, no album view
+      note: search groups artists and albums; an album lists in track order and can be queued whole; no browsable album wall, no artwork
   - feature: Photos
     vlc:
       status: 'no'
@@ -829,8 +829,9 @@ groups:
       status: 'yes'
       source: recalled
     smoothcast:
-      status: 'no'
+      status: partial
       issue: 9942
+      note: a Containerfile, entry point and guide exist; the image has not been built or published
   - feature: Automatic updates
     vlc:
       status: partial

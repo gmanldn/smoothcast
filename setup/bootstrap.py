@@ -568,8 +568,8 @@ def install_link_tools(target: str, env: dict[str, str], *, check: bool = False)
 
 
 def install_link_search_tools(env: dict[str, str]) -> None:
-    """Default Linux search prerequisites from the trusted native repository."""
-    packages = {"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap"}
+    """Default Linux search/acquisition engines; peer permission remains explicit."""
+    packages = {"yt-dlp": "yt-dlp", "curl": "curl", "bwrap": "bubblewrap", "aria2c": "aria2"}
     missing = [package for command, package in packages.items()
                if not shutil.which(command, path=env.get("PATH"))]
     if not missing:
@@ -581,7 +581,7 @@ def install_link_search_tools(env: dict[str, str]) -> None:
                else [manager, "install", "-y"])
     checked_run(privileged([*command, *missing]), env=env)
     if any(not shutil.which(tool, path=env.get("PATH")) for tool in packages):
-        raise SetupError("Search tool installation incomplete.")
+        raise SetupError("Search/acquisition tool installation incomplete.")
 
 
 class _DeferredInterrupt:

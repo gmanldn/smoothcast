@@ -1393,8 +1393,9 @@ function linkWorkerExplanation(kind){
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
-  return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
+  const setup=kind==="magnet"?"BitTorrent peer setup (smoothcast --link-check --setup-peer)":"Set up link isolation";
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast.";
+  return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
 const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
@@ -4342,6 +4343,26 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       finally{playlistOpen.disabled=false}
     });
   }
+  // One album's songs in playing order, with the whole album queueable.
+  function renderAlbum(group,target){
+    const rows=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!rows.length)return 0;
+    const artists=[...new Set(rows.map(it=>it.artist).filter(Boolean))];
+    const h=document.createElement("h3");h.textContent="Album: "+group.album+(artists.length===1?" by "+artists[0]:"");
+    const head=document.createElement("div");head.className="season-head";
+    const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" song":" songs");
+    const {button,note}=queueAllControl(rows,{text:"Add album to Up Next",done:"Album added",one:"song",many:"songs",
+      aria:"Add album "+group.album+" to Up Next",why:"Why use it: queue the whole album in its playing order."});
+    head.append(count,button);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Album "+group.album);
+    const discs=new Set(rows.map(it=>it.disc||1)).size>1;
+    for(const it of rows){
+      const number=Number.isInteger(it.track)?(discs?(it.disc||1)+"-":"")+String(it.track).padStart(2,"0")+" · ":"";
+      const row=item({...it,title:number+String(it.title||"Untitled")},"songs");row.dataset.findAnchor="library:album:"+String(it.id??"");ul.append(row);
+    }
+    target.append(h,head,note,ul);
+    return rows.length;
+  }
   // One show's episodes under season headings; a season can be sent to Up Next in viewing order.
   function renderEpisodes(group,target){
     const items=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
@@ -4405,6 +4426,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     for(const g of d.groups||[]){
       if(g.type==="episodes"){n+=renderEpisodes(g,out);if(d.next)out.append(moreEpisodes(d,g,settled));continue}
       if(g.type==="shows"&&(d.groups||[]).some(x=>x.type==="episodes"))continue; // its episodes are listed below
+      if(g.type==="songs"&&g.album){n+=renderAlbum(g,out);continue}
+      if(g.type==="albums"&&(d.groups||[]).some(x=>x.type==="songs"&&x.album))continue; // its songs are listed below
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
