@@ -13,6 +13,7 @@ from typing import Optional
 
 import superquiz_bank
 import superquiz_catalogue
+import superquiz_deck
 import superquiz_providers
 
 VERSION = "2.0.0-sc2"
@@ -240,7 +241,9 @@ def _room_question_batch(
 ) -> list[dict[str, object]]:
     """Apply a varied, server-scored format mix to one randomized batch."""
     selected = _normalize_room_formats(formats)
-    format_order = list(selected)
+    # The deck arrives in playing order (topics rotating, difficulty climbing), so that
+    # order is kept; the formats are dealt evenly across it in a shuffled sequence.
+    format_order = [selected[i % len(selected)] for i in range(max(1, len(questions)))]
     random.SystemRandom().shuffle(format_order)
     result: list[dict[str, object]] = []
     for index, original in enumerate(questions):
@@ -258,8 +261,12 @@ def _room_question_batch(
             else:
                 truthful = secrets.choice([True, False])
                 shown_answer = question["answer"] if truthful else secrets.choice(choices)
-                question["question"] = f"True or false: the answer to {question['question']!r} is {shown_answer!r}."
-                question["explanation"] = f"The answer to the original question is {question['answer']}."
+                prompt = str(question["question"]).strip()
+                if prompt[-1:] not in "?.!":
+                    prompt += "?"
+                question["question"] = f"{prompt} True or false: {str(shown_answer).strip().rstrip('.')}."
+                question["explanation"] = (f"True: it is {question['answer']}." if truthful
+                                           else f"False: it is {question['answer']}, not {shown_answer}.")
                 question["answer"] = "True" if truthful else "False"
         question["type"] = kind
         if kind == "multiple_choice":
@@ -270,7 +277,6 @@ def _room_question_batch(
         else:
             question["options"] = []
         result.append(question)
-    random.SystemRandom().shuffle(result)
     return result
 
 
@@ -354,13 +360,23 @@ def gather_questions(category: Optional[str], count: int,
     if count <= 0:
         return []
     excluded = excluded_signatures or set()
-    gathered = _randomize_unique_questions(_pool(category, excluded), count)
+    ledger = superquiz_deck.shared()
+
+    def fresh_first(pool, wanted):   # never asked in this household first, then asked longest ago
+        return superquiz_deck.pick(_randomize_unique_questions(pool, len(pool)), wanted, ledger.asked(), _question_signature)
+
+    gathered = fresh_first(_pool(category, excluded), count)
     if len(gathered) < count and excluded:
-        gathered.extend(_randomize_unique_questions(
-            _pool(category, set()), count - len(gathered),
-            excluded_signatures={_question_signature(q) for q in gathered}))
+        taken = {_question_signature(q) for q in gathered}
+        gathered.extend(fresh_first([q for q in _pool(category, set()) if _question_signature(q) not in taken],
+                                    count - len(gathered)))
     _request_refill(category)
-    return gathered
+    return superquiz_deck.arrange(gathered)
+
+
+def remember_asked(gathered: list[dict[str, object]]) -> None:
+    """Note that this deck has been dealt, so the next room draws other questions first."""
+    superquiz_deck.shared().mark(_room_origin_signatures(gathered))
 
 
 def get_questions(category: Optional[str], count: int, *,

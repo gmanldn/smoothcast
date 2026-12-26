@@ -8,6 +8,10 @@ is kept only when it is https on that source's own host.
 
 A source is a function ``(topic, count, get_json) -> list[dict]``; ``get_json(url)`` is
 supplied by the caller, so nothing here opens a connection.
+
+Licences of the live sources: Open Trivia DB CC BY-SA 4.0; The Trivia API CC BY-NC 4.0
+(non-commercial; fetched for play, never shipped in the package); Wikipedia CC BY-SA;
+Wikidata and Open Library data CC0; PokéAPI per its own fair-use terms.
 """
 from __future__ import annotations
 
@@ -16,6 +20,9 @@ import random
 from dataclasses import dataclass
 from typing import Callable, Optional
 from urllib.parse import quote, urlencode, urlsplit
+
+import superquiz_generators
+import superquiz_wikidata
 
 JsonGetter = Callable[[str], object]
 BATCH_LIMIT = 50
@@ -106,9 +113,30 @@ def _others(answer: str, pool: list[str], limit: int = 3) -> list[str]:
     return out
 
 
-_OPENTDB_IDS = {"General Knowledge": 9, "Literature": 10, "Film & TV": 11, "Music": 12, "Games": 15, "Science": 17,
-                "Technology": 18, "Mathematics": 19, "Mythology": 20, "Sports": 21, "Geography": 22, "History": 23,
-                "Society": 24, "Art": 25, "Animals": 27}
+# Every category the site lists (ids 9-32), folded into the game's topics.
+_OPENTDB_IDS = {"General Knowledge": (9,), "Literature": (10,), "Film & TV": (11, 13, 14, 26, 31, 32), "Music": (12,),
+                "Games": (15, 16, 29), "Science": (17,), "Technology": (18, 30), "Mathematics": (19,),
+                "Mythology": (20,), "Sports": (21,), "Geography": (22,), "History": (23,), "Society": (24, 28),
+                "Art": (25,), "Animals": (27,)}
+
+
+class _OpenTdbSession:
+    """The site's session token, which stops it serving a question twice. Kept in memory only."""
+    token = ""
+
+    def current(self, get_json: JsonGetter) -> str:
+        if not self.token:
+            try:
+                reply = get_json("https://opentdb.com/api_token.php?command=request")
+            except OSError:
+                return ""   # questions without a token beat no questions
+            value = reply.get("token") if isinstance(reply, dict) else None
+            if isinstance(value, str) and 16 <= len(value) <= 128 and value.isascii() and value.isalnum():
+                self.token = value
+        return self.token
+
+
+SESSION = _OpenTdbSession()
 
 
 def opentdb(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
@@ -116,8 +144,14 @@ def opentdb(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict
     if topic:
         if topic not in _OPENTDB_IDS:
             return []
-        params["category"] = str(_OPENTDB_IDS[topic])
+        params["category"] = str(_RNG.choice(_OPENTDB_IDS[topic]))
+    token = SESSION.current(get_json)
+    if token:
+        params["token"] = token
     payload = get_json(f"https://opentdb.com/api.php?{urlencode(params)}")
+    # 3: the token expired. 4: it has served everything asked for. Either way, start a new one.
+    if isinstance(payload, dict) and payload.get("response_code") in (3, 4):
+        SESSION.token = ""
     rows = payload.get("results") if isinstance(payload, dict) else None
     return [{"question": row.get("question"), "answer": row.get("correct_answer"),
              "incorrect_answers": row.get("incorrect_answers"), "category": row.get("category"),
@@ -149,41 +183,6 @@ def trivia_api(topic: Optional[str], count: int, get_json: JsonGetter) -> list[d
                     "incorrect_answers": row.get("incorrectAnswers"),
                     # Arts & literature is one bucket there; keep what the player asked for.
                     "category": topic or row.get("category"), "difficulty": row.get("difficulty")})
-    return out
-
-
-def jservice(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
-    if topic and topic != "General Knowledge":
-        return []
-    payload = get_json(f"https://jservice.io/api/random?count={max(4, min(count, BATCH_LIMIT))}")
-    rows = [row for row in (payload if isinstance(payload, list) else [])
-            if isinstance(row, dict) and row.get("question") and row.get("answer")]
-    answers = [_text(row.get("answer"), 120) for row in rows]
-    return [{"question": row.get("question"), "answer": row.get("answer"),
-             "incorrect_answers": _others(_text(row.get("answer"), 120), answers),
-             "category": "General Knowledge", "difficulty": "hard"} for row in rows]
-
-
-def numbers(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
-    if topic and topic not in {"Mathematics", "General Knowledge"}:
-        return []
-    out = []
-    for _ in range(max(1, min(count, 4))):   # one request per fact, so keep it small
-        payload = get_json("https://numbersapi.com/random/trivia?json")
-        if not isinstance(payload, dict) or isinstance(payload.get("number"), bool):
-            continue
-        number, fact = payload.get("number"), _text(payload.get("text"), 300)
-        if not isinstance(number, int) or not fact or not payload.get("found", True):
-            continue
-        shown = str(number)
-        if not fact.startswith(shown + " is "):   # only facts that read as a clean clue
-            continue
-        clue = fact[len(shown):].strip().rstrip(".")
-        spread = max(3, abs(number) // 4)
-        wrong = {str(number + delta) for delta in _RNG.sample(range(-spread, spread + 1), min(7, 2 * spread + 1))
-                 if delta and number + delta >= 0}
-        out.append({"question": f"Which number {clue}?", "answer": shown, "incorrect_answers": sorted(wrong)[:3],
-                    "category": "Mathematics", "difficulty": "medium"})
     return out
 
 
@@ -260,6 +259,10 @@ def pokeapi(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict
              "source_url": f"https://pokeapi.co/api/v2/pokemon/{number}/"} for name, number in rows]
 
 
+def generated(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict[str, object]]:
+    return superquiz_generators.generate(topic, count)   # offline: get_json is never called
+
+
 @dataclass(frozen=True)
 class Lane:
     key: str
@@ -269,15 +272,17 @@ class Lane:
     share: int   # questions asked for in one top-up pass
 
 
-LANES: tuple[Lane, ...] = (
-    Lane("opentdb", "Open Trivia DB", "opentdb.com", opentdb, 50),
-    Lane("trivia_api", "The Trivia API", "the-trivia-api.com", trivia_api, 50),
-    Lane("wikipedia", "Wikipedia", "en.wikipedia.org", wikipedia, 10),
-    Lane("openlibrary", "Open Library", "openlibrary.org", openlibrary, 12),
-    Lane("pokeapi", "PokéAPI", "pokeapi.co", pokeapi, 8),
-    Lane("jservice", "jService", "jservice.io", jservice, 20),
-    Lane("numbers", "Numbers API", "numbersapi.com", numbers, 3),
+# Shares are deliberately level, so no one source (least of all a narrow one) fills the bank.
+NETWORK_LANES: tuple[Lane, ...] = (
+    Lane("opentdb", "Open Trivia DB", "opentdb.com", opentdb, 40),
+    Lane("trivia_api", "The Trivia API", "the-trivia-api.com", trivia_api, 40),
+    Lane("wikidata", superquiz_wikidata.LABEL, superquiz_wikidata.HOST, superquiz_wikidata.fetch, 20),
+    Lane("wikipedia", "Wikipedia", "en.wikipedia.org", wikipedia, 4),
+    Lane("openlibrary", "Open Library", "openlibrary.org", openlibrary, 10),
+    Lane("pokeapi", "PokéAPI", "pokeapi.co", pokeapi, 3),
 )
+# The generators have no host: they open no connection.
+LANES: tuple[Lane, ...] = (*NETWORK_LANES, Lane("generated", superquiz_generators.LABEL, "", generated, 12))
 
 
 def pull(lane: Lane, topic: Optional[str], get_json: JsonGetter, count: Optional[int] = None) -> list[dict[str, object]]:

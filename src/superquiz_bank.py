@@ -6,9 +6,13 @@ with something a home media player can carry:
 - a request for questions is answered at once from the bank plus the packaged catalogue;
   it never waits for the internet;
 - a top-up runs in the background only when someone has just used the quiz, at most one
-  at a time, at most once per interval, and each visits every healthy source once;
+  at a time and never within half a minute of the last, and each visits every healthy
+  source once, starting with a different one each time;
+- a topic that is being played and runs thin is topped up soon however full the rest of
+  the bank is (#9864);
 - a source that fails is left alone for a growing interval (five minutes up to six hours);
-- the bank is capped; when full, the oldest questions make way for new ones;
+- the bank is capped; when full, the oldest questions of the largest topic-and-difficulty
+  groups make way, so a small topic is never pushed out by a big one;
 - one switch turns all of it off (the page's "Live sources" toggle, kept on disk, or
   ``SMOOTHCAST_SUPERQUIZ_ONLINE=0`` to force it off for this computer).
 """
@@ -17,6 +21,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -33,9 +38,40 @@ MIN_INTERVAL = 30.0          # while the bank is small
 SETTLED_INTERVAL = 600.0     # once it holds SETTLED questions
 SETTLED = 1_500
 FULL_INTERVAL = 6 * 3600.0
+THIN_TOPIC = 200             # fewer banked than this and a played topic is topped up early
+DEMAND_SECONDS = 1800.0      # how long a played topic stays wanted
 BACKOFF_FIRST, BACKOFF_MAX = 300.0, 6 * 3600.0
 FILE, SETTINGS = "question_bank.json", "settings.json"
 Signature = tuple[str, str, str]
+
+
+class _Stopped(Exception):
+    """The switch was turned off, or the pass cancelled, between two requests."""
+
+
+def _group(question: dict[str, object]) -> tuple[str, str]:
+    return str(question.get("category")), str(question.get("difficulty"))
+
+
+def trimmed(questions: list[dict[str, object]], keep: int) -> list[dict[str, object]]:
+    """About ``keep`` questions, order kept: the newest of each topic and difficulty, up to one
+    shared quota, so only the largest groups lose anything."""
+    sizes = sorted(Counter(map(_group, questions)).values())
+    quota, room = 0, keep
+    for index, size in enumerate(sizes):
+        share = room // (len(sizes) - index)
+        if size > share:
+            quota = max(1, share)
+            break
+        quota, room = size, room - size
+    held: Counter[tuple[str, str]] = Counter()
+    newest = []
+    for question in reversed(questions):
+        group = _group(question)
+        if held[group] < quota:
+            held[group] += 1
+            newest.append(question)
+    return newest[::-1]
 
 
 def signature(question: dict[str, object]) -> Signature:
@@ -54,6 +90,8 @@ class Bank:
         self._online = True
         self._running = False
         self._last_refill = float("-inf")
+        self._turn = 0                                  # which source the next pass starts with
+        self._wanted: dict[str, dict[str, float]] = {}  # played topics only, so bounded by TOPICS
         self._lane_state: dict[str, dict[str, object]] = {
             lane.key: {"state": "idle", "added": 0, "retry_at": 0.0, "wait": 0.0, "note": ""} for lane in lanes}
         self._load()
@@ -102,9 +140,8 @@ class Bank:
                     fresh.append(question)
             self._questions.extend(fresh)
             if len(self._questions) > CAP:
-                drop = self._questions[:len(self._questions) - CAP + TRIM]
-                self._questions = self._questions[len(drop):]
-                self._seen -= {signature(q) for q in drop}
+                self._questions = trimmed(self._questions, CAP - TRIM)
+                self._seen = {signature(q) for q in self._questions}
             if fresh:
                 self._save_locked()
             return len(fresh)
@@ -151,17 +188,48 @@ class Bank:
         size = len(self._questions)
         return FULL_INTERVAL if size >= CAP - TRIM else SETTLED_INTERVAL if size >= SETTLED else MIN_INTERVAL
 
+    def _count(self, topic: str) -> int:
+        return sum(1 for question in self._questions if question["category"] == topic)
+
+    def _due(self, asked: Optional[str], now: float) -> Optional[str]:
+        """The wanted topic that has waited longest: any thin one, or the one asked for now."""
+        due = []
+        for topic, want in self._wanted.items():
+            thin = self._count(topic) < THIN_TOPIC
+            if now - want["asked"] > DEMAND_SECONDS or not (thin or topic == asked):
+                continue
+            # A thin topic no source can add to is asked for less and less often.
+            gap = (min(SETTLED_INTERVAL, MIN_INTERVAL * 2 ** min(want["misses"], 8)) if thin
+                   else min(SETTLED_INTERVAL, self._interval()))
+            if now - want["passed"] >= gap:
+                due.append((want["passed"], topic != asked, topic))
+        return min(due)[2] if due else None
+
     def request_refill(self, topic: Optional[str] = None) -> bool:
-        """Start one background top-up if it is due. Never blocks; True when one was started."""
+        """Start one background top-up if it is due. Never blocks; True when one was started.
+
+        ``topic`` records that it is being played; a later call without one can still serve it.
+        """
         with self._lock:
             now = self._clock()
-            if (not self.online or self._running or not self._can_fetch()
-                    or now - self._last_refill < self._interval()):
+            if not self.online or not self._can_fetch():
+                return False
+            if topic in providers.TOPICS:
+                want = self._wanted.setdefault(topic, {"passed": float("-inf"), "misses": 0.0})
+                want["asked"] = now
+            if self._running or now - self._last_refill < MIN_INTERVAL:
+                return False
+            chosen = self._due(topic, now)
+            if chosen is None and now - self._last_refill < self._interval():
                 return False
             self._running, self._last_refill = True, now
+            if chosen is not None:
+                self._wanted[chosen]["passed"] = now
+        def work() -> None:
+            self.refill(chosen)
         started = False
         try:
-            started = bool((self._spawn or _spawn)(lambda: self.refill(topic)))
+            started = bool((self._spawn or _spawn)(work))
         finally:
             if not started:
                 with self._lock:
@@ -170,21 +238,34 @@ class Bank:
 
     def refill(self, topic: Optional[str] = None, *, cancelled: Callable[[], bool] = lambda: False) -> int:
         """Visit each healthy source once. Runs on the caller's thread; returns questions added."""
-        added = 0
+        added = gained = 0
         deadline = time.monotonic() + REFILL_DEADLINE
         get = self._get or superquiz_fetch.fetch_json
+        with self._lock:
+            start = self._turn % max(1, len(self._lanes))
+            self._turn += 1
         try:
-            for lane in self._lanes:
+            for lane in self._lanes[start:] + self._lanes[:start]:
                 state = self._lane_state[lane.key]
                 if cancelled() or not self.online or time.monotonic() >= deadline:
                     break
                 if self._clock() < float(state["retry_at"]):   # type: ignore[arg-type]
                     continue
                 lane_deadline = min(deadline, time.monotonic() + LANE_SECONDS)
+                asked: list[str] = []
+
+                def fetch(url: str, d: float = lane_deadline, asked: list[str] = asked) -> object:
+                    if cancelled() or not self.online:
+                        raise _Stopped
+                    asked.append(url)
+                    return get(url, d)
                 try:
-                    batch = providers.pull(lane, topic, lambda url, d=lane_deadline: get(url, d))
-                    if topic and not batch:   # a source without that topic still gets a general visit
-                        batch = providers.pull(lane, None, lambda url, d=lane_deadline: get(url, d))
+                    batch = providers.pull(lane, topic, fetch)
+                    wanted = bool(topic and (asked or batch))   # offline sources answer without a request
+                    if topic and not wanted:   # a source without that topic still gets its general visit
+                        batch = providers.pull(lane, None, fetch)
+                except _Stopped:
+                    break
                 except Exception as exc:  # noqa: BLE001 - any failure of a public source is the same: skip it for a while
                     wait = min(BACKOFF_MAX, max(BACKOFF_FIRST, float(state["wait"]) * 2))   # type: ignore[arg-type]
                     state.update(state="down", wait=wait, retry_at=self._clock() + wait,
@@ -193,10 +274,13 @@ class Bank:
                     continue
                 count = self.add(batch)
                 added += count
+                gained += count if wanted else 0
                 state.update(state="ok", wait=0.0, retry_at=0.0, note="", added=int(state["added"]) + count)  # type: ignore[call-overload]
         finally:
             with self._lock:
                 self._running = False
+                if topic in self._wanted:
+                    self._wanted[topic]["misses"] = 0.0 if gained else self._wanted[topic]["misses"] + 1
         return added
 
     def status(self) -> dict[str, object]:
@@ -205,6 +289,8 @@ class Bank:
             return {
                 "online": self.online, "forced_off": self.forced_off, "available": self._can_fetch(),
                 "bank_size": len(self._questions), "bank_cap": CAP, "refilling": self._running,
+                "thin_topics": sorted(t for t, w in self._wanted.items()
+                                      if now - w["asked"] <= DEMAND_SECONDS and self._count(t) < THIN_TOPIC),
                 "sources": [{"key": lane.key, "label": lane.label, "host": lane.host,
                              "state": self._lane_state[lane.key]["state"] if self.online else "off",
                              "added": self._lane_state[lane.key]["added"], "note": self._lane_state[lane.key]["note"],

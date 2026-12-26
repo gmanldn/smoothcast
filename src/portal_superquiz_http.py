@@ -30,8 +30,10 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import superquiz_bank
+import superquiz_deck
 import superquiz_daily
 import superquiz_fetch
+import superquiz_mix
 import superquiz_page
 import superquiz_presence
 import superquiz_questions as questions
@@ -115,6 +117,7 @@ def reset_for_tests() -> None:
     with _LOCK:
         _STORES.clear()
     superquiz_bank.install(None)
+    superquiz_deck.install(None)
     page_html.cache_clear()
 
 
@@ -173,7 +176,8 @@ def _version() -> dict[str, object]:
 def _sources(handler) -> dict[str, object]:
     status = superquiz_bank.shared().status()
     status["can_switch"] = handler.server.is_host_client(handler.client_address[0])
-    status.update(catalogue_size=questions.catalogue_size(), topics=questions.topic_names(), version=questions.VERSION)
+    status.update(catalogue_size=questions.catalogue_size(), topics=questions.topic_names(),
+                  topic_counts=superquiz_mix.topic_counts(), version=questions.VERSION)
     return status
 
 
@@ -255,8 +259,10 @@ def _questions(handler) -> None:
     if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
         return _fail(handler, "count must be a positive integer", 400)
     count = min(count, questions.MAX_QUESTION_COUNT)
-    category = payload.get("category")
-    category_name = category if isinstance(category, str) else None
+    try:
+        topics = superquiz_mix.chosen(payload)
+    except ValueError as exc:
+        return _fail(handler, str(exc), 400)
     raw = payload.get("difficulty")
     if raw is None or raw == "" or raw == "mixed":
         difficulty = None
@@ -265,12 +271,12 @@ def _questions(handler) -> None:
     else:
         return _fail(handler, "difficulty must be challenge, mixed, easy, medium or hard", 400)
     excluded = questions._parse_excluded_question_signatures(payload.get("exclude_questions"))
-    deck = questions.get_questions(category_name, count, excluded_signatures=excluded, difficulty=difficulty)
+    deck = superquiz_mix.draw(topics, count, excluded_signatures=excluded, difficulty=difficulty)
     unseen = len(deck)
     if unseen < count and excluded:   # exhaust the unseen deck first, then cycle older questions
         played = {questions._question_signature(q) for q in deck}
-        deck.extend(questions.get_questions(category_name, count - unseen, excluded_signatures=played,
-                                            difficulty=difficulty))
+        deck.extend(superquiz_mix.draw(topics, count - unseen, excluded_signatures=played,
+                                       difficulty=difficulty))
     previous = {_cookie(handler, questions._LAST_OPENING_COOKIE)}
     last = payload.get("last_opening")
     if isinstance(last, str) and 0 < len(last) <= 4096:
@@ -280,10 +286,10 @@ def _questions(handler) -> None:
         def alternates():
             blocked = {questions._question_signature(q) for q in deck}
             openings = previous | {questions._opening_key(q["question"]) for q in deck}
-            return (questions.get_questions(category_name, 1, excluded_signatures=blocked | excluded,
-                                            excluded_openings=openings, difficulty=difficulty)
-                    or questions.get_questions(category_name, 1, excluded_signatures=blocked,
-                                               excluded_openings=openings, difficulty=difficulty))
+            return (superquiz_mix.draw(topics, 1, excluded_signatures=blocked | excluded,
+                                       excluded_openings=openings, difficulty=difficulty)
+                    or superquiz_mix.draw(topics, 1, excluded_signatures=blocked,
+                                          excluded_openings=openings, difficulty=difficulty))
         deck = questions._avoid_previous_opening(deck, previous, alternates)
         opening, tail = deck[0], deck[1:]
         deck = [opening, *(q for q in tail if questions._question_signature(q) not in excluded),
@@ -322,9 +328,11 @@ def _create_room(handler) -> None:
     timer = payload.get("timer_seconds", 0)
     if isinstance(timer, bool) or timer not in superquiz_rooms.TIMER_CHOICES:
         return _fail(handler, "The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds", 400)
-    category = payload.get("category")
-    category_name = category if isinstance(category, str) else None
-    gathered = questions.gather_questions(category_name, count)
+    try:
+        topics = superquiz_mix.chosen(payload)
+    except ValueError as exc:
+        return _fail(handler, str(exc), 400)
+    gathered = superquiz_mix.gather(topics, count)
     batch = questions._room_question_batch(gathered, payload.get("formats"))
     if not batch:
         return _fail(handler, "No questions are available right now", 503)
@@ -334,9 +342,10 @@ def _create_room(handler) -> None:
         lan_enabled=bool(network["lan_enabled"]), lan_address_available=bool(network["lan_address_available"]),
         reveal_seconds=reveal, listed=listed, timer_seconds=timer,
         settings={"count": count,
-                  "category": category_name.strip()[:80] if category_name and category_name.strip() else None,
+                  "category": (superquiz_mix.label(topics) or "")[:80] or None, "categories": topics,
                   "formats": questions._normalize_room_formats(payload.get("formats"))},
         seen_signatures=questions._room_origin_signatures(gathered), owner=_peer(handler))
+    questions.remember_asked(gathered)
     _json(handler, room, 201)
 
 
@@ -367,12 +376,15 @@ def _replay(handler, code: str, payload: dict) -> None:
             snapshot["replayed"] = False
             return snapshot
         settings = plan["settings"]
-        gathered = questions.gather_questions(settings.get("category"), int(settings.get("count") or 1),
-                                              excluded_signatures=plan["seen_signatures"])
+        topics = settings.get("categories") or ([settings["category"]] if settings.get("category") else [])
+        gathered = superquiz_mix.gather(topics, int(settings.get("count") or 1),
+                                        excluded_signatures=plan["seen_signatures"])
         batch = questions._room_question_batch(gathered, settings.get("formats")) if gathered else []
         if not batch:
             raise LookupError
-        return store.replay(code, token, round_id, batch, questions._room_origin_signatures(gathered))
+        replayed = store.replay(code, token, round_id, batch, questions._room_origin_signatures(gathered))
+        questions.remember_asked(gathered)
+        return replayed
     try:
         _guarded(handler, run)
     except LookupError:

@@ -23,14 +23,20 @@ const h = (tag, props, ...kids) => {
     else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
     else el.setAttribute(key, value === true ? "" : value);
   }
-  el.append(...kids.flat().filter(Boolean));
+  setKids(el, kids, true);
   return el;
 };
+// Works on TV browsers from about 2017: neither Array.flat nor the replace-children call exists there.
+function setKids(el, kids, keep) {
+  if (!keep) while (el.firstChild) el.removeChild(el.firstChild);
+  const add = (kid) => { if (Array.isArray(kid)) kid.forEach(add); else if (kid) el.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid); };
+  add(kids);
+}
 const toneFor = (name) => { let n = 0; for (const ch of String(name)) n = (n * 31 + ch.codePointAt(0)) >>> 0; return TONES[n % TONES.length]; };
 const avatar = (name) => h("span", {class: "avatar", style: {background: toneFor(name)}, "aria-hidden": "true",
   text: (Array.from(String(name || "?").trim())[0] || "?").toUpperCase()});
 const same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
-const show = (...nodes) => { stage.replaceChildren(...nodes.flat().filter(Boolean)); };
+const show = (...nodes) => { setKids(stage, nodes); };
 
 // ---- sound: synthesised, off until someone presses a key or button (browsers require that) ----
 let audio = null, soundOn = false;
@@ -49,6 +55,7 @@ const sfx = {
   tick: () => tone(880, 0, 0.06, 0.07, "square"),
   reveal: () => { tone(523, 0, 0.16); tone(659, 0.12, 0.16); tone(784, 0.24, 0.3); },
   react: () => tone(1175, 0, 0.08, 0.05),
+  finale: () => { [392, 392, 392, 523].forEach((f, i) => tone(f, i * 0.14, i === 3 ? 0.5 : 0.1, 0.14, "sawtooth")); },
   finish: () => { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.16, 0.3, 0.14, "triangle")); },
 };
 const setSound = (on) => {
@@ -79,7 +86,7 @@ const confetti = () => {
 
 // ---- the room ----
 let code = cleanCode(params.get("room")), snap = null, screenKey = "", timer = 0, deadline = 0, lastTick = 0, lastReaction = 0, firstReactions = true;
-let before = {}, standings = {}, seatCount = 0, failures = 0, returnTimer = 0, paint = () => {};
+let before = {}, standings = {}, seatCount = 0, failures = 0, held = "", returnTimer = 0, introTimer = 0, paint = () => {};
 const roomChip = document.getElementById("roomChip"), progress = document.getElementById("progress"), leave = document.getElementById("leave");
 
 const api = async (path) => {
@@ -107,9 +114,8 @@ const enter = (message) => {
   input.focus();
   api("/rooms").then((data) => {
     const open = (data.rooms || []).slice(0, 6);
-    rooms.replaceChildren(...open.map((room) => h("button", {class: "btn", type: "button",
-      text: room.host_name + "'s room · " + room.code, onclick: () => watch(room.code)})));
-    if (open.length) rooms.prepend(h("span", {class: "note", text: "Waiting to start on this Wi-Fi:"}));
+    setKids(rooms, [open.length ? h("span", {class: "note", text: "Waiting to start on this Wi-Fi:"}) : null,
+      open.map((room) => h("button", {class: "btn", type: "button", text: room.host_name + "'s room · " + room.code, onclick: () => watch(room.code)}))]);
   }).catch(() => {});
 };
 
@@ -132,11 +138,12 @@ async function poll() {
   catch (error) {
     if (asked !== code) return;
     if (error.status === 404) return gone();
-    failures += 1; note.textContent = failures > 2 ? "Reconnecting to SmoothCast…" : note.textContent;
+    failures += 1;
+    if (failures === 3) { held = note.textContent; note.textContent = "Lost touch with SmoothCast. Trying again every second; the game carries on from the phones."; }
     return;
   }
   if (asked !== code) return;
-  if (failures) { failures = 0; note.textContent = ""; }
+  if (failures) { if (failures >= 3) note.textContent = held; failures = 0; }
   snap = fresh;
   if (snap.time_remaining_ms !== null && snap.time_remaining_ms !== undefined) deadline = performance.now() + snap.time_remaining_ms;
   react(snap.reactions || []);
@@ -166,7 +173,8 @@ const render = () => {
   if (key !== screenKey) {
     screenKey = key;
     progress.hidden = snap.state !== "playing";
-    if (snap.state === "waiting") lobby(); else if (snap.state === "playing") playing(); else finished();
+    clearTimeout(introTimer);
+    if (snap.state === "waiting") lobby(); else if (snap.state === "playing") intro(); else finished();
   }
   paint();
 };
@@ -180,7 +188,7 @@ const lobby = () => {
     if (snap.players.length > seatCount && seatCount) sfx.join();
     seatCount = snap.players.length; seats.classList.toggle("many", seatCount > 6);
     heading.textContent = snap.players.length === 1 ? "1 player in. Who's next?" : snap.players.length + " players in · " + snap.ready_count + " ready";
-    seats.replaceChildren(...snap.players.map((p) => h("div", {class: "seat" + (p.ready ? " ready" : "")}, avatar(p.name),
+    setKids(seats, snap.players.map((p) => h("div", {class: "seat" + (p.ready ? " ready" : "")}, avatar(p.name),
       h("span", {class: "name", text: p.name}), h("span", {class: "grow"}), h("span", {class: "dot", title: p.ready ? "Ready" : "Not ready yet"}))));
   };
   note.textContent = snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + " seconds each" : " · no clock") + " · the game starts from the phone that made the room";
@@ -188,6 +196,21 @@ const lobby = () => {
     h("div", {class: "join"}, qr ? h("div", {class: "qr"}, qr) : null, h("div", {class: "code", translate: "no", text: code}),
       h("p", {class: "how", text: "Scan with your phone camera, or open SuperQuiz in SmoothCast and type the code. Same Wi-Fi."})),
     h("div", {class: "seats"}, heading, seats)));
+};
+
+// ---- "next up": a beat before each question, skipped when this screen arrives late ----
+const intro = () => {
+  const q = snap.question || {};
+  const late = snap.timer_seconds && snap.time_remaining_ms !== null && snap.time_remaining_ms < snap.timer_seconds * 1000 - 2500;
+  if (snap.revealed || reduced || late) return playing();
+  progress.textContent = "Question " + (snap.question_index + 1) + " of " + snap.question_count; paint = () => {};
+  note.textContent = "Get your phone ready";
+  show(h("section", {class: "intro" + (snap.finale ? " finale" : "")},
+    h("div", {class: "eyebrow", text: snap.finale ? "Finale · double points" : "Question " + (snap.question_index + 1)}),
+    h("h1", {text: q.category || "Next question"}),
+    h("p", {text: snap.finale ? "Everything can still change." : (q.difficulty ? String(q.difficulty).charAt(0).toUpperCase() + String(q.difficulty).slice(1) : "")})));
+  if (snap.finale) sfx.finale(); else sfx.question();
+  introTimer = setTimeout(() => { if (snap && snap.state === "playing") { playing(); paint(); } }, 1300);
 };
 
 // ---- a question ----
@@ -223,10 +246,10 @@ const playing = () => {
   progress.textContent = "Question " + (snap.question_index + 1) + " of " + snap.question_count;
   note.textContent = snap.revealed ? "Next question comes from the phone that made the room" : "Answer on your phone";
   const board = snap.revealed ? rankBoard() : null;
-  if (snap.revealed) { sfx.reveal(); calls(callout); } else { sfx.question(); lastTick = 0; }
+  if (snap.revealed) { sfx.reveal(); calls(callout); } else { lastTick = 0; }
 
   paint = () => {
-    answered.replaceChildren(...snap.players.map((p) => {
+    setKids(answered, snap.players.map((p) => {
       const state = snap.revealed ? (p.correct ? " good" : " miss") : (p.answered ? " in" : "");
       return h("span", {class: "pill" + state}, h("span", {text: p.name}),
         snap.revealed ? h("span", {class: "plus", text: p.correct ? "+" + (p.gained || 0) : (p.answered ? "✕" : "–")}) : (p.answered ? h("span", {text: "✓"}) : null));
@@ -242,7 +265,7 @@ const playing = () => {
     }
   };
   show(h("section", {class: "play" + (board ? " has-board" : "")},
-    h("div", {class: "qhead"}, h("div", {}, h("div", {class: "eyebrow", text: [q.category, q.difficulty].filter(Boolean).join(" · ")}),
+    h("div", {class: "qhead"}, h("div", {}, h("div", {class: "eyebrow" + (snap.finale ? " gold" : ""), text: [snap.finale ? "Finale · double points" : null, q.category, q.difficulty].filter(Boolean).join(" · ")}),
       h("h1", {class: "qtext" + (text.length > 150 ? " long" : text.length > 80 ? " mid-length" : ""), text})), fill ? ring : null),
     tiles, h("div", {class: "under"}, h("div", {}, answered, explain), callout), board));
 };
@@ -255,7 +278,7 @@ const calls = (box) => {
   if (hot) lines.push("🔥 " + hot.name + " is on a run of " + hot.streak);
   if (snap.players.length > 1 && snap.players.every((p) => p.correct)) lines.push("🎯 Everyone got it");
   else if (snap.players.length > 1 && snap.players.every((p) => !p.correct)) lines.push("😶 Nobody got that one");
-  box.replaceChildren(...lines.slice(0, 2).map((line) => h("div", {text: line})));
+  setKids(box, lines.slice(0, 2).map((line) => h("div", {text: line})));
 };
 
 const rankBoard = () => {

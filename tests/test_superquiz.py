@@ -235,6 +235,7 @@ def _bank(tmp_path=None, get=None, **kw):
         if "opentdb.com" in url:
             return _opentdb()
         raise OSError("down")
+    kw.setdefault("lanes", providers.NETWORK_LANES)   # generated questions have their own tests
     bank = superquiz_bank.Bank(tmp_path, get_json=fetch, spawn=lambda work: (work(), True)[1], **kw)
     bank.calls = calls
     return bank
@@ -249,7 +250,7 @@ def test_fetch_allows_only_https_on_the_listed_hosts_and_never_runs_under_test()
             superquiz_fetch.endpoint(url)
     with pytest.raises(OSError):
         superquiz_fetch.fetch_json("https://opentdb.com/api.php?amount=1", 1e12)
-    assert {lane.host for lane in providers.LANES} == set(superquiz_fetch.HOSTS)
+    assert {lane.host for lane in providers.NETWORK_LANES} == set(superquiz_fetch.HOSTS)
 
 
 def test_provider_questions_are_cleaned_capped_and_folded_into_the_game_topics():
@@ -281,8 +282,6 @@ def test_provider_questions_are_cleaned_capped_and_folded_into_the_game_topics()
                                                                             "edition_count": 2}]}, "Author 0"),
     ("pokeapi", {"results": [{"name": n, "url": f"https://pokeapi.co/api/v2/pokemon/{i}/"}
                              for i, n in enumerate(("bulbasaur", "ivysaur", "venusaur", "mr-mime"), 1)]}, "Bulbasaur"),
-    ("jservice", [{"question": f"Clue number {i} for the board", "answer": f"Answer {i}"} for i in range(5)], "Answer 0"),
-    ("numbers", {"number": 42, "text": "42 is the number of spots on a pair of standard dice.", "found": True}, "42"),
 ])
 def test_each_source_yields_playable_questions_from_its_own_reply_shape(key, payload, expect):
     lane = next(lane for lane in providers.LANES if lane.key == key)
@@ -340,7 +339,7 @@ def test_live_sources_can_be_switched_off_and_the_choice_is_kept(rig, tmp_path, 
     superquiz_bank.install(bank)
     status = call(rig, "GET", "/api/sources")[1]
     assert status["online"] is True and status["bank_size"] == 6 and status["catalogue_size"] == 1233
-    assert "Science" in status["topics"] and len(status["sources"]) == len(providers.LANES)
+    assert "Science" in status["topics"] and len(status["sources"]) == len(providers.NETWORK_LANES)
     assert call(rig, "POST", "/api/sources", {"online": "no"})[0] == 400
     off = call(rig, "POST", "/api/sources", {"online": False})[1]
     assert off["online"] is False and {s["state"] for s in off["sources"]} == {"off"}
