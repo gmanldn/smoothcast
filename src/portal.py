@@ -2849,9 +2849,9 @@ class _Handler(BaseHTTPRequestHandler):
                                 "action": action, "outcome": "uncertain", "reason": "error",
                             })
                             return self._error(503, "SmoothCast could not accept that command")
-                        self.server.room.record(participant_id, "action",
-                                                {"action": action, "id": body.get("id"),
-                                                 "outcome": "accepted"})
+                        if result != room_activity.IGNORED_PRESS:  # it moved nothing (#9832)
+                            self.server.room.record(participant_id, "action", {
+                                "action": action, "id": body.get("id"), "outcome": "accepted"})
                         return self._send(202, {"ok": True, "message": result or "Command received; checking receiver state."})
                     if action == "seek":
                         value = body.get("value")
