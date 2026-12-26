@@ -147,7 +147,7 @@ def test_duplicate_name_endpoints_never_share_playback_outcomes(state, peer_faul
             backend.close()
 
         for receiver in (selected, peer):
-            assert wait_for(lambda: not receiver._clients, WAIT)
+            assert wait_for(lambda receiver=receiver: not receiver._clients, WAIT)
             with receiver._lock:
                 calls = {(ns, data.get("type")) for ns, data in receiver.calls}
             assert (NS_RECEIVER, "GET_STATUS") in calls
