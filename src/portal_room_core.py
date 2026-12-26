@@ -119,6 +119,13 @@ def publish_status(host) -> None:
             # Same chapters the desktop menu shows, so the web room can jump to them (#39).
             state["chapters"] = [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
                                  for c in chapters[:128]]
+            import skip_segments
+
+            marks = skip_segments.for_playback(chapters, getattr(host.media, "duration", 0))
+            if marks:
+                # Chapter-named intro/recap the room may skip with one press (#9330).
+                state["skip_marks"] = marks
+                state["skip_auto"] = host.cfg.get("skip_intro_auto") is True
         if host.external:
             from playback_state import external_details, external_media_labels, external_runtime
             from castctl import fmt_time

@@ -2937,7 +2937,7 @@ function renderTakeoverWait(s){
   paintTakeoverWait();
 }
 function renderExtraTransport(state){
-  renderChapters(state);
+  renderChapters(state);renderSkipMark(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
   renderSmartSubtitles(state);
@@ -2957,6 +2957,33 @@ function paintMute(muted){
   if(button.textContent!==label)button.textContent=label;
   if(typeof muted!=="boolean")button.removeAttribute("aria-pressed");
   else if(button.getAttribute("aria-pressed")!==String(muted))button.setAttribute("aria-pressed",String(muted));
+}
+var skipMarkKey="",skipMarkSince=0,skipMarkDone="";
+function currentSkipMark(state){
+  if(!state||!state.active||!state.can_seek||!Array.isArray(state.skip_marks))return null;
+  const pos=Number(state.position);if(!Number.isFinite(pos))return null;
+  return state.skip_marks.find(m=>m&&Number.isFinite(m.start)&&Number.isFinite(m.end)&&m.end>m.start&&
+    typeof m.label==="string"&&pos>=m.start&&pos<m.end-1)||null;
+}
+function sendSkipMark(state,mark){
+  if(busy||stalePage||!csrf||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return false;
+  void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:mark.end}});
+  return true;
+}
+function renderSkipMark(state){
+  // Skip intro / Skip recap while playback sits inside a chapter the file names as one (#9330).
+  const row=$("skipMarkRow"),button=$("skipMark");if(!row||!button)return;
+  const mark=currentSkipMark(state);
+  if(row.hidden!==!mark)row.hidden=!mark;
+  if(!mark){skipMarkKey="";return}
+  if(button.textContent!==mark.label)button.textContent=mark.label;
+  const title=mark.label+": jump to "+clock(mark.end)+" for everyone.";
+  if(button.title!==title)button.title=title;
+  const key=state.session_id+":"+mark.start;
+  if(key!==skipMarkKey){skipMarkKey=key;skipMarkSince=Date.now()}
+  // Opt-in automatic skip: wait a second so it is not jarring, and only once per intro.
+  if(state.skip_auto===true&&skipMarkDone!==key&&Date.now()-skipMarkSince>=1000&&sendSkipMark(state,mark))skipMarkDone=key;
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
@@ -3036,6 +3063,10 @@ function renderPicture(state){
     if(Number.isFinite(value)&&input.value!==String(value))input.value=String(value);
   });
 }
+$("skipMark")?.addEventListener("click",()=>{
+  const state=shortcutState,mark=currentSkipMark(state);
+  if(mark)sendSkipMark(state,mark);
+});
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;

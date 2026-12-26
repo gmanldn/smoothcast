@@ -549,6 +549,11 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #playback #progress:not([hidden])~#timelineResumeMarker{top:calc(var(--sc-space-md) + 3px)}
 #playback #timelineResumeMarker[hidden]{display:none}
 #playback #seekHelp,#playback #sourceTabHint{font-size:.78rem;margin:var(--sc-space-sm) 0 0}
+#playback .np-overview{position:relative}
+#playback .np-skip-mark{position:absolute;right:var(--sc-space-md);bottom:var(--sc-space-md);z-index:2;margin:0}
+@media(max-width:700px){#playback .np-skip-mark{top:calc(var(--sc-space-md) + 10px);bottom:auto}}
+#playback .np-skip-mark[hidden]{display:none}
+#playback .np-skip-mark button{min-height:44px;padding:var(--sc-space-sm) var(--sc-space-lg);box-shadow:0 2px 10px rgba(0,0,0,.25)}
 #playback .np-transport{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--sc-space-sm)}
 #homePanel #playback .np-transport button{min-width:0;padding:var(--sc-space-sm) var(--sc-space-xs);min-height:44px;white-space:normal}
 #playback .np-secondary{margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}#playback #abRepeatRow:not([hidden]){margin-top:var(--sc-space-sm);display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:var(--sc-space-sm)}
