@@ -185,10 +185,13 @@ def test_source_turn_backoff_and_session_survive_a_restart_without_a_request(mon
     assert asked == ["a", "b"] and bank._lane_state["a"]["wait"] == 2 * superquiz_bank.BACKOFF_FIRST
 
 
-def test_the_largest_catalogue_topic_is_used_up_before_anything_repeats():
+def test_the_a_large_topic_is_used_up_before_anything_repeats(monkeypatch):
+    bank = superquiz_bank.Bank(None)
+    bank.add(_questions("Geography", 300))
+    monkeypatch.setitem(superquiz_bank._SHARED, "bank", bank)
     seen: set = set()
     total = len(superquiz_questions._pool("Geography", set()))
-    assert total > 20
+    assert total > 300
     while len(seen) < total:
         deck = superquiz_questions.get_questions("Geography", 10, excluded_signatures=seen)
         marks = {superquiz_bank.signature(q) for q in deck}
