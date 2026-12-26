@@ -34,7 +34,8 @@ assert.deepEqual(topicBreakdown([
 ]);
 assert.deepEqual(topicBreakdown([]), []);
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
-const seen = [["old", "answer", "History"]];
+const seen = ["old\u241fanswer\u241fhistory"];
+const recentSeen = history => history;
 const stored = {seen, lastOpening:"old"};
 const store = {get:(k, fallback) => stored[k] ?? fallback, set:(k,v) => {stored[k]=v;}};
 const notices = [];
