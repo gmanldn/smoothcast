@@ -94,3 +94,11 @@ def test_the_host_view_has_addons_and_the_guest_view_has_neither_addons_nor_trac
     assert [a["name"] for a in host["addons"]["addons"]] == ["Cinemeta"]
     assert set(guest) == {"find_features", "find_daily"} and "health" not in guest["find_features"]
     assert set(guest["find_daily"]) == {"releases"}
+
+
+def test_the_bundled_default_trackers_are_valid_distinct_and_fit_the_owner_limit():
+    bundled = list(ms.RECOMMENDED_TRACKERS)
+    assert 1 <= len(bundled) <= ms.MAX_TRACKERS and len(set(bundled)) == len(bundled)
+    assert [ms.tracker_book.canonical(url) for url in bundled] == bundled
+    assert ms.validate_policy({**ms.DEFAULT_POLICY})["trackers"] == bundled   # a new install starts with all of them
+    assert {url.split(":", 1)[0] for url in bundled} == {"http", "https", "udp"}
