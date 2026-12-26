@@ -1404,12 +1404,35 @@ function linkRefusal(kind){
   if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
   return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
 }
+function hostLinkReadiness(state){
+  const describe=kind=>{
+    if(state.link_owner_enabled?.[kind]===false)return "Off";
+    if(state.link_storage_available===false)return "Storage unavailable";
+    if(state.link_capabilities?.[kind]===true)return "Ready";
+    if(state.link_deferred_kinds?.includes(kind))return "Waiting for downloads to finish";
+    const local=state.link_local_prerequisites?.[kind],missing=[];
+    if(local?.engine===false)missing.push(kind==="magnet"?"aria2c":"yt-dlp");
+    if(local?.probe===false)missing.push("FFprobe");
+    if(local?.isolation===false)missing.push("isolation");
+    if(missing.length)return "Missing "+missing.join(", ");
+    if(kind==="magnet"?state.magnet_search_available:state.link_search_available)return "Search only";
+    return state.link_owner_enabled?.[kind]===true?"Not ready":"Unknown";
+  };
+  return "Local downloads: YouTube — "+describe("youtube")+" · BitTorrent — "+describe("magnet");
+}
+function renderHostLinkReadiness(state){
+  const label=$("hostLinkLiveStatus");
+  if(!label)return;
+  const text=hostLinkReadiness(state);
+  if(label.textContent!==text)label.textContent=text;
+}
 function renderLinkJobs(state){
   linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
+  renderHostLinkReadiness(state);
   updateLinkControls();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
