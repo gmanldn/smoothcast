@@ -103,12 +103,21 @@ class Registry:
             flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
                      | getattr(os, "O_BINARY", 0))
             fd = os.open(self.path, flags)
+            # A writer's atomic replace can unlink the file we just opened (link count 0):
+            # reopen for the current one rather than call the storage unsafe (#9887).
+            metadata = os.fstat(fd)
+            for _ in range(20):
+                if metadata.st_nlink:
+                    break
+                os.close(fd)
+                fd = os.open(self.path, flags)
+                metadata = os.fstat(fd)
         except FileNotFoundError:
             return ()
         except OSError:
             raise OSError("Torznab enrollment unavailable") from None
         try:
-            _check_file(os.fstat(fd))
+            _check_file(metadata)
             with os.fdopen(fd, "rb", closefd=False) as handle:
                 raw = handle.read(MAX_BYTES + 1)
         except OSError:

@@ -27,6 +27,8 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TextIO
 import media_tools
@@ -231,6 +233,7 @@ class AudioMonitor:
         self._rout: _Reader | None = None
         self._rref: _Reader | None = None
         self._dir: pathlib.Path | None = None
+        self._kill_tree: Callable[[int], bool] | None = None  # Windows only
         self._lock = threading.Lock()
         self._offset = 0.0
         self._stderr_file: pathlib.Path | None = None
@@ -255,6 +258,9 @@ class AudioMonitor:
               reference=None, input_args: tuple[str, ...] = ()) -> None:
         """``reference`` is ``chain`` with dynamics bypassed; measuring it gives real gain reduction."""
         self.stop()
+        if os.name == "nt":  # imported here, not in stop(), which has to be prompt
+            from streamer import _kill_windows_tree
+            self._kill_tree = _kill_windows_tree
         self._offset = max(0.0, offset)
         for seq in (self._times, self._in_l, self._in_r, self._out_l, self._out_r,
                     self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr,
@@ -453,7 +459,13 @@ class AudioMonitor:
         proc = self._proc
         running = proc is not None and proc.poll() is None
         if proc is not None and running:
-            proc.terminate()
+            # Chocolatey's ffmpeg is a shim: ending it alone leaves the real decoder
+            # running and holding the scratch files open (#9887).
+            if self._kill_tree is None or not self._kill_tree(proc.pid):
+                try:
+                    proc.terminate()
+                except OSError:  # Windows refuses a process that is already exiting
+                    pass
         if self._thread is not None:
             self._thread.join(timeout=1.0)
             self._thread = None
@@ -493,4 +505,9 @@ class AudioMonitor:
         self._stderr_file = None
         if self._dir is not None:
             shutil.rmtree(self._dir, ignore_errors=True)
+            for _ in range(10):  # Windows releases a killed decoder's files a moment later
+                if os.name != "nt" or not self._dir.exists():
+                    break
+                time.sleep(0.05)
+                shutil.rmtree(self._dir, ignore_errors=True)
             self._dir = None

@@ -1,4 +1,5 @@
 """Audio meter memory and incremental pairing regression tests."""
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -434,7 +435,10 @@ def test_real_ffmpeg_analysis_keeps_no_readings_in_the_temp_dir(tmp_path, monkey
     finally:
         monitor.stop()
     assert sample is not None and sample.out_peak_l is not None and sample.ref_rms is not None
-    assert stored < 4096, f"{stored} bytes left in the temp dir"
+    # Only POSIX has FIFOs. Without os.mkfifo (Windows) ffmpeg writes the readings to
+    # files by design, so there the guarantee is that stop() removes them.
+    if hasattr(os, "mkfifo"):
+        assert stored < 4096, f"{stored} bytes left in the temp dir"
     assert not scratch.exists()
 
 
