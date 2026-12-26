@@ -368,10 +368,10 @@ def test_no_screen_id_is_a_failure_and_posts_nothing():
 
 
 def test_caption_command_wire_format_leaves_the_playing_queue_alone():
-    from pychromecast.controllers import youtube as controllers
+    from casttube import YouTubeSession  # PyChromecast 13 has no session class of its own
     posts = []
 
-    class Session(controllers.TimeoutYouTubeSession):
+    class Session(YouTubeSession):
         def _start_session(self):
             self._lounge_token, self._sid, self._gsession_id = "token", "sid", "gsid"
 
@@ -384,7 +384,7 @@ def test_caption_command_wire_format_leaves_the_playing_queue_alone():
         def register_handler(self, handler):
             self.handlers.add(handler)
             handler._screen_id = "screen"
-            handler.start_session_if_none = lambda: setattr(handler, "_session", Session("screen", 1))
+            handler.start_session_if_none = lambda: setattr(handler, "_session", Session("screen"))
 
         def unregister_handler(self, handler):
             self.handlers.discard(handler)

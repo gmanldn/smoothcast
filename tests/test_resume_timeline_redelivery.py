@@ -127,3 +127,8 @@ class _Later:
     def now(tz=None):
         from datetime import datetime, timedelta
         return datetime.now(tz) + timedelta(seconds=300)
+
+    @staticmethod
+    def utcnow():  # PyChromecast 13.1.0 stamps last_updated with this
+        from datetime import timezone
+        return _Later.now(timezone.utc).replace(tzinfo=None)

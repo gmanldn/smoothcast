@@ -89,6 +89,8 @@ FIELDS: tuple[StateField, ...] = (
                "clamped to 1.0 outside 0.05–4.0"),
     StateField("volume", "castctl.volume_percent(self.device_info)", "receiver percent (0–100)",
                "none", "0 when the receiver volume is unavailable"),
+    StateField("muted", "castctl.volume_muted(self.device_info)", "receiver mute boolean | null",
+               "none", "null when the receiver has not reported a mute state"),
     StateField("queue", "self._portal_queue_status()", "ordered Up Next entry list", "none",
                "empty list when Up Next is empty"),
     StateField("queue_total", "len(self.queue)", "integer", "none",
