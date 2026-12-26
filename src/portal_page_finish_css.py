@@ -382,13 +382,13 @@ CSS += r"""
   color:var(--entry-text);border:2px solid var(--entry-outline);
   border-radius:var(--sc-radius-button);font-weight:800;font-size:1.0625rem;line-height:1.15;
   white-space:normal;overflow-wrap:anywhere;
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 22%,transparent),
-             0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--button-glow) 45%,transparent),
+             0 0 14px 1px color-mix(in srgb,var(--button-glow) 55%,transparent);
   cursor:pointer;transition:filter 160ms ease,transform 160ms ease,box-shadow 160ms ease;
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):hover:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:hover:not(:disabled):not([aria-disabled="true"]){
   filter:brightness(1.07);border-color:var(--entry-outline);
-  box-shadow:0 0 12px color-mix(in srgb,var(--button-glow) 40%,transparent);
+  box-shadow:0 0 20px 2px color-mix(in srgb,var(--button-glow) 70%,transparent);
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):active:not(:disabled):not([aria-disabled="true"]),#localFileRecovery [data-entry-action]:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.99);filter:brightness(.98)}
 @media(prefers-reduced-motion:reduce){
@@ -402,7 +402,7 @@ html[data-sc-reduce-motion] #dashboard :is([data-entry-action], #homePanel #play
 }
 #dashboard :is([data-entry-action], #homePanel #playback #quickCastCard .actions > [data-entry-action]):is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]),#localFileRecovery [data-entry-action]:is(:disabled,[aria-disabled="true"]):not([data-entry-paint="persistent"]){
   background:var(--button-disabled);color:var(--button-disabled-text);
-  box-shadow:none;opacity:1;cursor:default;filter:none;
+  box-shadow:0 0 9px color-mix(in srgb,var(--button-glow) 30%,transparent);opacity:1;cursor:default;filter:none;
 }
 /* Persistent primary paint is independent of command availability. Native
    disabled/ARIA semantics and the shared hover/active fences still apply.

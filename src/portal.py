@@ -3587,13 +3587,15 @@ def _page_template() -> str:
         with _HTML_LOCK:
             if _HTML_BUILT is None:
                 import magnet_sources
+                import portal_button_tags
                 import portal_float_transport
                 import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
                                   "</script><script>" + portal_identify_panel.JS + "</script><script>" + portal_mix_project_ui.JS
-                                  + "</script><script>" + portal_float_transport.JS + "</script><!--SC_REDUCE_MOTION-->")
+                                  + "</script><script>" + portal_float_transport.JS
+                                  + "</script><script>" + portal_button_tags.JS + "</script><!--SC_REDUCE_MOTION-->")
                          .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
                          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
