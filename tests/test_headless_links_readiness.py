@@ -205,9 +205,21 @@ def test_deferred_rebind_rechecks_fresh_provider_after_current_work(tmp_path, mo
         assert jobs.provider is original
         assert "when they finish" in portal_host_maintenance._peer_room_message(server)
         _, scope, work = runtime.tasks[0]
-        jobs._worker = None
-        monkeypatch.setattr(scope, "wait", lambda timeout: False)
+        ticks = []
+
+        def wait(timeout):
+            assert timeout == 2.0
+            ticks.append(timeout)
+            # Two observations while the old worker is busy; no provider
+            # reconstruction or receipt hashing should happen until idle.
+            assert len(made) == 2 and jobs.provider is original
+            if len(ticks) == 3:
+                jobs._worker = None
+            return False
+
+        monkeypatch.setattr(scope, "wait", wait)
         work(scope)
+        assert len(ticks) == 3
         assert len(made) == 3  # a fresh candidate, not either queued observation
         assert jobs.provider is made[-1] is d.provider is server.link_readiness_provider
         assert server.link_jobs is jobs and jobs._journal is journal
