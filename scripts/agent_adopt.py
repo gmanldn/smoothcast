@@ -25,9 +25,15 @@ class Refused(Exception):
 
 
 def _git(agent, *args: str) -> str:
-    done = agent._git_rc(*args)
+    remote = args[0] in agent.agent_network.REMOTE_OPERATIONS
+    done = (agent.agent_network.remote_command(list(args), cwd=agent.ROOT) if remote
+            else agent._git_rc(*args))
     if done.returncode:
-        raise Refused(f"cannot establish git state ({' '.join(args[:2])})")
+        why = ' '.join(args[:2])
+        if remote:  # which ref and what kind of failure; never git's own text
+            category = agent.agent_network.git_failure(done.returncode, done.stderr or "", missing_ref=False)
+            why += f" {' '.join(args[2:])}: exit {done.returncode}, {category}"
+        raise Refused(f"cannot establish git state ({why})")
     return done.stdout.strip()
 
 
