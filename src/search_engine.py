@@ -15,7 +15,7 @@ import search_query
 DEADLINE = 0.25
 PROGRESS_OPS = 10000
 COLS = ("content_key", "kind", "title", "sort_title", "year", "show", "season", "episode",
-        "artist", "album", "duration", "folder_id")
+        "artist", "album", "duration", "disc", "track", "folder_id")
 REPLICA_COLS = (*COLS[:-1], "origin_id", "folder_label", "rel_path")
 
 
@@ -206,6 +206,7 @@ def _item(row: dict) -> dict:
             "year": row["year"], "artist": row["artist"], "album": row["album"],
             "duration": row["duration"], "show": row["show"],
             "season": row["season"], "episode": row["episode"],
+            "disc": row.get("disc"), "track": row.get("track"),       # absent from an older computer's rows
             "copies": row.get("copies") or [{"origin": "local", "online": True}]}
 
 
@@ -216,6 +217,12 @@ def episode_order(item: dict) -> tuple:
     """Viewing order: season, then episode; specials (season 0) and unnumbered rows last."""
     season, episode = item.get("season"), item.get("episode")
     return (season is None, season == 0, season or 0, episode is None, episode or 0, str(item.get("title") or ""))
+
+
+def track_order(item: dict) -> tuple:
+    """Playing order on an album: disc, then track; untagged songs last, by title."""
+    disc, track = item.get("disc"), item.get("track")
+    return (disc or 1, track is None, track or 0, str(item.get("title") or "").casefold())
 
 
 def group(rows: list[dict]) -> list[dict]:
@@ -262,7 +269,13 @@ def group(rows: list[dict]) -> list[dict]:
             {"id": "al:" + a.casefold(), "name": a, "artist": ar, "count": n}
             for (a, ar), n in sorted(albums.items(), key=lambda kv: (-kv[1], kv[0][0]))[:5]]})
     if songs:
-        groups.append({"type": "songs", "items": songs})
+        names = {str(s["album"]).casefold() for s in songs if s["album"]}
+        if len(names) == 1 and all(s["album"] for s in songs):
+            # Every song is from one album: list it in playing order so it can be queued whole (#9935).
+            songs.sort(key=track_order)
+            groups.append({"type": "songs", "album": songs[0]["album"], "items": songs})
+        else:
+            groups.append({"type": "songs", "items": songs})
     if other:
         groups.append({"type": "other", "items": other})
     return groups
