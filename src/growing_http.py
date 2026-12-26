@@ -10,8 +10,10 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler
 import re
 import secrets
+import selectors
 import socket
 import threading
+import time
 
 from growing_file import Cancelled, Stalled, Superseded
 from http_listener import ThreadingHTTPServer
@@ -19,14 +21,16 @@ import task_runtime
 
 _RANGE = re.compile(r"bytes=(\d{0,15})-(\d{0,15})\Z")
 CHUNK = 1024 * 1024
-# The accepted socket's timeout bounds one blocking call, and Python applies it
-# to a whole ``sendall``. Send the body with ``send`` through a small send buffer
-# so every accepted byte restarts the read wait: it bounds a reader that stopped,
-# not one that is merely slow (low-bitrate media under ``-readrate``) (#3042).
+# The read wait bounds a reader that stopped, not one that is merely slow
+# (low-bitrate media under ``-readrate``), so every accepted byte restarts it
+# (#3042). A socket timeout cannot express that: it waits for the socket to be
+# *writable*, which Linux reports only once about a third of the send buffer is
+# free, so a steady reader below that rate looked stopped (#9916).
 SEND_BUFFER = 128 * 1024
 # Windows accepts a whole buffer in one ``send`` and blocks the next until it has
 # drained, so a full CHUNK would have to leave within one read wait (#9887).
 SEND_SLICE = 64 * 1024
+SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
@@ -124,14 +128,34 @@ class _Handler(BaseHTTPRequestHandler):
                     # waiting for bytes (or lets another response corrupt it).
                     self.close_connection = True
                     return
-                view = memoryview(data)
-                while view:  # headers are already flushed: wfile is unbuffered
-                    view = view[self.connection.send(view[:SEND_SLICE]):]
+                self._send_body(memoryview(data))
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
             # Short body with a fixed Content-Length: the client sees a clean
             # failure it can retry/reconnect, never silently truncated media.
             self.close_connection = True
+
+    def _send_body(self, view: memoryview) -> None:
+        """Send all of *view*; fail only after a full read wait with no byte accepted."""
+        # Headers are already flushed: wfile is unbuffered.
+        conn = self.connection
+        conn.setblocking(False)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(conn, selectors.EVENT_WRITE)
+                deadline = time.monotonic() + self.server.wait
+                while view:
+                    try:
+                        view = view[conn.send(view[:SEND_SLICE]):]
+                    except BlockingIOError:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError("reader stopped") from None
+                        selector.select(min(remaining, SEND_RETRY_SECONDS))
+                    else:
+                        deadline = time.monotonic() + self.server.wait
+        finally:
+            conn.settimeout(self.server.wait)
 
 
 class GrowingServer(ThreadingHTTPServer):
@@ -206,7 +230,6 @@ class PartialFile:
 
     def __init__(self, path, total: int, progress, cancelled=lambda: False, *,
                  changed: threading.Condition | None = None, clock=None) -> None:
-        import time
         self.path, self.total = str(path), int(total)
         self._progress, self._cancelled = progress, cancelled
         self._changed = changed
@@ -216,7 +239,6 @@ class PartialFile:
         self.index = None
 
     def read(self, pos: int, n: int, *, wait: float = 10.0, stall: float = 30.0) -> bytes:
-        import time
         n = max(1, min(int(n), 8 * 1024 * 1024))
         deadline = time.monotonic() + wait
         while True:
