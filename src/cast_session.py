@@ -765,7 +765,7 @@ class SessionMixin(CastPathMixin, SessionControlsMixin, AbRepeatUiMixin, RemoteU
         playback = settings.PlaybackSettings.from_config(self.cfg)
         following = session_plan.finish_plan(
             item, self.queue, repeat_current=playback.loop,
-            auto_next=bool(self.cfg.get("autonext")),
+            auto_next=playback.auto_next,
             repeat_all=playback.loop_all,
             successor=queue_successor.removed_successor(self, item),
         )
