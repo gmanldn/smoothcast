@@ -36,6 +36,7 @@ import superquiz_fetch
 import superquiz_mix
 import superquiz_page
 import superquiz_presence
+import superquiz_providers
 import superquiz_questions as questions
 import superquiz_rooms
 
@@ -178,6 +179,7 @@ def _sources(handler) -> dict[str, object]:
     status["can_switch"] = handler.server.is_host_client(handler.client_address[0])
     status.update(catalogue_size=questions.catalogue_size(), topics=questions.topic_names(),
                   topic_counts=superquiz_mix.topic_counts(), version=questions.VERSION)
+    status["topic_groups"] = superquiz_providers.grouped(status["topics"])
     return status
 
 
