@@ -28,6 +28,39 @@ import startup_cleanup
 
 
 class SetupContractTests(unittest.TestCase):
+    def test_default_linux_link_tools_install_missing_aria2_without_enabling_peer_mode(self):
+        env = {"PATH": "/trusted"}
+        for manager, command in (
+                ("apt-get", ["apt-get", "install", "-y", "aria2"]),
+                ("dnf", ["dnf", "install", "-y", "aria2"]),
+                ("pacman", ["pacman", "-S", "--needed", "--noconfirm", "aria2"])):
+            with self.subTest(manager=manager):
+                installed = {"yt-dlp", "curl", "bwrap"}
+
+                def which(tool, **_kwargs):
+                    return "/trusted/" + tool if tool in installed else None
+
+                def install(_command, **_kwargs):
+                    installed.add("aria2c")
+
+                with mock.patch.object(bootstrap.shutil, "which", side_effect=which), \
+                     mock.patch.object(bootstrap, "manager_for_linux", return_value=manager), \
+                     mock.patch.object(bootstrap, "privileged", side_effect=lambda cmd: cmd), \
+                     mock.patch.object(bootstrap, "checked_run", side_effect=install) as run:
+                    bootstrap.install_link_search_tools(env)
+                    run.assert_called_once_with(command, env=env)
+                    bootstrap.install_link_search_tools(env)
+                    self.assertEqual(run.call_count, 1)
+
+    def test_default_linux_link_tools_report_missing_aria2_after_install(self):
+        with mock.patch.object(bootstrap.shutil, "which",
+                               side_effect=lambda tool, **_kwargs: None if tool == "aria2c" else "/trusted/" + tool), \
+             mock.patch.object(bootstrap, "manager_for_linux", return_value="apt-get"), \
+             mock.patch.object(bootstrap, "privileged", side_effect=lambda cmd: cmd), \
+             mock.patch.object(bootstrap, "checked_run"):
+            with self.assertRaisesRegex(bootstrap.SetupError, "installation incomplete"):
+                bootstrap.install_link_search_tools({"PATH": "/trusted"})
+
     def test_ctrl_c_between_venv_rename_and_backup_recording_restores_original(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
