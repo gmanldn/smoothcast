@@ -71,6 +71,7 @@ class Cue:
     confidence: float = 1.0
     language: str = ""
     translated: bool = False
+    speaker: int | None = None  # voice number in order first heard; None when unsure
 
 
 class CueSession:
@@ -113,5 +114,6 @@ class CueSession:
             start = self.cues[-1].end  # no overlap from rolling updates
             if end <= start:
                 return False
-        self.cues.append(Cue(start, end, text, cue.confidence, cue.language, cue.translated))
+        speaker = cue.speaker if type(cue.speaker) is int and cue.speaker >= 0 else None
+        self.cues.append(Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker))
         return True
