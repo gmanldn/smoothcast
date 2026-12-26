@@ -331,6 +331,9 @@ def _create_room(handler) -> None:
     timer = payload.get("timer_seconds", 0)
     if isinstance(timer, bool) or timer not in superquiz_rooms.TIMER_CHOICES:
         return _fail(handler, "The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds", 400)
+    hands_free, finale = payload.get("auto_advance", False), payload.get("finale", True)
+    if not isinstance(hands_free, bool) or not isinstance(finale, bool):
+        return _fail(handler, "Hands-free hosting and the finale must each be on or off", 400)
     try:
         topics = superquiz_mix.chosen(payload)
     except ValueError as exc:
@@ -343,7 +346,7 @@ def _create_room(handler) -> None:
     room = room_store().create(
         batch, str(payload.get("host_name", "Host")), join_url_base=str(network["join_url"]),
         lan_enabled=bool(network["lan_enabled"]), lan_address_available=bool(network["lan_address_available"]),
-        reveal_seconds=reveal, listed=listed, timer_seconds=timer,
+        reveal_seconds=reveal, listed=listed, timer_seconds=timer, auto_advance=hands_free, finale=finale,
         settings={"count": count,
                   "category": (superquiz_mix.label(topics) or "")[:80] or None, "categories": topics,
                   "formats": questions._normalize_room_formats(payload.get("formats"))},

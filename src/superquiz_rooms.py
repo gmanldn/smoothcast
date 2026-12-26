@@ -27,8 +27,12 @@ POINTS_CORRECT, POINTS_SPEED, POINTS_STREAK_STEP, POINTS_STREAK_MAX = 100, 50, 1
 FINALE_MULTIPLIER, FINALE_MIN_QUESTIONS = 2, 3   # the last question of a game of three or more counts double
 
 
+AUTO_ADVANCE_PAUSE_SECONDS = 4   # after the reading time, hands-free hosting waits this long on the standings
+
+
 def _finale(room: dict[str, Any], index: int) -> bool:
-    return len(room["questions"]) >= FINALE_MIN_QUESTIONS and index == len(room["questions"]) - 1
+    return (room.get("finale_on", True) and len(room["questions"]) >= FINALE_MIN_QUESTIONS
+            and index == len(room["questions"]) - 1)
 
 
 _HIDDEN_UNTIL_REVEAL = frozenset({"answer", "explanation", "incorrect_answers", "source_url"})
@@ -96,8 +100,10 @@ class RoomStore:
         lan_address_available: bool = False, reveal_seconds: int = 3,
         settings: dict[str, Any] | None = None, listed: bool = True,
         seen_signatures: set[tuple[str, str, str]] | None = None, timer_seconds: int = 0,
-        owner: str = "",
+        owner: str = "", auto_advance: bool = False, finale: bool = True,
     ) -> dict[str, Any]:
+        if not isinstance(auto_advance, bool) or not isinstance(finale, bool):
+            raise ValueError("Hands-free hosting and the finale must each be on or off")
         if isinstance(timer_seconds, bool) or timer_seconds not in TIMER_CHOICES:
             raise ValueError("The answer timer must be off or 10, 15, 20, 30, 45 or 60 seconds")
         if isinstance(reveal_seconds, bool) or not isinstance(reveal_seconds, int) or not 3 <= reveal_seconds <= REVEAL_MAX_SECONDS:
@@ -141,6 +147,8 @@ class RoomStore:
                 "revealed": False,
                 "revealed_at": None,
                 "reveal_seconds": reveal_seconds,
+                "auto_advance": auto_advance,     # hands-free hosting: reveal when all are in, move on by itself
+                "finale_on": finale,
                 "join_url": join_url_base + code if join_url_base else "",
                 "lan_enabled": bool(lan_enabled),
                 "lan_address_available": bool(lan_address_available),
@@ -195,6 +203,26 @@ class RoomStore:
         left = self._time_left_locked(room)
         if left is not None and left <= -TIMER_GRACE_SECONDS:
             self._reveal_locked(room)
+        if room["state"] != "playing" or not room.get("auto_advance"):
+            return
+        if not room["revealed"]:
+            index = room["question_index"]
+            if room["players"] and all(index in player["answers"] for player in room["players"].values()):
+                self._reveal_locked(room)          # everyone is in: no reason to wait for the clock or the host
+        elif self._auto_advance_left_locked(room) <= 0:
+            self._advance_locked(room)
+
+    def _auto_advance_left_locked(self, room: dict[str, Any]) -> float:
+        shown = room.get("revealed_at")
+        return (room["reveal_seconds"] + AUTO_ADVANCE_PAUSE_SECONDS) - (self._clock() - shown) if shown is not None else 0.0
+
+    def _advance_locked(self, room: dict[str, Any]) -> None:
+        room["question_index"] += 1
+        room["revealed"] = False
+        room["revealed_at"] = None
+        if room["question_index"] >= len(room["questions"]):
+            room["state"] = "finished"
+        room["shown_at"] = room["updated_at"] = self._clock()
 
     def join(self, code: str, name: str) -> dict[str, str]:
         normalized_code = str(code or "").strip().upper()
@@ -421,12 +449,7 @@ class RoomStore:
             shown_at = room.get("revealed_at")
             if shown_at is None or self._clock() - shown_at < room["reveal_seconds"]:
                 raise ValueError("Give everyone a second to read the correct answer")
-            room["question_index"] += 1
-            room["revealed"] = False
-            room["revealed_at"] = None
-            if room["question_index"] >= len(room["questions"]):
-                room["state"] = "finished"
-            room["shown_at"] = room["updated_at"] = self._clock()
+            self._advance_locked(room)
             return self._snapshot(room, is_host=True)
 
     def snapshot(self, code: str, *, player_id: str = "", host_token: str = "") -> dict[str, Any]:
@@ -592,6 +615,9 @@ class RoomStore:
             "lan_address_available": bool(room.get("lan_address_available", False)),
             "reveal_remaining_ms": remaining,
             "reveal_seconds": room["reveal_seconds"],
+            "auto_advance": bool(room.get("auto_advance")),
+            "advance_in_ms": (max(0, round(1000 * self._auto_advance_left_locked(room)))
+                              if room.get("auto_advance") and room["state"] == "playing" and room["revealed"] else None),
             "ready_count": sum(p["ready"] for p in room["players"].values()),
             "answered_count": sum(index in p["answers"] for p in room["players"].values()),
             "all_answered": bool(
