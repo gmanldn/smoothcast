@@ -48,15 +48,11 @@ def test_host_setting_default_sits_on_the_title_line_not_a_second_row():
     assert "#hostSettingsControls .setting-default{display:inline" in portal_page_css.CSS
 
 
-def test_published_tracker_list_rows_are_compact_tickbox_rows():
-    assert "#magnetSettingsPanel #magnetListRows .host-setting{display:grid;grid-template-columns:20px" in portal_page_css.CSS
-
-
 def test_magnet_settings_rows_are_compact_with_why_tooltips():
     import portal
 
     html = portal._page().decode("utf-8")
-    for key in ("Archive", "Webtorrent", "Limit", "Dht", "Harvested"):
+    for key in ("Limit", "Dht"):
         assert f'aria-describedby="magnet{key}Help"' in html, key
         assert f'id="magnet{key}Help" class="field-hint setting-tooltip" role="tooltip">Why use it:' in html, key
     assert ".tracker-manager>.host-setting:has(>input[type=\"checkbox\"]))" in portal_page_css.CSS
@@ -160,8 +156,7 @@ def test_torrent_editor_actions_explain_why_to_use_them():
 
     controls = Controls()
     controls.feed(magnet_settings_view.panel_html())
-    for ident in ("magnetLinkName", "magnetLinkUrl", "magnetLinkAdd", "magnetLinkAll",
-                  "magnetTrackerAll", "magnetTrackerTidy", "magnetTrackerTest",
+    for ident in ("addonUrl", "addonAdd", "magnetTrackerTidy", "magnetTrackerTest",
                   "magnetTrackerBundled", "magnetSettingTrackers", "magnetSettingsSave",
                   "magnetSettingsDefaults", "magnetSettingsRefresh"):
         assert controls.fields[ident]["title"].startswith("Why use it:"), ident

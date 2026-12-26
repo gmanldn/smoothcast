@@ -67,17 +67,13 @@ PATHS: dict[str, dict] = {
         "get": _op("Read the shared media and appearance settings; host-only admin keys are never included",
                     tag="settings")},
     "/api/settings/magnets": {
-        "get": _op("Read host magnet discovery policy and provider health", tag="settings"),
-        "post": _op("Save host magnet discovery policy", csrf=True, method_body="MagnetSettings", tag="settings")},
+        "get": _op("Read host magnet settings: addons, trackers and their measurements", tag="settings"),
+        "post": _op("Save host magnet settings, or install, switch or remove one addon", csrf=True, method_body="MagnetSettings", tag="settings")},
     "/api/settings/tmdb": {
         "get": _op("Read whether an optional TMDB key is configured (never the key)", tag="settings"),
         "post": _op("Set or clear the optional TMDB key (write-only, host only)", csrf=True,
                     method_body="TmdbKey", tag="settings")},
-    "/api/settings/torznab": {
-        "get": _op("Read the owner's own Torznab indexers on this computer (never a key)", tag="settings"),
-        "post": _op("Manage one own Torznab indexer, or switch on and read unverified results (key write-only, host only)",
-                    csrf=True, method_body="TorznabSettings", tag="settings")},
-    "/api/find/links": {"get": _op("Ticked search links the host shows to guests, list switches and new releases",
+    "/api/find/links": {"get": _op("List-search switches and new release titles for anyone who may search",
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
                                       csrf=True, method_body="FindSuggest", tag="search")},
@@ -352,8 +348,6 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/settings/magnets", "post"): "room:host",
     ("/api/settings/tmdb", "get"): "room:host",
     ("/api/settings/tmdb", "post"): "room:host",
-    ("/api/settings/torznab", "get"): "room:host",
-    ("/api/settings/torznab", "post"): "room:host",
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
@@ -507,38 +501,24 @@ SCHEMAS = {
         "q": {"type": "string", "minLength": 1, "maxLength": 200},
         "offset": {"type": "integer", "minimum": 0, "maximum": 90}}},
     "MagnetSettings": {"type": "object", "additionalProperties": False,
-        "required": ["archive", "webtorrent", "archive_texts", "dht", "result_limit", "trackers"], "properties": {
-            "archive": {"type": "boolean"}, "webtorrent": {"type": "boolean"},
-            "archive_texts": {"type": "boolean"},
+        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
+        "properties": {
             "dht": {"type": "boolean"}, "result_limit": {"type": "integer", "minimum": 1, "maximum": 50},
             "trackers": {"type": "array", "maxItems": 100, "items": {"type": "string", "maxLength": 256}},
-            "use_harvested_trackers": {"type": "boolean"}, "test_trackers": {"type": "boolean"},
-            "search_links": {"type": "array", "maxItems": 24, "items": {
-                "type": "object", "additionalProperties": False, "required": ["name", "url", "on"],
-                "properties": {"name": {"type": "string", "maxLength": 60},
-                               "url": {"type": "string", "maxLength": 512}, "on": {"type": "boolean"},
-                               "guests": {"type": "boolean"}}}},
+            "test_trackers": {"type": "boolean"},
             "find_features": {"type": "object", "maxProperties": 12,
                               "additionalProperties": {"type": "boolean"}},
-            "tracker_lists": {"type": "object", "maxProperties": 8,
-                              "additionalProperties": {"type": "boolean"}}}},
+            "addon": {"type": "object", "additionalProperties": False, "required": ["action", "url"], "properties": {
+                "action": {"type": "string", "enum": ["install", "remove", "switch"]},
+                "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},
-    "TorznabSettings": {"type": "object", "additionalProperties": False,
-                        "required": ["action"], "properties": {
-        "action": {"type": "string",
-                   "enum": ["enrol", "rotate", "enable", "disable", "remove", "test", "unverified", "search"]},
-        "enabled": {"type": "boolean"}, "q": {"type": "string", "minLength": 3, "maxLength": 200},
-        "service": {"type": "string", "enum": ["prowlarr", "jackett", "torznab"]},
-        "indexer": {"type": "string", "maxLength": 64},
-        "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
-        "api_key": {"type": "string", "maxLength": 128}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
     "FindWatch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {
-        "q": {"type": "string", "minLength": 1, "maxLength": 200}, "more": {"type": "boolean"}}},
+        "q": {"type": "string", "minLength": 1, "maxLength": 200}}},
     "TorrentFile": {"type": "object", "required": ["torrent"], "properties": {
         "torrent": {"type": "string", "contentEncoding": "base64"}}},
     "LinkStart": {"type": "object", "required": ["url", "request_id"], "properties": {

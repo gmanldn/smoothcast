@@ -115,7 +115,7 @@ function findListRow(title){
   row.className="queue-item";name.textContent=title;state.className="muted";state.textContent="Waiting";actions.className="queue-actions";
   const open=document.createElement("button");open.type="button";open.className="tiny secondary";open.textContent="Open in Find";
   open.setAttribute("aria-label","Open "+title+" in Find");
-  // The full result set: add to queue, where to watch, trailers and your search links.
+  // The full result set: add to queue, where to watch and trailers.
   open.addEventListener("click",()=>{const input=$("findInput");input.value=title;input.dispatchEvent(new Event("input"));$("magnetSearch").click();$("magnetResultsPanel").scrollIntoView({block:"start"})});
   actions.append(open);
   if(findFeatures.youtube_top!==false){
@@ -143,7 +143,7 @@ async function runFindList(titles,songs,note=""){
       else{
         const data=await findPost("/api/search/magnets",{q:title.length<3?title+"  film":title});
         const count=Array.isArray(data.results)?data.results.length:0;
-        states[i].textContent=count?count+(count===1?" open catalogue result":" open catalogue results"):"No open copy. Open in Find for where to watch and trailers";
+        states[i].textContent=count?count+(count===1?" magnet result":" magnet results"):"No magnet found. Open in Find for where to watch and trailers";
       }
       done++;
     }catch(error){states[i].textContent=error.message}

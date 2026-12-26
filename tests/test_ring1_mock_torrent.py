@@ -14,6 +14,7 @@ import pytest
 import link_acquisition as links
 import link_sandbox_probe as probe
 import magnet_sources
+import stremio_addons
 import tracker_book
 
 PAYLOAD = b"SmoothCast synthetic torrent"
@@ -36,6 +37,7 @@ def _torrent(payload):
     return (b"d8:announce" + _bencode(b"http://127.0.0.1/admin") +
             b"4:info" + info + b"8:url-list" + _bencode(b"http://localhost/secret") + b"e",
             hashlib.sha1(info).hexdigest(), info)
+ADDON = "https://streams.example.org/manifest.json"
 
 
 @pytest.fixture
@@ -52,34 +54,35 @@ def mock_torrent(monkeypatch, tmp_path):
     provider.launcher = paths.pop("launcher")
     provider.tools["magnet"] = paths["aria2c"]
     provider.probe = paths["ffprobe"]
-    provider.archive_curl = paths["curl"]
+    provider.search_curl = paths["curl"]
     monkeypatch.setattr(probe, "cache_path", lambda: tmp_path / "qualification.json")
     assert probe.save(provider.launcher, probe.Qualification(
         True, dict.fromkeys(probe.CHECKS, "pass"), "synthetic test receipt"), paths)
     policy = magnet_sources.Policy(tmp_path / "policy.json")
-    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
-    registry = magnet_sources.Registry(tmp_path / "sources.json")
+    policy.save({**magnet_sources.DEFAULT_POLICY, "trackers": []})
+    addons = stremio_addons.Registry(tmp_path / "addons.json")
+    addons.install(ADDON, stremio_addons.parse_manifest(json.dumps(
+        {"id": "org.example.streams", "name": "Fixture Streams", "resources": ["stream"],
+                   "types": ["movie", "series"], "idPrefixes": ["tt"]}).encode()))
     book = tracker_book.Book(tmp_path / "trackers.json")
-    assert book.set_enabled(False)
     monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
-    monkeypatch.setattr(magnet_sources, "Registry", lambda: registry)
+    monkeypatch.setattr(stremio_addons, "Registry", lambda: addons)
     monkeypatch.setattr(tracker_book, "Book", lambda: book)
 
     fixture = SimpleNamespace(provider=provider, digest=digest, raw=raw, info=info,
                               failure=None, fetches=[], commands=[], probes=[], delivered=[],
                               scheduled=[], active=True)
 
-    def fetch(launcher, curl, url, limit, cancelled, deadline):
-        assert launcher == provider.launcher and curl == provider.archive_curl
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
+        assert launcher == provider.launcher and curl == provider.search_curl
         assert not cancelled()
         fixture.fetches.append(url)
-        if url.startswith("https://archive.org/advancedsearch.php?"):
-            return json.dumps({"response": {"docs": [
-                {"identifier": "fixture-film", "title": TITLE, "mediatype": "movies",
-                 "licenseurl": "https://creativecommons.org/licenses/by/4.0/", "downloads": 1}
-            ]}}).encode()
-        assert url == "https://archive.org/download/fixture-film/fixture-film_archive.torrent"
-        return raw
+        if "/catalog/" in url:   # Cinemeta names the work
+            assert url.startswith("https://v3-cinemeta.strem.io/catalog/")
+            return json.dumps({"metas": [{"id": "tt0000001", "name": TITLE}] if "/movie/" in url else []}).encode()
+        assert url == "https://streams.example.org/stream/movie/tt0000001.json"
+        return json.dumps({"streams": [{"infoHash": digest, "title": TITLE,
+                                        "behaviorHints": {"videoSize": len(PAYLOAD)}}]}).encode()
 
     def run(tool, args, directory, cancelled, progress, deadline, **kwargs):
         assert tool == provider.tools["magnet"]
@@ -115,7 +118,8 @@ def mock_torrent(monkeypatch, tmp_path):
     def forbidden(*args, **kwargs):
         pytest.fail("Ring1 fixture attempted real process or polling sleep")
 
-    monkeypatch.setattr(links, "_archive_fetch", fetch)
+    monkeypatch.setattr(links, "_https_fetch", fetch)
+    monkeypatch.setattr(links.find_extras, "refresh_in_background", lambda fetch, **kw: False)  # no daily check here
     monkeypatch.setattr(provider, "_run", run)
     monkeypatch.setattr(links.subprocess, "run", media_probe)
     monkeypatch.setattr(links.subprocess, "Popen", forbidden)
@@ -152,7 +156,7 @@ def _search(fixture):
     row = rows[0]
     assert row["id"] == fixture.digest and row["size"] == len(PAYLOAD)
     assert row["seeders"] is None
-    assert len(fixture.fetches) == 2
+    assert len(fixture.fetches) == 3   # film and show catalogues, then the one stream addon
     assert not fixture.commands and not fixture.delivered
     return "magnet:?xt=urn:btih:" + row["id"]
 

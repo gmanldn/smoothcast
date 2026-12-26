@@ -1,7 +1,7 @@
 """Host switches for list searches, and the quiet daily source check (#9139).
 
 The check asks fixed public hosts only, through the ``fetch`` the caller injects
-(the qualified egress launcher). Owner search links are never read here. The
+(the qualified egress launcher). Addon addresses are never read here. The
 upstream check only names a new commit and its files: nothing is downloaded as
 code and nothing is ever run.
 """
@@ -21,12 +21,12 @@ from store import Store
 
 # id -> (row title, what it does). Every switch is on until the host unticks it.
 FEATURES = {
-    "auto_search": ("Automatic catalogue search",
-                    "Each imported title, episode or new release is searched in every ticked open catalogue at once."),
+    "auto_search": ("Automatic search",
+                    "Each imported title, episode or new release is searched with your addons, one at a time."),
     "film_lists": ("Film list import",
                    "Paste titles, or a Letterboxd or Rotten Tomatoes list copied or exported as CSV. "
                    "SmoothCast does not fetch list pages from those sites."),
-    "seasons": ("Whole-season episode search", "Search every episode of a season in the open catalogues."),
+    "seasons": ("Whole-season episode search", "Search every episode of a season with your addons."),
     "new_releases": ("New film releases", "Films first released in the last 90 days, from Wikidata, checked daily."),
     "youtube_top": ("YouTube top result", "Add the first YouTube result for a listed title to Up Next."),
     "song_lists": ("Song list import (m3u)",
@@ -42,8 +42,6 @@ MAX_RELEASES = 40
 UPSTREAM_REVIEWED = "f31c51541f7d9ab0fa876b9e0b86168e7c7450be"
 UPSTREAM_URL = f"https://api.github.com/repos/rssnyder/fetch-movies/compare/{UPSTREAM_REVIEWED}...master"
 SOURCES = {
-    "Internet Archive": "https://archive.org/advancedsearch.php?q=mediatype%3Amovies&rows=0&output=json",
-    "WebTorrent open films": "https://webtorrent.io/torrents/sintel.torrent",
     "Wikidata": "https://www.wikidata.org/w/api.php?action=query&meta=siteinfo&format=json",
 }
 

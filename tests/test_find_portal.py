@@ -166,14 +166,13 @@ def test_find_has_explicit_sources_and_recovery_controls():
     assert 'No currently available matches. Turn off Available now' in html
 
 
-
 def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
     html = page()
     for ident in ("magnetSearch", "magnetResultsPanel"):
         assert html.count(f'id="{ident}"') == 1
     assert '<p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite">' in html
-    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"') < html.index('id="magnetManualSearches"')
-    assert "Manual website searches" in html
+    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"')
+    assert "Manual website searches" not in html and "magnetSearchLinks" not in html   # addons replaced them (#9462)
     assert 'id="magnetAuto"' not in html
     assert 'sc_magnet_fallback' not in html
     assert 'id="findSubmit" data-entry-action="true" aria-describedby="smartFindHint">SmartFind</button>' in html
@@ -259,7 +258,7 @@ async function post(url,body){
     if(mode==="delay")return new Promise(resolve=>{resolveOld=resolve});
   }
   return {results:[{id:"a".repeat(40),title:"Open film",kind:"film"}],
-          ...(url.endsWith("magnets")&&mode==="error"?{unavailable_sources:["archive"]}:{})};
+          ...(url.endsWith("magnets")&&mode==="error"?{incomplete:true}:{})};
 }
 async function postMagnetStream(body,signal,onSource){
   if(mode==="delayed-stream"){
@@ -267,9 +266,9 @@ async function postMagnetStream(body,signal,onSource){
     return new Promise(resolve=>{resolveMagnetStream=resolve});
   }
   calls.push(["/api/search/magnets",body.q]);
-  onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}]});
-  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive"}],
-          ...(mode==="error"?{unavailable_sources:["archive"]}:{})};
+  onSource({results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}]});
+  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Fixture Streams"}],
+          ...(mode==="error"?{incomplete:true}:{})};
 }
 const input=$("findInput"),tick=()=>new Promise(resolve=>setImmediate(resolve));
 const copiedMagnets=[];async function copyField(field){copiedMagnets.push(field.value);return true}
@@ -286,7 +285,7 @@ const event=type=>input.dispatchEvent(new Event(type));
     event("sc-find-submit");event("sc-find-external");await tick();
     const expected=next==="unavailable"?["/api/search/magnets"]:["/api/search/youtube","/api/search/magnets"];
     assert.deepEqual(calls.map(c=>c[0]),expected);
-    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: Internet Archive unavailable/);
+    if(next==="error")assert.match($("magnetSearchStatus").textContent,/Incomplete search: one of the addons did not answer/);
     if(next==="unavailable")assert.doesNotMatch($("magnetSearchStatus").textContent,/Incomplete search/);
     if(next==="hit"){
       assert.equal($("youtubeResults").children.length,1);
@@ -528,26 +527,6 @@ async function rejoinForSearch(){rejoined++;csrf="rejoined";return true}
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_automatic_further_passes_end_when_the_server_reports_no_harvest():
-    """#9631: one submission must stop asking by itself, and keep its rows."""
-    _check_find(r"""
-let sent=0;
-postMagnetStream=async()=>{sent++;
-  return {results:[{id:"a".repeat(40),title:"Open film",kind:"film",source:"Internet Archive",duration:90}]}};
-//SOURCE
-(async()=>{
-  const settle=async()=>{for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve))};
-  search.listeners.click[0]();await settle();
-  const waits=[];
-  while(timers.length&&waits.length<30){const next=timers.shift();waits.push(next.ms);next.fn();await settle()}
-  assert.deepEqual(waits,[8000,30000,30000,30000,30000]);
-  assert.equal(sent,6);assert.equal(timers.length,0,"nothing left scheduled");
-  assert.equal(out.querySelectorAll(".queue-item").length,1);
-})().catch(error=>{console.error(error);process.exitCode=1});
-""")
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_title_named_with_extra_words_is_searched_for_downloads():
     _check_find(r"""
 const sent=[];
@@ -605,36 +584,10 @@ def test_find_kind_chip_shows_reason_and_overrides_in_session_only():
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_cached_magnet_source_link_updates_without_untrusted_urls():
-    html = page()
-    start = html.index("  function catalogueId(result){")
-    source = html[start:html.index("  function retainUnavailableRows", start)]
-    checks = r"""
-const assert=require("node:assert/strict");
-const anchor={};
-updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"open-film"});
-assert.equal(anchor.href,"https://archive.org/details/open-film");
-assert.equal(anchor.hidden,false);
-updateSourceLink(anchor,{source:"Cached archive",provider:"archive",archive_id:"../unsafe"});
-assert.equal(anchor.href,"");assert.equal(anchor.hidden,true);
-updateSourceLink(anchor,{source:"Cached webtorrent",provider:"webtorrent"});
-assert.equal(anchor.href,"https://webtorrent.io/free-torrents");
-assert.equal(anchor.hidden,false);
-updateSourceLink(anchor,{source:"Cached archive",provider:"webtorrent",archive_id:"open-film"});
-assert.equal(anchor.hidden,true);
-updateSourceLink(anchor,{source:"Internet Archive",archive_id:"new-film"});
-assert.equal(anchor.href,"https://archive.org/details/new-film");
-assert.equal(anchor.hidden,false);
-"""
-    subprocess.run(["node", "-"], input=source + checks, text=True, check=True, timeout=30)
-    assert "updateSourceLink(entry.source,result)" in html
-
-
-@pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_related_results_do_not_masquerade_as_matching_work():
     html = page()
     start = html.index("  const groupKind=result=>")
-    source = html[start:html.index("  function catalogueId", start)]
+    source = html[start:html.index("  function boundedMagnetRows", start)]
     checks = r"""
 const assert=require("node:assert/strict");
 const kindNames={film:"Film",show:"TV show",book:"Book",music:"Music"};
@@ -654,7 +607,7 @@ assert.equal(workSummary(null),"");
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
-def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
+def test_addon_outage_marks_previous_rows_stale_and_reports_failure():
     html = page()
     start = html.index("  function retainUnavailableRows")
     retain = html[start:html.index("  // #8070:", start)]
@@ -663,8 +616,8 @@ def test_catalogue_outage_marks_previous_rows_stale_and_reports_failure():
     checks = r"""
 const assert=require("node:assert/strict");
 const magnetResultLimit=50;
-const row={remove(){throw Error("reviewed row should survive outage")}};
-const entry={row,provider:"archive",kind:"film",meta:{},freshMeta:"Original observation"};
+const row={remove(){throw Error("a shown row should survive an addon outage")}};
+const entry={row,kind:"film",meta:{},freshMeta:"Original observation"};
 const rows=new Map([["a",entry]]),seen=new Set(),groups={film:[]};
 const response={discovery_error:"Magnet discovery could not complete. Try again."};
 assert.equal(retainUnavailableRows(rows,seen,groups,response),1);
@@ -675,4 +628,4 @@ assert.equal(coverageNote({}),"");
 """
     subprocess.run(["node", "-"], input=retain + coverage + checks,
                    text=True, check=True, timeout=30)
-    assert 'response.discovery_error?"No fresh catalogue results."' in html
+    assert 'response.discovery_error?"No fresh results."' in html

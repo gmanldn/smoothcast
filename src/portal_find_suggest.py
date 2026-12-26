@@ -80,14 +80,8 @@ def post(handler, body: dict) -> None:
                                "suggestions": find_suggest.merge(local, remote)})
 
 
-def _torznab(handler, body: dict) -> None:
-    import torznab_settings  # only an owner changing indexers needs it
-    return torznab_settings.save(handler, body)
-
-
 _POSTS = {"find_suggest": post, "find_watch": portal_find_watch.lookup,
-          "tmdb_settings_update": portal_find_watch.save_key,
-          "torznab_settings_update": _torznab}
+          "tmdb_settings_update": portal_find_watch.save_key}
 HANDLERS = frozenset(_POSTS)
 
 
