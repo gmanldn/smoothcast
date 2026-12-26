@@ -20,3 +20,37 @@ assert.equal(updateLinkControls(),false);assert($("linkAvailability").textConten
 """
     subprocess.run(["node", "-"], input=harness + controls + checks,
                    text=True, check=True, timeout=30)
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="requires Node.js")
+def test_live_maintenance_readiness_tracks_worker_not_last_setup_message():
+    page = portal._HTML
+    assert 'id="hostLinkLiveStatus"' in page
+    assert 'Last setup: <span id="hostLinkSetupStatus"' in page
+    js = page[page.index("function hostLinkReadiness("):page.index("function renderLinkJobs(")]
+    harness = """
+const assert=require("node:assert/strict");
+let writes=0, text="";
+const label={get textContent(){return text},set textContent(value){writes++;text=value}};
+const $=id=>id==="hostLinkLiveStatus"?label:null;
+"""
+    checks = """
+const state={link_owner_enabled:{youtube:true,magnet:true},
+             link_capabilities:{youtube:false,magnet:false},
+             link_search_available:true,magnet_search_available:true,
+             link_local_prerequisites:{magnet:{engine:false,probe:true,isolation:true}}};
+renderHostLinkReadiness(state);
+assert(text.includes("YouTube — Search only")&&text.includes("BitTorrent — Missing aria2c"));
+renderHostLinkReadiness(state);assert.equal(writes,1);
+state.link_local_prerequisites.magnet.engine=true;
+state.link_deferred_kinds=["magnet"];renderHostLinkReadiness(state);
+assert(text.includes("Waiting for downloads to finish"));
+state.link_deferred_kinds=[];state.link_capabilities.magnet=true;renderHostLinkReadiness(state);
+assert(text.includes("BitTorrent — Ready")&&!text.includes("Waiting"));
+state.link_storage_available=false;renderHostLinkReadiness(state);
+assert(text.includes("BitTorrent — Storage unavailable"));
+state.link_owner_enabled.magnet=false;renderHostLinkReadiness(state);
+assert(text.includes("BitTorrent — Off"));
+assert(hostLinkReadiness({}).includes("BitTorrent — Unknown"));
+"""
+    subprocess.run(["node", "-"], input=harness + js + checks,
+                   text=True, check=True, timeout=30)
