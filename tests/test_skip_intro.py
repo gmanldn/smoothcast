@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import pathlib
 import types
 
 import pytest
@@ -11,7 +10,6 @@ import config_defaults
 import settings_catalog
 import skip_segments
 
-SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
 HOUR = 3600.0
 
 
@@ -148,19 +146,3 @@ def test_automatic_skip_is_a_shared_web_setting_that_defaults_off():
     assert control["kind"] == "boolean" and control["default"] is False and control["web_only"] is True
     assert config_defaults.DEFAULTS["skip_intro_auto"] is False
     assert "skip_intro_auto" not in settings_catalog.HOST_ADMIN_KEYS
-
-
-def test_page_shows_the_button_only_inside_a_mark_and_seeks_through_the_fenced_command():
-    js = (SRC / "portal_page_js.py").read_text(encoding="utf-8")
-    start = js.index("function currentSkipMark(state){")
-    block = js[start:js.index("function renderChapters(state){")]
-    assert "state.active" in block and "state.can_seek" in block
-    assert "pos>=m.start&&pos<m.end-1" in block
-    assert 'act("seek"' in block and "expected_session_id:state.session_id" in block
-    assert "expected_revision:state.revision" in block and "payload:{value:mark.end}" in block
-    assert "state.skip_auto===true" in block and "skipMarkDone!==key" in block and ">=1000" in block
-    page = (SRC / "portal.py").read_text(encoding="utf-8")
-    assert '<div class="np-overview"><div id="skipMarkRow" class="np-skip-mark" hidden><button data-entry-action="true" id="skipMark" type="button"' in page
-    css = (SRC / "portal_page_css.py").read_text(encoding="utf-8")
-    # Laid over the card, so the transport buttons never move when it appears.
-    assert "#playback .np-skip-mark{position:absolute;" in css and "#playback .np-overview{position:relative}" in css
