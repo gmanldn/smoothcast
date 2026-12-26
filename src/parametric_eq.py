@@ -290,10 +290,14 @@ def _peak_boost_db(bands, rate=_HEADROOM_RATE) -> float:
     return boost
 
 
-def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
+def _preamp_from_peak(peak: float) -> float:
     """Attenuate only what exceeds ``DRIVE_DB``; the limiter holds the ceiling below that."""
-    excess = _peak_boost_db(bands, rate) - DRIVE_DB
+    excess = peak - DRIVE_DB
     return -round(excess, 1) if excess >= 0.05 else 0.0  # within 0.05 dB: emitted at 0.1 dB steps
+
+
+def _preamp_db(bands, rate=_HEADROOM_RATE) -> float:
+    return _preamp_from_peak(_peak_boost_db(bands, rate))
 
 
 def headroom_db(name=DEFAULT, custom=None, bypass=False) -> float:
@@ -327,7 +331,8 @@ def filter_args(name=DEFAULT, custom=None, bypass=False, *, limiter: bool = True
     if bypass:
         return []
     bands = _emitted_bands(name, custom)
-    preamp = _preamp_db(bands)
+    peak = _peak_boost_db(bands)
+    preamp = _preamp_from_peak(peak)
     chain = [f"volume={preamp:.1f}dB"] if preamp else []
     for b in bands:
         f, q = f"{b['freq']:.1f}", f"{b['q']:.3f}"
@@ -342,6 +347,6 @@ def filter_args(name=DEFAULT, custom=None, bypass=False, *, limiter: bool = True
             chain.append(f"{b['type']}=f={f}:t=q:w=1.000")
         else:
             raise ValueError(f"unsupported EQ filter type: {b['type']}")
-    if limiter and _peak_boost_db(bands) + preamp > 0.051:  # boost let through: never clip silently
+    if limiter and peak + preamp > 0.051:  # boost let through: never clip silently
         chain.append(LIMITER)
     return [HEADROOM_FORMAT, *chain] if chain else []
