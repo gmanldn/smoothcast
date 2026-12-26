@@ -19,8 +19,10 @@ def test_flaky_and_other_skips_have_not_grown():
     baseline = json.loads(audit.BASELINE.read_text(encoding="utf-8"))
     assert set(baseline) == set(audit.GROUPS)
     problems = audit.growth(audit.counts(audit.audit()), baseline)
-    assert not problems, (f"{problems}; give the new {S} a reason naming the platform, tool, "
-                          "display or hardware it needs (scripts/ci/skip_audit.py --sites other)")
+    assert not problems, (
+        f"{problems} (list them: scripts/ci/skip_audit.py --sites other). Give the new {S} a "
+        "reason naming the platform, tool, display or hardware it needs. An opt-in gate has "
+        "none of those: it counts as other until the owner decides on an opt-in group (#9223).")
 
 
 def test_each_site_is_found_with_its_line_reason_and_group(tmp_path):
@@ -48,13 +50,15 @@ def test_each_site_is_found_with_its_line_reason_and_group(tmp_path):
             pytest.{S}("later")
         else:
             pytest.import{"or" + S}("segno")
+        pytestmark = pytest.mark.{S}
+        player.{S}("intro")
         ''')
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_x.py").write_text(source, encoding="utf-8")
     found = [(site.line, site.group, site.reason) for site in audit.audit(tmp_path)]
     assert found == [(8, "platform", "POSIX modes"), (15, "missing tool", "no engine"),
                      (19, "flaky", "flaky on the runner"), (21, "other", "later"),
-                     (23, "missing tool", "segno")]
+                     (23, "missing tool", "segno"), (24, "other", "")]
 
 
 def test_only_the_vague_groups_are_ratcheted():

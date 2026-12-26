@@ -30,11 +30,19 @@ _PATTERNS = (
     ("missing display", r"\bdisplay\b|wayland|\bx11\b|\bgtk\b|pygobject|\bgi\b"),
     ("platform", r"posix|linux|windows|macos|darwin|win32|os\.name|sys\.platform|platform\.|/proc\b|"
                  r"symlink|symbolic link|hard ?link|fifo|named pipe|flock|fcntl|af_unix|unix |ipv6|"
-                 r"127\.0\.0\.2|multicast|loopback|permission|filesystem|root user|non-root"),
+                 r"o_nofollow|/dev/|127\.0\.0\.2|multicast|loopback|permission|filesystem|root user|non-root"),
     ("missing tool", r"node|ffmpeg|ffprobe|ffplay|chrom|playwright|\bgit\b|bash|\bgpg\b|openpgp|\bruff\b|"
                      r"tomllib|toml parser|bubblewrap|dbus|systemd|encoder|filter|packaging tools|"
                      r"not installed|is required|requires|unavailable|shutil\.which|find_spec|\bpython\b"),
 )
+
+
+# Text any skip site contains; product names such as "skip_intro" do not.
+_MENTION = re.compile(r"mark\.skip|SkipTest|(?:skip|skipif|skipIf|skipUnless|skipTest|importorskip)\(")
+
+
+def _mentions(text: str) -> bool:
+    return "kip" in text and _MENTION.search(text) is not None  # "kip" test: much faster
 
 
 class Site(NamedTuple):
@@ -99,7 +107,7 @@ def _parse(source: str, name: str) -> tuple[list[tuple[int, ast.stmt]], Callable
         return None
 
     try:
-        chosen = [(first - 1, node) for first, text in blocks if "skip" in text or "Skip" in text
+        chosen = [(first - 1, node) for first, text in blocks if _mentions(text)
                   for node in ast.parse(text, filename=name).body]
     except SyntaxError:
         chosen = [(0, node) for node in ast.parse(source, filename=name).body]
@@ -108,7 +116,7 @@ def _parse(source: str, name: str) -> tuple[list[tuple[int, ast.stmt]], Callable
 
 def _sites(path: Path, name: str) -> list[Site]:
     source = path.read_text(encoding="utf-8")
-    if "skip" not in source and "Skip" not in source:
+    if not _mentions(source):
         return []
     statements, constant = _parse(source, name)
 
@@ -125,7 +133,7 @@ def _sites(path: Path, name: str) -> list[Site]:
 
     found: list[Site] = []
     # Walk only the statements that mention a skip, so the ratchet stays fast.
-    marked = [n for n, line in enumerate(source.split("\n"), 1) if "skip" in line or "Skip" in line]
+    marked = [n for n, line in enumerate(source.split("\n"), 1) if _mentions(line)]
     offset = 0
 
     def relevant(node: ast.AST) -> bool:
@@ -137,11 +145,20 @@ def _sites(path: Path, name: str) -> list[Site]:
         at = bisect_left(marked, first + offset)
         return at < len(marked) and marked[at] <= node.end_lineno + offset
 
+    called: set[ast.expr] = set()
+
     def visit(node: ast.AST, guard: str) -> None:
+        if (isinstance(node, ast.Attribute) and node.attr == "skip" and node not in called
+                and ast.unparse(node).endswith("mark.skip")):
+            found.append(Site(name, node.lineno + offset, "skip", guard, "", "other"))
         if isinstance(node, ast.Call):
+            called.add(node.func)
             func = node.func
             call = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            if call in CALLS:
+            # "player.skip()" is product code, not a test being skipped.
+            if call in CALLS and (call not in ("skip", "skipif")
+                                  or ast.unparse(func).startswith(("skip", "pytest.", "unittest."))
+                                  or ".mark." in ast.unparse(func)):
                 condition, reason = guard, None
                 if call in ("skipif", "skipIf", "skipUnless"):
                     condition = text(node.args[0]) if node.args else ""
