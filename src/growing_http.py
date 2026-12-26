@@ -151,6 +151,7 @@ class _Handler(BaseHTTPRequestHandler):
             "reason": reason, "body_accepted": self._accepted,
             "since_last_accept": round(time.monotonic() - self._last_accept, 3),
             "refusals": self._refusals, "recent_accepts": list(self._recent),
+            "at": time.monotonic(),
             "send_buffer": send_buffer})
 
     def _send_body(self, view: memoryview) -> None:
