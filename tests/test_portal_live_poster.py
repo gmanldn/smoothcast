@@ -739,7 +739,9 @@ def test_local_preview_component_preserves_served_room_controller_script_boundar
     assert "async function sendChunk(" in source
     assert "window.scLocalPreview?.update(s,csrf)" in source
     assert "window.scLocalPreview={" not in source
-    assert page.index(component) < page.index("<script>")
+    import ui_scale
+    # The page serves the component with its styles on the one page scale (#9854).
+    assert page.index(ui_scale.snap_page(component)) < page.index("<script>")
 
 
 
