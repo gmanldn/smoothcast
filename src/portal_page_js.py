@@ -960,7 +960,8 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
-    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
+    // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
+    li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
@@ -1724,7 +1725,8 @@ function paintIncoming(){
     }
     old.delete(row.id);
     const [text,side,meter,inspect]=li.children,chip=side.firstChild;
-    li.dataset.expanded="true";
+    // Keep transfer progress and actions visible while the detailed inspector is closed.
+    li.dataset.expanded="false";
     li.dataset.linkTail=row.kind==="youtube"?"1":"0";
     const watch=side.children[3];
     watch.hidden=!row.watch;
