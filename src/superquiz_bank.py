@@ -225,9 +225,11 @@ class Bank:
             self._running, self._last_refill = True, now
             if chosen is not None:
                 self._wanted[chosen]["passed"] = now
+        def work() -> None:
+            self.refill(chosen)
         started = False
         try:
-            started = bool((self._spawn or _spawn)(lambda: self.refill(chosen)))
+            started = bool((self._spawn or _spawn)(work))
         finally:
             if not started:
                 with self._lock:
