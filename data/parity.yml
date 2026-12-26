@@ -1,0 +1,848 @@
+# Rival parity matrix (#9324). Edit this file, then run: python3 scripts/ci/render_parity.py
+# SmoothCast `yes` needs a test as evidence; every other SmoothCast status needs a tracking issue.
+date: '2026-12-26'
+sources:
+  vlc_features:
+    rival: vlc
+    url: http://www.videolan.org/vlc/features.html
+    retrieved: '2026-12-25'
+  jellyfin_docs:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/
+    retrieved: '2026-12-25'
+  jellyfin_clients:
+    rival: jellyfin
+    url: https://jellyfin.org/docs/general/clients/
+    retrieved: '2026-12-25'
+  plex_skip:
+    rival: plex
+    url: https://support.plex.tv/articles/skip-content/
+    retrieved: unknown
+  plex_watch:
+    rival: plex
+    url: https://support.plex.tv/?p=46008
+    retrieved: '2026-12-26'
+  recalled:
+    rival: any
+    url: ''
+    retrieved: ''
+    note: general knowledge of the product, not re-read against its documentation on this date
+groups:
+- name: Playback
+  rows:
+  - feature: Plays common containers and codecs
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 8198
+      note: FFmpeg transcodes most inputs; legacy and specialist formats are not inventoried or proven
+  - feature: 4K and HDR kept
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9210
+      note: HDR is tone-mapped to SDR; no passthrough
+  - feature: Surround sound kept
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9934
+      note: multichannel audio is downmixed to stereo
+  - feature: Hardware transcode on each OS
+    vlc:
+      status: partial
+      source: vlc_features
+      note: hardware decoding; VLC is a player, not a transcoding server
+    jellyfin:
+      status: 'yes'
+      source: jellyfin_docs
+    plex:
+      status: 'yes'
+      source: recalled
+      note: paid Plex Pass feature
+    smoothcast:
+      status: partial
+      issue: 9208
+      note: VAAPI on Linux is selected; QSV and VideoToolbox are probed; NVENC is not
+  - feature: Playback speed
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9933
+      note: the room saves the speed; a windowless host applies it to the next cast only
+  - feature: Audio delay
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+      note: depends on the client
+    plex:
+      status: partial
+      source: recalled
+      note: depends on the client
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_audio_delay.py::test_positive_delay_pads_silence_negative_trims_and_zero_adds_nothing
+  - feature: Subtitle delay
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_ring1_headless_subtitles.py::test_room_controls_publish_choose_and_time
+  - feature: Audio track switch
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_portal_commands.py::test_run_mutation_applies_audio_track_to_the_fenced_current_media
+  - feature: Subtitle track switch
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_portal_commands.py::test_run_mutation_applies_subtitle_track_to_the_fenced_current_media
+  - feature: Text subtitles as a track, not burned in
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9213
+      note: subtitles are burned into the picture for casts
+  - feature: Styled ASS subtitles
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: partial
+      source: recalled
+      note: depends on the client; otherwise burned in
+    plex:
+      status: partial
+      source: recalled
+      note: burned in by transcoding on most clients
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_subtitle_style.py::test_srt_gets_the_preset_and_ass_keeps_its_own_style
+  - feature: Chapters
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_portal_guest_ux.py::test_web_chapter_jump_uses_the_fenced_seek_envelope
+  - feature: A-B repeat
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_web_controls_browser.py::test_ab_loop_buttons_mark_and_clear
+  - feature: Bookmarks
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_portal_host_playback.py::test_bookmark_add_open_and_clear
+  - feature: Scrub thumbnails on the seek bar
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+      note: trickplay
+    plex:
+      status: 'yes'
+      source: recalled
+      note: video preview thumbnails
+    smoothcast:
+      status: module-only
+      issue: 9326
+      note: src/thumb_strip.py is tested but nothing imports it
+  - feature: Skip intro
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+      note: media segments, with a plug-in to detect intros
+    plex:
+      status: 'yes'
+      source: plex_skip
+      note: detected from audio; needs Plex Pass
+    smoothcast:
+      status: module-only
+      issue: 9330
+      note: src/skip_segments.py is tested but nothing imports it
+  - feature: Resume where you left off
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 365
+      note: a cast of the same file resumes; there is no per-person or cross-computer resume in the room
+  - feature: Network stream or pasted link
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: partial
+      source: recalled
+      note: live TV and stream files only
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_link_acquisition.py::test_youtube_links_canonicalise_to_one_video
+  - feature: Playlists (M3U, PLS)
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+    plex:
+      status: partial
+      source: recalled
+    smoothcast:
+      status: module-only
+      issue: 8199
+      note: src/input_playlist_descriptor.py is tested but nothing imports it
+- name: Library
+  rows:
+  - feature: Poster wall
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9329
+      note: the Media pane lists folders and files; no poster grid
+  - feature: Films
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 367
+      note: files are browsable and searchable, not presented as films
+  - feature: TV shows with seasons and next episode
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: module-only
+      issue: 9328
+      note: src/series_model.py is tested but nothing imports it
+  - feature: Music with albums and artists
+    vlc:
+      status: partial
+      source: recalled
+      note: media library in the mobile apps
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: module-only
+      issue: 9935
+      note: src/music_catalog.py is tested but nothing imports it
+  - feature: Photos
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 381
+      note: a photo slideshow can be built from pooled pictures; no photo library
+  - feature: Search
+    vlc:
+      status: partial
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries
+  - feature: Continue watching
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9329
+  - feature: Recently added
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9329
+  - feature: Collections
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 4457
+  - feature: Watched state
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9329
+      note: watch history is recorded and can be exported; library rows show no watched mark
+  - feature: Local NFO files and artwork
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: partial
+      source: recalled
+      note: local artwork and subtitles; no NFO reader
+    smoothcast:
+      status: 'no'
+      issue: 4456
+  - feature: Online metadata
+    vlc:
+      status: partial
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9936
+      note: Find and the playing item use online catalogues; library rows do not
+  - feature: Online subtitle search
+    vlc:
+      status: 'yes'
+      source: recalled
+      note: VLsub extension
+    jellyfin:
+      status: partial
+      source: recalled
+      note: through a plug-in
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9333
+      note: only local subtitle folders are searched
+  - feature: Several versions of one film
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: module-only
+      issue: 9937
+      note: src/house_library.py groups copies and is tested but nothing imports it
+- name: People
+  rows:
+  - feature: Profiles
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9938
+      note: each person in a room has a name; no saved profiles
+  - feature: Children's mode
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+      note: parental controls
+    plex:
+      status: 'yes'
+      source: recalled
+      note: managed users
+    smoothcast:
+      status: 'no'
+      issue: 9938
+  - feature: Guest access with no account
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_major_browser_journeys_guest_smooth.py::test_browser_guest_joins_a_daemon_room_and_every_step_is_quick_and_clean
+  - feature: Per-person history
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: module-only
+      issue: 365
+      note: src/person_resume.py and src/house_history.py are tested but the room does not use them
+- name: Screens
+  rows:
+  - feature: Chromecast
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_headless_e2e.py::test_step_play
+  - feature: DLNA renderer
+    vlc:
+      status: partial
+      source: recalled
+      note: renderer support is limited
+    jellyfin:
+      status: partial
+      source: recalled
+      note: through a plug-in
+    plex:
+      status: partial
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_headless_e2e_dlna.py::test_select_a_dlna_renderer_then_play_pause_seek_stop_through_the_portal
+  - feature: DLNA server for TV browsing
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+      note: through a plug-in
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9331
+  - feature: AirPlay
+    vlc:
+      status: partial
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+    plex:
+      status: partial
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9
+  - feature: App on the TV
+    vlc:
+      status: 'yes'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: jellyfin_clients
+      note: the page points to the full client list
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9939
+      note: TVs are reached by Chromecast, DLNA or the screen page in the TV's browser
+  - feature: Any browser as a screen
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: jellyfin_clients
+      note: web client; needs an account
+    plex:
+      status: 'yes'
+      source: recalled
+      note: web app; needs an account
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_portal_screens_browser.py::test_status_refresh_preserves_screen_controls_and_uses_latest_state
+  - feature: Watch together in sync
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: recalled
+      note: SyncPlay
+    plex:
+      status: partial
+      source: plex_watch
+      note: the FAQ lists it as free; users report it missing from the new apps
+    smoothcast:
+      status: module-only
+      issue: 9327
+      note: src/sync_session.py is tested but nothing imports it
+  - feature: Multi-room audio
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 46
+- name: House
+  rows:
+  - feature: Several computers as one library
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: partial
+      source: recalled
+      note: several servers can be listed side by side
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries
+  - feature: Play a file held on another computer
+    vlc:
+      status: partial
+      source: recalled
+      note: network shares
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_mesh_cast_routing.py::test_cast_now_loads_eligible_peer_before_copy_worker_runs
+  - feature: Copies between computers
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_library_replication.py::test_snapshot_plus_changes_reproduces_shared_set
+  - feature: Survives a computer going away
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'no'
+      source: recalled
+    plex:
+      status: 'no'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9940
+      note: departure is detected and jobs fail over; a cast reading from the lost computer stops
+- name: Reach
+  rows:
+  - feature: Remote access
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: jellyfin_docs
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9941
+      note: LAN-only by design
+  - feature: Offline download to a phone
+    vlc:
+      status: partial
+      source: recalled
+      note: files can be copied to the mobile apps
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+      note: paid Plex Pass feature
+    smoothcast:
+      status: 'no'
+      issue: 369
+  - feature: Mobile app or installable web app
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 2007
+      note: an installable web app exists; its browser test runs only when opted in
+  - feature: Home Assistant or webhook
+    vlc:
+      status: partial
+      source: recalled
+      note: HTTP control interface
+    jellyfin:
+      status: partial
+      source: recalled
+      note: through a plug-in
+    plex:
+      status: 'yes'
+      source: recalled
+      note: webhooks need Plex Pass
+    smoothcast:
+      status: module-only
+      issue: 383
+      note: src/ha_mqtt.py is tested but nothing imports it
+  - feature: Import watched state from Plex, Jellyfin, Kodi
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: partial
+      source: recalled
+    plex:
+      status: partial
+      source: recalled
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_importers.py::test_jellyfin_fixture_parses_ticks_and_watched_state
+- name: Install
+  rows:
+  - feature: One-step install per OS
+    vlc:
+      status: 'yes'
+      source: vlc_features
+    jellyfin:
+      status: 'yes'
+      source: recalled
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: partial
+      issue: 9943
+      note: Linux script and Flatpak; Windows MSI under qualification; no macOS package
+  - feature: Container image
+    vlc:
+      status: 'no'
+      source: recalled
+    jellyfin:
+      status: 'yes'
+      source: jellyfin_docs
+    plex:
+      status: 'yes'
+      source: recalled
+    smoothcast:
+      status: 'no'
+      issue: 9942
+  - feature: Automatic updates
+    vlc:
+      status: partial
+      source: recalled
+      note: prompts to update
+    jellyfin:
+      status: partial
+      source: recalled
+      note: through the system package manager
+    plex:
+      status: partial
+      source: recalled
+      note: prompts to update
+    smoothcast:
+      status: 'yes'
+      evidence: tests/test_update_installed.py::test_check_stages_ahead_so_available_means_ready
