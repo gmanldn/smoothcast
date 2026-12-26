@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import castctl
+from settings import DEFAULT_AUTO_NEXT
 
 DEFAULTS: dict = {
     "schema_version": 1,  # == config_control.SCHEMA_VERSION (tested).
@@ -46,7 +47,7 @@ DEFAULTS: dict = {
     "burn_subs": False,
     "jank_watchdog": False,  # opt-in main-loop stall diagnostics (#442)
     "direct": True,
-    "autonext": False,
+    "autonext": DEFAULT_AUTO_NEXT,
     "skip_intro_auto": False,  # Skip chapter-marked intros and recaps without a press (#9330).
     "idle_join_slate": False,  # opt-in join QR on the TV after playback ends (#420)
     "auto_shutdown": False,
