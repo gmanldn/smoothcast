@@ -86,6 +86,23 @@
         ],
         "type": "object"
       },
+      "FindPlaylist": {
+        "properties": {
+          "name": {
+            "maxLength": 255,
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 262144,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "FindSuggest": {
         "properties": {
           "online": {
@@ -1528,6 +1545,50 @@
           }
         ],
         "summary": "List-search switches and new release titles for anyone who may search",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/api/find/playlist": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FindPlaylist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "csrf": []
+          }
+        ],
+        "summary": "Match an M3U, PLS or XSPF playlist to the shared library; nothing is fetched",
         "tags": [
           "search"
         ]

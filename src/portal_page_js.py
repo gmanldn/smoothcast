@@ -4269,6 +4269,79 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const name=String(it.title||"").trim();
     return number&&name?number+" · "+name:number||name||"Untitled";
   }
+  // A button that sends a list of library rows to Up Next in order, with a status line beside it.
+  function queueAllControl(rows,words){
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const all=document.createElement("button");all.type="button";all.className="tiny secondary";all.textContent=words.text;
+    all.title=words.why;all.setAttribute("aria-label",words.aria);
+    const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
+    if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
+    all.addEventListener("click",async()=>{
+      if(all.disabled)return;
+      all.disabled=true;const session=csrf;let added=0;
+      try{
+        for(const it of ready){
+          note.textContent="Adding "+(added+1)+" of "+ready.length+"…";
+          await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+            queue_command_id:"qs"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+          if(csrf!==session)return;
+          added++;await refresh();
+        }
+        const skipped=rows.length-ready.length;
+        note.textContent="Added "+added+" "+(added===1?words.one:words.many)+" to Up Next."+(skipped?" "+skipped+" on an offline computer "+(skipped===1?"was":"were")+" left out.":"");
+        all.textContent=words.done;
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=(added?"Added "+added+" of "+ready.length+". ":"")+(err.message||"Could not add them. Retry.");
+        all.disabled=false;void refresh();
+      }
+    });
+    return {button:all,note};
+  }
+  // Open a playlist file the visitor already has: its entries are matched to the shared library by name.
+  const playlistOpen=$("findPlaylistOpen"),playlistFile=$("findPlaylistFile");
+  function showPlaylist(name,d){
+    const rows=d.items||[],left=d.missing||[],leftCount=Number(d.missing_count)||left.length;
+    const h=document.createElement("h3");h.textContent="Playlist: "+name;
+    const summary=document.createElement("p");summary.className="muted";
+    summary.textContent=rows.length+" of "+(Number(d.entries)||rows.length+leftCount)+" found in the shared library."+(d.truncated?" The playlist was longer than this page lists.":"");
+    const head=document.createElement("div");head.className="season-head";
+    const {button,note}=queueAllControl(rows,{text:"Add playlist to Up Next",done:"Playlist added",one:"item",many:"items",
+      aria:"Add playlist "+name+" to Up Next",why:"Why use it: queue everything this playlist found, in the playlist's own order."});
+    const close=document.createElement("button");close.type="button";close.className="tiny secondary";close.textContent="Close playlist";
+    close.addEventListener("click",()=>{out.replaceChildren();status.textContent="";if(empty)empty.hidden=Boolean(input.value.trim());playlistOpen?.focus()});
+    head.append(summary,button,close);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Playlist "+name);
+    rows.forEach((it,i)=>{const row=item(it,"playlist");row.dataset.findAnchor="library:playlist:"+i+":"+String(it.id??"");ul.append(row)});
+    const parts=[h,head,note,ul];
+    if(leftCount){
+      const box=document.createElement("details");box.className="help";
+      const sum=document.createElement("summary");sum.textContent="Left out ("+leftCount+")";
+      const list=document.createElement("ul");
+      for(const m of left){const li=document.createElement("li");li.textContent=String(m.name||"")+": "+String(m.reason||"");list.append(li)}
+      if(leftCount>left.length){const li=document.createElement("li");li.textContent="and "+(leftCount-left.length)+" more";list.append(li)}
+      box.append(sum,list);parts.push(box);
+    }
+    out.replaceChildren(...parts);
+    if(empty)empty.hidden=true;      // the playlist takes the place of the empty Find page until closed
+  }
+  if(playlistOpen&&playlistFile){
+    playlistOpen.addEventListener("click",()=>playlistFile.click());
+    playlistFile.addEventListener("change",async()=>{
+      const file=playlistFile.files&&playlistFile.files[0];playlistFile.value="";
+      if(!file)return;
+      const session=csrf;
+      if(file.size>262144){status.textContent="That playlist is too large. The limit is 256 KB.";return}
+      playlistOpen.disabled=true;status.textContent="Reading "+file.name+"…";
+      try{
+        const d=await post("/api/find/playlist",{text:await file.text(),name:file.name.slice(-255)});
+        if(csrf!==session)return;
+        input.value="";stop();showPlaylist(file.name,d);
+        status.textContent=(d.items||[]).length?"":"Nothing in "+file.name+" matches a file in the shared library.";
+      }catch(err){if(csrf===session)status.textContent=err.message||"Could not read that playlist. Retry."}
+      finally{playlistOpen.disabled=false}
+    });
+  }
   // One show's episodes under season headings; a season can be sent to Up Next in viewing order.
   function renderEpisodes(group,target){
     const items=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
@@ -4280,32 +4353,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const head=document.createElement("div");head.className="season-head";
       const name=document.createElement("h4");name.textContent=seasonName(season);
       const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" episode":" episodes");
-      const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
-      const all=document.createElement("button");all.type="button";all.className="tiny secondary";all.textContent="Add season to Up Next";
-      all.title="Why use it: queue every episode of this season in order, so they play one after another.";
-      all.setAttribute("aria-label","Add "+seasonName(season)+(group.show?" of "+group.show:"")+" to Up Next");
-      const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
-      if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
-      all.addEventListener("click",async()=>{
-        if(all.disabled)return;
-        all.disabled=true;const session=csrf;let added=0;
-        try{
-          for(const it of ready){
-            note.textContent="Adding "+(added+1)+" of "+ready.length+"…";
-            await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
-              queue_command_id:"qs"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
-            if(csrf!==session)return;
-            added++;await refresh();
-          }
-          const skipped=rows.length-ready.length;
-          note.textContent="Added "+added+(added===1?" episode":" episodes")+" to Up Next."+(skipped?" "+skipped+" on an offline computer "+(skipped===1?"was":"were")+" left out.":"");
-          all.textContent="Season added";
-        }catch(err){
-          if(csrf!==session)return;
-          note.textContent=(added?"Added "+added+" of "+ready.length+". ":"")+(err.message||"Could not add the season. Retry.");
-          all.disabled=false;void refresh();
-        }
-      });
+      const {button:all,note}=queueAllControl(rows,{text:"Add season to Up Next",done:"Season added",one:"episode",many:"episodes",
+        aria:"Add "+seasonName(season)+(group.show?" of "+group.show:"")+" to Up Next",
+        why:"Why use it: queue every episode of this season in order, so they play one after another."});
       head.append(name,count,all);
       const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label",(group.show?group.show+", ":"")+seasonName(season));
       for(const it of rows){const row=item({...it,title:episodeTitle(it)},"episodes");row.dataset.findAnchor="library:episodes:"+String(it.id??"");ul.append(row)}
