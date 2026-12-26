@@ -780,7 +780,7 @@ def test_adaptive_queue_disclosure_css_contract():
     collapsed = '#queuePanel #queue>.queue-item>.queue-row-inspect'
     active = '#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect'
     hover = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect'
-    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
+    focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within:not(:has(.queue-select:focus))>.queue-row-inspect'
     assert collapsed + "{" in page
     hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
     assert "display:none" in hidden_rule  # no implicit tracks even with additional links

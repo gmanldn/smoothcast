@@ -149,7 +149,7 @@ CSS += r"""
 #queuePanel #queue>.queue-item{min-width:0;margin:2px;border:var(--hair);border-radius:var(--sc-radius-sm);background:var(--input)}
 #queuePanel #queue>.queue-item[data-expanded="true"]{border-left:3px solid var(--accent);background:color-mix(in srgb,var(--accent) 5%,var(--input))}
 #queuePanel #queue>.queue-item>.queue-row-inspect{grid-column:1/-1;min-width:0;display:none;grid-template-rows:0fr;opacity:0;visibility:hidden}
-#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible}
+#queuePanel #queue>.queue-item[data-expanded="true"]>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:hover>.queue-row-inspect,#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within:not(:has(.queue-select:focus))>.queue-row-inspect{display:grid;grid-template-rows:1fr;opacity:1;visibility:visible}
 #queuePanel #queue[data-dragging="true"]>.queue-item>.queue-row-inspect{transition:none}
 #queuePanel .queue-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr));gap:var(--sc-space-sm);margin:0;min-height:0;overflow:hidden}
 #queuePanel .queue-facts>div{min-width:0;border-top:var(--hair);padding:var(--sc-space-xs) 0;overflow-wrap:anywhere}

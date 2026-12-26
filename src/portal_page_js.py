@@ -875,6 +875,7 @@ function renderQueue(items,revision=queueRevision){
       text.append(position);
     }
     set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
+    li.dataset.queueDrag="1";li.draggable=true; // the whole bar drags, not only its handle (#7791)
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
     li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";

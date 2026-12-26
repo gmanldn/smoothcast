@@ -197,13 +197,25 @@ CSS += r"""
 #queuePanel #queue>.queue-item.pinned{padding:var(--sc-space-xs) var(--sc-space-sm);gap:var(--sc-space-xs) var(--sc-space-sm)}
 #queuePanel #queue>.queue-item.pinned>div:first-child{min-width:0}
 #queuePanel #queue>.queue-item>div:first-child>:is(strong,.muted){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
-#queuePanel #queue:not([data-dragging="true"])>.queue-item:is(:hover,:focus-within)>div:first-child>:is(strong,.muted),
+#queuePanel #queue:not([data-dragging="true"])>.queue-item:is(:hover,:focus-within:not(:has(.queue-select:focus)))>div:first-child>:is(strong,.muted),
 #queuePanel #queue>.queue-item[data-expanded="true"]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
 #queuePanel #queue>.queue-item.pinned progress[hidden]{display:none}
-@container queue-pane (min-width:560px){
+@container queue-pane (min-width:300px){
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden]))){grid-template-columns:44px 2.4rem minmax(0,1fr) auto}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>strong{grid-column:3;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.chip{grid-column:4;grid-row:1}
  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>div:first-child:not(:has(.queue-thumbnail:not([hidden])))>.muted{grid-column:3/5;grid-row:2}
 }
+"""
+
+# Owner 26 Dec (#7791): every bar rests thin at every width. Narrow panes keep
+# the actions for hover or focus (a tap focuses the row); pinned rows put the
+# state chip beside the title instead of on a third line.
+CSS += r"""
+#queuePanel #queue>.queue-item{cursor:grab}
+#queuePanel #queue>.queue-item.pinned{cursor:default}
+#queuePanel #queue>.queue-item.pinned{grid-template-columns:minmax(0,1fr) auto}
+#queuePanel #queue>.queue-item.pinned>div:first-child{grid-column:1;grid-row:1}
+#queuePanel #queue>.queue-item.pinned>.queue-actions{grid-column:2;grid-row:1;align-self:center;margin:0}
+#queuePanel #queue>.queue-item.pinned>:is(progress,.queue-row-inspect){grid-column:1/-1}
 """
