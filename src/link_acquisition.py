@@ -2542,6 +2542,13 @@ class LinkJobs:
             self._journal_error = True
             self._release_journal()
 
+    def rebind_busy(self) -> bool:
+        """Only healthy, occupied journals can benefit from waiting for idle."""
+        with self._lock:
+            return (not self._closed and not self._journal_error
+                    and (self._worker is not None
+                         or any(job.stage not in TERMINAL for job in self._jobs.values())))
+
     def rebind_idle_provider(self, provider) -> bool:
         """Publish a qualified capability gain without replacing the journal.
 
