@@ -3,6 +3,7 @@ import http.client
 import http.server
 import random
 import re
+import socket
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -154,6 +155,60 @@ def test_a_reply_that_closes_the_connection_is_still_read(monkeypatch, sized):
     finally:
         serving.join(5)
         server.server_close()
+
+
+@pytest.mark.parametrize("head", (b"HTTP/1.1 200 OK\r\nX-Slow: ",
+                                  b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"), ids=("headers", "body"))
+def test_a_trickled_reply_is_cut_off_at_the_deadline(monkeypatch, head):
+    """A byte now and then restarts the socket timeout, so only an absolute cut-off ends it."""
+    ours, theirs = socket.socketpair()
+    stop = threading.Event()
+
+    def drip():
+        try:
+            theirs.sendall(head)
+            for _ in range(40):
+                if stop.wait(0.1):
+                    break
+                theirs.sendall(b"1")
+        except OSError:
+            pass
+        theirs.close()
+
+    class Wire(http.client.HTTPConnection):
+        def connect(self):
+            self.sock = ours
+
+    sender = threading.Thread(target=drip, daemon=True)
+    sender.start()
+    monkeypatch.setattr(superquiz_fetch, "under_test", lambda: False)
+    monkeypatch.setattr(superquiz_fetch, "_Pinned", lambda host, deadline: Wire(host))
+    started = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            superquiz_fetch.fetch_json("https://opentdb.com/api.php", started + 0.5)
+        assert time.monotonic() - started < 2.5
+    finally:
+        stop.set()
+        sender.join(5)
+        ours.close()
+
+
+@pytest.mark.parametrize("lane, wrap", [
+    (providers.opentdb, lambda rows: {"results": rows}),
+    (providers.trivia_api, lambda rows: rows),
+    (providers.wikipedia, lambda rows: {"query": {"pages": rows}}),
+    (providers.openlibrary, lambda rows: {"docs": rows}),
+    (providers.pokeapi, lambda rows: {"results": rows}),
+], ids=("opentdb", "trivia_api", "wikipedia", "openlibrary", "pokeapi"))
+def test_an_oversized_reply_is_read_only_up_to_the_batch_limit(lane, wrap):
+    row = {"title": "a", "description": "b", "author_name": ["c"], "name": "d", "url": "1"}
+    assert len(lane(None, 12, lambda url: wrap([row] * 500))) <= providers.BATCH_LIMIT
+
+
+def test_only_the_first_wrong_answers_of_an_entry_are_examined():
+    entry = {"question": "Long enough?", "answer": "a", "incorrect_answers": ["b"] * 20 + ["c", "d"]}
+    assert providers.clean(entry, "x") is None
 
 
 @pytest.mark.parametrize("difficulty", [None, "easy", "medium", "hard"])
