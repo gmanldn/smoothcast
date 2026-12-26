@@ -187,6 +187,8 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #linkForm{display:grid;gap:var(--sc-space-sm)}#linkForm label{margin:0}#linkForm input[type="text"]{min-width:0}#linkForm button{justify-self:start;max-width:100%}
 #linkForm .toggle{border-top:1px solid var(--line);padding-top:10px}#linkAvailability{margin:var(--sc-space-sm) 0;overflow-wrap:anywhere}
 #libraryCopiesPanel,#linkJobPanel{margin:var(--sc-space-md) 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);box-shadow:none}
+.season-head{display:flex;flex-wrap:wrap;align-items:center;gap:var(--sc-space-sm);margin:var(--sc-space-md) 0 var(--sc-space-xs)}
+.season-head h4{margin:0;font-size:1rem}.season-head button{margin-left:auto;min-height:44px}
 #libraryCopiesPanel h3,#linkJobPanel h4{margin:0 0 var(--sc-space-sm);font-size:.95rem}
 #queuePanel #clearQueue{margin:var(--sc-space-sm) 0 var(--sc-space-xs)}
 #queuePanel #queue{margin:var(--sc-space-md) 0 0}

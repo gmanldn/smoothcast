@@ -4183,7 +4183,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
-  const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
+  const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
     const list=copies||[];if(!list.length)return"Availability unknown";
     const online=list.filter(c=>c.online),names=c=>c.origin==="local"?"This computer":(c.origin_name||"Another computer");
@@ -4202,7 +4202,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     if(type==="shows"){
-      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);return li;
+      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);
+      // Open the show: its episodes by season, each playable, with whole seasons queueable.
+      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Episodes";go.setAttribute("aria-label","Show episodes of "+(it.name||"this show"));
+      go.addEventListener("click",()=>{input.value="show:"+JSON.stringify(String(it.name||"").replace(/"/g,""));input.dispatchEvent(new Event("input"));run()});
+      const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     const bits=[it.year,it.artist,it.album,it.duration?clock(it.duration):""].filter(Boolean);
     meta.textContent=bits.join(" - ");
@@ -4259,11 +4263,63 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     });
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
+  const seasonName=season=>season==null?"Other episodes":season===0?"Specials":"Season "+season;
+  function episodeTitle(it){
+    const number=Number.isInteger(it.episode)?"E"+String(it.episode).padStart(2,"0"):"";
+    const name=String(it.title||"").trim();
+    return number&&name?number+" · "+name:number||name||"Untitled";
+  }
+  // One show's episodes under season headings; a season can be sent to Up Next in viewing order.
+  function renderEpisodes(group,target){
+    const items=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!items.length)return 0;
+    const h=document.createElement("h3");h.textContent=group.show?"Episodes of "+group.show:"Episodes";target.append(h);
+    const seasons=new Map();
+    for(const it of items){const key=Number.isInteger(it.season)?it.season:null;if(!seasons.has(key))seasons.set(key,[]);seasons.get(key).push(it)}
+    for(const [season,rows] of seasons){
+      const head=document.createElement("div");head.className="season-head";
+      const name=document.createElement("h4");name.textContent=seasonName(season);
+      const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" episode":" episodes");
+      const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+      const all=document.createElement("button");all.type="button";all.className="tiny secondary";all.textContent="Add season to Up Next";
+      all.title="Why use it: queue every episode of this season in order, so they play one after another.";
+      all.setAttribute("aria-label","Add "+seasonName(season)+(group.show?" of "+group.show:"")+" to Up Next");
+      const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
+      if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
+      all.addEventListener("click",async()=>{
+        if(all.disabled)return;
+        all.disabled=true;const session=csrf;let added=0;
+        try{
+          for(const it of ready){
+            note.textContent="Adding "+(added+1)+" of "+ready.length+"…";
+            await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+              queue_command_id:"qs"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+            if(csrf!==session)return;
+            added++;await refresh();
+          }
+          const skipped=rows.length-ready.length;
+          note.textContent="Added "+added+(added===1?" episode":" episodes")+" to Up Next."+(skipped?" "+skipped+" on an offline computer "+(skipped===1?"was":"were")+" left out.":"");
+          all.textContent="Season added";
+        }catch(err){
+          if(csrf!==session)return;
+          note.textContent=(added?"Added "+added+" of "+ready.length+". ":"")+(err.message||"Could not add the season. Retry.");
+          all.disabled=false;void refresh();
+        }
+      });
+      head.append(name,count,all);
+      const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label",(group.show?group.show+", ":"")+seasonName(season));
+      for(const it of rows){const row=item({...it,title:episodeTitle(it)},"episodes");row.dataset.findAnchor="library:episodes:"+String(it.id??"");ul.append(row)}
+      target.append(head,note,ul);
+    }
+    return items.length;
+  }
   function render(d,settled=false){
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
+      if(g.type==="episodes"){n+=renderEpisodes(g,out);continue}
+      if(g.type==="shows"&&(d.groups||[]).some(x=>x.type==="episodes"))continue; // its episodes are listed below
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
