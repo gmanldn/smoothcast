@@ -5,7 +5,7 @@ The only way SuperQuiz reaches the internet. Deliberately narrow:
 - every DNS answer must be a public address and the checked address is the one
   connected to (no second lookup), with the original name verified by TLS;
 - no redirects, proxies, cookies, credentials or request body;
-- bounded bytes and a caller-owned deadline.
+- bounded bytes and a caller-owned deadline, which also cuts off a reply that trickles in.
 
 Under test nothing is fetched unless a transport is injected.
 """
@@ -16,6 +16,7 @@ import json
 import os
 import socket
 import ssl
+import threading
 import time
 from urllib.parse import urlsplit
 
@@ -76,17 +77,29 @@ class _Pinned(http.client.HTTPSConnection):
         raise OSError("question source unreachable")
 
 
+def _interrupt(sock: socket.socket) -> None:
+    """Wake a blocked read. The per-read timeout restarts on every byte, so it cannot."""
+    try:   # the plain socket call: SSLSocket.shutdown would drop TLS under the reading thread
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
 def fetch_json(url: str, deadline: float) -> object:
     """Parsed JSON from one allowed source, or an exception. Never follows a redirect."""
     host, target = endpoint(url)
     if under_test():
         raise OSError("no network under test")
     connection = _Pinned(host, deadline)
+    watchdog = None
     try:
         connection.request("GET", target, headers={
             "Accept": "application/json", "Accept-Encoding": "identity",
             "User-Agent": USER_AGENT, "Connection": "close"})
         sock = connection.sock   # getresponse() lets go of it when the reply closes the connection
+        watchdog = threading.Timer(max(0.0, deadline - time.monotonic()), _interrupt, (sock,))
+        watchdog.daemon = True
+        watchdog.start()
         response = connection.getresponse()
         with response:
             if response.status != 200:
@@ -100,11 +113,17 @@ def fetch_json(url: str, deadline: float) -> object:
                 data.extend(block)
                 if len(data) > MAX_BYTES:
                     raise ValueError("question source response too large")
+        _left(deadline)   # a cut-off reply reads as a short one
         try:
             return json.loads(data.decode("utf-8", errors="replace"))
         except RecursionError as exc:
             raise ValueError("question source JSON nested too deeply") from exc
-    except http.client.HTTPException as exc:
+    except (OSError, http.client.HTTPException) as exc:
+        _left(deadline)   # a reply cut off at the deadline is a timeout, whatever it broke
+        if isinstance(exc, OSError):
+            raise
         raise OSError("invalid question source response") from exc
     finally:
+        if watchdog is not None:
+            watchdog.cancel()
         connection.close()

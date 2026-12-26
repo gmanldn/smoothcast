@@ -25,7 +25,7 @@ import superquiz_generators
 import superquiz_wikidata
 
 JsonGetter = Callable[[str], object]
-BATCH_LIMIT = 50
+BATCH_LIMIT = 50   # also the most rows read from one reply: work per row grows with the rows
 FILTERED_LIMIT = 10
 LEVELS = ("easy", "medium", "hard")
 _RNG = random.SystemRandom()
@@ -82,7 +82,7 @@ def clean(question: object, source: str, host: str = "") -> Optional[dict[str, o
         return None
     wrong: list[str] = []
     raw_wrong = question.get("incorrect_answers")
-    for item in raw_wrong if isinstance(raw_wrong, list) else []:
+    for item in raw_wrong[:20] if isinstance(raw_wrong, list) else []:
         choice = _text(item, 120)
         if choice and choice.casefold() != answer.casefold() and choice.casefold() not in {w.casefold() for w in wrong}:
             wrong.append(choice)
@@ -161,7 +161,7 @@ def opentdb(topic: Optional[str], count: int, get_json: JsonGetter,
     return [{"question": row.get("question"), "answer": row.get("correct_answer"),
              "incorrect_answers": row.get("incorrect_answers"), "category": row.get("category"),
              "difficulty": row.get("difficulty")}
-            for row in (rows if isinstance(rows, list) else []) if isinstance(row, dict)]
+            for row in (rows[:BATCH_LIMIT] if isinstance(rows, list) else []) if isinstance(row, dict)]
 
 
 _TRIVIA_API_SLUGS = {"General Knowledge": "general_knowledge", "Science": "science", "History": "history",
@@ -181,7 +181,7 @@ def trivia_api(topic: Optional[str], count: int, get_json: JsonGetter,
         params["categories"] = _TRIVIA_API_SLUGS[topic]
     payload = get_json(f"https://the-trivia-api.com/v2/questions?{urlencode(params)}")
     out = []
-    for row in payload if isinstance(payload, list) else []:
+    for row in payload[:BATCH_LIMIT] if isinstance(payload, list) else []:
         if not isinstance(row, dict):
             continue
         prompt = row.get("question")
@@ -202,7 +202,7 @@ def wikipedia(topic: Optional[str], count: int, get_json: JsonGetter) -> list[di
     payload = get_json(f"https://en.wikipedia.org/w/api.php?{params}")
     query = payload.get("query") if isinstance(payload, dict) else None
     pages = query.get("pages") if isinstance(query, dict) else None
-    rows = [page for page in (pages if isinstance(pages, list) else [])
+    rows = [page for page in (pages[:BATCH_LIMIT] if isinstance(pages, list) else [])
             if isinstance(page, dict) and page.get("title") and page.get("description")]
     titles = [str(page["title"]) for page in rows]
     out = []
@@ -230,7 +230,7 @@ def openlibrary(topic: Optional[str], count: int, get_json: JsonGetter) -> list[
                         "limit": min(50, max(12, count * 3)), "fields": "key,title,author_name,edition_count"})
     payload = get_json(f"https://openlibrary.org/search.json?{params}")
     docs = payload.get("docs") if isinstance(payload, dict) else None
-    rows = [d for d in (docs if isinstance(docs, list) else [])
+    rows = [d for d in (docs[:BATCH_LIMIT] if isinstance(docs, list) else [])
             if isinstance(d, dict) and d.get("title") and isinstance(d.get("author_name"), list) and d["author_name"]
             and not (isinstance(d.get("edition_count"), int) and d["edition_count"] < MIN_EDITIONS)]
     authors = [str(d["author_name"][0]) for d in rows]
@@ -254,7 +254,7 @@ def pokeapi(topic: Optional[str], count: int, get_json: JsonGetter) -> list[dict
     payload = get_json(f"https://pokeapi.co/api/v2/pokemon?{params}")
     items = payload.get("results") if isinstance(payload, dict) else None
     rows = []
-    for item in items if isinstance(items, list) else []:
+    for item in items[:BATCH_LIMIT] if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
         name, link = str(item.get("name") or ""), str(item.get("url") or "")
