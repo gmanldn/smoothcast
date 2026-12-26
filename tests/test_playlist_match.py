@@ -141,7 +141,10 @@ def test_route_needs_a_session_and_csrf_and_gives_plain_errors(world):
         status, _, _ = harness.request("POST", "/api/find/playlist", {"text": M3U, "name": "mix.m3u"})
         assert status in (401, 403)
         guest = harness.login("Alice")
-        send = lambda body: harness.request("POST", "/api/find/playlist", body, cookie=guest.cookie, csrf=guest.csrf)
+
+        def send(body):
+            return harness.request("POST", "/api/find/playlist", body, cookie=guest.cookie, csrf=guest.csrf)
+
         status, data, _ = send({"text": M3U, "name": "mix.m3u"})
         assert status == 200 and len(data["items"]) == 3 and data["missing_count"] == 4 and "ok" not in data
         status, data, _ = send({"text": "hello there", "name": "notes.txt"})
