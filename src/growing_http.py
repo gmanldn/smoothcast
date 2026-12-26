@@ -7,6 +7,7 @@ is random, per source, and never sent to the browser.
 """
 from __future__ import annotations
 
+from collections import deque
 from http.server import BaseHTTPRequestHandler
 import re
 import secrets
@@ -27,9 +28,10 @@ CHUNK = 1024 * 1024
 # *writable*, which Linux reports only once about a third of the send buffer is
 # free, so a steady reader below that rate looked stopped (#9916).
 SEND_BUFFER = 128 * 1024
-# Windows accepts a whole buffer in one ``send`` and blocks the next until it has
-# drained, so a full CHUNK would have to leave within one read wait (#9887).
-SEND_SLICE = 64 * 1024
+# Windows accepts a whole buffer in one ``send`` and refuses the next until the
+# backlog is under SEND_BUFFER again, so progress is only seen a slice at a time:
+# the slowest reader kept is about SEND_SLICE per read wait (#9887, #9954).
+SEND_SLICE = 16 * 1024
 SEND_RETRY_SECONDS = 0.05  # retry a full buffer even while not yet "writable"
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
@@ -118,6 +120,8 @@ class _Handler(BaseHTTPRequestHandler):
         if head:
             return
         pos = start
+        self._accepted, self._refusals, self._recent = 0, 0, deque(maxlen=4)
+        self._last_accept = time.monotonic()
         try:
             while pos <= end:
                 data = src.read(pos, min(CHUNK, end - pos + 1),
@@ -126,14 +130,28 @@ class _Handler(BaseHTTPRequestHandler):
                     # The advertised range is not complete. Close the socket
                     # immediately; keeping HTTP/1.1 alive strands the client
                     # waiting for bytes (or lets another response corrupt it).
+                    self._record_give_up("source returned no data")
                     self.close_connection = True
                     return
                 self._send_body(memoryview(data))
                 pos += len(data)
-        except (Stalled, Cancelled, Superseded, OSError):
+        except (Stalled, Cancelled, Superseded, OSError) as exc:
             # Short body with a fixed Content-Length: the client sees a clean
             # failure it can retry/reconnect, never silently truncated media.
+            self._record_give_up(repr(exc))
             self.close_connection = True
+
+    def _record_give_up(self, reason: str) -> None:
+        """Keep why a body was cut short; the client only ever sees EOF (#9954)."""
+        try:
+            send_buffer = self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF)
+        except OSError:
+            send_buffer = None
+        self.server.give_ups.append({
+            "reason": reason, "body_accepted": self._accepted,
+            "since_last_accept": round(time.monotonic() - self._last_accept, 3),
+            "refusals": self._refusals, "recent_accepts": list(self._recent),
+            "send_buffer": send_buffer})
 
     def _send_body(self, view: memoryview) -> None:
         """Send all of *view*; fail only after a full read wait with no byte accepted."""
@@ -146,14 +164,19 @@ class _Handler(BaseHTTPRequestHandler):
                 deadline = time.monotonic() + self.server.wait
                 while view:
                     try:
-                        view = view[conn.send(view[:SEND_SLICE]):]
+                        sent = conn.send(view[:SEND_SLICE])
                     except BlockingIOError:
+                        self._refusals += 1
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
                             raise TimeoutError("reader stopped") from None
                         selector.select(min(remaining, SEND_RETRY_SECONDS))
                     else:
-                        deadline = time.monotonic() + self.server.wait
+                        view = view[sent:]
+                        self._accepted += sent
+                        self._recent.append(sent)
+                        self._last_accept = time.monotonic()
+                        deadline = self._last_accept + self.server.wait
         finally:
             conn.settimeout(self.server.wait)
 
@@ -164,6 +187,7 @@ class GrowingServer(ThreadingHTTPServer):
     def __init__(self, *, wait: float = READ_WAIT_SECONDS, stall: float = 30.0) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.sources: dict[str, object] = {}
+        self.give_ups: deque[dict] = deque(maxlen=8)  # newest short bodies, for diagnosis
         self.wait, self.stall = wait, stall
         self._scope: task_runtime.Scope | None = None
         self._readers = threading.BoundedSemaphore(MAX_READERS)
