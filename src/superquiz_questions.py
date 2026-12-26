@@ -116,6 +116,20 @@ def _parse_excluded_question_signatures(raw_questions: object) -> set[tuple[str,
     return excluded
 
 
+def _exclude_seen_ids(raw: object, excluded: set[tuple[str, str, str]]) -> None:
+    """Turn the short ids the page remembers back into signatures of questions still in the pool."""
+    ids = {value for value in raw if isinstance(value, str) and len(value) == 16} if isinstance(raw, list) else set()
+    if ids:
+        excluded.update(mark for mark in map(_question_signature, _pool(None, set()))
+                        if superquiz_deck.fingerprint(mark) in ids)
+
+
+def _with_seen_ids(deck: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Name each pooled question by a short id; generated ones cannot be looked up again, so have none."""
+    return [q if q.get("source") == superquiz_generators.LABEL
+            else {**q, "sid": superquiz_deck.fingerprint(_question_signature(q))} for q in deck]
+
+
 def _randomize_unique_questions(
     questions: list[dict[str, object]],
     count: int,
