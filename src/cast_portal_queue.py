@@ -20,6 +20,7 @@ from portal_errors import PortalRequestError
 import portal_uploads
 from queue_component import QueueComponent
 import queue_duplicate
+import room_activity
 import queue_metadata
 from queue_metadata import portal_queue_id
 import media_names
@@ -782,7 +783,7 @@ class PortalQueueController:
             # Old pages send no current_id; "" is a playing item that is not in Up Next.
             shown = payload.get("current_id")
             if shown is not None and shown != (playing_queue_id(w.queue, w.now_playing) or ""):
-                return "Already moved on; nothing more was skipped."
+                return room_activity.IGNORED_PRESS
             if operation == "next":
                 w.on_next()
             else:
