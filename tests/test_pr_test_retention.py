@@ -745,3 +745,44 @@ def test_forward_only_release_recovery_preserves_published_branch(minor_admissio
             guard.validate(base, head, branch, release_authorization=raw)
     assert git("ls-remote", "origin", old_ref) == old_branch
     assert git("ls-remote", "origin", tag_ref, tag_ref + "^{}") == old_tag
+
+
+def test_an_owner_approved_digest_retires_exactly_that_set_of_tests(repo, monkeypatch):
+    path, base, commit = repo
+    path.write_text("def test_kept():\n    assert True\n", encoding="utf-8")
+    head = commit()
+    monkeypatch.delenv(guard.RETIREMENT_ENV, raising=False)
+    with pytest.raises(guard.TestRemoval) as refused:
+        guard.preserve_tests(base, head)
+    names = "TestGroup::test_b, test_a"
+    token = guard.retirement_digest(names)
+    assert str(refused.value) == (
+        f"test scopes removed from changed test files (owner approval digest {token}): {names}")
+    monkeypatch.setenv(guard.RETIREMENT_ENV, "0" * 64 + " " + token)
+    guard.preserve_tests(base, head)                      # approved: admitted
+    path.write_text("def test_other():\n    assert True\n", encoding="utf-8")
+    with pytest.raises(guard.TestRemoval, match="test_kept"):   # a different removal is a different set
+        guard.preserve_tests(head, commit())
+
+
+@pytest.mark.parametrize("approved", ["*", "all", "abc", "0" * 63, "G" * 64])
+def test_a_malformed_or_wildcard_approval_refuses_everything(repo, monkeypatch, approved):
+    path, base, commit = repo
+    path.write_text("def test_kept():\n    assert True\n", encoding="utf-8")
+    monkeypatch.setenv(guard.RETIREMENT_ENV, approved)
+    with pytest.raises(guard.VersionHistoryError, match="invalid test retirement approval configuration"):
+        guard.preserve_tests(base, commit())
+
+
+def test_an_approval_never_excuses_a_type_change_or_unreadable_test_source(repo, monkeypatch):
+    path, base, commit = repo
+    monkeypatch.setenv(guard.RETIREMENT_ENV, guard.retirement_digest("TestGroup::test_b, test_a"))
+    path.write_text("def broken(", encoding="utf-8")
+    with pytest.raises(guard.InvalidTestSource):
+        guard.preserve_tests(base, commit())
+
+
+def test_the_hosted_check_reads_the_owner_variable_not_pr_text():
+    text = (Path(__file__).resolve().parents[1] / ".github/workflows/pr-identity.yml").read_text(encoding="utf-8")
+    assert "SC_TEST_RETIREMENT_DIGESTS: ${{ vars.SC_TEST_RETIREMENT_DIGESTS }}" in text
+    assert "pull_request.body" not in text and "labels.*.name, 'sc-test" not in text
