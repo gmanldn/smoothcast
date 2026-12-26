@@ -54,10 +54,9 @@ def for_playback(chapters, duration: object) -> list[dict]:
     ``end`` and ``title`` attributes or dicts with those keys. Anything unparseable, an
     unknown or non-finite duration, or a chapter outside those bounds offers nothing.
     """
-    try:
-        total = float(duration)
-    except (TypeError, ValueError, OverflowError):
+    if isinstance(duration, bool) or not isinstance(duration, (int, float)):
         return []
+    total = float(duration)
     if not (total > 0 and total != float("inf")):
         return []
     rows = []
