@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import os
 from collections import Counter
 from pathlib import PurePosixPath
@@ -19,6 +20,22 @@ from check_version_history import (
 from ship_patch import MARKER, PatchAllocationError, shipment_source
 
 SHA = re.compile(r"[0-9a-f]{40}")
+# Owner approval to retire tests, modelled on visual_approval: exact SHA-256 digests of the
+# removed-scope list, whitespace-separated, set by the owner where the coordinator runs and as
+# the repository variable of the same name. A comment, a label or PR text grants nothing.
+RETIREMENT_ENV = "SC_TEST_RETIREMENT_DIGESTS"
+
+
+def retirement_digest(names: str) -> str:
+    """The token the owner approves: it names exactly this set of removed test scopes."""
+    return hashlib.sha256(names.encode("utf-8")).hexdigest()
+
+
+def retirement_approved(names: str, approved: str) -> bool:
+    allowed = approved.split()   # exact digests only; no wildcard
+    if any(not re.fullmatch(r"[0-9a-f]{64}", value) for value in allowed):
+        raise VersionHistoryError("invalid test retirement approval configuration")
+    return retirement_digest(names) in allowed
 
 
 def _test_nodes(tree, prefix=""):
@@ -208,7 +225,10 @@ def preserve_tests(base: str, head: str) -> None:
     if lost:
         names = ", ".join(f"{name} (x{count})" if count > 1 else name
                            for name, count in sorted(lost.items()))
-        raise TestRemoval(f"test scopes removed from changed test files: {names}")
+        if not retirement_approved(names, os.environ.get(RETIREMENT_ENV, "")):
+            # The digest leads so a truncated notice still carries it.
+            raise TestRemoval("test scopes removed from changed test files (owner approval digest "
+                              f"{retirement_digest(names)}): {names}")
     _require_browser_registration(read, head, browser_paths)
 
 
