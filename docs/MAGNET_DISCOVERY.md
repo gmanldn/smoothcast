@@ -4,7 +4,7 @@ Owner decision, 26 December 2026 (#9462): magnet discovery uses the addon system
 
 ## Addons
 
-The host installs an addon by pasting its install link (`https://…/manifest.json` or `stremio://…`) at the top of Magnet settings. The manifest is fetched once through the qualified curl and only a few facts are kept (`stremio-addons.json`): its name, which catalogues answer a title search, and which types and id prefixes its stream resource serves. A fresh install has one addon, Cinemeta (Stremio's own metadata addon); it names titles and serves no streams. A saved list is authoritative, even when empty. At most 16 addons; each can be switched off or removed.
+The host installs an addon by pasting its install link (`https://…/manifest.json` or `stremio://…`) at the top of Magnet settings. The manifest is fetched once through the qualified curl and only a few facts are kept (`stremio-addons.json`): its name, which catalogues answer a title search, and which types and id prefixes its stream resource serves. A fresh install has one addon, Cinemeta (Stremio's own metadata addon); it names titles and serves no streams. A saved list is authoritative, even when empty. At most 16 addons; each can be switched off, removed or tested. **Test** asks the addon for its manifest again and says plainly whether it answered; a good answer refreshes what is kept and a bad one changes nothing.
 
 Only public HTTPS addresses on the default port are accepted: no credentials, query or fragment, no private or local names. Syntax validation is not an egress boundary; isolation is still the qualified launcher's job.
 
@@ -14,13 +14,13 @@ An install link can carry its owner's own key. Addresses are therefore host-only
 
 A magnet search follows Stremio's order. Catalogue addons are asked `/catalog/{type}/{id}/search={query}.json`; the exact title matches (at most three) are then put to every stream addon that serves them as `/stream/{type}/{id}.json`, with `:{season}:{episode}` for a show (the first episode when the search names none, which is also where season packs are listed). A search that is an IMDb id (`tt…`) skips the catalogue step. Only streams with an `infoHash` become Find rows; direct, YouTube and external streams are ignored.
 
-With no stream addon installed a search is refused with a message that says so and where to add one; nothing is contacted. One addon failing never fails the search: the answer is marked incomplete, the page says so, and it is not replayed from memory. When no addon answers, that is an error, not an empty result. A complete answer is remembered for ten minutes per query, settings and addon list; a streamed search shows what is remembered and asks again. One magnet search runs at a time; a second is told to try again shortly.
+With no stream addon installed a search is refused with a message that says so and where to add one; nothing is contacted. The host also gets an **Open Addons settings** link under the message. One addon failing never fails the search: the answer is marked incomplete, the page says so, and it is not replayed from memory. When no addon answers, that is an error, not an empty result. A complete answer is remembered for ten minutes per query, settings and addon list; a streamed search shows what is remembered and asks again. One magnet search runs at a time; a second is told to try again shortly.
 
 Bounds: 20 seconds for the whole search, 1 MiB per catalogue answer, 2 MiB per stream answer, 100 rows, then the host's result limit (1 to 50).
 
 ## Seeds, trackers and files
 
-Seed honesty is unchanged (`find_schema`): a count an addon reports is not a measured one. It orders the rows and is never shown as a number. The number shown is the one this computer measures itself by scraping the owner's HTTPS trackers.
+Seed honesty is unchanged (`find_schema`): a count an addon reports is not a measured one. It is never stored as `seeders`: it travels as `reported_seeders`, orders the rows, and is shown as "N seeds (reported by addon)". A count this computer measures itself by scraping the owner's HTTPS trackers replaces it and is shown as "N seeds (tracker-reported)"; only a measured count ranks.
 
 The owner's own announce trackers ("My trackers", up to 100) are given to every download, best measured first. A stream's `tracker:` sources are validated like any tracker and follow the owner's, up to 40 in all beyond the owner's own. DHT is a host switch, on by default. Guest-supplied tracker and webseed parameters are still discarded.
 
