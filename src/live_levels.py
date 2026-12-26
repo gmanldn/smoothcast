@@ -44,7 +44,7 @@ def _compressor_static_gain(args: str) -> float | None:
         mix = float(options.get("mix", "1"))
     except (ValueError, OverflowError):
         return None
-    if not math.isfinite(makeup) or makeup <= 0 or not 0 <= mix <= 1:
+    if not 1.0 <= makeup <= 64.0 or not 0.0 <= mix <= 1.0:
         return None
     gain = (1.0 - mix) + mix * makeup
     return gain if math.isfinite(gain) and gain > 0 else None
