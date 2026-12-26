@@ -62,7 +62,9 @@ class _Playback:
             # Withheld: an idle room would make the owner drop the finished event.
             return True, self.ended
         self.stops = 0
-        if state == "PLAYING":
+        if self.ended and state in {"PLAYING", "PAUSED", "BUFFERING"}:  # restarted at the TV
+            self.ended, self.near_end, self.on_end = False, False, None
+        elif state == "PLAYING":
             position, duration = info.get("current_time"), info.get("duration")
             # 0.0 is also what an unreadable clock parses to.
             self.near_end = bool(position and duration and duration - position <= END_WINDOW_S)

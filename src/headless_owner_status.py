@@ -88,12 +88,10 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         """Subscribe once the receiver is connected, before the LOAD goes out."""
         if getattr(port, "pace", None) is not None:  # #5549: it reports, the owner decides
             port.pace.on_slow = lambda media: self._on_slow_encode(port, media)
-        if hasattr(port, "on_encoder_death"):
-            generation = self._load_generation  # the LOAD this stream belongs to
-            port.on_encoder_death = lambda media: self._on_encoder_death(port, media, generation)
-        if hasattr(port, "on_media_end"):  # no status feed: the port saw the item end (#9947)
-            ending = self._load_generation
-            port.on_media_end = lambda media: self._on_media_end(port, media, ending)
+        load = self._load_generation  # the LOAD these hooks speak for; #9947: a feedless port's end
+        for hook, ran_out in (("on_encoder_death", False), ("on_media_end", True)):
+            if hasattr(port, hook):
+                setattr(port, hook, lambda media, ran_out=ran_out: self._port_ended(port, media, load, ran_out))
         connect = getattr(port, "connect", None)
         if self._status is None or connect is None:
             return
@@ -122,20 +120,13 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             generation = self._load_generation
         (self._spawn or (lambda work: work()))(lambda: self._apply_status(event, generation))
 
-    def _on_encoder_death(self, port, media: str, generation: int) -> None:
-        """Our converter died mid-play: the same outcome as a receiver that failed (#8904)."""
+    def _port_ended(self, port, media: str, generation: int, ran_out: bool) -> None:
+        """The item ran out (#9947), or our converter died mid-play: a failed receiver (#8904)."""
         import receiver_watch  # deferred, as in _apply_status
         if port is self._port:
             self._on_status_event(receiver_watch.WatchEvent(
-                receiver_watch.FAILED, media,
-                "The media converter stopped unexpectedly.", generation))
-
-    def _on_media_end(self, port, media: str, generation: int) -> None:
-        """The same outcome as a receiver that reported finished."""
-        import receiver_watch  # deferred, as in _apply_status
-        if port is self._port:
-            self._on_status_event(receiver_watch.WatchEvent(
-                receiver_watch.FINISHED, media, generation=generation))
+                receiver_watch.FINISHED if ran_out else receiver_watch.FAILED, media,
+                "" if ran_out else "The media converter stopped unexpectedly.", generation))
 
     def _apply_status(self, event, generation: int) -> None:
         """finished: the desktop's finish plan (next item, repeat) or idle with the

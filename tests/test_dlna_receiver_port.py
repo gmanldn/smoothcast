@@ -214,6 +214,17 @@ def test_natural_end_is_reported_once_and_never_reaches_the_room_as_idle(tv, por
     assert ends.fired == [str(clip)] and ends.seen == ["PLAYING"]
 
 
+def test_playback_restarted_at_the_tv_after_the_end_is_observed_as_usual(tv, port, clip):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    tv.state = "STOPPED"
+    ends.tick(2)
+    play_to(tv, ends, 100)  # its remote starts the film again
+    tv.state = "STOPPED"
+    ends.tick()
+    assert ends.seen[-1] == "IDLE" and ends.fired == [str(clip)]
+
+
 @pytest.mark.parametrize("case", ["early", "paused", "no_length", "no_position"])
 def test_a_stop_that_is_not_a_natural_end_is_only_observed(tv, port, clip, case):
     ends = Ends(port, clip)
