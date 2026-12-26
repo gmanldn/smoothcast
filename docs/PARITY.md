@@ -18,7 +18,7 @@ How to read it:
 | VLC | 21 | 10 | n/a | 26 |
 | Jellyfin | 38 | 12 | n/a | 7 |
 | Plex | 40 | 10 | n/a | 7 |
-| SmoothCast | 20 | 20 | 5 | 12 |
+| SmoothCast | 20 | 22 | 4 | 11 |
 
 ## Playback
 
@@ -42,7 +42,7 @@ How to read it:
 | Skip intro | No † | Partly † (media segments, with a plug-in to detect intros) | Yes [4] (detected from audio; needs Plex Pass) | **Yes**: from chapter names; not yet on the screen page · `tests/test_web_controls_browser.py::test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end` |
 | Resume where you left off | Yes † | Yes † | Yes † | **Partly**: a cast of the same file resumes; there is no per-person or cross-computer resume in the room · [#365](https://github.com/gmanldn/smoothcast/issues/365) |
 | Network stream or pasted link | Yes [1] | Partly † (live TV and stream files only) | No † | **Yes** · `tests/test_link_acquisition.py::test_youtube_links_canonicalise_to_one_video` |
-| Playlists (M3U, PLS) | Yes † | Partly † | Partly † | **Built, not reachable**: src/input_playlist_descriptor.py is tested but nothing imports it · [#8199](https://github.com/gmanldn/smoothcast/issues/8199) |
+| Playlists (M3U, PLS) | Yes † | Partly † | Partly † | **Partly**: a playlist file is matched to the room computer's shared library and can be queued whole; internet addresses in a playlist are not opened · [#8199](https://github.com/gmanldn/smoothcast/issues/8199) |
 
 ## Library
 
@@ -51,7 +51,7 @@ How to read it:
 | Poster wall | No † | Yes † | Yes † | **Partly**: the Media pane lists folders and files; no poster grid · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
 | Films | No † | Yes † | Yes † | **Partly**: files are browsable and searchable, not presented as films · [#367](https://github.com/gmanldn/smoothcast/issues/367) |
 | TV shows with seasons and next episode | No † | Yes † | Yes † | **Partly**: a show opens into seasons and episodes and a season can be queued in order; no automatic next episode, no watched marks · [#9328](https://github.com/gmanldn/smoothcast/issues/9328) |
-| Music with albums and artists | Partly † (media library in the mobile apps) | Yes † | Yes † | **Partly**: search groups artists and albums and lists an album's songs; not in track order, no album view · [#9935](https://github.com/gmanldn/smoothcast/issues/9935) |
+| Music with albums and artists | Partly † (media library in the mobile apps) | Yes † | Yes † | **Partly**: search groups artists and albums; an album lists in track order and can be queued whole; no browsable album wall, no artwork · [#9935](https://github.com/gmanldn/smoothcast/issues/9935) |
 | Photos | No † | Yes † | Yes † | **Partly**: a photo slideshow can be built from pooled pictures; no photo library · [#381](https://github.com/gmanldn/smoothcast/issues/381) |
 | Search | Partly † | Yes † | Yes † | **Yes** · `tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries` |
 | Continue watching | No † | Yes † | Yes † | **No** · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
@@ -109,7 +109,7 @@ How to read it:
 | Feature | VLC | Jellyfin | Plex | SmoothCast |
 | --- | --- | --- | --- | --- |
 | One-step install per OS | Yes [1] | Yes † | Yes † | **Partly**: Linux script and Flatpak; Windows MSI under qualification; no macOS package · [#9943](https://github.com/gmanldn/smoothcast/issues/9943) |
-| Container image | No † | Yes [2] | Yes † | **No** · [#9942](https://github.com/gmanldn/smoothcast/issues/9942) |
+| Container image | No † | Yes [2] | Yes † | **Partly**: a Containerfile, entry point and guide exist; the image has not been built or published · [#9942](https://github.com/gmanldn/smoothcast/issues/9942) |
 | Automatic updates | Partly † (prompts to update) | Partly † (through the system package manager) | Partly † (prompts to update) | **Yes** · `tests/test_update_installed.py::test_check_stages_ahead_so_available_means_ready` |
 
 ## Rival pages cited
