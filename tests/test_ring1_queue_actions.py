@@ -746,7 +746,7 @@ assert.equal(original[1].children[1].children[0].textContent,"Voted");
 assert.equal(original[1].children[1].children[0].getAttribute("aria-pressed"),"true");
 queuePlayingId="b";
 renderQueue(rows,3);
-assert.equal(original[1].dataset.expanded,"true");
+assert.equal(original[1].dataset.expanded,"false");
 assert.deepEqual(queue.children.map(row=>row.dataset.queueId),["b","a","c"]);
 assert.deepEqual(queueState.map(row=>row.id),["a","b","c"]);
 assert.equal(original[1].children[0].children[4].textContent,"02");
@@ -782,12 +782,14 @@ def test_adaptive_queue_disclosure_css_contract():
     focus = '#queuePanel #queue:not([data-dragging="true"])>.queue-item:focus-within>.queue-row-inspect'
     assert collapsed + "{" in page
     hidden_rule = page.split(collapsed + "{", 1)[1].split("}", 1)[0]
+    assert "display:none" in hidden_rule  # no implicit tracks even with additional links
     assert "grid-template-rows:0fr" in hidden_rule
     assert "visibility:hidden" in hidden_rule
     assert "opacity:0" in hidden_rule
     expanded_rule = page.split(active + "," + hover + "," + focus + "{", 1)
     assert len(expanded_rule) == 2
     declarations = expanded_rule[1].split("}", 1)[0]
+    assert "display:grid" in declarations
     assert "grid-template-rows:1fr" in declarations
     assert "visibility:visible" in declarations
     assert "opacity:1" in declarations
