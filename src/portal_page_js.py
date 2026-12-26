@@ -784,7 +784,10 @@ queueElement.addEventListener("drop",event=>{
   $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
   void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
 });
+// Clicked focus must not hold a row open: it would collapse under the next click (#7791).
+queueElement.addEventListener("keyup",event=>{const row=event.target.closest?.(".queue-item");if(row)delete row.dataset.pointer});
 queueElement.addEventListener("pointerdown",event=>{
+  const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
 });
 function releaseQueuePointer(){
@@ -875,6 +878,7 @@ function renderQueue(items,revision=queueRevision){
       text.append(position);
     }
     set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
+    li.dataset.queueDrag="1";li.draggable=true; // the whole bar drags, not only its handle (#7791)
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
     li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
@@ -960,7 +964,8 @@ function renderQueue(items,revision=queueRevision){
     }else if(li._resetWatchLink){
       li._resetWatchLink();delete li._resetWatchLink;li.children[2].children[1]?.remove();
     }
-    li.dataset.expanded=playing||["indexing","waiting","queued"].includes(item.crawl?.state)?"true":"false";
+    // Playback and preparation state are visible in the bar, not a reason to pin the inspector open.
+    li.dataset.expanded="false";
     set(li.children[0].children[2],"textContent",playing?({PAUSED:"Paused",BUFFERING:"Buffering",PLAYING:"Playing now"}[playbackState]||"Current item"):index===upNextIndex?"Up next":"Queued");
     set(li.children[0].children[2],"hidden",false);
     set(li.children[0].children[2],"title",playing?"This is the active queue item; playback controls are on Live.":index===upNextIndex?"First in line after current playback ends.":"Waiting in the shared queue until earlier items finish.");
@@ -1724,7 +1729,8 @@ function paintIncoming(){
     }
     old.delete(row.id);
     const [text,side,meter,inspect]=li.children,chip=side.firstChild;
-    li.dataset.expanded="true";
+    // Keep transfer progress and actions visible while the detailed inspector is closed.
+    li.dataset.expanded="false";
     li.dataset.linkTail=row.kind==="youtube"?"1":"0";
     const watch=side.children[3];
     watch.hidden=!row.watch;
