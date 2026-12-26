@@ -114,7 +114,7 @@ def test_power_reports_do_not_take_over_or_finish_playback(profile, history, rea
                     receiver.reported_power = active, standby
                 before = len(updates)
                 cast.socket_client.receiver_controller.update_status()
-                assert wait_for(lambda: any(
+                assert wait_for(lambda active=active, standby=standby, before=before: any(
                     active_at(s, 38.5) and flags(s, active, standby)
                     for s in updates[before:]), WAIT), updates[before:]
                 assert not events and watch.item == "fixture"
