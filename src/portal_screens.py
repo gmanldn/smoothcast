@@ -454,6 +454,17 @@ class ScreenRegistry:
             return {"advance": advance, "play_seq": screen.play_seq}
 
     # -- controller side -----------------------------------------------------
+    @staticmethod
+    def _stop(screen: Screen, order: dict) -> None:
+        """Unload the screen's item and queue the stop order (caller holds the lock)."""
+        screen.play_seq = order["seq"]
+        screen.follow = False
+        screen.state = "idle"
+        screen.item = screen.title = screen.kind = screen.mode = ""
+        screen.position = screen.duration = 0.0
+        screen.anchor = dict(order)
+        screen.orders.append(order)
+
     def command(self, screen_id: str, action: str, *, command_id: object = None,
                 item: str = "", title: str = "", duration: float = 0.0,
                 suffix: str = "", value: object = None,
@@ -522,11 +533,15 @@ class ScreenRegistry:
                 # must be idle; the address is built here from a checked room code.
                 if not isinstance(value, str) or not _BOARD_ROOM.fullmatch(value):
                     raise ScreenError(400, "That quiz room code is not valid")
-                if screen.item:
+                if screen.item and screen.state not in {"ended", "error", "idle"}:
                     raise ScreenError(409, "That screen is playing something. Stop it first.")
                 order["url"] = f"/superquiz/tv?room={value}&from=screen"
             elif action in {"pause", "resume"} and not screen.item:
                 raise ScreenError(409, "Nothing is playing on that screen")
+            if action == "board" and screen.item:
+                # A finished video is still loaded: stop the player before leaving it.
+                screen.seq += 1
+                self._stop(screen, {"kind": "stop", "seq": screen.seq})
             screen.seq += 1
             order["seq"] = screen.seq
             if action == "play":
@@ -540,18 +555,15 @@ class ScreenRegistry:
                 screen.state = "loading"
                 screen.error = ""
                 screen.follow = order["follow"]
-            elif action == "stop":
-                screen.play_seq = screen.seq
-                screen.follow = False
-                screen.state = "idle"
-                screen.item = screen.title = screen.kind = screen.mode = ""
-                screen.position = screen.duration = 0.0
-            if action in {"play", "stop"}:
+            if action == "play":
                 screen.anchor = dict(order)
             elif action == "volume":
                 screen.volume, screen.volume_known = order["value"], True
                 screen.volume_seq = screen.seq
-            screen.orders.append(order)
+            if action == "stop":
+                self._stop(screen, order)
+            else:
+                screen.orders.append(order)
             receipt = {"ok": True, "seq": screen.seq, "screen": screen.id}
             if command_id is not None:
                 screen.commands[command_id] = (intent, receipt)
