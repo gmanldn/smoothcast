@@ -1393,8 +1393,9 @@ function linkWorkerExplanation(kind){
   if(local?.engine===false)missing.push(kind==="youtube"?"yt-dlp":"aria2c");
   if(local?.probe===false)missing.push("FFprobe");
   if(local?.isolation===false)missing.push("isolated worker launcher");
-  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer (the launcher: Settings → Maintenance → Set up link isolation), then restart SmoothCast.";
-  return "Ask the host to check the acquisition worker: Settings → Maintenance → Set up link isolation. You can keep the link here.";
+  const setup=kind==="magnet"?"BitTorrent peer setup (smoothcast --link-check --setup-peer)":"Set up link isolation";
+  if(missing.length)return "No eligible worker is currently available. Host prerequisites missing at startup: "+missing.join(", ")+". Ask the host to install them on the SmoothCast computer, run "+setup+", then restart SmoothCast.";
+  return "Ask the host to check the acquisition worker: "+setup+". You can keep the link here.";
 }
 const LINK_STORAGE_BUSY="Download storage is busy or unavailable. Ask whoever runs SmoothCast to check it and restart the room. Existing media is preserved.";
 const linkSourceName=kind=>kind==="youtube"?"YouTube":"BitTorrent magnets";
@@ -1404,12 +1405,35 @@ function linkRefusal(kind){
   if(linkStorageAvailable===false)return LINK_STORAGE_BUSY;
   return linkCapabilities[kind]?"":linkSourceName(kind)+" unavailable in this room. "+linkWorkerExplanation(kind);
 }
+function hostLinkReadiness(state){
+  const describe=kind=>{
+    if(state.link_owner_enabled?.[kind]===false)return "Off";
+    if(state.link_storage_available===false)return "Storage unavailable";
+    if(state.link_capabilities?.[kind]===true)return "Ready";
+    if(state.link_deferred_kinds?.includes(kind))return "Waiting for downloads to finish";
+    const local=state.link_local_prerequisites?.[kind],missing=[];
+    if(local?.engine===false)missing.push(kind==="magnet"?"aria2c":"yt-dlp");
+    if(local?.probe===false)missing.push("FFprobe");
+    if(local?.isolation===false)missing.push("isolation");
+    if(missing.length)return "Missing "+missing.join(", ");
+    if(kind==="magnet"?state.magnet_search_available:state.link_search_available)return "Search only";
+    return state.link_owner_enabled?.[kind]===true?"Not ready":"Unknown";
+  };
+  return "Local downloads: YouTube — "+describe("youtube")+" · BitTorrent — "+describe("magnet");
+}
+function renderHostLinkReadiness(state){
+  const label=$("hostLinkLiveStatus");
+  if(!label)return;
+  const text=hostLinkReadiness(state);
+  if(label.textContent!==text)label.textContent=text;
+}
 function renderLinkJobs(state){
   linkCapabilities={...(state.link_capabilities||{}),youtube_search:state.link_search_available,magnet_search:state.magnet_search_available,
     youtube_playback:state.youtube_playback_available===true};
   linkOwnerEnabled=state.link_owner_enabled||null;
   linkLocalPrerequisites=state.link_local_prerequisites||null;
   linkStorageAvailable=state.link_storage_available;
+  renderHostLinkReadiness(state);
   updateLinkControls();
   // User cancellation is not an interrupted transfer, even if the backend permits retry in other cases.
   const retry="retry";
@@ -2954,7 +2978,7 @@ function renderTakeoverWait(s){
   paintTakeoverWait();
 }
 function renderExtraTransport(state){
-  renderChapters(state);
+  renderChapters(state);renderSkipMark(state);
   renderAudioTracks(state);
   renderSubtitleTracks(state);
   renderSmartSubtitles(state);
@@ -2974,6 +2998,35 @@ function paintMute(muted){
   if(button.textContent!==label)button.textContent=label;
   if(typeof muted!=="boolean")button.removeAttribute("aria-pressed");
   else if(button.getAttribute("aria-pressed")!==String(muted))button.setAttribute("aria-pressed",String(muted));
+}
+var skipMarkKey="",skipMarkSince=0,skipMarkDone="";
+function currentSkipMark(state){
+  if(!state||!state.active||!state.can_seek||!Array.isArray(state.skip_marks))return null;
+  const pos=Number(state.position);if(!Number.isFinite(pos))return null;
+  return state.skip_marks.find(m=>m&&Number.isFinite(m.start)&&Number.isFinite(m.end)&&m.end>m.start&&
+    typeof m.label==="string"&&pos>=m.start&&pos<m.end-1)||null;
+}
+function sendSkipMark(state,mark){
+  if(busy||stalePage||!csrf||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return false;
+  void act("seek",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
+    expected_session_id:state.session_id,expected_revision:state.revision,payload:{value:mark.end}});
+  return true;
+}
+function renderSkipMark(state){
+  // Skip intro / Skip recap while playback sits inside a chapter the file names as one (#9330).
+  const row=$("skipMarkRow"),button=$("skipMark");if(!row||!button)return;
+  const mark=currentSkipMark(state);
+  if(row.hidden!==!mark)row.hidden=!mark;
+  if(!state||!state.active)skipMarkDone="";
+  if(!mark){skipMarkKey="";return}
+  if(button.textContent!==mark.label)button.textContent=mark.label;
+  const title=mark.label+": jump to "+clock(mark.end)+" for everyone.";
+  if(button.title!==title)button.title=title;
+  // Keyed by the film, not the command session, which changes with every seek.
+  const key=String(state.title||"")+":"+mark.start+":"+mark.end;
+  if(key!==skipMarkKey){skipMarkKey=key;skipMarkSince=Date.now()}
+  // Opt-in automatic skip: wait a second so it is not jarring, and only once per intro.
+  if(state.skip_auto===true&&skipMarkDone!==key&&Date.now()-skipMarkSince>=1000&&sendSkipMark(state,mark))skipMarkDone=key;
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;
@@ -3053,6 +3106,10 @@ function renderPicture(state){
     if(Number.isFinite(value)&&input.value!==String(value))input.value=String(value);
   });
 }
+$("skipMark")?.addEventListener("click",()=>{
+  const state=shortcutState,mark=currentSkipMark(state);
+  if(mark)sendSkipMark(state,mark);
+});
 $("chapterJump")?.addEventListener("change",()=>{
   const pick=$("chapterJump"),state=shortcutState;
   if(busy||stalePage||!csrf||!state||!pick||pick.disabled||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
@@ -4144,7 +4201,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!out||!status)return;
   let timer=null,source=null,controller=null,searchGeneration=0;
   const clock=s=>{s=Math.round(Number(s)||0);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
-  const LABELS={films:"Films",shows:"Shows",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
+  const LABELS={films:"Films",shows:"Shows",episodes:"Episodes",artists:"Artists",albums:"Albums",songs:"Songs",other:"Other"};
   function where(copies){
     const list=copies||[];if(!list.length)return"Availability unknown";
     const online=list.filter(c=>c.online),names=c=>c.origin==="local"?"This computer":(c.origin_name||"Another computer");
@@ -4163,7 +4220,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     if(type==="shows"){
-      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);return li;
+      meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);
+      // Open the show: its episodes by season, each playable, with whole seasons queueable.
+      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Episodes";go.setAttribute("aria-label","Show episodes of "+(it.name||"this show"));
+      go.addEventListener("click",()=>{input.value="show:"+JSON.stringify(String(it.name||"").replace(/"/g,""));input.dispatchEvent(new Event("input"));run()});
+      const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     const bits=[it.year,it.artist,it.album,it.duration?clock(it.duration):""].filter(Boolean);
     meta.textContent=bits.join(" - ");
@@ -4220,11 +4281,170 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     });
     const a=document.createElement("div");a.className="queue-actions";a.append(play,add);li.append(a);return li;
   }
+  const seasonName=season=>season==null?"Other episodes":season===0?"Specials":"Season "+season;
+  function episodeTitle(it){
+    const number=Number.isInteger(it.episode)?"E"+String(it.episode).padStart(2,"0"):"";
+    const name=String(it.title||"").trim();
+    return number&&name?number+" · "+name:number||name||"Untitled";
+  }
+  // A button that sends a list of library rows to Up Next in order, with a status line beside it.
+  function queueAllControl(rows,words){
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const all=document.createElement("button");all.type="button";all.className="tiny secondary";all.textContent=words.text;
+    all.title=words.why;all.setAttribute("aria-label",words.aria);
+    const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
+    if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
+    all.addEventListener("click",async()=>{
+      if(all.disabled)return;
+      all.disabled=true;const session=csrf;let added=0;
+      try{
+        for(const it of ready){
+          note.textContent="Adding "+(added+1)+" of "+ready.length+"…";
+          await post("/api/action",{action:"queue_add_key",key:it.id,queue_revision:queueRevision,
+            queue_command_id:"qs"+Date.now().toString(36)+"-"+(++queueCommandSeq).toString(36)});
+          if(csrf!==session)return;
+          added++;await refresh();
+        }
+        const skipped=rows.length-ready.length;
+        note.textContent="Added "+added+" "+(added===1?words.one:words.many)+" to Up Next."+(skipped?" "+skipped+" on an offline computer "+(skipped===1?"was":"were")+" left out.":"");
+        all.textContent=words.done;
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=(added?"Added "+added+" of "+ready.length+". ":"")+(err.message||"Could not add them. Retry.");
+        all.disabled=false;void refresh();
+      }
+    });
+    return {button:all,note};
+  }
+  // Open a playlist file the visitor already has: its entries are matched to the shared library by name.
+  const playlistOpen=$("findPlaylistOpen"),playlistFile=$("findPlaylistFile");
+  function showPlaylist(name,d){
+    const rows=d.items||[],left=d.missing||[],leftCount=Number(d.missing_count)||left.length;
+    const h=document.createElement("h3");h.textContent="Playlist: "+name;
+    const summary=document.createElement("p");summary.className="muted";
+    summary.textContent=rows.length+" of "+(Number(d.entries)||rows.length+leftCount)+" found in the shared library."+(d.truncated?" The playlist was longer than this page lists.":"");
+    const head=document.createElement("div");head.className="season-head";
+    const {button,note}=queueAllControl(rows,{text:"Add playlist to Up Next",done:"Playlist added",one:"item",many:"items",
+      aria:"Add playlist "+name+" to Up Next",why:"Why use it: queue everything this playlist found, in the playlist's own order."});
+    const close=document.createElement("button");close.type="button";close.className="tiny secondary";close.textContent="Close playlist";
+    close.addEventListener("click",()=>{out.replaceChildren();status.textContent="";if(empty)empty.hidden=Boolean(input.value.trim());playlistOpen?.focus()});
+    head.append(summary,button,close);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Playlist "+name);
+    rows.forEach((it,i)=>{const row=item(it,"playlist");row.dataset.findAnchor="library:playlist:"+i+":"+String(it.id??"");ul.append(row)});
+    const parts=[h,head,note,ul];
+    if(leftCount){
+      const box=document.createElement("details");box.className="help";
+      const sum=document.createElement("summary");sum.textContent="Left out ("+leftCount+")";
+      const list=document.createElement("ul");
+      for(const m of left){const li=document.createElement("li");li.textContent=String(m.name||"")+": "+String(m.reason||"");list.append(li)}
+      if(leftCount>left.length){const li=document.createElement("li");li.textContent="and "+(leftCount-left.length)+" more";list.append(li)}
+      box.append(sum,list);parts.push(box);
+    }
+    out.replaceChildren(...parts);
+    if(empty)empty.hidden=true;      // the playlist takes the place of the empty Find page until closed
+  }
+  if(playlistOpen&&playlistFile){
+    playlistOpen.addEventListener("click",()=>playlistFile.click());
+    playlistFile.addEventListener("change",async()=>{
+      const file=playlistFile.files&&playlistFile.files[0];playlistFile.value="";
+      if(!file)return;
+      const session=csrf;
+      if(file.size>262144){status.textContent="That playlist is too large. The limit is 256 KB.";return}
+      playlistOpen.disabled=true;status.textContent="Reading "+file.name+"…";
+      try{
+        const d=await post("/api/find/playlist",{text:await file.text(),name:file.name.slice(-255)});
+        if(csrf!==session)return;
+        input.value="";stop();showPlaylist(file.name,d);
+        status.textContent=(d.items||[]).length?"":"Nothing in "+file.name+" matches a file in the shared library.";
+      }catch(err){if(csrf===session)status.textContent=err.message||"Could not read that playlist. Retry."}
+      finally{playlistOpen.disabled=false}
+    });
+  }
+  // One album's songs in playing order, with the whole album queueable.
+  function renderAlbum(group,target){
+    const rows=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!rows.length)return 0;
+    const artists=[...new Set(rows.map(it=>it.artist).filter(Boolean))];
+    const h=document.createElement("h3");h.textContent="Album: "+group.album+(artists.length===1?" by "+artists[0]:"");
+    const head=document.createElement("div");head.className="season-head";
+    const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" song":" songs");
+    const {button,note}=queueAllControl(rows,{text:"Add album to Up Next",done:"Album added",one:"song",many:"songs",
+      aria:"Add album "+group.album+" to Up Next",why:"Why use it: queue the whole album in its playing order."});
+    head.append(count,button);
+    const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label","Album "+group.album);
+    const discs=new Set(rows.map(it=>it.disc||1)).size>1;
+    for(const it of rows){
+      const number=Number.isInteger(it.track)?(discs?(it.disc||1)+"-":"")+String(it.track).padStart(2,"0")+" · ":"";
+      const row=item({...it,title:number+String(it.title||"Untitled")},"songs");row.dataset.findAnchor="library:album:"+String(it.id??"");ul.append(row);
+    }
+    target.append(h,head,note,ul);
+    return rows.length;
+  }
+  // One show's episodes under season headings; a season can be sent to Up Next in viewing order.
+  function renderEpisodes(group,target){
+    const items=(group.items||[]).filter(it=>!availableOnly||(it.copies||[]).some(c=>c.online));
+    if(!items.length)return 0;
+    const h=document.createElement("h3");h.textContent=group.show?"Episodes of "+group.show:"Episodes";target.append(h);
+    const seasons=new Map();
+    for(const it of items){const key=Number.isInteger(it.season)?it.season:null;if(!seasons.has(key))seasons.set(key,[]);seasons.get(key).push(it)}
+    for(const [season,rows] of seasons){
+      const head=document.createElement("div");head.className="season-head";
+      const name=document.createElement("h4");name.textContent=seasonName(season);
+      const count=document.createElement("span");count.className="muted";count.textContent=rows.length+(rows.length===1?" episode":" episodes");
+      const {button:all,note}=queueAllControl(rows,{text:"Add season to Up Next",done:"Season added",one:"episode",many:"episodes",
+        aria:"Add "+seasonName(season)+(group.show?" of "+group.show:"")+" to Up Next",
+        why:"Why use it: queue every episode of this season in order, so they play one after another."});
+      head.append(name,count,all);
+      const ul=document.createElement("ul");ul.className="find-list";ul.setAttribute("aria-label",(group.show?group.show+", ":"")+seasonName(season));
+      for(const it of rows){const row=item({...it,title:episodeTitle(it)},"episodes");row.dataset.findAnchor="library:episodes:"+String(it.id??"");ul.append(row)}
+      target.append(head,note,ul);
+    }
+    return items.length;
+  }
+  // Viewing order, as the server sorts it: season, then episode; specials and unnumbered rows last.
+  function episodeRank(it){
+    const s=Number.isInteger(it.season)?it.season:null,e=Number.isInteger(it.episode)?it.episode:null;
+    return [s===null?1:0,s===0?1:0,s||0,e===null?1:0,e||0];
+  }
+  function byEpisode(a,b){
+    const x=episodeRank(a),y=episodeRank(b);
+    for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];
+    return String(a.title||"").localeCompare(String(b.title||""));
+  }
+  // A long show arrives a page at a time; this fetches the next page and redraws the whole list in order.
+  function moreEpisodes(d,group,settled){
+    const wrap=document.createElement("div");wrap.className="season-more";
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const more=document.createElement("button");more.type="button";more.className="tiny more";more.textContent="Show more episodes";
+    more.addEventListener("click",async()=>{
+      if(more.disabled)return;
+      more.disabled=true;note.textContent="Loading more episodes…";
+      const session=csrf,query=String(d.q||input.value);
+      try{
+        const response=await fetch("/api/search?q="+encodeURIComponent(query)+"&limit=100&cursor="+encodeURIComponent(d.next),{credentials:"same-origin"});
+        const page=await response.json();
+        if(!response.ok)throw Error(page.error||FAILED_REQUEST_COPY);
+        if(csrf!==session||input.value.trim()!==query.trim())return;
+        const extra=((page.groups||[]).find(x=>x.type==="episodes")||{}).items||[];
+        const seen=new Set((group.items||[]).map(it=>it.id));
+        const items=[...(group.items||[]),...extra.filter(it=>!seen.has(it.id))].sort(byEpisode);
+        render({...d,next:extra.length?page.next:null,groups:d.groups.map(x=>x===group?{...group,items}:x)},settled);
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=err.message||"Could not load more episodes. Retry.";more.disabled=false;
+      }
+    });
+    wrap.append(more,note);return wrap;
+  }
   function render(d,settled=false){
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
+      if(g.type==="episodes"){n+=renderEpisodes(g,out);if(d.next)out.append(moreEpisodes(d,g,settled));continue}
+      if(g.type==="shows"&&(d.groups||[]).some(x=>x.type==="episodes"))continue; // its episodes are listed below
+      if(g.type==="songs"&&g.album){n+=renderAlbum(g,out);continue}
+      if(g.type==="albums"&&(d.groups||[]).some(x=>x.type==="songs"&&x.album))continue; // its songs are listed below
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";
       for(const it of g.items||[]){
@@ -4391,6 +4611,38 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
   lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
   input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
+  // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
+  const recentBox=$("findRecent"),recentList=$("findRecentList");
+  let recentLoaded=false,recentLoading=false,recentGeneration=0;
+  function ago(seconds){
+    const days=Math.floor((Date.now()/1000-seconds)/86400);
+    return days<=0?"added today":days===1?"added yesterday":"added "+days+" days ago";
+  }
+  async function loadRecent(){
+    if(!recentBox||!recentList||!csrf||recentLoading)return;
+    const generation=++recentGeneration,session=csrf;
+    recentLoading=true;
+    try{
+      const d=await getJSON("/api/libraries/recent");
+      if(generation!==recentGeneration||csrf!==session)return;
+      recentLoaded=true;
+      const rows=(d.items||[]).filter(it=>it&&typeof it.id==="string");
+      recentList.replaceChildren(...rows.map(it=>{
+        const label=it.show?it.show+" · "+(Number.isInteger(it.season)?"S"+String(it.season).padStart(2,"0"):"")+episodeTitle(it):it.title;
+        const row=item({...it,title:label},"recent");
+        row.dataset.findAnchor="library:recent:"+it.id;
+        const when=document.createElement("div");when.className="muted";when.textContent=Number.isFinite(it.added)?ago(it.added):"";
+        row.querySelector(".find-availability")?.before(when);
+        return row;
+      }));
+      recentBox.hidden=!rows.length;
+    }catch(err){if(generation===recentGeneration){recentLoaded=false;recentBox.hidden=true}}
+    finally{recentLoading=false}
+  }
+  if(recentBox&&empty&&"IntersectionObserver" in window)
+    new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!recentLoaded)void loadRecent()}).observe($("findPanel")||empty);
+  window.addEventListener("sc-rejoined",()=>{recentLoaded=false;if(empty&&empty.getClientRects().length)void loadRecent()});
+  window.addEventListener("hashchange",()=>{if(location.hash==="#findPanel"&&!recentLoaded)void loadRecent()});
 })();
 (()=>{
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),

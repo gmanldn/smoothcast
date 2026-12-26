@@ -81,6 +81,8 @@ PATHS: dict[str, dict] = {
                                   tag="search")},
     "/api/find/suggest": {"post": _op("Find search completion from local titles; online asks Wikidata if title lookup is on",
                                       csrf=True, method_body="FindSuggest", tag="search")},
+    "/api/find/playlist": {"post": _op("Match an M3U, PLS or XSPF playlist to the shared library; nothing is fetched",
+                                       csrf=True, method_body="FindPlaylist", tag="search")},
     "/api/find/watch": {"post": _op("Streaming providers for a classified film or show; empty without a key",
                                     csrf=True, method_body="FindWatch", tag="search")},
     "/api/import": {"post": _op("Dry-run or apply a Jellyfin, Plex or Kodi watched-state export (host only)",
@@ -357,6 +359,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/api/find/links", "get"): "link:search",
     ("/api/find/suggest", "post"): "link:search",
     ("/api/find/watch", "post"): "link:search",
+    ("/api/find/playlist", "post"): "link:search",
     ("/api/action", "post"): "room:write",
     ("/api/pool", "post"): "room:write",
     ("/api/share", "post"): "room:write",
@@ -480,7 +483,11 @@ SCHEMAS = {
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "start", "stop", "install", "tv_on", "tv_off"]}}},
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "stop", "install",
+                                          "tv_on", "tv_off"]},
+        "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
+        "name": {"type": "string", "maxLength": 80},
+        "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
@@ -531,6 +538,8 @@ SCHEMAS = {
         "api_key": {"type": "string", "maxLength": 128}}},
     "FindSuggest": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 100}, "online": {"type": "boolean"}}},
+    "FindPlaylist": {"type": "object", "required": ["text"], "properties": {
+        "text": {"type": "string", "minLength": 1, "maxLength": 262144}, "name": {"type": "string", "maxLength": 255}}},
     "FindWatch": {"type": "object", "required": ["q"], "properties": {
         "q": {"type": "string", "minLength": 1, "maxLength": 200}, "kind": {"type": "string", "maxLength": 16}}},
     "MagnetSearch": {"type": "object", "required": ["q"], "properties": {

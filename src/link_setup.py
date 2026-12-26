@@ -100,6 +100,10 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
     if peer is True and os.environ.get("SMOOTHCAST_LINK_SANDBOX"):
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
     with _LOCK:
+        if peer is True:
+            missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
+            if missing:
+                return False, missing
         ok, message = link_provision.install(peer=True) if peer is True else link_provision.install()
         if not ok:
             return False, message

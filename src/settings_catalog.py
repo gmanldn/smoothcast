@@ -122,6 +122,7 @@ SETTING_WHY: dict[str, str] = {
     "burn_subs": "your TV cannot show separate captions.",
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
     "autonext": "you want an evening to run on without picking the next film.",
+    "skip_intro_auto": "you watch a series back to back and never want to press Skip intro.",
     "loop": "you want one film or song to repeat, such as background video.",
     "loop_all": "you want the whole queue to start again when it ends.",
     "auto_shutdown": "SmoothCast should close itself once the last film ends.",
@@ -483,6 +484,14 @@ HOST_CONTROLS: dict[str, HostControl] = {
         "description": "Advance to the next item without another click.",
         "kind": "boolean", "default": False,
         "apply_timing": "Applies when the current item finishes.",
+    },
+    "skip_intro_auto": {
+        "group": "Queue behaviour",
+        "title": "Skip intros automatically",
+        "description": "When a file's chapters name an intro or recap, jump past it after a moment "
+                       "instead of only showing the Skip button. Needs the room open on one device.",
+        "kind": "boolean", "web_only": True, "default": False,
+        "apply_timing": "Applies from the next intro.",
     },
     "loop": {
         "group": "Queue behaviour",
