@@ -19,18 +19,6 @@ def test_single_counts_read_as_singular():
         assert plural not in JS
 
 
-def test_magnet_results_and_manual_sites_are_separate_and_status_visible():
-    import portal
-    import portal_page_css
-    html = portal._HTML
-    assert html.index('id="magnetLiveSummary"') < html.index('id="magnetResults"')
-    assert html.index('id="magnetResults"') < html.index('id="magnetManualSearches"')
-    assert "Manual website searches" in html
-    assert "#magnetResultsPanel #magnetLiveSummary{" in portal_page_css.CSS
-    assert "function updateProgressRows(payload,current)" in JS
-    assert "if(rows.size+progressRows.size>=magnetResultLimit)continue;" in JS
-
-
 def test_magnet_section_owns_only_torrent_rows_and_metadata_is_a_sibling():
     import portal
     html = portal._HTML.split('id="magnetResultsPanel"', 1)[1].split("</section>", 1)[0]

@@ -1,17 +1,17 @@
 # Public media discovery sources
 
-Reviewed 2026-12-05. This registry separates title search from BitTorrent peer discovery. A public listing is not a licence or proof of working downloads. Do not automatically import arbitrary indexes or tracker URLs into the trusted fetch path.
+Reviewed 2026-12-05; revised 2026-12-26. Owner decision 26 December 2026 (#9462): SmoothCast ships no torrent source of its own. Magnet results come only from the Stremio-protocol addons the host installs ([magnet discovery](MAGNET_DISCOVERY.md)), so the two built-in adapters below were removed. The table is kept as a record of what was reviewed. A public listing is not a licence or proof of working downloads.
 
 | Source | Discovery interface | Status |
 | --- | --- | --- |
-| Internet Archive | https://archive.org/advancedsearch.php and canonical item torrent metadata | Shipped. Explicit recognised licence URL, bounded results, authenticated infohash and safe media selection. Public-domain/CC books are additionally offered as copy-only discovery rows from the reviewed texts catalogue (#7985): lending-restricted items are excluded and documents never enter the queue or playback. |
-| WebTorrent | https://webtorrent.io/free-torrents; upstream https://github.com/webtorrent/webtorrent/blob/master/docs/free-torrents.md | Shipped pinned Blender film titles and hashes. Include all four films. The WIRED compilation is excluded: different licences and multi-track semantics need separate support. |
+| Internet Archive | https://archive.org/advancedsearch.php and canonical item torrent metadata | Removed 26 December 2026 (was shipped as a built-in adapter). |
+| WebTorrent | https://webtorrent.io/free-torrents | Removed 26 December 2026 (was shipped as four pinned Blender film hashes). |
 | Public Domain Torrents | https://www.publicdomaintorrents.info/nshowcat.html?category=ALL | Candidate. The catalogue was reachable, but a linked HTTPS download endpoint could not be verified. Rights claims vary by jurisdiction. Require qualified fetch, explicit rights provenance, and actual torrent fixture before enabling. |
 | Wikimedia Commons | https://commons.wikimedia.org/wiki/Commons:Video | Candidate for direct media acquisition, not a magnet index. Require fixed-origin MediaWiki API search, per-file licence and verified download origin. |
 | Openverse | https://api.openverse.org/v1/ | Candidate for licensed audio discovery. External media hosts must be individually qualified; do not fetch arbitrary returned URLs. |
 | Academic Torrents | https://dev.academictorrents.com/docs/searching.html | Documented RSS/infohash interface, primarily research datasets; not enabled for the media queue. |
 
-Peer discovery is separate: bundled announce defaults and managed tracker book in magnet_sources.py and tracker_book.py. Trackers learn the requesting IP and selected infohash; they cannot perform arbitrary title searches.
+Peer discovery is separate: the owner's own announce trackers (magnet_sources.py, tracker_book.py), then any trackers an addon's stream names for its torrent. Trackers learn the requesting IP and selected infohash; they cannot perform arbitrary title searches.
 
 ## Acceptance for a new adapter
 

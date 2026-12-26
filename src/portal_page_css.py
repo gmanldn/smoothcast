@@ -132,9 +132,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #youtubeResults .queue-actions button,#findPanel #magnetResults .queue-actions button{width:auto;min-height:44px;white-space:nowrap}
 @media(max-width:520px){#findPanel #youtubeResults .queue-item,#findPanel #magnetResults .queue-item{flex-wrap:wrap}#findPanel #youtubeResults .queue-actions,#findPanel #magnetResults .queue-actions{width:100%}}
 #magnetResultsPanel #magnetLiveSummary{margin:var(--sc-space-xs) 0;color:var(--text);font-variant-numeric:tabular-nums}
-#magnetResultsPanel #magnetLiveSummary:empty,#magnetManualSearches:not(:has(a)),#findOnlineOffers:not(:has(a)):not(:has(#findOnlineSummary:not(:empty))),#findOnlineSummary:empty{display:none}
-#findPanel #magnetManualSearches{margin:var(--sc-space-sm) 0}
-#findPanel #magnetManualSearches>summary{cursor:pointer;min-height:44px;align-content:center}
+#magnetResultsPanel #magnetLiveSummary:empty,#findOnlineOffers:not(:has(a)):not(:has(#findOnlineSummary:not(:empty))),#findOnlineSummary:empty{display:none}
 #findPanel .find-list .find-group{grid-column:1/-1;list-style:none}#findPanel .find-list .find-group .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel #magnetResults .find-group .find-list,#findPanel #magnetResults .find-season .find-list{grid-template-columns:minmax(0,1fr);gap:0}#findPanel #magnetResults .queue-item>div:first-child{flex:1 1 0}#findPanel #magnetResults .queue-item strong{display:block;overflow-wrap:break-word}#findPanel #magnetResults .queue-item .muted{overflow-wrap:anywhere}#findPanel #magnetResults .queue-item .queue-actions{max-width:100%}@media(max-width:520px){#findPanel #magnetResults .queue-item>div:first-child{flex-basis:100%}#findPanel #magnetResults .queue-actions{flex-wrap:wrap}}#findPanel .find-list .find-group-head{cursor:pointer;min-height:40px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:700;font-size:.9rem;letter-spacing:.02em;color:var(--muted)}#magnetResultsPanel .find-kind{position:relative;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;margin:var(--sc-space-sm) 0}#magnetResultsPanel .find-kind-chip{min-height:40px;border-radius:var(--sc-radius-pill)}#magnetResultsPanel .find-kind-menu{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm)}#magnetResultsPanel .find-kind-menu[hidden],#magnetResultsPanel .find-kind[hidden]{display:none}#magnetResultsPanel .find-kind-menu button[aria-pressed=true]{font-weight:700}#findPanel .find-bar{position:sticky;bottom:0;z-index:5;display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);align-items:center;padding:var(--sc-space-sm);background:var(--card,Canvas);border-top:1px solid var(--muted)}#findPanel .find-bar[hidden]{display:none}#findPanel .find-pick{order:-1}#findPanel .find-pick,#findPanel .find-pick-all{margin:0 var(--sc-space-sm) 0 0;width:20px;flex:0 0 20px;min-width:20px;min-height:20px}#findPanel .find-list .find-season{list-style:none}#findPanel .find-list .find-season .find-list{display:grid;gap:var(--sc-space-sm);padding:0;margin:0}#findPanel .find-list .find-season-head{cursor:pointer;min-height:36px;display:flex;align-items:center;margin:var(--sc-space-sm) 0 0;font-weight:600;font-size:.85rem;color:var(--muted)}
 /* Compact Find work and acquisition lists, not the generic card grid (issue 8572). */
 #findPanel .find-work-catalogue{border:1px solid var(--line);border-radius:var(--sc-radius-sm);margin:var(--sc-space-sm) 0;min-width:0}
@@ -155,7 +153,7 @@ main{max-width:none;padding:clamp(var(--sc-space-md),3vw,28px)}
 #findPanel #magnetResults .queue-item>div:first-child .muted{display:inline;font-size:.8rem;line-height:1.3}
 #findPanel #magnetResults .queue-item>div:first-child>a:not([hidden]){font-size:.8rem;margin-inline-start:.5em;overflow-wrap:anywhere}
 @media(max-width:520px){#findPanel .find-work-group>.find-group-head,#findPanel .find-work-details>summary,#findPanel #magnetResults .find-group-head,#findPanel #magnetResults .find-season-head{min-height:40px}#findPanel #magnetResults .queue-item>div:first-child>a:not([hidden]){display:inline-block;min-height:24px}}
-#findPanel #magnetManualSearches .find-watch,#findPanel #findOnlineOffers .find-watch,#findPanel .find-work-details .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#findPanel #magnetManualSearches .find-watch:empty,#findPanel #findOnlineOffers .find-watch:empty,#findPanel .find-work-details .find-watch:empty{display:none}#findPanel #magnetManualSearches .find-watch-chip,#findPanel #findOnlineOffers .find-watch-chip,#findPanel .find-work-details .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
+#findPanel #findOnlineOffers .find-watch,#findPanel .find-work-details .find-watch{display:flex;flex-wrap:wrap;gap:var(--sc-space-sm);margin:var(--sc-space-sm) 0}#findPanel #findOnlineOffers .find-watch:empty,#findPanel .find-work-details .find-watch:empty{display:none}#findPanel #findOnlineOffers .find-watch-chip,#findPanel .find-work-details .find-watch-chip{display:inline-flex;align-items:center;min-height:40px;padding:0 var(--sc-space-md);border-radius:var(--sc-radius-pill);border:1px solid var(--line,currentColor);font-size:.85rem;text-decoration:none;color:inherit}
 #findPanel .find-availability{font-weight:650}
 #findPanel #youtubeResultsPanel{box-shadow:none;margin-top:var(--sc-space-md)}
 /* One compact line per video at every width: thumbnail, two-line title, channel and time, action (issue 9363). */
@@ -452,39 +450,13 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel .tracker-manager .tracker-row{padding:2px var(--sc-space-sm);border-width:0 0 1px;border-radius:0;min-height:36px;font-size:.84rem}
 #magnetSettingsPanel .tracker-manager .tracker-row-actions button{min-height:28px;padding:2px 10px;font-size:.78rem}
 #magnetSettingsPanel .tracker-manager #magnetSettingTrackers{min-height:14rem;font:0.84rem/1.45 ui-monospace,monospace;white-space:pre;overflow:auto}
-#magnetSettingsPanel .magnet-guide ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--sc-space-xs) var(--sc-space-md)}
-#magnetSettingsPanel .magnet-guide li{display:grid;gap:2px;align-content:start;padding:var(--sc-space-xs) 0;border-top:1px solid var(--line);font-size:.84rem;line-height:1.35}
-#magnetSettingsPanel .magnet-guide li span{color:var(--muted)}
-#magnetSettingsPanel .magnet-guide button{justify-self:start;min-height:44px;padding:2px 10px;font-size:.84rem;font-weight:650}
-#magnetSettingsPanel .torznab-manager{padding:var(--sc-space-sm) var(--sc-space-md);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
-#magnetSettingsPanel .torznab-manager h5{margin:0}
-#magnetSettingsPanel .torznab-manager #torznabRows:empty{display:none}
-#magnetSettingsPanel .torznab-manager .torznab-row{align-items:flex-start;padding:var(--sc-space-xs) 0}
-#magnetSettingsPanel .torznab-name{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
-#magnetSettingsPanel .torznab-name [data-on="true"]{color:var(--ok)}
-#magnetSettingsPanel .torznab-test{flex:1 0 100%;margin:0}
-#magnetSettingsPanel .torznab-test[data-ok="true"]{color:var(--ok)}
-#magnetSettingsPanel .torznab-test[data-ok="false"]{color:var(--danger)}
-#magnetSettingsPanel .torznab-rotate{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:var(--sc-space-xs);align-items:center}
-#magnetSettingsPanel .torznab-rotate input{flex:1 1 14rem;min-width:0}
-#magnetSettingsPanel .torznab-paste{display:grid;gap:var(--sc-space-xs);margin-bottom:var(--sc-space-sm)}
-#magnetSettingsPanel .torznab-paste input{width:100%;max-width:none;box-sizing:border-box}
-#magnetSettingsPanel .torznab-manager small.field-hint{font-size:.78rem}
-#magnetSettingsPanel #torznabPasteNote[data-ok="true"]{color:var(--ok)}
-#magnetSettingsPanel #torznabPasteNote[data-ok="false"]{color:var(--danger)}
-#magnetSettingsPanel .torznab-facts{font-size:.84rem;line-height:1.45}
-#magnetSettingsPanel [id^="magnetGuide"]{scroll-margin-top:6rem}
-#magnetSettingsPanel [id^="magnetGuide"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #magnetSettingsPanel .tracker-manager .tracker-problems{margin:0;padding-left:1.1rem;color:var(--danger);font-size:.84rem;overflow-wrap:anywhere}
 #magnetSettingsPanel .tracker-manager .tracker-problems:empty{display:none}
 #magnetSettingsPanel .tracker-manager .tracker-measure{flex:0 1 auto;text-align:right}
 #magnetSettingsPanel .tracker-manager .tracker-measure[data-health="returning"]{color:var(--ok)}
 #magnetSettingsPanel .tracker-manager .tracker-measure[data-health="silent"]{color:var(--danger)}
 #magnetSettingsPanel .magnet-ticks{gap:0;min-width:0}
-#magnetSettingsPanel .magnet-ticks-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));column-gap:var(--sc-space-xl)}
 #magnetSettingsPanel .magnet-ticks li{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--sc-space-sm);border-bottom:var(--hair)}
-#magnetSettingsPanel .host-setting.magnet-link-field{grid-template-columns:minmax(0,1fr)}
-#magnetSettingsPanel .host-setting.magnet-link-field>input{grid-column:1;grid-row:auto;justify-self:stretch}
 #magnetSettingsPanel .tracker-heading h6{margin:0;font-size:.88rem}
 #magnetSettingsPanel .magnet-ticks label{display:flex;flex:1 1 220px;align-items:center;gap:var(--sc-space-md);min-width:0;min-height:44px;margin:0;padding:0}
 #magnetSettingsPanel .magnet-ticks .tracker-row-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--sc-space-sm)}
@@ -498,7 +470,6 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 #magnetSettingsPanel fieldset.host-setting>legend+*{clear:both}
 .tracker-manager details{min-width:0}
 .tracker-manager details>summary{cursor:pointer;padding:6px 0}
-#magnetManagedRows{max-height:320px;overflow:auto;overscroll-behavior:contain}
 #magnetTrackerRows{max-height:420px;overflow:auto;overscroll-behavior:contain;grid-auto-rows:max-content}
 @media(max-width:760px){.tracker-row-actions button{min-height:44px;min-width:44px}}
 .host-setting select{width:100%;min-height:40px}
@@ -849,10 +820,6 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #hostSettingsControls>section>section>h5{margin:0 0 var(--sc-space-sm)}
 #hostSettingsControls .host-setting-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));align-items:stretch}
 #hostSettingsControls .host-setting{min-height:44px}
-#magnetSettingsPanel #magnetListRows .host-setting{display:grid;grid-template-columns:20px minmax(0,1fr);gap:1px var(--sc-space-md);align-items:center;padding:7px 0;border-top:var(--hair);min-height:44px}
-#magnetSettingsPanel #magnetListRows .host-setting>input{grid-column:1;grid-row:1/3;width:20px;height:20px;min-height:20px;margin:0;padding:0;accent-color:var(--accent)}
-#magnetSettingsPanel #magnetListRows .host-setting>span:nth-of-type(1){grid-column:2;font-size:.88rem;font-weight:650;line-height:1.3;text-transform:capitalize}
-#magnetSettingsPanel #magnetListRows .host-setting>.field-hint{grid-column:2;font-size:.74rem;color:var(--dim);line-height:1.35}
 #hostSettingsControls .host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) minmax(0,170px)}
 #queuePanel #uploadCard #videoFile::file-selector-button{display:none}
 #queuePanel #uploadCard #videoFile{padding:10px var(--sc-space-md);cursor:pointer}

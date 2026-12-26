@@ -6,7 +6,9 @@ No network and no threads here: the caller supplies the ``fetch`` callable.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import re
 import threading
 import time
 from concurrent.futures import Future
@@ -15,7 +17,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from magnet_catalogue import identity
 import task_runtime
 from store import replace_bytes
 
@@ -26,6 +27,17 @@ PEER_TTL = 900.0
 MAX_DISK_ENTRIES = 256
 DISK_SUFFIX = ".info"
 
+
+
+def identity(value: object) -> bytes | None:
+    """Canonical v1 identity only; never accept a raw URI or tracker parameters."""
+    if not isinstance(value, str):
+        return None
+    if re.fullmatch(r"[0-9a-fA-F]{40}", value):
+        return bytes.fromhex(value)
+    if re.fullmatch(r"[a-zA-Z2-7]{32}", value):
+        return base64.b32decode(value.upper())
+    return None
 
 @dataclass(frozen=True)
 class PeerAuth:

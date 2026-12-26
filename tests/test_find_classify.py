@@ -84,7 +84,6 @@ def test_identified_work_does_not_invent_an_edition_or_resolve_kind_ambiguity():
 
 @pytest.mark.parametrize("status", [429, 502, 503, 504])
 def test_catalogue_outage_returns_independent_work_not_false_no_match(status, monkeypatch):
-    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
@@ -97,7 +96,6 @@ def test_catalogue_outage_returns_independent_work_not_false_no_match(status, mo
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
 def test_catalogue_outage_does_not_mask_admission_or_unknown_identity(status, monkeypatch):
-    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise la.LinkError(status, "fixture failure")
 
@@ -190,7 +188,7 @@ def test_recognised_work_browser_helpers_keep_categories_independent():
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     start = JS.index("  function showWorks(works,coverage=null){")
-    end = JS.index("  function catalogueId(result){", start)
+    end = JS.index("  function boundedMagnetRows(response){", start)
     harness = r"""
 const assert=require("node:assert/strict");
 class Element {
@@ -415,29 +413,6 @@ def test_duplicate_identity_only_adds_matching_catalogue_link():
     assert len(works) == 1
     assert works[0]["catalogue_url"].endswith("/id123")
 
-
-def test_reviewed_publisher_match_settles_kind_only_without_other_signal():
-    import link_acquisition as la
-    title, _, digest = la._WEBTORRENT_FILMS[2]
-    rows = [{"id": digest, "title": title, "kind": "film"}]
-
-    def classified(query, kind=None, lookup=None, results=rows):
-        return la.magnet_search_response(results, query, kind, lookup or (lambda name: []))
-
-    payload = classified(title.upper())
-    assert payload["classification"] == {
-        "kind": "film", "confidence": 0.85, "reason": "exact title match in reviewed catalogue"}
-    assert "work" not in payload and "works" not in payload
-    # Unreviewed uploads and partial titles are not identity evidence.
-    assert classified(title, results=[{**rows[0], "id": "a" * 40}])["classification"]["kind"] == "unknown"
-    assert classified(title + " trailer")["classification"]["kind"] == "unknown"
-    # Overrides, ambiguity and metadata identity keep priority.
-    assert classified(title, "music")["classification"]["kind"] == "music"
-    ambiguous = classified(title, lookup=lambda name: [
-        {"kind": "series", "title": title}, {"kind": "music", "title": title}])
-    assert ambiguous["classification"]["kind"] == "unknown"
-    series = classified(title, lookup=lambda name: [{"kind": "series", "title": title}])
-    assert series["classification"]["kind"] == "show"
 
 @pytest.mark.parametrize("patch,expected", [
     ({}, "Will Ferrell"),

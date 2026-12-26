@@ -46,7 +46,6 @@ packaging = [
 [project.scripts]
 smoothcast = "cli:main"
 sc = "cli:main"
-smoothcast-torznab = "torznab_admin:main"
 
 [project.gui-scripts]
 smoothcast-gui = "cli:main"
@@ -372,11 +371,6 @@ py-modules = [
     "low_end_policy",
     "lyrics_sync",
     "magnet_cache",
-    "magnet_catalogue",
-    "magnet_harvest",
-    "magnet_index_migration",
-    "magnet_provider_defs",
-    "magnet_settings_guide",
     "magnet_settings_view",
     "magnet_sources",
     "magnet_tracker_box",
@@ -664,7 +658,6 @@ py-modules = [
     "process_priority",
     "progress_model",
     "pseudo_locale",
-    "publisher_manifest",
     "pwa_manifest",
     "pwa_offline",
     "pychromecast_backend",
@@ -841,16 +834,7 @@ py-modules = [
     "torrent_intake",
     "torrent_metadata_cache",
     "torrent_requests",
-    "torrent_search_links",
-    "torrent_search_links_view",
     "torrent_swarm_sim",
-    "torznab_admin",
-    "torznab_caps",
-    "torznab_enrollment",
-    "torznab_search",
-    "torznab_settings",
-    "torznab_settings_view",
-    "torznab_transport",
     "track_choices",
     "tracker_book",
     "tracker_probe",

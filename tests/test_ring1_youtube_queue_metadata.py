@@ -195,7 +195,7 @@ def test_extractor_failure_uses_exact_oembed_without_trusting_html(monkeypatch):
     provider = object.__new__(links.CommandProvider)
     provider.launcher = "/fixture/isolator"
     provider.tools = {"youtube": "/fixture/yt-dlp"}
-    provider.archive_curl = "/fixture/curl"
+    provider.search_curl = "/fixture/curl"
     monkeypatch.setattr(provider, "_read_only_verified", lambda name, executable: True)
     def unavailable(*args, **kwargs):
         raise links.LinkError(502, "extractor unavailable")
@@ -209,7 +209,7 @@ def test_extractor_failure_uses_exact_oembed_without_trusting_html(monkeypatch):
         seen.append(url)
         return json.dumps(response).encode()
 
-    monkeypatch.setattr(links, "_archive_fetch", fetch)
+    monkeypatch.setattr(links, "_https_fetch", fetch)
     assert provider.youtube_metadata(VIDEO, lambda: False) == {
         "id": VIDEO, "title": "Public title", "channel": "Public channel", "duration": None}
     assert seen == ["https://www.youtube.com/oembed?format=json&url="
