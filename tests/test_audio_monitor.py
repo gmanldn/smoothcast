@@ -28,19 +28,29 @@ class AudioMonitorAudioSelectionTests(unittest.TestCase):
     def test_stop_cancels_and_joins_the_owned_sampler(self):
         from task_runtime import Runtime
 
-        monitor = AudioMonitor()
-        runtime = Runtime()
-        with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
-             mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
-            popen.return_value.poll.return_value = None
-            monitor.start("unused.mkv", [])
-            thread, scope = monitor._thread, monitor._scope
-            self.assertIsNotNone(thread)
-            self.assertIsNotNone(scope)
-            monitor.stop()
-            self.assertTrue(scope.cancelled)
-            self.assertFalse(thread.is_alive())
-        self.assertTrue(runtime.shutdown())
+        # On Windows stop() first tree-kills through taskkill, which needs the real
+        # subprocess.Popen that this test replaces; stand in for it on every platform.
+        for tree_killed in (True, False):
+            with self.subTest(tree_killed=tree_killed):
+                monitor = AudioMonitor()
+                runtime = Runtime()
+                with mock.patch.object(audio_monitor.subprocess, "Popen") as popen, \
+                     mock.patch.object(audio_monitor.task_runtime, "shared", return_value=runtime):
+                    child = popen.return_value
+                    child.poll.return_value = None
+                    monitor.start("unused.mkv", [])
+                    thread, scope = monitor._thread, monitor._scope
+                    self.assertIsNotNone(thread)
+                    self.assertIsNotNone(scope)
+                    # After start(), which installs the real one on Windows.
+                    kill_tree = monitor._kill_tree = mock.Mock(return_value=tree_killed)
+                    monitor.stop()
+                    self.assertTrue(scope.cancelled)
+                    self.assertFalse(thread.is_alive())
+                    kill_tree.assert_called_once_with(child.pid)
+                    self.assertEqual(child.terminate.call_count, 0 if tree_killed else 1)
+                    child.wait.assert_called_once_with(timeout=2)
+                self.assertTrue(runtime.shutdown())
 
 
 class AudioMonitorPairingTests(unittest.TestCase):
