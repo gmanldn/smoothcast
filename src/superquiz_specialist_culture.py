@@ -10,7 +10,7 @@ What do the letters AI stand for in computing?|Artificial intelligence|Automated
 What is a computer program that holds a text conversation with people called?|Chatbot|Compiler|Spreadsheet|Firewall
 Which British mathematician proposed the imitation game as a test of machine intelligence?|Alan Turing|Charles Babbage|George Boole|Isaac Newton
 Which IBM computer beat world chess champion Garry Kasparov in a 1997 match?|Deep Blue|Watson|Colossus|ENIAC
-Which DeepMind program beat Go player Lee Sedol in 2016?|AlphaGo|AlphaFold|Deep Blue|Stockfish
+Which DeepMind program beat Lee Sedol at an ancient board game in 2016?|AlphaGo|AlphaFold|Deep Blue|Stockfish
 What is the name for the field in which computers get better at a task from examples rather than hand-written rules?|Machine learning|Cloud computing|Desktop publishing|Version control
 What is the collection of examples used to teach a model called?|Training data|Source code|Boot sector|Metadata cache
 Which kind of computing model is loosely inspired by connected brain cells?|Neural network|Relational database|Linked list|File system
@@ -55,11 +55,11 @@ What is it called when a model trained on one task is reused as the starting poi
 Who introduced the perceptron in the late 1950s?|Frank Rosenblatt|Marvin Minsky|Herbert Simon|Allen Newell
 Which two researchers wrote a 1969 book setting out the limits of single-layer networks?|Minsky and Papert|Newell and Simon|McCulloch and Pitts|Rumelhart and McClelland
 Which logical function can a single-layer network not compute?|XOR|AND|OR|NAND
-Which algorithm passes error gradients backwards through a network?|Backpropagation|Expectation maximisation|Viterbi|Quicksort
+Which algorithm applies the chain rule layer by layer to find the gradients used to train a neural network?|Backpropagation|Expectation maximisation|Viterbi|Quicksort
 Which deep network won the ImageNet competition by a wide margin in 2012?|AlexNet|LeNet|ResNet|VGG
 Which recurrent architecture did Hochreiter and Schmidhuber introduce in 1997?|Long short-term memory|Gated recurrent unit|Echo state network|Boltzmann machine
-Which kind of model pits a generator against a discriminator?|Generative adversarial network|Variational autoencoder|Diffusion model|Markov model
-Who led the 2014 paper that introduced generative adversarial networks?|Ian Goodfellow|Andrew Ng|Yann LeCun|Demis Hassabis
+Which kind of model trains two networks in competition, one producing fakes and the other judging them?|Generative adversarial network|Variational autoencoder|Diffusion model|Markov model
+Which researcher, then a doctoral student in Montreal, is credited with inventing GANs in 2014?|Ian Goodfellow|Andrew Ng|Yann LeCun|Demis Hassabis
 Researchers at which company wrote the 2017 paper that introduced the transformer architecture?|Google|IBM|Microsoft|Facebook
 What problem arises when error signals shrink towards zero as they travel back through many layers?|Vanishing gradient|Exploding gradient|Mode collapse|Data leakage
 Which regularisation technique randomly switches off units during training?|Dropout|Early stopping|Weight sharing|Data augmentation
@@ -69,11 +69,11 @@ Which scientist's 1982 recurrent memory network now carries his name?|John Hopfi
 Who wrote a pioneering self-learning checkers program at IBM and popularised the term machine learning?|Arthur Samuel|Christopher Strachey|Claude Shannon|Donald Michie
 Which expert system of the 1970s advised on bacterial blood infections?|MYCIN|DENDRAL|XCON|PROSPECTOR
 Which mobile robot built at SRI in the late 1960s reasoned about its own actions?|Shakey|Unimate|ASIMO|Elektro
-Which program by Gerald Tesauro learned to play backgammon at expert level?|TD-Gammon|Chinook|Logistello|Deep Blue
+Which checkers program from the University of Alberta won a world man-versus-machine title in 1994?|Chinook|TD-Gammon|Logistello|Deep Blue
 Who introduced Q-learning in a 1989 doctoral thesis?|Chris Watkins|Richard Bellman|Richard Sutton|David Silver
 Which measure is the share of items flagged as positive that really are positive?|Precision|Recall|Specificity|Accuracy
 Which measure is the share of actual positives that a classifier finds?|Recall|Precision|Specificity|Prevalence
-Which DeepMind system made a breakthrough in predicting protein structures?|AlphaFold|AlphaZero|AlphaStar|WaveNet
+Which program written at Stanford from the 1960s inferred molecular structures from mass spectrometry data?|DENDRAL|MYCIN|XCON|PROSPECTOR
 # Languages:easy
 What is the official language of Austria?|German|Dutch|Hungarian|Czech
 In which language does "bonjour" mean good day?|French|Italian|German|Dutch
@@ -100,7 +100,7 @@ Which language, along with English, is official throughout Canada at federal lev
 # Languages:medium
 Who created the constructed language Esperanto?|L. L. Zamenhof|J. R. R. Tolkien|Johann Schleyer|Otto Jespersen
 What is the main official language of Iran?|Persian|Arabic|Turkish|Kurdish
-In which country is Amharic the government's working language?|Ethiopia|Kenya|Sudan|Somalia
+In which country has Amharic long been the main working language of the federal government?|Ethiopia|Kenya|Sudan|Somalia
 From which European language did Afrikaans mainly develop?|Dutch|German|English|Portuguese
 What is the name of the Korean alphabet?|Hangul|Hiragana|Kanji|Pinyin
 Which Japanese script uses characters borrowed from Chinese?|Kanji|Hiragana|Katakana|Romaji
@@ -123,7 +123,7 @@ What is the unstressed central vowel heard at the start of "about" called?|Schwa
 # Languages:hard
 Who deciphered Egyptian hieroglyphs, announcing the breakthrough in 1822?|Jean-François Champollion|Thomas Young|Henry Rawlinson|Michael Ventris
 Which language of ancient Italy, written in an alphabet adapted from Greek, is still only partly understood?|Etruscan|Latin|Sanskrit|Gothic
-Which sound law describes consonant shifts that set Germanic languages apart?|Grimm's law|Verner's law|Grassmann's law|Zipf's law
+Which sound law describes consonant shifts that set Germanic languages apart?|Grimm's law|Lachmann's law|Grassmann's law|Zipf's law
 In which grammatical case system is the subject of an intransitive verb treated like a transitive object?|Ergative-absolutive|Nominative-accusative|Tripartite|Direct-inverse
 What kind of language builds words by stringing together clearly separable affixes, as Turkish does?|Agglutinative|Isolating|Fusional|Polysynthetic
 What is a simplified contact language that nobody speaks natively called?|Pidgin|Creole|Dialect|Sociolect
@@ -202,7 +202,7 @@ Which film was the first to win the Academy Award for Best Picture?|Wings|Cimarr
 Who was the first woman to win the Academy Award for Best Director?|Kathryn Bigelow|Jane Campion|Sofia Coppola|Lina Wertmüller
 Which editing technique cuts abruptly forward within a single shot's action?|Jump cut|Match cut|Cross-cut|Dissolve
 What is the French term for the arrangement of everything placed in front of the camera?|Mise-en-scène|Montage|Cinéma vérité|Auteur
-Which plot device, named by Hitchcock, drives the story though its nature barely matters?|MacGuffin|Red herring|Deus ex machina|Chekhov's gun
+Which plot device, popularised by Hitchcock, drives the story though its nature barely matters?|MacGuffin|Red herring|Deus ex machina|Chekhov's gun
 Which combined camera move creates the dizzying effect seen in Vertigo?|Dolly zoom|Whip pan|Dutch angle|Crane shot
 Who edited Raging Bull and became Martin Scorsese's long-term editor?|Thelma Schoonmaker|Dede Allen|Verna Fields|Anne V. Coates
 Who directed the western Once Upon a Time in the West (1968)?|Sergio Leone|Sam Peckinpah|Sergio Corbucci|Howard Hawks
@@ -266,7 +266,7 @@ Who wrote The Singing Detective?|Dennis Potter|Alan Bleasdale|Jack Rosenthal|Ala
 Who wrote the drama Boys from the Blackstuff?|Alan Bleasdale|Dennis Potter|Jimmy McGovern|Willy Russell
 Which 1966 BBC television play by Ken Loach highlighted homelessness?|Cathy Come Home|Up the Junction|The War Game|Kes
 Who created the American anthology series The Twilight Zone?|Rod Serling|Gene Roddenberry|Ray Bradbury|Leslie Stevens
-Who created Star Trek?|Gene Roddenberry|Rod Serling|Irwin Allen|Glen A. Larson
+Who wrote the BBC serial The Quatermass Experiment?|Nigel Kneale|Terry Nation|Sydney Newman|Troy Kennedy Martin
 Which pair created Fawlty Towers?|John Cleese and Connie Booth|Galton and Simpson|Croft and Perry|Clement and La Frenais
 Which writing pair created Steptoe and Son?|Galton and Simpson|Clement and La Frenais|Croft and Perry|Esmonde and Larbey
 Who composed the original Doctor Who theme realised by Delia Derbyshire?|Ron Grainer|Dudley Simpson|Barry Gray|Laurie Johnson
@@ -278,7 +278,7 @@ Which astronomer presented the 1980 series Cosmos?|Carl Sagan|Patrick Moore|Fred
 Which long-running BBC astronomy programme did Patrick Moore present from 1957?|The Sky at Night|Horizon|Tomorrow's World|Equinox
 Which Danish crime drama follows detective Sarah Lund?|The Killing|The Bridge|Borgen|Wallander
 Which colour television standard was adopted for UK broadcasting in the 1960s?|PAL|NTSC|SECAM|MAC
-Which British commercial network began broadcasting in 1955?|ITV|BBC Two|Channel 4|Sky One
+Who wrote the BBC nuclear war drama Threads (1984)?|Barry Hines|Alan Bleasdale|Dennis Potter|Troy Kennedy Martin
 In which year did Channel 4 begin broadcasting?|1982|1975|1989|1967
 Which American sketch comedy show, made in New York since 1975, has a different guest host each week?|Saturday Night Live|The Ed Sullivan Show|Laugh-In|SCTV
 """
