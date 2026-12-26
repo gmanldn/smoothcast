@@ -179,6 +179,7 @@ UNMIGRATED_REASONS = {
     "streamer.py": "only HTTPConnection is a health probe of the fixed 127.0.0.1 HLS port (int); no user URL",
     "lan_entry_check.py": "installer probe of the one selected room: the URL must be a private RFC 1918 IPv4 literal (PRIVATE_NETWORKS, no names, no credentials, path or query), the entry name must resolve exclusively to that address, http.client follows no redirects (#3747)",
     "link_acquisition.py": "sandboxed worker with its own link_egress policy (#588)",
+    "native_youtube.py": "PyChromecast 13 lounge posts go to the fixed https YouTube URLs built into casttube, with a request timeout; no user-supplied URL (#9814)",
     "mesh_service.py": "inbound qualified-worker service on the trusted mesh; opens no outbound URL (audited #2890)",
 }
 # Fetch families the opener regex cannot see (no urlopen/HTTPConnection in the module) and the
