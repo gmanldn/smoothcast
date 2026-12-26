@@ -1,5 +1,4 @@
 """Reference decks: elements and capitals are original, well formed and playable offline (#9870)."""
-import collections
 
 import pytest
 
