@@ -73,7 +73,7 @@ Which checkers program from the University of Alberta won a world man-versus-mac
 Who introduced Q-learning in a 1989 doctoral thesis?|Chris Watkins|Richard Bellman|Richard Sutton|David Silver
 Which measure is the share of items flagged as positive that really are positive?|Precision|Recall|Specificity|Accuracy
 Which measure is the share of actual positives that a classifier finds?|Recall|Precision|Specificity|Prevalence
-Which early robot from the Stanford Research Institute combined vision, planning and movement?|Shakey|Unimate|ASIMO|Kismet
+Which program by Terry Winograd followed English commands in a simulated world of blocks?|SHRDLU|STUDENT|PARRY|ELIZA
 # Languages:easy
 What is the official language of Austria?|German|Dutch|Hungarian|Czech
 In which language does "bonjour" mean good day?|French|Italian|German|Dutch
@@ -266,7 +266,7 @@ Who wrote The Singing Detective?|Dennis Potter|Alan Bleasdale|Jack Rosenthal|Ala
 Who wrote the drama Boys from the Blackstuff?|Alan Bleasdale|Dennis Potter|Jimmy McGovern|Willy Russell
 Which 1966 BBC television play by Ken Loach highlighted homelessness?|Cathy Come Home|Up the Junction|The War Game|Kes
 Who created the American anthology series The Twilight Zone?|Rod Serling|Gene Roddenberry|Ray Bradbury|Leslie Stevens
-Which British public channel was set up to commission its programmes rather than make them itself?|Channel 4|BBC Two|ITV|Channel 5
+Which publicly owned British channel was set up to commission its programmes rather than make them itself?|Channel 4|BBC Two|ITV|Channel 5
 Which pair created Fawlty Towers?|John Cleese and Connie Booth|Galton and Simpson|Croft and Perry|Clement and La Frenais
 Which writing pair created Steptoe and Son?|Galton and Simpson|Clement and La Frenais|Croft and Perry|Esmonde and Larbey
 Who composed the original Doctor Who theme realised by Delia Derbyshire?|Ron Grainer|Dudley Simpson|Barry Gray|Laurie Johnson

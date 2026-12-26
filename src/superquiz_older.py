@@ -75,7 +75,7 @@ Who wrote the novel Tristram Shandy?|Laurence Sterne|Henry Fielding|Samuel Richa
 Who wrote The Magic Mountain?|Thomas Mann|Hermann Hesse|Franz Kafka|Robert Musil
 Who wrote the poem The Rime of the Ancient Mariner?|Samuel Taylor Coleridge|William Wordsworth|Lord Byron|John Keats
 Who wrote the novel Beloved?|Toni Morrison|Alice Walker|Maya Angelou|Zora Neale Hurston
-Which Spanish author wrote Don Quixote?|Miguel de Cervantes|Lope de Vega|Pedro Calderón de la Barca|Francisco de Quevedo
+Who wrote the Italian historical novel The Betrothed?|Alessandro Manzoni|Giovanni Verga|Italo Svevo|Ugo Foscolo
 Who wrote the Russian verse novel Eugene Onegin?|Alexander Pushkin|Mikhail Lermontov|Nikolai Gogol|Ivan Turgenev
 Which poetic form has nineteen lines and two repeating refrains?|Villanelle|Sestina|Rondeau|Ghazal
 Who wrote the novel Invisible Man, published in 1952?|Ralph Ellison|Richard Wright|James Baldwin|Langston Hughes
@@ -90,7 +90,7 @@ Which ancient people built the Colosseum?|Romans|Greeks|Persians|Phoenicians
 Which material gave its name to the age between the Stone Age and the Iron Age?|Bronze|Silver|Gold|Lead
 In which country did the Olympic Games begin in ancient times?|Greece|Italy|Egypt|Turkey
 What were the armoured mounted warriors of medieval Europe called?|Knights|Gladiators|Samurai|Legionaries
-Which wall did the Romans build across northern England?|Hadrian's Wall|Antonine Wall|Offa's Dyke|The Great Wall
+What were the Roman structures built to carry water into cities called?|Aqueducts|Viaducts|Forums|Basilicas
 Who sailed across the Atlantic in 1492 under the Spanish crown?|Christopher Columbus|Vasco da Gama|Ferdinand Magellan|John Cabot
 Which Egyptian king's tomb was found by Howard Carter in 1922?|Tutankhamun|Ramesses II|Akhenaten|Khufu
 Which French queen is associated with the phrase 'Let them eat cake'?|Marie Antoinette|Catherine de' Medici|Anne of Austria|Joséphine
@@ -243,7 +243,7 @@ How many stone make a hundredweight in the imperial system?|8|10|14|20
 Which instrument do you beat with sticks to keep rhythm?|Drum|Flute|Violin|Harp
 Which instrument is played by blowing and has holes covered by fingers, often taught in schools?|Recorder|Cello|Banjo|Timpani
 What is a person who sings called?|Singer|Conductor|Composer|Luthier
-Which wind instrument with a bag and drones is closely associated with Scotland?|Bagpipes|Oboe|Bassoon|Piccolo
+Which droning wind instrument is closely associated with Scotland?|Bagpipes|Oboe|Bassoon|Piccolo
 Which keyboard instrument sounds its notes through pipes and is often found in churches?|Organ|Harpsichord|Accordion|Celesta
 What is a group of singers performing together called?|Choir|Troupe|Panel|Squad
 Which family of instruments does the trumpet belong to?|Brass|Strings|Woodwind|Percussion
@@ -265,7 +265,7 @@ Which jazz trumpeter was nicknamed Satchmo?|Louis Armstrong|Dizzy Gillespie|Chet
 # Music:hard
 Which composer's Symphony No. 9 is known as From the New World?|Antonín Dvořák|Bedřich Smetana|Leoš Janáček|Gustav Mahler
 Who composed the symphonic suite Scheherazade?|Nikolai Rimsky-Korsakov|Alexander Borodin|Mily Balakirev|Mikhail Glinka
-Who composed the opera Peter Grimes?|Benjamin Britten|Michael Tippett|William Walton|Ralph Vaughan Williams
+Who composed the opera Peter Grimes?|Benjamin Britten|Gustav Holst|Arthur Bliss|Frederick Delius
 What is an Italian marking for gradually slowing down?|Ritardando|Accelerando|Staccato|Sforzando
 Which clef is also called the F clef?|Bass clef|Treble clef|Alto clef|Tenor clef
 Who composed the opera The Bartered Bride?|Bedřich Smetana|Antonín Dvořák|Leoš Janáček|Bohuslav Martinů
@@ -286,7 +286,7 @@ In which sport do competitors wear gloves and fight in a ring?|Boxing|Wrestling|
 Which sport is played on ice with a puck?|Ice hockey|Curling|Figure skating|Speed skating
 # Sports:medium
 How many players are on a rugby union team on the field?|15|13|11|16
-How many players does a netball team have on court?|7|5|6|9
+How many players does a netball team have on court?|7|8|6|11
 Which sport is played by riders on horseback using long mallets?|Polo|Croquet|Lacrosse|Hurling
 In tennis, what is a winning serve that the receiver fails to touch called?|Ace|Let|Fault|Lob
 In which country did sumo wrestling originate?|Japan|China|Mongolia|Korea

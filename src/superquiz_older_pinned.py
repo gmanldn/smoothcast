@@ -48,7 +48,7 @@ Which 1927 silent film by Fritz Lang depicts a divided futuristic city?|Metropol
 Which director made the 1960 Italian film L'Avventura?|Michelangelo Antonioni|Federico Fellini|Luchino Visconti|Pier Paolo Pasolini|Monica Vitti stars in it.
 Which director made the 1954 Italian film La Strada?|Federico Fellini|Vittorio De Sica|Roberto Rossellini|Luchino Visconti|Giulietta Masina plays Gelsomina.
 Who composed the score for Sergio Leone's The Good, the Bad and the Ugly?|Ennio Morricone|Nino Rota|Bernard Herrmann|Lalo Schifrin|Morricone worked with Leone on several westerns.
-Which director made the 1966 film Andrei Rublev?|Andrei Tarkovsky|Sergei Parajanov|Mikhail Kalatozov|Elem Klimov|It follows a medieval icon painter.
+Which director made the 1966 film Andrei Rublev?|Andrei Tarkovsky|Andrei Konchalovsky|Mikhail Kalatozov|Elem Klimov|It follows a medieval icon painter.
 Who directed the 1927 silent epic Napoléon?|Abel Gance|Marcel L'Herbier|Louis Feuillade|Jacques Feyder|Its finale uses three screens side by side.
 Which director made the 1963 film The Leopard?|Luchino Visconti|Vittorio De Sica|Roberto Rossellini|Francesco Rosi|Burt Lancaster plays a Sicilian prince.
 Who wrote the screenplay for Chinatown (1974)?|Robert Towne|William Goldman|Paul Schrader|Buck Henry|The script won an Academy Award.
@@ -146,7 +146,7 @@ Which animals use echolocation to navigate and hunt, alongside many bats?|Dolphi
 Which insect goes through a nymph stage rather than a pupa?|Grasshopper|Butterfly|Beetle|Housefly|Grasshoppers have incomplete metamorphosis.
 What is a male pig kept for breeding called?|Boar|Sow|Ram|Gander|A female that has had piglets is a sow.
 What is a young hare called?|Leveret|Kit|Joey|Fawn|Hares are born with fur and open eyes.
-How many chambers does a mammal's heart have?|Four|Two|Three|Five|Two atria and two ventricles.
+What is a female sheep called?|Ewe|Nanny|Doe|Mare|A male sheep is a ram.
 What is a male goose called?|Gander|Drake|Cob|Tom|A female is simply called a goose.
 What name is given to animals that are mainly active at night?|Nocturnal|Diurnal|Crepuscular|Aquatic|Diurnal animals are active by day.
 Which fish is noted for the male carrying the young in a pouch?|Seahorse|Clownfish|Salmon|Pufferfish|Females deposit eggs into the male's pouch.
@@ -374,7 +374,7 @@ Which component reduces friction between a rotating shaft and its support?|Beari
 What is the process of coating steel with zinc to resist corrosion called?|Galvanising|Anodising|Annealing|Tempering|Zinc corrodes in preference to steel.
 # Engineering:hard
 What is the ratio of stress to strain in the elastic region called?|Young's modulus|Poisson's ratio|Yield strength|Toughness|It measures stiffness.
-What is the local rise in stress around a hole or notch called?|Stress concentration|Strain hardening|Thermal expansion|Elastic recovery|Rounded corners reduce it.
+What is the local rise in stress around a hole or notch called?|Stress concentration|Residual stress|Stress relaxation|Stress corrosion|Rounded corners reduce it.
 What is failure under repeated cyclic loading called?|Fatigue|Creep|Buckling|Yielding|Cracks grow over many cycles.
 What is slow permanent deformation under sustained load called?|Creep|Fatigue|Spalling|Resonance|It matters at high temperatures.
 What is the sideways collapse of a slender column in compression called?|Buckling|Shearing|Creep|Necking|Euler analysed the critical load.
