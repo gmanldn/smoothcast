@@ -105,6 +105,7 @@ STYLE = r"""<style>
 #audioPanel .audio-card>h3,#audioPanel .audio-card>p,#audioPanel .audio-tone-display{grid-column:1/-1}
 #audioPanel .audio-card>p{margin:0}
 #audioPanel .audio-row,#audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin:0;padding:0;border:0;min-width:0}
+#audioPanel #audioTrackMirrorRow[hidden]+#audioSyncRow{grid-column:1/-1}
 #audioPanel .audio-row-head{align-items:baseline}
 #audioPanel .audio-fader{grid-template-columns:minmax(0,1fr) minmax(3.5rem,5rem)}
 #audioPanel .audio-tone-display{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:var(--sc-space-xs);font-size:.72rem;color:var(--muted)}
