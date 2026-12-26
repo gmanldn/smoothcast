@@ -49,3 +49,8 @@ def test_specialist_decks_stay_in_their_category_and_level():
 def test_a_specialist_name_is_never_filed_under_a_broader_topic():
     for name in NAMES:
         assert questions._topic(name.lower()) == name
+
+
+def test_any_topic_decks_give_every_topic_an_equal_turn():
+    for deal in (questions.get_questions, questions.gather_questions):
+        assert len({q["category"] for q in deal(None, 12)}) == 12

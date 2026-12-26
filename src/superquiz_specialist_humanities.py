@@ -271,7 +271,7 @@ What is the study of reptiles and amphibians called?|Herpetology|Ichthyology|Myc
 Which form of mimicry has a harmless species resembling a harmful one?|Batesian|Müllerian|Aggressive|Vavilovian
 Which species has an outsized effect on its ecosystem relative to its abundance?|Keystone species|Pioneer species|Indicator species|Invasive species
 What is the first community to colonise bare ground in succession called?|Pioneer community|Climax community|Understorey|Seral forest
-Which carnivorous water plant sucks tiny prey in through tiny trapdoors?|Bladderwort|Sundew|Butterwort|Venus flytrap
+Which carnivorous water plant sucks tiny prey in through hair-triggered trapdoors?|Bladderwort|Sundew|Butterwort|Venus flytrap
 Which of these small African mammals is a close living relative of elephants?|Hyrax|Meerkat|Mongoose|Ground squirrel
 Which animals are the closest living relatives of whales?|Hippopotamuses|Manatees|Seals|Walruses
 What is the term for a plant that completes its life cycle over two years?|Biennial|Annual|Perennial|Ephemeral
