@@ -2542,6 +2542,28 @@ class LinkJobs:
             self._journal_error = True
             self._release_journal()
 
+    def rebind_idle_provider(self, provider) -> bool:
+        """Publish a qualified capability gain without replacing the journal.
+
+        Admission and the worker lifecycle share this lock. A pending or
+        delivering job must finish on its original provider; never cancel it.
+        """
+        with self._lock:
+            if (self._closed or self._journal_error or self._worker is not None
+                    or any(job.stage not in TERMINAL for job in self._jobs.values())):
+                return False
+            if provider.kinds != self.provider.kinds:
+                return False
+            current = self.provider.capabilities()
+            fresh = provider.capabilities()
+            if any(ok and not fresh.get(kind) for kind, ok in current.items()):
+                return False
+            if not any(ok and not current.get(kind) for kind, ok in fresh.items()):
+                return False
+            self.provider = provider
+            self._revision += 1
+            return True
+
     def capabilities(self):
         if self._journal_error or self._closed:
             return {"youtube": False, "magnet": False}

@@ -148,8 +148,14 @@ class DaemonLinks:
                 if not kinds:
                     return "owner_off"
                 live = jobs.capabilities()
-                fresh = {} if all(live.get(k) for k in kinds) else factory(kinds).capabilities()
-                # Never replace a live journal; name the kinds only a restart can bring in.
+                candidate = None if all(live.get(k) for k in kinds) else factory(kinds)
+                fresh = candidate.capabilities() if candidate is not None else {}
+                rebind = getattr(jobs, "rebind_idle_provider", None)
+                if candidate is not None and callable(rebind) and rebind(candidate):
+                    self.provider = self.server.link_readiness_provider = candidate
+                    self.server.link_restart_kinds = frozenset()
+                    return "ready"
+                # Busy or unavailable journals remain untouched.
                 self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
                 if any(live.values()):
                     return "ready"

@@ -97,3 +97,70 @@ def test_peer_setup_says_restart_needed_when_only_a_new_worker_can_do_bittorrent
 def test_peer_setup_ignores_a_newly_capable_youtube_worker():
     message = _peer_after_refresh({"youtube": False, "magnet": False}, {"youtube": True, "magnet": False})
     assert "downloads are not available" in message and "earlier worker" not in message
+
+def test_search_only_room_gains_magnet_without_replacing_journal(tmp_path):
+    d, server = _links({"youtube", "magnet"}, False, False)
+    d.root = tmp_path
+    d._publish()
+    jobs = server.link_jobs
+    journal = jobs._journal
+    original = jobs.provider
+    jobs._requests[("guest", "request")] = "old-receipt"
+    d._factory = lambda kinds: _Provider(kinds, True)
+    try:
+        assert d.refresh_readiness() == "ready"
+        assert server.link_jobs is jobs and jobs._journal is journal
+        assert jobs.provider is d.provider is server.link_readiness_provider
+        assert jobs.provider is not original
+        assert jobs._requests[("guest", "request")] == "old-receipt"
+        assert jobs.capabilities() == {"youtube": True, "magnet": True}
+        assert not server.link_restart_kinds
+        assert "available in this room" in portal_host_maintenance._peer_room_message(server)
+    finally:
+        d.close()
+
+
+def test_idle_rebind_refuses_busy_journal_and_permission_changes(tmp_path):
+    d, server = _links({"magnet"}, False, True)
+    d.root = tmp_path
+    d._publish()
+    jobs = server.link_jobs
+    old = jobs.provider
+    candidate = _Provider({"magnet"}, True)
+    try:
+        jobs._worker = object()
+        assert d.refresh_readiness() == "restart_needed"
+        assert server.link_jobs is jobs and jobs.provider is old
+        jobs._worker = None
+        jobs._jobs["pending"] = SimpleNamespace(stage="queueing")
+        assert not jobs.rebind_idle_provider(candidate)
+        del jobs._jobs["pending"]
+        assert not jobs.rebind_idle_provider(_Provider({"magnet", "youtube"}, True))
+        assert not jobs.rebind_idle_provider(_Provider({"magnet"}, False))
+        jobs._journal_error = True
+        assert not jobs.rebind_idle_provider(candidate)
+        jobs._journal_error = False
+        assert d.refresh_readiness() == "ready"
+        assert jobs.provider.kinds == frozenset({"magnet"})
+        assert not jobs.capabilities()["youtube"]
+    finally:
+        jobs._worker = None
+        jobs._jobs.pop("pending", None)
+        jobs._journal_error = False
+        d.close()
+    assert not jobs.rebind_idle_provider(candidate)
+
+
+def test_idle_rebind_does_not_discard_working_download_capability(tmp_path):
+    d, server = _links({"youtube", "magnet"}, True, True)
+    d.root = tmp_path
+    d._publish()
+    jobs = server.link_jobs
+    old = jobs.provider
+    candidate = _Provider({"youtube", "magnet"}, True)
+    candidate.capabilities = lambda: {"youtube": False, "magnet": True}
+    try:
+        assert not jobs.rebind_idle_provider(candidate)
+        assert jobs.provider is old
+    finally:
+        d.close()
