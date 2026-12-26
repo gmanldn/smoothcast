@@ -182,5 +182,6 @@ def test_a_finished_item_hands_on_to_the_queue_only_with_autoplay(service, auton
         assert until(lambda: owner.room.snapshot()["playback"]["item"] == str(second))
     else:
         assert until(lambda: owner.room.snapshot()["playback"]["status"] == "idle")
-        time.sleep(2 * dlna_receiver_port.POLL_INTERVAL_S)
+        reads = len(tv.calls_of("GetTransportInfo"))  # two more polls find nothing to do
+        assert until(lambda: len(tv.calls_of("GetTransportInfo")) >= reads + 2)
         assert len(tv.calls_of("SetAVTransportURI")) == 1 and tv.calls_of("Stop") == []
