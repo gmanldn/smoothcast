@@ -23,7 +23,8 @@ _RNG = random.SystemRandom()
 
 # One tidy topic list for the whole game. Keys are casefolded source labels.
 TOPICS = ("General Knowledge", "Science", "History", "Geography", "Literature", "Mathematics", "Technology",
-          "Art", "Sports", "Music", "Food", "Film & TV", "Games", "Animals", "Mythology", "Society")
+          "Art", "Sports", "Music", "Food", "Film & TV", "Games", "Animals", "Mythology", "Society",
+          "Space & Astronomy", "Engineering")
 _TOPIC_WORDS = (
     ("Film & TV", ("film", "television", "movie", "cartoon", "anime", "musicals", "celebrit", "tv")),
     ("Games", ("video games", "board games", "games", "comics", "pok")),
