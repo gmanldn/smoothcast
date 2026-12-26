@@ -8,6 +8,7 @@ from __future__ import annotations
 import array
 import math
 import shutil
+import subprocess
 import time
 import wave
 from types import SimpleNamespace
@@ -27,7 +28,7 @@ class _Levels:
 
     made: list = []
 
-    def __init__(self):
+    def __init__(self, **_kw):
         self.started, self.stopped = None, False
         self.made.append(self)
 
@@ -187,3 +188,63 @@ def test_daemon_levels_and_compressor_move_while_a_cast_plays():
 def _logged_in(service):
     service.client.login()
     return service.client
+
+
+def _hls_session(monkeypatch, tmp_path, *, offset=0.0):
+    name = "movie-" + "a" * 32 + ".m3u8"
+    monkeypatch.setattr(session_meter.streamer, "ROOT", tmp_path)
+    session = _session(["volume=2"])
+    session.state.mode, session.state.offset, session.state.audio_track_index = "transcode", offset, 0
+    session.state.stream_url = "http://127.0.0.1:1/" + name
+    return session, tmp_path / name
+
+
+def test_a_stream_whose_first_segment_is_gone_is_not_metered(monkeypatch, tmp_path):
+    session, playlist = _hls_session(monkeypatch, tmp_path)
+    playlist.write_text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n")
+    meter = session_meter.SessionMeter()
+    meter.start_output(session)
+    assert not meter.metering(session)
+
+
+def test_another_apps_cast_says_why_it_has_no_meter():
+    assert "Spotify is playing this on the TV" in session_meter.external_note("Spotify")
+    assert "another app" in session_meter.external_note(None)
+
+
+def test_a_relayed_load_is_metered_from_the_playlist_on_disk(monkeypatch, tmp_path):
+    name = "movie-" + "b" * 32 + ".m3u8"
+    (tmp_path / name).write_text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n")
+    monkeypatch.setattr(session_meter.streamer, "ROOT", tmp_path)
+    plain = _CastSession.start_transcode
+
+    def start_transcode(self, info, start, **kw):
+        plain(self, info, start, **kw)
+        self.state.stream_url = "http://127.0.0.1:1/" + name
+
+    monkeypatch.setattr(_CastSession, "start_transcode", start_transcode)
+    media = tmp_path / "shared.mkv"
+    port = _loaded_port(monkeypatch, _info(media, browser_source=object()), tmp_path)
+    path, chain, _kw = _Levels.made[0].started
+    assert path == tmp_path / name and chain == [] and port.levels_note(str(media)) is None
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+def test_real_ffmpeg_meters_the_segments_sent_to_the_tv(monkeypatch, tmp_path):
+    session, playlist = _hls_session(monkeypatch, tmp_path, offset=100.0)
+    source = _loud_and_quiet_wav(tmp_path / "whole.wav", 14.0)
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-i", str(source), "-c:a", "aac", "-f", "hls",
+                    "-hls_time", "2", "-hls_list_size", "0", "-hls_segment_filename",
+                    str(tmp_path / "segment-%05d.ts"), str(playlist)], check=True, timeout=30)
+    meter = session_meter.SessionMeter()
+    try:
+        meter.start_output(session)
+        assert meter.metering(session)
+        assert daemon.until(lambda: meter.view(session, 111.0, paused=False), 20.0, step=0.1)
+        payload = meter.view(session, 111.0, paused=False)
+        assert payload["provenance"] == "output_sent" and "dynamics" not in payload
+        assert payload["frames"] and all(row[5:9] == [None] * 4 for row in payload["frames"])
+        assert meter.view(session, 50.0, paused=False) is None  # before the stream began
+    finally:
+        meter.stop(session)
