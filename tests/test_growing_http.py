@@ -335,6 +335,30 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
         f"after {last - started:.2f}s, longest recv gap {longest_gap:.2f}s")
 
 
+def test_reader_slower_than_the_writable_threshold_is_not_dropped(tmp_path):
+    # Linux reports a full send buffer writable only once about a third of it is
+    # free; this reader takes longer than one read wait to free that much while
+    # never pausing for more than a fraction of it (#9916).
+    import os
+
+    body = os.urandom(768 * 1024)
+    g = Growing(str(tmp_path / "trickle.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=0.5)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url, rcvbuf=16 * 1024)
+    received = bytearray()
+    try:
+        while data := sock.recv(4 * 1024):  # ~100 KiB/s
+            received += data
+            time.sleep(0.04)
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body), f"body cut off at {len(received)} bytes"
+
+
 def test_body_is_sent_in_slices_no_larger_than_the_send_slice(tmp_path, monkeypatch):
     # Windows takes a whole buffer in one send and blocks the next until it drains,
     # so a slow reader must never be handed a full CHUNK at once (#9887).
