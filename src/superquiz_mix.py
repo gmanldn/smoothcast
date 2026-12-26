@@ -46,11 +46,11 @@ def draw(names: list[str], count: int, **filters) -> list[dict[str, object]]:
         return questions.get_questions(names[0] if names else None, count, **filters)
     order = random.SystemRandom().sample(names, len(names))
     piles = [questions.get_questions(name, count, **filters) for name in order]
-    deck: dict[tuple[str, str, str], dict[str, object]] = {}
+    deck: dict[str, dict[str, object]] = {}
     for turn in itertools.zip_longest(*piles):
         for question in turn:
             if question is not None and len(deck) < count:
-                deck.setdefault(questions._question_signature(question), question)
+                deck.setdefault(questions._prompt_key(question["question"]), question)
     mixed = list(deck.values())
     random.SystemRandom().shuffle(mixed)
     return mixed
@@ -58,16 +58,11 @@ def draw(names: list[str], count: int, **filters) -> list[dict[str, object]]:
 
 def gather(names: list[str], count: int,
            excluded_signatures: set[tuple[str, str, str]] | None = None) -> list[dict[str, object]]:
-    """A room deck: unseen questions from every chosen topic before any is repeated."""
+    """A room deck from every chosen topic; an excluded prompt is never dealt again."""
     if len(names) <= 1:
         return questions.gather_questions(names[0] if names else None, count,
                                           excluded_signatures=excluded_signatures)
-    excluded = excluded_signatures or set()
-    deck = draw(names, count, excluded_signatures=excluded)
-    if len(deck) < count and excluded:
-        taken = {questions._question_signature(q) for q in deck}
-        deck.extend(draw(names, count - len(deck), excluded_signatures=taken))
-    return deck
+    return draw(names, count, excluded_signatures=excluded_signatures or set())
 
 
 def topic_counts() -> dict[str, int]:
