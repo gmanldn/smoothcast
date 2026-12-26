@@ -36,6 +36,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_portal_update_reserve_9799.py",
     "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
+    "tests/test_portal_button_tags_browser.py",
     "tests/test_portal_refresh_browser.py",
     "tests/test_portal_screens_browser.py",
     "tests/test_portal_guest_upload_smoke.py",
