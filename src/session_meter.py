@@ -8,7 +8,6 @@ import threading
 import audio_monitor
 import error_log
 import live_levels
-import streamer
 
 # Said on the page instead of empty bars: these sources never pass through our decoder.
 YOUTUBE_NOTE = "No level meter for YouTube: the TV fetches and plays this itself, so SmoothCast never hears it."
@@ -48,6 +47,7 @@ def _output_playlist(session: object) -> pathlib.Path | None:
     state = getattr(session, "state", None)
     if getattr(state, "mode", None) != "transcode":
         return None
+    import streamer  # first use: not at daemon import (import budget)
     name, _pattern = streamer._hls_names_from_url(str(getattr(state, "stream_url", "")))
     if not name:
         return None

@@ -21,6 +21,7 @@ import cast_receiver_port
 import config_defaults
 import growing_http
 import session_meter
+import streamer
 
 
 class _Levels:
@@ -192,7 +193,7 @@ def _logged_in(service):
 
 def _hls_session(monkeypatch, tmp_path, *, offset=0.0):
     name = "movie-" + "a" * 32 + ".m3u8"
-    monkeypatch.setattr(session_meter.streamer, "ROOT", tmp_path)
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
     session = _session(["volume=2"])
     session.state.mode, session.state.offset, session.state.audio_track_index = "transcode", offset, 0
     session.state.stream_url = "http://127.0.0.1:1/" + name
@@ -215,7 +216,7 @@ def test_another_apps_cast_says_why_it_has_no_meter():
 def test_a_relayed_load_is_metered_from_the_playlist_on_disk(monkeypatch, tmp_path):
     name = "movie-" + "b" * 32 + ".m3u8"
     (tmp_path / name).write_text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n")
-    monkeypatch.setattr(session_meter.streamer, "ROOT", tmp_path)
+    monkeypatch.setattr(streamer, "ROOT", tmp_path)
     plain = _CastSession.start_transcode
 
     def start_transcode(self, info, start, **kw):
