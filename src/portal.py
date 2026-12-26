@@ -1450,6 +1450,9 @@ class _Handler(BaseHTTPRequestHandler):
                        "isolation": bool(provider.launcher)}
                 for kind in ("youtube", "magnet")
             }
+        if host:
+            deferred = getattr(self.server, "link_deferred_kinds", ())
+            state["link_deferred_kinds"] = [kind for kind in ("youtube", "magnet") if kind in deferred]
         state["link_jobs"] = portal_queue_http.acquisition_rows(
             jobs, self.server._session_key(self._cookie_token() or ""), capabilities, host=host)
         activity = getattr(self.server, "mesh_acquisition_activity", None)
@@ -1527,6 +1530,8 @@ class _Handler(BaseHTTPRequestHandler):
                   for name, value in sorted(row.items()))
             for row in (directory.snapshot() if directory is not None else ())
             if isinstance(row, dict))
+        if getattr(self, "_stream_is_host", False):
+            fields += (jobs is not None, tuple(sorted(getattr(self.server, "link_deferred_kinds", ()))))
         return (fields, recovery, items, self.server.room.seq, jobs.revision() if jobs is not None else 0,
                 activity.revision() if activity is not None else 0, transfers, screen_rows,
                 directory is not None, peer_rows)
