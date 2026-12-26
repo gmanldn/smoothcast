@@ -133,7 +133,9 @@ def save_checkpoint(host, default_file) -> bool:
     if not items and not checkpoint.exists():
         return True
     try:
-        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names), resume=resume)
+        room = getattr(getattr(host, "owner", None), "room", None)  # only a headless host has one
+        room_checkpoint.write_checkpoint(checkpoint, items, display_names=dict(names), resume=resume,
+                                         journaled=bool(getattr(room, "journaled", False)))
     except (OSError, ValueError) as exc:
         if not getattr(host, "_room_checkpoint_error_shown", False):
             host._room_checkpoint_error_shown = True

@@ -891,7 +891,7 @@ def test_now_playing_poster_leads_centred_and_small_at_phone_tablet_desktop(exte
     # Hold the room still, then select the external or own-cast styling.
     page.evaluate("""external => { window.refresh = async () => {};
         document.querySelector('#livePoster').dataset.external = external; }""", external)
-    for width in (390, 800, 1280):
+    for width in (390, 800, 1280, 1440):  # 1440: the two-column Live layout (issue 9992)
         page.set_viewport_size({"width": width, "height": 900})
         seen = page.evaluate("""() => {
           const p=document.querySelector('#livePoster'), r=p.getBoundingClientRect();
