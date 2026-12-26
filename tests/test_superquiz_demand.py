@@ -99,3 +99,14 @@ def test_a_flood_in_one_topic_does_not_push_out_a_small_one(monkeypatch):
     assert bank.topics() == {"Food": 4, "Science": 26} and bank.size() == 30
     assert bank.all()[-1]["question"] == "Science round 4 number 19?"
     assert bank.add(_questions("Food", 4, difficulty="hard")) == 0   # still known, not added twice
+
+
+def test_an_offline_source_keeps_its_topic_questions():
+    asked = []
+
+    def offline(topic, count, get_json):
+        asked.append(topic)
+        return _questions(topic or "General Knowledge", 2)
+    bank, _, _ = _bank(lanes=(providers.Lane("g", "G", "", offline, 2),))
+    bank.request_refill("Science")
+    assert asked == ["Science"] and bank.topics() == {"Science": 2}

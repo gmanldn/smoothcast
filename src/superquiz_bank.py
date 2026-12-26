@@ -261,8 +261,8 @@ class Bank:
                     return get(url, d)
                 try:
                     batch = providers.pull(lane, topic, fetch)
-                    wanted = bool(topic and asked)
-                    if topic and not asked:   # a source without that topic still gets its general visit
+                    wanted = bool(topic and (asked or batch))   # offline sources answer without a request
+                    if topic and not wanted:   # a source without that topic still gets its general visit
                         batch = providers.pull(lane, None, fetch)
                 except _Stopped:
                     break
