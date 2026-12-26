@@ -876,6 +876,16 @@ def test_recovery_aborts_a_launch_wait_whose_reference_moved_away(root):
     assert ma.pending_transaction(root) is None
 
 
+def test_superseding_a_deferred_switch_does_not_mark_it_rolled_back(root):
+    clock, txn = _switched_to_b(root)
+    ma.defer_for_launch(root, txn, B)
+    states = []
+    ma.activate(root, C, probe=ok, clock=clock,
+                hook=lambda _n: states.append(ma.activation_outcome(root)))
+    assert ("aborted", B) in states and ("rolled_back", B) not in states  # #9351
+    assert ma.read_active(root)["previous"] == A
+
+
 def test_deferring_for_launch_requires_the_switched_generation_to_still_be_current(root):
     _clock, txn = _switched_to_b(root)
     _point_reference_at(root, A)
