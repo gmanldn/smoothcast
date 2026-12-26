@@ -192,7 +192,7 @@ def line_html() -> str:
 
 _PANEL = r"""<section id="transcriptPanel" aria-labelledby="transcriptHeading">
 <h3 id="transcriptHeading">Live transcript</h3>
-<p class="field-hint">For a film file, speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions start where the transcript started. It may restart again later if they run out. Keep this page open so that can happen. For a YouTube video, Start fetches YouTube's own caption text instead (no audio or video download) when external video lookup is on in Settings; it is shown on this page only, is unofficial and may stop working.</p>
+<p class="field-hint">For a film file, speech recognition runs on the SmoothCast computer and shows its text on this page; only whoever runs SmoothCast can start it or put it on the TV. Recognition can be wrong or late. <strong>Show on TV</strong> burns the captions into the picture for everyone watching: it first transcribes further ahead, then restarts the picture at the current point. Captions on the TV start where the transcript started, and the picture may restart again later if they run out. The part of the film before that is read after the rest, for the transcript. Keep this page open so that can happen. For a YouTube video, Start fetches YouTube's own caption text instead (no audio or video download) when external video lookup is on in Settings; it is shown on this page only, is unofficial and may stop working.</p>
 <div class="actions"><button type="button" data-entry-action="true" id="transcriptInstall" hidden>Install speech engine</button>
 <button type="button" data-entry-action="true" id="transcriptStart" hidden disabled>Start transcript</button>
 <button type="button" data-entry-action="true" id="transcriptStop" hidden>Stop transcript</button>
@@ -207,7 +207,8 @@ let running=false,asking=false,follow=false,probed=false,refusal="",state="",idl
 const words={missing:"The speech engine is not installed. Installing downloads it and a small model on the SmoothCast computer (a few hundred MB).",
   unavailable:"Speech recognition cannot be installed into this copy of SmoothCast.",
   installing:"Installing the speech engine. This can take several minutes.",ready:"Ready.",
-  running:"Transcribing from the current position.",finished:"Transcript complete."};
+  running:"Transcribing from the current position.",finished:"Transcript complete.",
+  upgrade:"A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer)."};
 function show(d){
   running=d.state==="running";follow=!!d.follow;
   if(d.state!==state)refusal="";  // a refusal holds until the state moves or another press
@@ -215,12 +216,13 @@ function show(d){
   const line=get("transcriptLine");
   const yt=!!d.youtube;
   line.textContent=d.line||(running&&!d.cues?"Listening…":"");line.hidden=!line.textContent;
-  const host=!!d.can_control;
-  get("transcriptInstall").hidden=!host||d.state!=="missing";
+  const host=!!d.can_control,offer=host&&!!d.upgrade;
+  get("transcriptInstall").hidden=!(offer||host&&d.state==="missing");
+  get("transcriptInstall").textContent=offer?"Install better speech models":"Install speech engine";
   get("transcriptStart").hidden=!host||running;
   get("transcriptStart").disabled=!(d.state==="ready"||d.state==="finished");
   get("transcriptStop").hidden=!host||!(running||(yt&&d.state!=="ready"));
-  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||words[d.state]||"";
+  get("transcriptStatus").textContent=refusal||d.error||(d.state==="fetching"?"Fetching YouTube captions.":d.label)||(words[d.state]||"")+(offer?" "+words.upgrade:"")+(d.installing&&d.state!=="installing"?" "+words.installing:"");
   get("transcriptTvOn").hidden=!host||yt||!!d.tv_wanted||!(running||d.state==="finished");
   get("transcriptTvOff").hidden=!host||!d.tv_wanted;
   get("transcriptTvStatus").textContent=d.tv_note||"";

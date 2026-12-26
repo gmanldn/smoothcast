@@ -242,3 +242,35 @@ def test_opening_the_view_starts_only_for_a_host_who_has_not_stopped():
         "missing": [], "refused": ["start"]}
     assert [name for name, row in out.items() if row["install"]] == ["missing"]
     assert out["refused"]["status"] == "Turn it on."
+
+
+def test_earlier_lines_are_served_after_later_ones_and_the_view_sorts_them(room):
+    room.heard(100.0, 110.0, "later")
+    first = read(room)
+    room.child.say(ended=True)
+    room.heard(5.0, 111.0, "earlier")
+    assert [c["text"] for c in read(room, first["token"], 1)["cues"]] == ["earlier"]
+    assert [c.text for c in room.speech.transcript()[0]] == ["earlier", "later"]
+    assert read(room)["earlier"] is True and read(room)["begins"] == 100.0
+    room.finish()
+    assert read(room)["earlier"] is False and read(room)["begins"] == 0.0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_view_orders_lines_that_arrive_late():
+    harness = _HARNESS.split("(async()=>{")[0] + r"""
+(async()=>{
+  await get("transcriptOpen").handlers.click();
+  reply={token:3,from:4,total:5,state:"finished",can_control:true,begins:0,covered:30,position:10,
+    upgrade:true,cues:[cue(1,2,"first",1)]};
+  await timer();get("transcriptSrt").handlers.click();
+  console.log(JSON.stringify({srt:saved[0],install:!get("transcriptViewInstall").hidden,
+    label:get("transcriptViewInstall").textContent}));
+})();
+"""
+    source = f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{harness}"
+    done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
+    out = json.loads(done.stdout)
+    assert out["srt"].startswith("1\n00:00:00,000 --> 00:00:04,000")
+    assert "2\n00:00:01,000" in out["srt"] and out["srt"].count(" --> ") == 5
+    assert out["install"] and out["label"] == "Install better speech models"

@@ -12,6 +12,7 @@ that is playing now. It never captures audio or talks to a receiver.
 """
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -81,14 +82,15 @@ class CueSession:
         self.source_id = source_id
         self.generation = 0
         self.duration = duration
-        self.cues: list[Cue] = []
+        self.cues: list[Cue] = []  # in film order
+        self.log: list[Cue] | None = None  # in arrival order, once that differs
         self.pending = 0
 
     def fence(self) -> int:
         """Seek or rolling update: invalidate in-flight work, keep nothing stale."""
         self.generation += 1
         self.pending = 0
-        self.cues = []
+        self.cues, self.log = [], None
         return self.generation
 
     def try_enqueue(self) -> bool:
@@ -110,10 +112,18 @@ class CueSession:
             end = min(end, self.duration)
         if end <= start or end - start > MAX_CUE_SECONDS:
             return False
-        if self.cues and start < self.cues[-1].end:
-            start = self.cues[-1].end  # no overlap from rolling updates
-            if end <= start:
-                return False
+        at = bisect.bisect_right(self.cues, start, key=lambda c: c.start)
+        if at and start < self.cues[at - 1].end:
+            start = self.cues[at - 1].end  # no overlap from rolling updates
+        if at < len(self.cues):
+            end = min(end, self.cues[at].start)  # an earlier part, read afterwards
+        if end <= start:
+            return False
         speaker = cue.speaker if type(cue.speaker) is int and cue.speaker >= 0 else None
-        self.cues.append(Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker))
+        kept = Cue(start, end, text, cue.confidence, cue.language, cue.translated, speaker)
+        if at < len(self.cues) and self.log is None:
+            self.log = list(self.cues)
+        self.cues.insert(at, kept)
+        if self.log is not None:
+            self.log.append(kept)
         return True

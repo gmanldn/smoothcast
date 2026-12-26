@@ -69,6 +69,19 @@ function reset(){
   cues=[];rows=[];sections=[];talk=new Map();current=null;complete=false;covered=0;following=true;
   list.replaceChildren(get("transcriptRollup"));
 }
+// An earlier part arrives after later lines: lay the sections out again, holding the reader's place.
+function redraw(more){
+  const top=list.scrollTop,held=rows.find(row=>!row.node.hidden&&row.node.offsetTop>=top);
+  const offset=held?held.node.offsetTop-top:0,all=cues.concat(more).sort((a,b)=>a.start-b.start);
+  cues=[];rows=[];sections=[];talk=new Map();current=null;
+  list.replaceChildren(get("transcriptRollup"));all.forEach(add);
+  const again=held&&rows.find(row=>row.cue===held.cue);
+  if(again&&!following)list.scrollTop=again.node.offsetTop-offset;
+}
+function append(more){
+  let last=cues.length?cues[cues.length-1].start:0;
+  if(more.every(cue=>cue.start>=last&&(last=cue.start)>=0))more.forEach(add);else redraw(more);
+}
 function mark(row){
   const q=search.value.trim().toLowerCase(),text=row.cue.text,low=text.toLowerCase();
   const parts=[];let at=0,hit=q&&low.length===text.length?low.indexOf(q):-1;
@@ -93,8 +106,8 @@ function add(cue){
 function coverage(){
   if(!cues.length)return "";
   const to=Math.max(covered,cues[cues.length-1].end);
-  if(complete)return (begins<1?"Covers the whole film.":"Covers "+clock(begins)+" to the end of the film.")+" Parts skipped by seeking ahead are not included.";
-  return (info.token===token&&token?"Covers only what has been transcribed so far: ":"Covers only what had been transcribed when it stopped: ")+clock(begins)+" to "+clock(to)+".";
+  if(complete)return begins<1?"Covers the whole film.":"Covers "+clock(begins)+" to the end of the film.";
+  return (info.token===token&&token?"Covers only what has been transcribed so far: ":"Covers only what had been transcribed when it stopped: ")+clock(begins)+" to "+clock(to)+(cues[0].start<begins?", and part of the film before that.":".");
 }
 function rollup(){
   const all=[...talk].sort((a,b)=>(a[0]===null)-(b[0]===null)||a[0]-b[0]);
@@ -134,6 +147,7 @@ function follow(){
 function statusText(){
   if(refusal||info.error)return refusal||info.error;
   if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
+  if(info.state==="running"&&info.earlier)return "Transcribing the earlier part of the film.";
   if(info.state==="running")return "Transcribing. Read up to "+clock(info.covered)+(info.whole?"; carrying on to the end of the film.":".");
   if(info.state==="finished")return "Transcript complete.";
   if(info.state==="fetching")return "Fetching YouTube captions.";
@@ -145,14 +159,19 @@ function statusText(){
   if(token&&cues.length)return "Transcription has stopped.";
   return info.state==="ready"?"No transcript yet.":"";
 }
+function upgradeText(){
+  if(info.installing)return info.state==="installing"?"":" Installing the speech engine.";
+  return info.can_control&&info.upgrade?" A better speech model and speaker voices can be installed (a few hundred MB, downloaded to the SmoothCast computer).":"";
+}
 function draw(){
   const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
   get("transcriptViewStart").hidden=!host||running||!["ready","finished"].includes(info.state);
   get("transcriptViewStop").hidden=!host||!running;
-  get("transcriptViewInstall").hidden=!host||info.state!=="missing";
-  get("transcriptViewStatus").textContent=statusText();
+  get("transcriptViewInstall").hidden=!host||!(info.state==="missing"||info.upgrade);
+  get("transcriptViewInstall").textContent=info.upgrade?"Install better speech models":"Install speech engine";
+  get("transcriptViewStatus").textContent=statusText()+upgradeText();
   get("transcriptTitle").textContent=title;
-  get("transcriptBegins").textContent=cues.length&&begins>=1?"Starts at "+clock(begins)+", where transcription was started.":"";
+  get("transcriptBegins").textContent=cues.length&&begins>=1?"Transcription started at "+clock(begins)+(info.state==="running"?"; the earlier part is read after the rest.":"."):"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
   get("transcriptMatches").textContent=q?rows.filter(row=>!row.node.hidden).length+" matching lines":"";
@@ -162,7 +181,7 @@ function take(r){
   info=r;rename(r.names||{});
   if(r.token){
     if(r.token!==token){reset();token=r.token;title=get("title").textContent}
-    if(r.from===cues.length)r.cues.forEach(add);
+    if(r.from===cues.length)append(r.cues);
     begins=r.begins;covered=r.covered;complete=r.state==="finished";
   }
 }

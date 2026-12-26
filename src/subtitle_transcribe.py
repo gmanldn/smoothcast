@@ -5,7 +5,9 @@ cancelling a kill. ``--download DIR`` fetches the models (the small ``tiny`` one
 in ``DIR``, then, if it can, the more accurate ``base`` one in ``DIR/base`` and
 the one that tells speakers apart) and ``--check DIR``
 proves it can transcribe (only ever run by the host's install control); ``--run DIR SOURCE START FFMPEG`` prints one JSON
-object per cue. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
+object per cue: from ``START`` (or
+where playback has got to) to the end of the film, then whatever that left out,
+so a finished transcript covers the whole film. It reads ``pos N`` lines on stdin, stays at most ``AHEAD``
 seconds in front of playback and exits when the lines stop; an ``all`` line lifts
 that limit so the rest of the film is read (``limit``
 puts it back), until
@@ -47,6 +49,7 @@ SHORT_CUT_WINDOW = 4.0
 CUE_SECONDS = 7.0
 CUE_CHARS = 90
 AHEAD = 90.0
+SLIVER = 0.2  # an unread part shorter than this holds no words
 IDLE_EXIT = 30.0
 WHOLE_IDLE_EXIT = 600.0  # whole-film reading ends this long after the page last asked
 
@@ -177,6 +180,26 @@ def silence_cut(samples, window: float = CUT_WINDOW) -> int:
     return first + quietest * frame + frame // 2
 
 
+def cut(unread: list, first: float, last: float) -> None:
+    """Take ``first``..``last`` out of the unread parts of the film; slivers are dropped."""
+    unread[:] = [[a, b] for start, end in unread
+                 for a, b in ((start, min(end, first)), (max(start, last), end)) if b - a >= SLIVER]
+
+
+def pick(unread: list, start: float, position: float) -> "tuple[float, float, bool]":
+    """What to read next: (from, to, whether it is a part left out earlier).
+
+    Ahead of playback first. Parts left out come after the end of the film, the one
+    playback is in before the others."""
+    for first, last in unread:
+        if first >= start and last > position:
+            return max(first, position), last, False
+    for first, last in unread:
+        if first < position < last:
+            return position, last, True
+    return unread[0][0], unread[0][1], True
+
+
 def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[float | None]",
         voices: "speaker_voices.Voices | None" = None, smaller=None) -> None:
     """``smaller()`` loads a quicker model, used once ``model`` cannot keep ahead."""
@@ -184,9 +207,11 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
     heard, slow, warm = time.monotonic(), 0, False
     with tempfile.TemporaryDirectory(prefix="sc-asr-") as folder:
         wav = str(pathlib.Path(folder) / "chunk.wav")
-        at = start
-        while True:
-            while at - position > ahead or not positions.empty():
+        unread = [[a, b] for a, b in ((0.0, start), (start, math.inf)) if b - a >= SLIVER]
+        while unread:
+            # What has already played, loading included, is not waited for: it is read later.
+            at, last, earlier = pick(unread, start, position)
+            if at - position > ahead or not positions.empty():
                 try:
                     latest = positions.get(timeout=IDLE_EXIT)
                 except queue.Empty:
@@ -198,23 +223,29 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 else:
                     position = latest
                     heard = time.monotonic()
-            if ahead == math.inf and time.monotonic() - heard > WHOLE_IDLE_EXIT:
+                continue
+            if (ahead == math.inf or earlier) and time.monotonic() - heard > WHOLE_IDLE_EXIT:
                 return  # the page has long gone
-            at = max(at, position)  # what has already played, loading included, is not waited for
             # A full chunk takes long enough to transcribe that playback would overtake a small lead.
-            wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW) if at == start or at - position < SHORT_CHUNK
+            wanted, window = ((SHORT_CHUNK, SHORT_CUT_WINDOW)
+                              if not earlier and (at == start or at - position < SHORT_CHUNK)
                               else (CHUNK, CUT_WINDOW))
+            whole = wanted <= last - at  # not cut short by a part already read
+            wanted = min(wanted, last - at)
             try:
-                if not extract(ffmpeg, source, at, wav, wanted):
-                    emit(finished=True)
-                    return
+                found = extract(ffmpeg, source, at, wav, wanted)
             except subprocess.CalledProcessError as exc:
                 detail = (exc.stderr or b"").decode("utf-8", "replace")
                 emit(failed="no_audio" if "matches no streams" in detail else "extract",
                      detail=detail[-2000:])
                 return
+            if not found:  # nothing there: past the end of the audio
+                cut(unread, at, last)
+                if last == math.inf and unread:
+                    emit(ended=True)
+                continue
             samples, length = load(wav), wanted
-            if len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
+            if whole and len(samples) >= (wanted - 0.5) * RATE:  # not the short last chunk
                 end = silence_cut(samples, window)
                 samples, length = samples[:end], end / RATE
             began = time.monotonic()
@@ -226,14 +257,16 @@ def run(model, source: str, start: float, ffmpeg: str, positions: "queue.Queue[f
                 language = info.language
             for cue in cues(segments, at, info.language, functools.partial(voice_of, voices, samples)):
                 emit(cue=cue)
-            at += length
-            emit(done=at)
+            cut(unread, at, at + length)
+            emit(done=at + length)
             # The first chunk also warms the model up, so it says nothing about speed.
-            slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
+            if whole:  # a sliver between two read parts says nothing about speed
+                slow = slow + 1 if warm and length < SLOWEST * (time.monotonic() - began) else 0
             warm = True
             if slow >= 2 and smaller is not None:
                 print("speech model too slow here; using the smaller one", file=sys.stderr)
                 model, smaller = smaller(), None
+        emit(finished=True)
 
 
 def _read_positions(positions: "queue.Queue[float | None]") -> None:

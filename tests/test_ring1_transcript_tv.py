@@ -231,7 +231,7 @@ def test_the_child_reads_the_whole_film_only_when_told(monkeypatch, capsys):
     lines: queue.Queue = queue.Queue()
     lines.put(float("inf"))
     subtitle_transcribe.run(None, "film", 500.0, "ffmpeg", lines)
-    assert starts == [500.0]
+    assert starts == [500.0, 0.0]  # to the end, then the part before the start
 
 
 def test_whole_film_reading_still_ends_when_the_page_has_gone(monkeypatch, capsys):
