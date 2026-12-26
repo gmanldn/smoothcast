@@ -73,7 +73,7 @@ Which checkers program from the University of Alberta won a world man-versus-mac
 Who introduced Q-learning in a 1989 doctoral thesis?|Chris Watkins|Richard Bellman|Richard Sutton|David Silver
 Which measure is the share of items flagged as positive that really are positive?|Precision|Recall|Specificity|Accuracy
 Which measure is the share of actual positives that a classifier finds?|Recall|Precision|Specificity|Prevalence
-Which program by Terry Winograd followed English commands in a simulated world of blocks?|SHRDLU|STUDENT|PARRY|ELIZA
+Which program by Terry Winograd followed English commands in a simulated world of blocks?|SHRDLU|STUDENT|PARRY|SAM
 # Languages:easy
 What is the official language of Austria?|German|Dutch|Hungarian|Czech
 In which language does "bonjour" mean good day?|French|Italian|German|Dutch
