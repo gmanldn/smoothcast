@@ -906,9 +906,16 @@
       },
       "Transcript": {
         "properties": {
+          "name": {
+            "maxLength": 80,
+            "type": "string"
+          },
           "op": {
             "enum": [
               "status",
+              "cues",
+              "whole",
+              "rename",
               "start",
               "stop",
               "install",
@@ -916,6 +923,19 @@
               "tv_off"
             ],
             "type": "string"
+          },
+          "since": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "speaker": {
+            "maximum": 99,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "token": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
