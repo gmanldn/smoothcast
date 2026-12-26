@@ -16,19 +16,19 @@ import pytest
 
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS.parents[0] / "src"), str(TESTS), str(TESTS / "fixtures" / "mesh_wire")]
-import mesh_acquisition_activity as activity  # noqa: E402
-import mesh_acquisition_bridge as job_bridge  # noqa: E402
-import mesh_acquisition_rpc as job_wire  # noqa: E402
-import mesh_beacon as beacon  # noqa: E402
-import mesh_membership as membership  # noqa: E402
-import mesh_model as mm  # noqa: E402
-import mesh_rpc  # noqa: E402
-import mesh_share_bridge as share_bridge  # noqa: E402
-import mesh_share_rpc as share_wire  # noqa: E402
-import mesh_sim as ms  # noqa: E402
-import peer_protocol as pp  # noqa: E402
-import regen  # noqa: E402
-from mesh_full_node import FullNode  # noqa: E402
+import mesh_acquisition_activity as activity
+import mesh_acquisition_bridge as job_bridge
+import mesh_acquisition_rpc as job_wire
+import mesh_beacon as beacon
+import mesh_membership as membership
+import mesh_model as mm
+import mesh_rpc
+import mesh_share_bridge as share_bridge
+import mesh_share_rpc as share_wire
+import mesh_sim as ms
+import peer_protocol as pp
+import regen
+from mesh_full_node import FullNode
 
 V1 = TESTS / "fixtures" / "mesh_wire" / "v1"
 RULE = ("Mesh wire change rule (docs/MESH_PROTOCOL.md): within a protocol version fields may be "

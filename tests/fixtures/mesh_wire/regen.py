@@ -15,11 +15,11 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "src"))
-import mesh_acquisition_rpc as job_wire  # noqa: E402
-import mesh_beacon as beacon  # noqa: E402
-import mesh_model as mm  # noqa: E402
-import mesh_rpc  # noqa: E402
-import mesh_share_rpc as share_wire  # noqa: E402
+import mesh_acquisition_rpc as job_wire
+import mesh_beacon as beacon
+import mesh_model as mm
+import mesh_rpc
+import mesh_share_rpc as share_wire
 
 NODE, BOOT, PEER, PEER_BOOT = "a" * 32, "c" * 32, "b" * 32, "d" * 32
 JOB, DIGEST, TOKEN = "j" * 24, "e" * 64, "t" * 32
