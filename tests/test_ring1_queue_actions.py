@@ -641,7 +641,6 @@ def test_acquisition_projection_handles_missing_service_and_policy_changes(room)
     assert not scheduled and not delivered
 
 
-
 def test_clear_queue_file_draft_is_local_and_never_clears_a_transfer():
     """Ring1: real review state and discard handler, deterministic file/DOM fakes."""
     from portal_page_upload_js import JS as UPLOAD_JS
@@ -1449,85 +1448,6 @@ console.log("ok");
     assert result.stdout.strip() == "ok"
 
 
-@pytest.mark.parametrize("mode", ["both", "archive_error", "cancel"])
-def test_magnet_catalogues_run_concurrently_and_keep_independent_results(monkeypatch, mode):
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
-    import task_runtime
-
-    # All configured adapters must enter before any returns. No external I/O.
-    barrier = threading.Barrier(3, timeout=2)
-    seen, health = [], []
-    revoked = threading.Event()
-    duplicate = "a" * 40
-    unique = "b" * 40
-    book_hash = "c" * 40
-
-    def web(launcher, curl, text, cancelled, deadline):
-        seen.append("webtorrent")
-        barrier.wait()
-        if mode == "cancel":
-            revoked.set()
-        return [{"id": duplicate, "source": "webtorrent"}]
-
-    def archive(launcher, curl, text, cancelled, deadline):
-        seen.append("archive")
-        barrier.wait()
-        if mode == "archive_error":
-            raise links.LinkError(502, "unavailable")
-        return [{"id": duplicate, "source": "archive"}, {"id": unique, "source": "archive"}]
-
-    def books(launcher, curl, text, cancelled, deadline):
-        seen.append("archive_texts")
-        barrier.wait()
-        return [{"id": book_hash, "source": "Internet Archive books", "kind": "book"}]
-
-    class Registry:
-        def ready(self, provider):
-            return True
-
-        def record(self, provider, *, success):
-            health.append((provider, success))
-
-    class Runtime:
-        def __init__(self, pool):
-            self.pool = pool
-
-        def scope(self, deadline):
-            return task_runtime.Scope(deadline)
-
-        def submit(self, lane, scope, fn):
-            assert lane == "catalogue"
-            return self.pool.submit(fn, scope)
-
-    monkeypatch.setattr(links, "_webtorrent_results", web)
-    monkeypatch.setattr(links, "_archive_search_results", archive)
-    monkeypatch.setattr(links, "_archive_texts_search_results", books)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        monkeypatch.setattr(task_runtime, "shared", lambda: Runtime(pool))
-        if mode == "cancel":
-            with pytest.raises(links.LinkError) as error:
-                links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
-                                              registry=Registry())
-            assert error.value.status == 403
-            assert not health
-        else:
-            rows = links._archive_search_command("launcher", "curl", "Sintel", revoked.is_set,
-                                                 registry=Registry())
-            assert rows[0] == {"id": duplicate, "source": "webtorrent"}
-            assert [row["id"] for row in rows] == (
-                [duplicate, book_hash] if mode == "archive_error" else [duplicate, unique, book_hash])
-            assert health == [("webtorrent", True), ("archive", mode == "both"), ("archive_texts", True)]
-            payload = links.magnet_search_response(rows)
-            assert payload["results"] == rows
-            assert payload.get("unavailable_sources", []) == (
-                ["archive"] if mode == "archive_error" else [])
-            assert links.magnet_search_response(list(rows)) == {"results": list(rows)}
-    assert sorted(seen) == ["archive", "archive_texts", "webtorrent"]
-    assert links._MAGNET_SEARCH_SLOT.acquire(blocking=False)
-    links._MAGNET_SEARCH_SLOT.release()
-
-
 def test_smartfind_repeat_preserves_magnet_rows_only_for_same_query_and_session():
     node = shutil.which("node")
     if node is None:
@@ -1615,105 +1535,6 @@ staleNote="Previous counts.";applyKind();
 assert.equal(status.textContent,lastStatus+" "+staleNote);
 out.querySelectorAll=()=>[];searchNote="Searching open torrents…";staleNote="";
 applyKind();assert.equal(status.textContent,searchNote);
-console.log("ok");
-"""
-    result = subprocess.run([node, "-"], input=harness + source + checks,
-                            text=True, capture_output=True, check=False, timeout=15)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
-def test_partial_magnet_coverage_warning_survives_filter_changes():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js unavailable; partial Find feedback unverified")
-    start = JS.index("  function coverageNote(response){")
-    note = JS[start:JS.index("  async function drain(){", start)]
-    start = JS.index("  function paintMagnetSummary(", JS.index('const input=$("findInput"),button=$("magnetSearch")'))
-    apply_kind = JS[start:JS.index('  input.addEventListener("sc-find-kind"', start)]
-    harness = r"""
-const assert=require("node:assert/strict");
-let kindFilter="",lastStatus="3 compatible open torrents.",staleNote="",searchNote="";
-const status={textContent:""};
-const groups=[{dataset:{kind:"film"},hidden:false,querySelectorAll:()=>[{},{}]},
-  {dataset:{kind:"music"},hidden:false,querySelectorAll:()=>[{}]}];
-const out={querySelectorAll:s=>s===".find-group"?groups:[{},{},{}]};
-const applyWorkKind=()=>{}; // work-identity sections are outside this slice
-const $=()=>null,magnetIncomplete=false,progressBox=null,progressRows=new Map();
-"""
-    checks = r"""
-assert.equal(coverageNote({}),"");
-assert.equal(coverageNote({unavailable_sources:"archive"}),"");
-assert.equal(coverageNote({unavailable_sources:["unknown"]}),"");
-staleNote=coverageNote({unavailable_sources:["archive","archive","unknown"]});
-assert.equal(staleNote,"Incomplete search: Internet Archive unavailable. Other sources may have more results.");
-applyKind();assert.ok(status.textContent.endsWith(staleNote));
-kindFilter="film";applyKind();assert.ok(status.textContent.startsWith("2 of 3"));
-assert.ok(status.textContent.endsWith(staleNote));
-kindFilter="book";applyKind();assert.ok(status.textContent.endsWith(staleNote));
-searchNote="Searching…";applyKind();assert.ok(status.textContent.endsWith(staleNote));
-assert.match(coverageNote({unavailable_sources:["archive","webtorrent"]}),/Internet Archive and WebTorrent/);
-searchNote="";staleNote=coverageNote({unavailable_sources:[]});kindFilter="";
-applyKind();assert.equal(status.textContent,lastStatus);
-console.log("ok");
-"""
-    result = subprocess.run([node, "-"], input=harness + note + apply_kind + checks,
-                            text=True, capture_output=True, check=False, timeout=15)
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ok"
-
-
-def test_partial_magnet_refresh_retains_only_missing_unavailable_source_rows():
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("Node.js unavailable; partial Find retention unverified")
-    start = JS.index("  function catalogueId(result){")
-    source = JS[start:JS.index("  function coverageNote(response){", start)]
-    harness = r"""
-const assert=require("node:assert/strict");
-const magnetResultLimit=8; // small cap so the shared-cap case stays tiny (page value: 50)
-function fixture(){
-  const rows=new Map(),groups={film:[],music:[]};
-  function add(id,source,kind="film"){
-    const entry={kind,provider:catalogueId({source}),freshMeta:id+" · 10 seeds",
-      meta:{textContent:id+" · 10 seeds"},row:{removed:false,remove(){this.removed=true}}};
-    rows.set(id,entry);return entry;
-  }
-  return {rows,groups,add};
-}
-"""
-    checks = r"""
-{
-  const {rows,groups,add}=fixture();
-  const fresh=add("fresh","Internet Archive"),stale=add("stale","WebTorrent · Blender Foundation");
-  const absent=add("absent","Internet Archive"),unknown=add("unknown","Other");
-  const seen=new Set(["fresh"]);groups.film.push(fresh.row);
-  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent","unknown"]}),1);
-  assert.deepEqual(groups.film,[fresh.row,stale.row]);
-  assert.equal(rows.get("stale"),stale);
-  assert.equal(stale.row.removed,false);assert.equal(absent.row.removed,true);assert.equal(unknown.row.removed,true);
-  assert.equal(stale.meta.textContent,"stale · 10 seeds · Previous result; seed count not refreshed");
-  const previous=stale.meta.textContent;
-  groups.film=[fresh.row];
-  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),groups,{unavailable_sources:["webtorrent"]}),1);
-  assert.equal(stale.meta.textContent,previous);
-  assert.equal(retainUnavailableRows(rows,new Set(["fresh"]),{film:[fresh.row],music:[]},{}),0);
-  assert.equal(stale.row.removed,true);assert.equal(rows.has("stale"),false);
-}
-{
-  const {rows,groups,add}=fixture(),seen=new Set();
-  for(let n=0;n<7;n++){const id="new"+n;groups.film.push(add(id,"Internet Archive").row);seen.add(id)}
-  const first=add("old1","WebTorrent · Blender Foundation","music"),second=add("old2","WebTorrent · Blender Foundation");
-  assert.equal(retainUnavailableRows(rows,seen,groups,{unavailable_sources:["webtorrent"]}),1);
-  assert.equal(seen.size,8);assert.equal(rows.size,8);assert.deepEqual(groups.music,[first.row]);assert.equal(second.row.removed,true);
-}
-{
-  const {rows,groups,add}=fixture();
-  const fresh=add("same","WebTorrent · Blender Foundation");
-  groups.film.push(fresh.row);
-  assert.equal(retainUnavailableRows(rows,new Set(["same"]),groups,{unavailable_sources:["webtorrent"]}),0);
-  assert.equal(groups.film.length,1);assert.equal(fresh.meta.textContent,fresh.freshMeta);
-}
 console.log("ok");
 """
     result = subprocess.run([node, "-"], input=harness + source + checks,

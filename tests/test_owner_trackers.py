@@ -40,7 +40,7 @@ def book(tmp_path, now=None):
 
 
 def entry(**probe):
-    row = tb._entry(None)
+    row = tb._entry(H("x"), None)
     row.update(probe)
     return row
 
@@ -128,33 +128,6 @@ def test_owner_list_is_cleaned_deduplicated_and_capped_before_it_is_ordered(tmp_
     assert ledger.owner_ranked("https://a.example.org/announce") == []      # a string is not a list
     assert len(ledger.owner_ranked([H(f"n{i}") for i in range(250)])) == tb.MAX_OWNER
     assert ledger.owner_ranked([H("a"), U("b")], schemes=("https",)) == [H("a")]
-
-
-def test_every_owner_tracker_is_used_and_managed_ones_only_top_up(tmp_path):
-    ledger, _ = book(tmp_path)
-    managed = [H(f"m{i}") for i in range(60)]
-    ledger.ingest({"ngosang-all": managed})
-    hundred = [H(f"own{i}") for i in range(100)]
-    assert ledger.ordered(hundred) == hundred                               # all 100, nothing added
-    ten = hundred[:10]
-    mixed = ledger.ordered(ten)
-    assert mixed[:10] == ten and len(mixed) == tb.MAX_ACTIVE and set(mixed[10:]) <= set(managed)
-    assert ledger.ordered(hundred, limit=6) == hundred[:6]                  # an explicit budget is a hard cap
-    assert len(ledger.ordered(hundred, limit=10_000)) == tb.MAX_ACTIVE
-    assert ledger.ordered(hundred, limit=0) == [] and ledger.ordered(hundred, limit=True) == []
-    ledger.set_enabled(False)
-    assert ledger.ordered(ten) == ten                                       # managed list switched off
-
-
-def test_a_tracker_in_both_lists_appears_once_and_borrows_the_managed_measurement(tmp_path):
-    ledger, _ = book(tmp_path)
-    shared, mine = H("shared"), H("mine")
-    ledger.ingest({"ngosang-all": [shared, H("other")]})
-    ledger.record_probe(shared, ok=True, peers=700, millis=150)             # measured as a managed tracker
-    order = ledger.ordered([mine, shared])
-    assert order[:2] == [shared, mine] and order.count(shared) == 1
-    ledger.record_probe(shared, ok=False, millis=5000, owner=[mine, shared])   # the owner's own check wins
-    assert ledger.ordered([mine, shared])[:2] == [mine, shared]
 
 
 # ---- what a download is given ---------------------------------------------------------
@@ -289,13 +262,12 @@ def test_plain_http_is_unmeasured_even_if_an_older_build_recorded_it_silent(tmp_
     ledger, now = book(tmp_path)
     plain = "http://plain.example.org/announce"
     saved = [plain, H("down")]
-    ledger.store.write({"owner": {u: {"probed": now[0], "probe_ok": False} for u in saved},
-                        "trackers": {plain: {"probed": now[0], "probe_ok": False}}})
+    ledger.store.write({"owner": {u: {"probed": now[0], "probe_ok": False} for u in saved}})
     rows = {row["url"]: row for row in ledger.owner_snapshot(saved)}
     assert rows[plain]["health"] == "unchecked" and rows[plain]["measurable"] is False
     assert ledger.owner_ranked(saved) == [plain, H("down")]                 # neutral beats silent
     now[0] += tb.OWNER_PROBE_EVERY
-    assert ledger.owner_due_for_probe(saved) == [H("down")] == ledger.due_for_probe() + [H("down")]
+    assert ledger.owner_due_for_probe(saved) == [H("down")]
     assert tracker_probe.probe_owner(lambda url, limit: pytest.fail(url), ledger, [plain, U("u")], force=True) == 0
 
 
@@ -322,12 +294,10 @@ def test_a_test_cut_off_by_its_deadline_is_finished_by_the_next_press(tmp_path, 
     assert sorted(asked) == saved and ot.started_at() > began
 
 
-def test_the_routine_owner_measurement_does_not_need_the_managed_list(tmp_path, monkeypatch):
+def test_the_owners_trackers_are_measured_again_when_due_without_being_asked(tmp_path, monkeypatch):
     ledger, _ = book(tmp_path)
-    ledger.set_enabled(False)
     monkeypatch.setattr(tb, "Book", lambda *a, **k: ledger)
     monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: {"trackers": [H("a")]})
-    monkeypatch.setattr(tb, "refresh_in_background", lambda *a, **k: pytest.fail("managed list is off"))
     provider, tested = object.__new__(link_acquisition.CommandProvider), []
     provider.refresh_daily = lambda **k: None
     provider.test_trackers = lambda owner, **k: tested.append((owner, k["force"]))

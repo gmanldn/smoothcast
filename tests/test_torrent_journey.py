@@ -21,6 +21,7 @@ import headless_links
 import link_acquisition as acquisition
 import magnet_cache
 import magnet_sources
+import stremio_addons
 import tracker_book
 
 OWNER = "k" * 64
@@ -102,15 +103,20 @@ class Swarm:
             time.sleep(0.01)
         target.write_bytes(data)
         progress(len(data), len(data))
+ADDON = "https://streams.example.org/manifest.json"
 
 
 @pytest.fixture
 def room(monkeypatch, tmp_path):
     swarm = Swarm()
     policy = magnet_sources.Policy(tmp_path / "policy.json")
-    policy.save({**magnet_sources.DEFAULT_POLICY, "webtorrent": False, "archive_texts": False, "trackers": []})
+    policy.save({**magnet_sources.DEFAULT_POLICY, "trackers": []})
     book = tracker_book.Book(tmp_path / "trackers.json")
-    assert book.set_enabled(False)
+    addons = stremio_addons.Registry(tmp_path / "addons.json")
+    addons.install(ADDON, stremio_addons.parse_manifest(json.dumps(
+        {"id": "org.example.streams", "name": "Fixture Streams", "resources": ["stream"],
+                   "types": ["movie", "series"], "idPrefixes": ["tt"]}).encode()))
+    monkeypatch.setattr(stremio_addons, "Registry", lambda: addons)
     monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
     monkeypatch.setattr(tracker_book, "Book", lambda: book)
     monkeypatch.setattr(acquisition, "_MAGNET_CACHE", magnet_cache.Cache())
@@ -349,46 +355,33 @@ def test_retained_file_that_no_longer_matches_its_hash_is_downloaded_again(room)
     assert path != kept and path.read_bytes() == _content(BUNNY)
 
 
-@pytest.mark.parametrize("origin", ["archive", "webtorrent"])
 @pytest.mark.parametrize("title", ["Big Buck Bunny", "Sintel", "Cosmos Laundromat", "Tears of Steel"])
-def test_reviewed_title_search_to_verified_queue_delivery(room, monkeypatch, title, origin):
-    # Synthetic licensed catalogue and torrent bytes, real title adapter and job path.
+def test_addon_title_search_to_verified_queue_delivery(room, monkeypatch, title):
+    # A synthetic addon and torrent bytes, the real addon search and job path.
     # No direct/pasted test magnet enters the acquisition call.
     name = title + ".mp4"
     expected = room.swarm.add(name)
-    raw = room.swarm.torrents[expected][0]
     requests = []
     digest = acquisition.parse_link(expected).identity
-    slug = title.lower().replace(" ", "-")
-    if origin == "webtorrent":
-        # Replace only the publisher fixture identity, not the reviewed adapter.
-        monkeypatch.setattr(acquisition, "_WEBTORRENT_FILMS", ((title, slug, digest),))
 
-    def fetch(launcher, curl, url, limit, cancelled, deadline):
+    def fetch(launcher, curl, url, limit, cancelled, deadline, **options):
         requests.append(url)
         assert not cancelled()
-        if origin == "webtorrent":
-            assert url == f"https://webtorrent.io/torrents/{slug}.torrent"
-            return raw
-        if url.startswith("https://archive.org/advancedsearch.php?"):
-            return json.dumps({"response": {"numFound": 1, "docs": [
-                {"identifier": "open_fixture", "title": title, "mediatype": "movies",
-                 "licenseurl": "https://creativecommons.org/licenses/by/3.0/"}
-            ]}}).encode()
-        assert url == "https://archive.org/download/open_fixture/open_fixture_archive.torrent"
-        return raw
+        if "/catalog/" in url:
+            return json.dumps({"metas": [{"id": "tt0000001", "name": title}] if "/movie/" in url else []}).encode()
+        assert url == "https://streams.example.org/stream/movie/tt0000001.json"
+        return json.dumps({"streams": [{"infoHash": digest, "title": name}]}).encode()
 
-    monkeypatch.setattr(acquisition, "_archive_fetch", fetch)
-    policy = {**magnet_sources.DEFAULT_POLICY, "archive": origin == "archive",
-              "webtorrent": origin == "webtorrent", "archive_texts": False, "trackers": []}
+    monkeypatch.setattr(acquisition, "_https_fetch", fetch)
+    monkeypatch.setattr(acquisition.CommandProvider, "magnet_search_available", lambda self: True)
+    monkeypatch.setattr(acquisition.CommandProvider, "_refresh_trackers", lambda self, **kw: None)
     events = []
-    rows = acquisition._archive_search_command("fixture", "fixture", title, lambda: False,
-                                               policy=policy,
-                                               on_source=lambda source, found: events.append((source, found)))
-    assert len(rows) == 1 and rows[0]["id"] == digest
+    rows = room.provider.search_magnets(title, lambda: False,
+                                        on_source=lambda source, found: events.append((source, found)))
+    assert len(rows) == 1 and rows[0]["id"] == digest and rows[0]["source"] == "Fixture Streams"
     assert rows[0]["seeders"] is None and rows[0]["seed_provenance"] == "unknown"
-    assert events == [(origin, list(rows))]
-    assert len(requests) == (2 if origin == "archive" else 1)
+    assert events == [("addons", list(rows))]
+    assert len(requests) == 3   # film and show catalogues, then the stream addon
     jobs = room.open()
     ident = jobs.submit(OWNER, "magnet:?xt=urn:btih:" + rows[0]["id"], "found-title")
     result = _finish(jobs, ident)
