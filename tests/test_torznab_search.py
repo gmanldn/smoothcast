@@ -549,3 +549,19 @@ def test_cancelled_or_unfairly_short_requests_are_not_overruns(monkeypatch):
     ask(200, budget=1.5)  # too short to judge an indexer by, once the reread is reserved
     ask(300, budget=1.5)
     assert ask(320)[1]
+
+
+def test_overlapping_fault_cannot_shorten_indexer_retry_after(monkeypatch):
+    import torznab_search as ts
+
+    monkeypatch.setattr(ts, "_cooling", {})
+    endpoint = object()
+
+    ts._note(endpoint, 300, 100, "Open film", "reviewed")
+    ts._note(endpoint, 0, 101, "Open film", "unverified")
+
+    assert ts._rested([endpoint], 399) == ()
+    assert ts._rested([endpoint], 400) == (endpoint,)
+
+    ts._note(endpoint, None, 102)
+    assert ts._rested([endpoint], 102) == (endpoint,)
