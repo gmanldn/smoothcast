@@ -18,7 +18,7 @@ How to read it:
 | VLC | 21 | 10 | n/a | 26 |
 | Jellyfin | 38 | 12 | n/a | 7 |
 | Plex | 40 | 10 | n/a | 7 |
-| SmoothCast | 20 | 17 | 7 | 13 |
+| SmoothCast | 20 | 20 | 5 | 12 |
 
 ## Playback
 
@@ -50,12 +50,12 @@ How to read it:
 | --- | --- | --- | --- | --- |
 | Poster wall | No † | Yes † | Yes † | **Partly**: the Media pane lists folders and files; no poster grid · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
 | Films | No † | Yes † | Yes † | **Partly**: files are browsable and searchable, not presented as films · [#367](https://github.com/gmanldn/smoothcast/issues/367) |
-| TV shows with seasons and next episode | No † | Yes † | Yes † | **Built, not reachable**: src/series_model.py is tested but nothing imports it · [#9328](https://github.com/gmanldn/smoothcast/issues/9328) |
-| Music with albums and artists | Partly † (media library in the mobile apps) | Yes † | Yes † | **Built, not reachable**: src/music_catalog.py is tested but nothing imports it · [#9935](https://github.com/gmanldn/smoothcast/issues/9935) |
+| TV shows with seasons and next episode | No † | Yes † | Yes † | **Partly**: a show opens into seasons and episodes and a season can be queued in order; no automatic next episode, no watched marks · [#9328](https://github.com/gmanldn/smoothcast/issues/9328) |
+| Music with albums and artists | Partly † (media library in the mobile apps) | Yes † | Yes † | **Partly**: search groups artists and albums and lists an album's songs; not in track order, no album view · [#9935](https://github.com/gmanldn/smoothcast/issues/9935) |
 | Photos | No † | Yes † | Yes † | **Partly**: a photo slideshow can be built from pooled pictures; no photo library · [#381](https://github.com/gmanldn/smoothcast/issues/381) |
 | Search | Partly † | Yes † | Yes † | **Yes** · `tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries` |
 | Continue watching | No † | Yes † | Yes † | **No** · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
-| Recently added | No † | Yes † | Yes † | **No** · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
+| Recently added | No † | Yes † | Yes † | **Partly**: the Find page lists the room computer's files from the last 30 days by file time; other computers are not included · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
 | Collections | No † | Yes † | Yes † | **No** · [#4457](https://github.com/gmanldn/smoothcast/issues/4457) |
 | Watched state | No † | Yes † | Yes † | **Partly**: watch history is recorded and can be exported; library rows show no watched mark · [#9329](https://github.com/gmanldn/smoothcast/issues/9329) |
 | Local NFO files and artwork | No † | Yes † | Partly † (local artwork and subtitles; no NFO reader) | **No** · [#4456](https://github.com/gmanldn/smoothcast/issues/4456) |
