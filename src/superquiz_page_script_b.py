@@ -128,6 +128,10 @@ function topicBreakdown(log) {
     a.correct * b.total - b.correct * a.total || a.name.localeCompare(b.name));
 }
 
+function missedDeck(log) {
+  return log.filter((entry) => entry.right !== true).map((entry) => entry.q);
+}
+
 function setupSheet(mode) {
   const saved = Object.assign({topic: "", count: 10, level: "mixed", clock: 20, lifelines: true, names: ["", ""]}, store.get("setup", {}));
   if (!(sources.topics || []).includes(saved.topic)) saved.topic = "";
@@ -321,15 +325,17 @@ function startGame(config) {
 
   const results = () => {
     window.sqBusy = false; window.sqLeave = null;
-    rememberSeen(g.deck);
+    if (g.mode !== "practice") rememberSeen(g.deck);
     const me = g.players[0];
     const answered = g.players.reduce((n, p) => n + p.answered, 0), correct = g.players.reduce((n, p) => n + p.correct, 0);
     const bestBefore = stats.bestScore;
-    stats.games += 1; stats.answered += answered; stats.correct += correct;
-    stats.bestStreak = Math.max(stats.bestStreak, ...g.players.map((p) => p.best));
-    if (solo) stats.bestScore = Math.max(stats.bestScore, me.score);
+    if (g.mode !== "practice") {
+      stats.games += 1; stats.answered += answered; stats.correct += correct;
+      stats.bestStreak = Math.max(stats.bestStreak, ...g.players.map((p) => p.best));
+      if (solo) stats.bestScore = Math.max(stats.bestScore, me.score);
+    }
     const ranked = g.players.slice().sort((a, b) => b.score - a.score);
-    const share = solo ? "SuperQuiz " + (g.mode === "daily" ? "Daily 10 " : "") + me.correct + "/" + total + " · " + fmt(me.score) + " pts · 🔥" + me.best
+    const share = solo ? "SuperQuiz " + (g.mode === "daily" ? "Daily 10 " : g.mode === "practice" ? "Practice " : "") + me.correct + "/" + total + " · " + fmt(me.score) + " pts · 🔥" + me.best
       : "SuperQuiz: " + ranked.map((p, i) => (i + 1) + ". " + p.name + " " + fmt(p.score)).join(", ");
     const board = h("div", {class: "list"});
     if (g.mode === "daily") {
@@ -340,7 +346,7 @@ function startGame(config) {
             h("span", {class: "small muted", text: entry.correct + "/10"}), h("span", {class: "val", text: fmt(entry.score)}))));
       }).catch(() => { board.replaceChildren(h("p", {class: "muted small", text: "Couldn't post to the house board just now."})); });
     }
-    store.set("stats", stats);
+    if (g.mode !== "practice") store.set("stats", stats);
     const great = solo ? me.correct / total >= 0.7 : true;
     if (great) { sfx.win(); confetti(solo ? 120 : 160); }
     const topics = solo ? h("details", {class: "fold", open: true},
@@ -353,9 +359,13 @@ function startGame(config) {
       const link = safeLink(entry.q.source_url);
       return h("div", {class: "review " + (entry.right ? "good" : "poor")}, h("p", {text: (i + 1) + ". " + entry.q.question}),
         h("small", {text: (solo ? "" : entry.player + ": ") + (entry.skipped ? "skipped" : entry.picked === null ? "no answer" : entry.picked) + (entry.right ? " ✓" : " ✗ · answer: " + entry.q.answer)}),
+        entry.q.explanation ? h("p", {class: "muted small", text: entry.q.explanation}) : null,
         link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: sourceLabel(entry.q) + " ↗"}) : h("small", {class: "dim", text: sourceLabel(entry.q)}));
     })));
+    const practice = (deck) => startGame({mode: "practice", players: [me.name], deck: shuffle(deck.slice()), clock: 0, lifelines: false});
+    const missed = solo ? missedDeck(g.log) : [];
     const again = () => {
+      if (g.mode === "practice") { practice(g.deck); return; }
       if (g.mode === "daily") { home(); return; }
       const saved = g.setup || {};
       fetchDeck(saved.topic || "", (saved.count || 10) * g.players.length, saved.level || "mixed")
@@ -364,18 +374,20 @@ function startGame(config) {
     };
     show(
       solo ? h("section", {class: "card result stack"},
-          h("span", {class: "eyebrow", text: g.mode === "daily" ? "Daily 10 complete" : me.correct === total ? "Flawless" : me.correct / total >= 0.7 ? "Nicely done" : "Good effort"}),
+          h("span", {class: "eyebrow", text: g.mode === "daily" ? "Daily 10 complete" : g.mode === "practice" ? "Practice complete" : me.correct === total ? "Flawless" : me.correct / total >= 0.7 ? "Nicely done" : "Good effort"}),
           h("div", {class: "big", text: fmt(me.score)}),
           h("p", {class: "muted", text: me.correct + " of " + total + " correct · best streak " + me.best}),
-          solo && g.mode !== "daily" && me.score > bestBefore && bestBefore > 0 ? h("div", {}, h("span", {class: "badge", text: "🏆 New personal best"})) : null)
+          solo && g.mode !== "daily" && g.mode !== "practice" && me.score > bestBefore && bestBefore > 0 ? h("div", {}, h("span", {class: "badge", text: "🏆 New personal best"})) : null)
         : h("section", {class: "card stack"}, h("span", {class: "eyebrow", text: "Final scores"}), podium(ranked.map((p) => ({name: p.name, score: p.score}))),
           h("div", {class: "list"}, ranked.map((p, i) => h("div", {class: "item"}, h("span", {class: "rank", text: String(i + 1)}), avatar(p.name), h("span", {class: "grow", text: p.name}),
             h("span", {class: "small muted", text: p.correct + " right · 🔥" + p.best}), h("span", {class: "val", text: fmt(p.score)}))))),
       board, topics, review,
+      g.mode === "practice" ? h("p", {class: "muted small", text: "Practice does not count towards your stats or the daily leaderboard."}) : null,
       h("div", {class: "actions"},
         h("button", {class: "btn", type: "button", text: "Home", onclick: home}),
         h("button", {class: "btn", type: "button", text: "Share", onclick: () => copyText(share, "Result copied.")}),
-        h("button", {class: "btn primary", type: "button", text: g.mode === "daily" ? "Done" : "Play again", onclick: again})));
+        missed.length ? h("button", {class: "btn", type: "button", text: "Retry missed (" + missed.length + ")", onclick: () => practice(missed)}) : null,
+        h("button", {class: "btn primary", type: "button", text: g.mode === "daily" ? "Done" : g.mode === "practice" ? "Replay practice" : "Play again", onclick: again})));
     announce(solo ? "Finished. " + me.correct + " of " + total + " correct, " + me.score + " points." : "Finished. " + ranked[0].name + " wins.");
   };
 

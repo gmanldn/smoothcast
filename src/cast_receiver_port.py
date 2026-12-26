@@ -512,7 +512,9 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         attempt.mode = "transcode"
         attempt.encoder = "software" if getattr(session, "used_software_fallback", False) is True else "hardware"
         path = getattr(info, "path", None)
-        if isinstance(path, pathlib.Path) and path.is_absolute() and getattr(info, "browser_source", None) is None:
+        if getattr(info, "browser_source", None) is not None:
+            self._meter.start_output(session)  # never a second pull through the relay
+        elif isinstance(path, pathlib.Path) and path.is_absolute():
             # An arriving upload is read through the same loopback URL as its encoder.
             self._meter.start(growing_http.input_for(path), session)  # before publication, so any retire stops it
         with self._lock:
@@ -670,11 +672,12 @@ class CastReceiverPort(CastReceiverAudioMixin, CastReceiverExternalMixin, CastRe
         with self._lock:
             if not self._loaded.is_set():
                 return None
-            youtube, info = self._youtube_item, self._loaded_media
+            youtube, info, session = self._youtube_item, self._loaded_media, self._session
         if youtube == media:
             return session_meter.YOUTUBE_NOTE
         if (getattr(info, "browser_source", None) is not None
-                and str(getattr(info, "path", None)) == str(pathlib.Path(media))):
+                and str(getattr(info, "path", None)) == str(pathlib.Path(media))
+                and not self._meter.metering(session)):
             return session_meter.RELAY_NOTE
         return None
 

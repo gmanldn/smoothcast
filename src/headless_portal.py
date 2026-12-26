@@ -36,6 +36,7 @@ import portal_loopback
 import lan_sweep
 import portal_status
 import portal_uploads
+import session_meter
 from cast_portal_queue import PortalQueueMixin, playing_queue_id, up_next_title
 import config_defaults
 import settings
@@ -346,6 +347,9 @@ class HeadlessPortalHost(HeadlessOpsMixin, HeadlessTransportMixin, HeadlessPrevi
                        can_play_pause=external["can_pause"], external=external)
             if self.owner.bound_port() is None:  # a discovered receiver: its own volume
                 doc.update(volume=external["volume"], muted=self.owner.external.muted())
+        casting = external or doc["external_app_presence"]
+        if casting and not casting.get("levels"):  # say why, never just empty bars
+            doc["levels_note"] = session_meter.external_note(casting.get("app"), playing=external is not None)
         watch = getattr(self, "external_watch", None)
         if watch is not None:  # every observed receiver; the portal keeps these host-only
             doc["external_devices"] = watch.devices.snapshot(self._bound_display_name)

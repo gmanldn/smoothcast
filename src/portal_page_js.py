@@ -1950,7 +1950,7 @@ function paintLevels(l,say,note){
   $("levelsL")?.classList.toggle("clipping",side("clip_l"));$("levelsR")?.classList.toggle("clipping",side("clip_r"));
   box.classList.toggle("clipping",!!(l&&l.clip));
   const db=v=>typeof v==="number"&&Number.isFinite(v)?(v<=floor?"silent":v.toFixed(0)+" dB"):"unavailable";
-  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
+  if(say)monitorText("levelsText",l?(l.provenance==="sender_estimate"?"Estimated source level · ":l.provenance==="output_sent"?"Output sent to the TV · ":"")+"Left "+db(l.l)+", right "+db(l.r)+((l.clip)?" · clipping":""):why||"Metering unavailable");
 }
 
 // App presence is separate from actual playback and never changes transport.
@@ -2948,6 +2948,15 @@ function renderExtraTransport(state){
     const button=$(id),disabled=!valid||!shortcutCommand(action,state,0,0);
     if(button&&button.disabled!==disabled)button.disabled=disabled;
   }
+  paintMute(state?.muted);
+}
+// #9823: say what the TV or speaker reports; unknown claims neither way.
+function paintMute(muted){
+  const button=$("toggleMute");if(!button)return;
+  const label=muted===true?"Muted":"Mute";
+  if(button.textContent!==label)button.textContent=label;
+  if(typeof muted!=="boolean")button.removeAttribute("aria-pressed");
+  else if(button.getAttribute("aria-pressed")!==String(muted))button.setAttribute("aria-pressed",String(muted));
 }
 function renderChapters(state){
   const row=$("chapterRow"),pick=$("chapterJump");if(!row||!pick)return;

@@ -17,6 +17,9 @@ PATTERN = re.compile(
 
 BASELINE = {
     "cache_policy.py": 4, "cache_privacy.py": 2, "library_index.py": 1,
+    # Meter FIFO, built only by _open_pipe(), which returns None without os.mkfifo;
+    # ffmpeg then writes a plain file that the reader tails (#9836).
+    "audio_monitor.py": 1,
     # The settings lock moved here from config_control.py: POSIX branch only, msvcrt beside it (#9342).
     "config_read.py": 1,
     "link_acquisition.py": 11,

@@ -795,7 +795,7 @@ SCRIPT = r"""<script>
       flag(volume,"disabled",real.volume.disabled);
       text(volumeText,(get("volumeText")?.textContent||"").trim()||"Volume unavailable");
     }
-    if(real.mute){flag(mute,"disabled",real.mute.disabled);text(mute,(real.mute.textContent||"").trim()||"Mute")}
+    if(real.mute){flag(mute,"disabled",real.mute.disabled);text(mute,(real.mute.textContent||"").trim()||"Mute");const pressed=real.mute.getAttribute?.("aria-pressed");if(pressed==null)mute.removeAttribute?.("aria-pressed");else mute.setAttribute("aria-pressed",pressed)}
     const tracks=!!real.track&&!real.track.closest("[hidden]")&&real.track.options.length>0;
     flag(trackRow,"hidden",!tracks);
     if(tracks){
@@ -1577,7 +1577,7 @@ SCRIPT = r"""<script>
   const watch=new MutationObserver(request);
   for(const id of ["playback","hostSettingsControls"]){
     const node=get(id);
-    if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
+    if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled","aria-pressed"]});
   }
   // Meter bars move by style and class only; watch just that small group.
   const liveMeter=get("masterLevels");

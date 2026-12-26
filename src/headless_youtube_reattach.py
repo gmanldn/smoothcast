@@ -63,6 +63,8 @@ class YouTubeReattachMixin:
             self._load_dispatched = self._on_tv = True
             if info.get("player_state") not in ("PLAYING", "BUFFERING"):
                 self._send("pause")
+        # The restart forgot the send made after the LOAD, and it has no receipt (#9826).
+        getattr(port, "disable_youtube_autoplay", lambda: None)()
         return True
 
     def resume_cast(self, media: str, start: float) -> bool:

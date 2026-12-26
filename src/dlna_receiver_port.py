@@ -283,7 +283,10 @@ class DlnaStatusPoller:
         """Observe once while a session is live (the loop stops reading a TV nothing plays on)."""
         if not self._port.has_session or not self._port._loaded.is_set():
             return False
-        self._observe(self._port.name, self._port.poll())
+        info = self._port.poll()
+        if info is not None:  # no title: it would replace the room's queue item (#9847)
+            info = {key: info[key] for key in ("player_state", "current_time") if key in info}
+        self._observe(self._port.name, info)
         self._publish()
         return True
 
