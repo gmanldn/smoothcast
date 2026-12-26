@@ -24,6 +24,13 @@ _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TIMER_CHOICES = (0, 10, 15, 20, 30, 45, 60)
 TIMER_GRACE_SECONDS = 1.5   # a tap made on the last tick still counts after its network trip
 POINTS_CORRECT, POINTS_SPEED, POINTS_STREAK_STEP, POINTS_STREAK_MAX = 100, 50, 10, 50
+FINALE_MULTIPLIER, FINALE_MIN_QUESTIONS = 2, 3   # the last question of a game of three or more counts double
+
+
+def _finale(room: dict[str, Any], index: int) -> bool:
+    return len(room["questions"]) >= FINALE_MIN_QUESTIONS and index == len(room["questions"]) - 1
+
+
 _HIDDEN_UNTIL_REVEAL = frozenset({"answer", "explanation", "incorrect_answers", "source_url"})
 
 
@@ -171,7 +178,7 @@ class RoomStore:
                     player["correct"] += 1
                     speed = round(POINTS_SPEED * max(0.0, 1 - record.get("seconds", limit) / limit)) if limit else 0
                     streak = min(POINTS_STREAK_MAX, POINTS_STREAK_STEP * (player["streak"] - 1))
-                    record["points"] = POINTS_CORRECT + speed + streak
+                    record["points"] = (POINTS_CORRECT + speed + streak) * (FINALE_MULTIPLIER if _finale(room, index) else 1)
                     player["score"] += record["points"]
                 else:
                     player["streak"] = 0
@@ -594,6 +601,7 @@ class RoomStore:
             "question_count": len(room["questions"]),
             "revealed": room["revealed"],
             "fastest": superquiz_board.fastest(room["players"], index) if room["revealed"] else None,
+            "finale": room["state"] == "playing" and _finale(room, index),
             "question": safe_question,
             "players": [
                 {
