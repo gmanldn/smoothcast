@@ -111,7 +111,27 @@ const LENGTHS = [[5, "Quick 5"], [10, "Classic 10"], [20, "Long 20"], [50, "Mara
 const LEVELS = [["mixed", "Mixed"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"], ["challenge", "Curated"]];
 const CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
 const POINTS = {correct: 100, speed: 50, streakStep: 10, streakMax: 50};
-const topicOptions = () => [["", "✨ Any topic"]].concat((sources.topics || []).map((name) => [name, (TOPIC_EMOJI[name] || "❓") + " " + name]));
+// Several topics per round (#9868): tap to add or remove; none chosen means any topic.
+const topicPicker = (saved) => {
+  const topics = sources.topics || [], counts = sources.topic_counts || {};
+  saved.topics = (saved.topics || [saved.topic]).filter((name) => topics.includes(name));
+  delete saved.topic;
+  const chip = (name, text) => h("button", {class: "chip", type: "button", "data-value": name, text, onclick: () => {
+    sfx.tap();
+    saved.topics = !name ? [] : saved.topics.includes(name) ? saved.topics.filter((t) => t !== name) : saved.topics.concat(name);
+    paint();
+  }});
+  const group = h("div", {class: "chips", role: "group", "aria-label": "Topics", style: {maxHeight: "200px", overflowY: "auto"}},
+    chip("", "✨ Any topic"), topics.map((name) => chip(name, (TOPIC_EMOJI[name] || "❓") + " " + name + (counts[name] ? " · " + fmt(counts[name]) : ""))));
+  const tally = h("small", {class: "dim"});
+  const paint = () => {
+    group.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.value ? saved.topics.includes(c.dataset.value) : !saved.topics.length)));
+    const total = saved.topics.reduce((sum, name) => sum + (counts[name] || 0), 0);
+    tally.textContent = saved.topics.length > 1 ? saved.topics.length + " topics, mixed evenly" + (total ? " · " + fmt(total) + " questions" : "") : "Pick one or several.";
+  };
+  paint();
+  return h("div", {class: "field"}, h("span", {text: "Topics"}), group, tally);
+};
 const sourceLabel = (q) => (q.source === "Local" || !q.source ? "SmoothCast deck" : q.source);
 const safeLink = (url) => (typeof url === "string" && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : "");
 
@@ -133,8 +153,8 @@ function missedDeck(log) {
 }
 
 function setupSheet(mode) {
-  const saved = Object.assign({topic: "", count: 10, level: "mixed", clock: 20, lifelines: true, names: ["", ""]}, store.get("setup", {}));
-  if (!(sources.topics || []).includes(saved.topic)) saved.topic = "";
+  const saved = Object.assign({count: 10, level: "mixed", clock: 20, lifelines: true, names: ["", ""]}, store.get("setup", {}));
+  const picker = topicPicker(saved);
   const table = mode === "table";
   if (table && saved.count > 20) saved.count = 10;
   const names = h("div", {class: "stack"});
@@ -154,14 +174,14 @@ function setupSheet(mode) {
     store.set("setup", saved);
     go.disabled = true; go.textContent = "Shuffling…";
     try {
-      const deck = await fetchDeck(saved.topic, saved.count * players.length, saved.level);
+      const deck = await fetchDeck(saved.topics, saved.count * players.length, saved.level);
       closeSheet();
       startGame({mode, players, deck, clock: saved.clock, lifelines: saved.lifelines, setup: saved});
     } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
   }});
   sheet(table ? "Pass & play" : "Solo",
     table ? h("div", {class: "field"}, h("span", {text: "Who's playing"}), names) : null,
-    chipGroup("Topic", topicOptions(), saved.topic, (value) => { saved.topic = value; }),
+    picker,
     chipGroup(table ? "Questions each" : "Length", table ? LENGTHS.slice(0, 3) : LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
     chipGroup("Difficulty", LEVELS, saved.level, (value) => { saved.level = value; }),
     chipGroup("Clock", CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
@@ -171,7 +191,8 @@ function setupSheet(mode) {
 
 async function fetchDeck(topic, count, level) {
   const requested = clamp(count, 1, 100);
-  const reply = await api("POST", "/questions", {count: requested, category: topic || null, difficulty: level || "mixed",
+  const pick = Array.isArray(topic) ? {categories: topic} : {category: topic || null};
+  const reply = await api("POST", "/questions", {count: requested, ...pick, difficulty: level || "mixed",
     exclude_questions: recentSeen(store.get("seen", [])), last_opening: store.get("lastOpening", "")});
   const deck = (reply.questions || []).filter((q) => q && q.question && q.answer);
   if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty.");
@@ -374,7 +395,7 @@ function startGame(config) {
       if (g.mode === "practice") { practice(g.deck); return; }
       if (g.mode === "daily") { home(); return; }
       const saved = g.setup || {};
-      fetchDeck(saved.topic || "", (saved.count || 10) * g.players.length, saved.level || "mixed")
+      fetchDeck(saved.topics || saved.topic || "", (saved.count || 10) * g.players.length, saved.level || "mixed")
         .then((deck) => startGame({mode: g.mode, players: g.players.map((p) => p.name), deck, clock: g.clock, lifelines: g.lifelinesOn, setup: saved}))
         .catch((error) => toast(error.message));
     };
