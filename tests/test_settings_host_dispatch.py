@@ -440,6 +440,21 @@ def test_sleep_fade_seconds_is_a_bounded_writable_web_control():
     assert "Sleep timer fade" not in settings_catalog.host_local_html()
 
 
+@pytest.mark.parametrize("name,value", [
+    ("strip_mode", "manual"), ("strip_bass", 2.0), ("strip_mid", -1.5),
+    ("strip_top", 1.0), ("strip_trim", -3.0),
+])
+def test_guest_writes_the_live_master_eq_and_trim(name, value):
+    window = _window(is_host=False)
+    values = window._portal_handle("settings_update", {
+        "_portal_auth_key": "a" * 64, "key": name, "value": value,
+    })
+    assert window.saved[-1][name] == value and values[name] == value
+    assert set(values) <= settings_catalog.AUDIO_KEYS  # includes the switch to manual
+    if name not in ("strip_mode",):
+        assert values["strip_mode"] == "manual"
+
+
 def test_guest_writes_every_audio_control_and_nothing_else():
     window = _window(is_host=False)
     key = "a" * 64
@@ -454,6 +469,7 @@ def test_guest_writes_every_audio_control_and_nothing_else():
     for operation, payload in (
             ("settings_update", {"key": "autonext", "value": True}),
             ("settings_update", {"key": "portal_port", "value": 9000}),
+            ("settings_update", {"key": "picture_brightness", "value": 1}),
             ("settings_update", {"settings": {"mix": {}, "subtitle": {}}, "key": "eq_bypass"}),
             ("settings_read", {}), ("room_rename", {"name": "Mine"})):
         with pytest.raises(portal_host_ops.PortalRequestError) as refused:
