@@ -165,3 +165,18 @@ def test_torrent_editor_actions_explain_why_to_use_them():
                   "magnetTrackerBundled", "magnetSettingTrackers", "magnetSettingsSave",
                   "magnetSettingsDefaults", "magnetSettingsRefresh"):
         assert controls.fields[ident]["title"].startswith("Why use it:"), ident
+
+
+def test_settings_groups_show_shared_purpose_and_keep_detailed_tooltips():
+    import settings_catalog
+    from html import escape
+
+    html = settings_catalog.host_controls_html()
+    for key, descriptor in settings_catalog.HOST_CONTROLS.items():
+        group = descriptor["group"]
+        purpose = settings_catalog.group_description(settings_catalog.page_for_group(group), group)
+        assert f'<p class="settings-group-description">{escape(purpose)}</p>' in html
+        assert f'id="hostSetting-{key}-help"' in html
+    assert "Autoplay next queue item" in html
+    assert "#advancedPanel .settings-group-description" in portal_page_css.CSS
+    assert "#advancedPanel .settings-jump-links a[aria-current=\"true\"]" in portal_page_css.CSS
