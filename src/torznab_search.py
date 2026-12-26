@@ -45,12 +45,13 @@ def _note(endpoint, fault, now, query=None, path=None):
         if fault is None:
             _cooling.pop(endpoint, None)
             return
-        failures, _, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
+        failures, until, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
         twin = _twin(mark, query, path, now)
         failures = max(1, failures) if twin else min(8, failures + 1)
         delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
                     min(MAX_RETRY_AFTER_SECONDS, fault))
-        _cooling[endpoint] = failures, now + delay, overruns, None if twin else (
+        # An overlapping lookup may fail without the original Retry-After.
+        _cooling[endpoint] = failures, max(until, now + delay), overruns, None if twin else (
             _mark(query, path, now) or mark)
 
 
