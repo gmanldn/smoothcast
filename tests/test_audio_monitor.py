@@ -456,7 +456,9 @@ def test_stopping_mid_analysis_is_prompt_and_leaves_nothing(tmp_path, monkeypatc
     monitor.start(wav, [])
     proc = monitor._proc
     assert proc is not None
-    time.sleep(0.3)
+    deadline = time.monotonic() + 30
+    while monitor.analyzed_until <= 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
     began = time.monotonic()
     monitor.stop()
     assert time.monotonic() - began < 1.5
