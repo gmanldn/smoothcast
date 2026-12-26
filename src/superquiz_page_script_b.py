@@ -112,25 +112,69 @@ const LEVELS = [["mixed", "Mixed"], ["easy", "Easy"], ["medium", "Medium"], ["ha
 const CLOCKS = [[0, "No clock"], [10, "10s"], [15, "15s"], [20, "20s"], [30, "30s"]];
 const POINTS = {correct: 100, speed: 50, streakStep: 10, streakMax: 50};
 // Several topics per round (#9868): tap to add or remove; none chosen means any topic.
+// Headings, a filter and per-heading select-all keep ~40 topics findable on a phone (#9899).
 const topicPicker = (saved) => {
   const topics = sources.topics || [], counts = sources.topic_counts || {};
   saved.topics = (saved.topics || [saved.topic]).filter((name) => topics.includes(name));
   delete saved.topic;
-  const chip = (name, text) => h("button", {class: "chip", type: "button", "data-value": name, text, onclick: () => {
-    sfx.tap();
-    saved.topics = !name ? [] : saved.topics.includes(name) ? saved.topics.filter((t) => t !== name) : saved.topics.concat(name);
-    paint();
-  }});
-  const group = h("div", {class: "chips", role: "group", "aria-label": "Topics", style: {maxHeight: "200px", overflowY: "auto"}},
-    chip("", "✨ Any topic"), topics.map((name) => chip(name, (TOPIC_EMOJI[name] || "❓") + " " + name + (counts[name] ? " · " + fmt(counts[name]) : ""))));
-  const tally = h("small", {class: "dim"});
+  const button = (text, onclick, value) => h("button", {class: "chip", type: "button", "data-value": value, text,
+    onclick: () => { sfx.tap(); onclick(); paint(); }});
+  const any = button("✨ Any topic", () => { saved.topics = []; });
+  const clear = button("Clear", () => { saved.topics = []; });
+  const tally = h("small", {class: "dim", role: "status"});
+  const grouped = new Set((sources.topic_groups || []).flatMap(([, names]) => names));
+  const strays = topics.filter((name) => !grouped.has(name));
+  const headings = (sources.topic_groups || []).concat(strays.length ? [["Other", strays]] : []);
+  const sections = headings.map(([title, names]) => {
+    const chips = names.filter((name) => topics.includes(name)).map((name) => button(
+      (TOPIC_EMOJI[name] || "❓") + " " + name + (counts[name] ? " · " + fmt(counts[name]) : ""),
+      () => { saved.topics = saved.topics.includes(name) ? saved.topics.filter((t) => t !== name) : saved.topics.concat(name); }, name));
+    const shown = () => chips.filter((c) => !c.hidden).map((c) => c.dataset.value);
+    const every = () => shown().every((name) => saved.topics.includes(name));
+    const all = button("", () => {
+      const names = shown(), drop = every();
+      saved.topics = saved.topics.filter((t) => !names.includes(t)).concat(drop ? [] : names);
+    });
+    const summary = h("summary", {});
+    const fold = h("details", {class: "fold", open: chips.some((c) => saved.topics.includes(c.dataset.value))},
+      summary, h("div", {class: "chips", role: "group", "aria-label": title}, all, chips));
+    return {title, chips, all, every, summary, fold, shown, wasOpen: null};
+  });
+  const filter = h("input", {class: "input", type: "search", placeholder: "Find a topic", "aria-label": "Find a topic",
+    autocomplete: "off", oninput: () => {
+      const wanted = filter.value.trim().toLowerCase();
+      sections.forEach((s) => {
+        const heading = s.title.toLowerCase().includes(wanted);
+        s.chips.forEach((c) => { c.hidden = !(heading || c.dataset.value.toLowerCase().includes(wanted)); });
+        if (wanted && s.wasOpen === null) s.wasOpen = s.fold.open;
+        s.fold.hidden = !s.shown().length;
+        if (wanted) s.fold.open = true;
+        else if (s.wasOpen !== null) { s.fold.open = s.wasOpen; s.wasOpen = null; }
+      });
+      none.hidden = sections.some((s) => !s.fold.hidden);
+      paint();
+    }, onkeydown: (event) => {
+      if (event.key !== "Escape" || !filter.value) return;
+      event.preventDefault(); event.stopPropagation(); filter.value = ""; filter.dispatchEvent(new Event("input"));
+    }});
+  const none = h("small", {class: "dim", text: "No topic matches that."});
+  none.hidden = true;
   const paint = () => {
-    group.querySelectorAll(".chip").forEach((c) => c.setAttribute("aria-pressed", String(c.dataset.value ? saved.topics.includes(c.dataset.value) : !saved.topics.length)));
-    const total = saved.topics.reduce((sum, name) => sum + (counts[name] || 0), 0);
-    tally.textContent = saved.topics.length > 1 ? saved.topics.length + " topics, mixed evenly" + (total ? " · " + fmt(total) + " questions" : "") : "Pick one or several.";
+    const picked = saved.topics.length, total = saved.topics.reduce((sum, name) => sum + (counts[name] || 0), 0);
+    any.setAttribute("aria-pressed", String(!picked));
+    clear.hidden = !picked;
+    sections.forEach((s) => {
+      s.chips.forEach((c) => c.setAttribute("aria-pressed", String(saved.topics.includes(c.dataset.value))));
+      const mine = s.chips.filter((c) => saved.topics.includes(c.dataset.value)).length;
+      s.summary.textContent = s.title + " · " + (mine ? mine + " of " + s.chips.length + " picked" : s.chips.length);
+      s.all.textContent = (s.every() ? "Unselect " : "Select ") + (filter.value.trim() ? "shown" : "all");
+    });
+    tally.textContent = picked ? picked + (picked > 1 ? " topics selected, mixed evenly" : " topic selected") +
+      (total ? " · " + fmt(total) + " questions" : "") : "Pick one or several.";
   };
   paint();
-  return h("div", {class: "field"}, h("span", {text: "Topics"}), group, tally);
+  return h("div", {class: "field"}, h("span", {text: "Topics"}), h("div", {class: "chips"}, any, clear), tally,
+    filter, none, h("div", {}, sections.map((s) => s.fold)));
 };
 const sourceLabel = (q) => (q.source === "Local" || !q.source ? "SmoothCast deck" : q.source);
 const safeLink = (url) => (typeof url === "string" && /^https:\/\/[a-z0-9.-]+\//i.test(url) ? url : "");

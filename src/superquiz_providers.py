@@ -34,6 +34,26 @@ _RNG = random.SystemRandom()
 TOPICS = ("General Knowledge", "Science", "History", "Geography", "Literature", "Mathematics", "Technology",
           "Art", "Sports", "Music", "Food", "Film & TV", "Games", "Animals", "Mythology", "Society",
           "Space & Astronomy", "Engineering")
+# Headings for the topic picker (#9899). A topic listed nowhere here is shown under "Other".
+GROUPS = (
+    ("Science & Nature", ("Science", "Physics", "Chemistry", "Biology", "Medicine & Anatomy", "Space & Astronomy",
+                          "Mathematics", "Animals", "Nature")),
+    ("History & Places", ("History", "British History", "World History", "Geography")),
+    ("Arts & Culture", ("Art", "Literature", "Music", "Classical Music", "Food", "Languages", "Mythology")),
+    ("Screen & Games", ("Film & TV", "Film", "Television", "Games")),
+    ("Sport", ("Sports", "Football", "Motor Sport")),
+    ("Tech & Engineering", ("Technology", "Computing", "AI", "Engineering", "Architecture", "Transport")),
+    ("Life & Society", ("General Knowledge", "Society", "Philosophy", "Economics")),
+)
+
+
+def grouped(names: list[str]) -> list[tuple[str, list[str]]]:
+    """``names`` under their headings, in heading order, with strays last under "Other"."""
+    heading = {topic: group for group, topics in GROUPS for topic in topics}
+    found: dict[str, list[str]] = {group: [] for group, _ in GROUPS}
+    for name in names:
+        found.setdefault(heading.get(name, "Other"), []).append(name)
+    return [(group, topics) for group, topics in found.items() if topics]
 _TOPIC_WORDS = (
     ("Film & TV", ("film", "television", "movie", "cartoon", "anime", "musicals", "celebrit", "tv")),
     ("Games", ("video games", "board games", "games", "comics", "pok")),

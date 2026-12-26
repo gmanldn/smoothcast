@@ -7,6 +7,7 @@ from collections import Counter
 
 import portal_superquiz_http as superquiz
 import superquiz_mix
+import superquiz_providers as providers
 import superquiz_questions as questions
 import test_superquiz
 
@@ -86,3 +87,12 @@ def test_every_offered_topic_has_its_own_emoji():
     offered = questions.topic_names()
     assert not set(offered) - set(emoji)
     assert len(set(emoji.values())) == len(emoji)
+
+
+def test_every_offered_topic_has_a_heading_and_strays_go_under_other(rig):
+    status = call(rig, "GET", "/api/sources")[1]
+    groups = dict(status["topic_groups"])
+    assert "Other" not in groups
+    assert sorted(name for names in groups.values() for name in names) == sorted(status["topics"])
+    assert providers.grouped(["Underwater Knitting", "Art"]) == [
+        ("Arts & Culture", ["Art"]), ("Other", ["Underwater Knitting"])]
