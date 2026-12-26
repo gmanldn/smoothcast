@@ -31,6 +31,15 @@ def _tv_free(info: object) -> bool:
 class YouTubeReattachMixin:
     """Needs the owner's ``_port``, ``_lock``, ``room``, ``_send``, ``_arm`` and ``_start_status``."""
 
+    _youtube_closed = False  # this finish/skip chain already closed the app
+
+    def _end_youtube(self, port, unless_closed: bool = False) -> None:
+        """Close the TV's YouTube app; a False answer may be asked again."""
+        if unless_closed and self._youtube_closed:
+            return
+        end = getattr(port, "end_youtube", None)
+        self._youtube_closed = end is not None and end(self._ran_out) is not False
+
     def reattach_youtube(self, marker: dict) -> bool:
         """After a restart, follow the queued YouTube video still on the bound TV, with no
         LOAD. False, and nothing changed, unless receiver, app, video and app session all

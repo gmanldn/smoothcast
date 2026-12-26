@@ -159,21 +159,21 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
                 youtube = native_youtube.video_id(event.item) is not None
-                # The TV's YouTube app autoplays its own pick unless the queue takes
-                # over, so a finished video always hands on to the queue.
+                # The TV's YouTube app autoplays its own pick, so a finished video always hands on.
                 config = {**self.settings(), "autonext": True} if youtube else self.settings()
                 successor = self.room.successors.after(event.item, items)
                 if successor is None and items and config.get("loop_all") and self.room.successors.removed(event.item):
                     successor = items[0]  # the removed item was last: repeat all wraps
-                following = receiver_watch.next_item(event.item, items, config, successor=successor)
+                following, self._youtube_closed = receiver_watch.next_item(  # a new chain
+                    event.item, items, config, successor=successor), False
                 if following and self._stop_asked != generation:  # Stop means nothing follows
                     if youtube and native_youtube.video_id(following) is None:
-                        getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays meanwhile
+                        self._end_youtube(port)  # or it autoplays meanwhile
                     self._advance_locked(port, following, 0)
                     port = None  # the next item owns the stream now: nothing to retire
                 else:
                     if youtube:
-                        getattr(port, "end_youtube", _ignore)(self._ran_out)  # or it autoplays
+                        self._end_youtube(port)  # or it autoplays
                     self._send("stop")  # nothing plays now; the receiver stays ours
             else:
                 self.last_error = event.detail or "The receiver stopped playing."
@@ -225,11 +225,11 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         following = receiver_watch.next_item(
             media, items, {**self.settings(), "autonext": True, "loop": False},
             successor=self.room.successors.after(media, items))
-        if not following or following == media or failures + 1 >= SKIP_LIMIT:
-            getattr(port, "end_youtube", _ignore)(self._ran_out)
+        last = not following or following == media or failures + 1 >= SKIP_LIMIT
+        if last or native_youtube.video_id(following) is None:  # as after a finished video
+            self._end_youtube(port, native_youtube.video_id(media) is None)  # a file opened no app
+        if last:
             return False
-        if native_youtube.video_id(following) is None:
-            getattr(port, "end_youtube", _ignore)(self._ran_out)  # as after a finished video
         self._advance_locked(port, following, failures + 1)
         self.last_error = "Skipped an item that did not start."
         return True
