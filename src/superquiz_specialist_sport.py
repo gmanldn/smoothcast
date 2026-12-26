@@ -66,13 +66,13 @@ Which club won the first FA Cup Final in 1872?|Wanderers|Royal Engineers|Old Eto
 Which is often cited as the world's oldest professional league club, founded in 1862?|Notts County|Sheffield Wednesday|Stoke City|Nottingham Forest
 In which city was the Football Association founded in 1863?|London|Sheffield|Cambridge|Manchester
 Which Hungarian captain led the "Magnificent Magyars" of the early 1950s?|Ferenc Puskás|Sándor Kocsis|Nándor Hidegkuti|József Bozsik
-Which England player scored direct from a free kick against Greece in 2001 to secure World Cup qualification?|David Beckham|Teddy Sheringham|Paul Scholes|Steven Gerrard
+Which player scored the winning goal for Aston Villa in the 1982 European Cup Final?|Peter Withe|Gary Shaw|Tony Morley|Dennis Mortimer
 Which Italian defensive system is known by a word meaning door bolt?|Catenaccio|Libero|Trequartista|Regista
 Which manager led Inter Milan's "Grande Inter" side of the 1960s?|Helenio Herrera|Nereo Rocco|Giovanni Trapattoni|Arrigo Sacchi
 Which Yorkshire club won three successive league titles in the 1920s?|Huddersfield Town|Leeds United|Sheffield United|Bradford City
 Which Scottish manager won the European Cup Winners' Cup with Aberdeen in 1983?|Alex Ferguson|Jim McLean|Jock Stein|Billy McNeill
 Which nation won the first Women's World Cup in 1991?|United States|Norway|Germany|China
-Which tournament was played for the Jules Rimet Trophy?|World Cup|European Championship|Olympic Games|Intercontinental Cup
+Which side beat England 1–0 at the 1950 World Cup in a famous upset?|United States|Spain|Chile|Sweden
 Which African nation reached the quarter-finals of the 1990 World Cup with Roger Milla?|Cameroon|Nigeria|Senegal|Morocco
 # Motor Sport:easy
 What flag is waved to show that a race has finished?|Chequered flag|Green flag|Yellow flag|Blue flag
@@ -121,7 +121,7 @@ What does a black flag shown to one driver mean?|Disqualified, return to the pit
 Which famous rally, first held in 1911, traditionally opens the World Rally season?|Monte Carlo Rally|Safari Rally|Acropolis Rally|RAC Rally
 Which tactic involves stopping earlier than a rival to gain time on fresh tyres?|Undercut|Overcut|Slipstream|Heel and toe
 # Motor Sport:hard
-Which driver was the first to complete the Triple Crown of Monaco, the Indianapolis 500 and Le Mans?|Graham Hill|Jim Clark|Mario Andretti|A. J. Foyt
+Which driver is the only one to have completed the Triple Crown of Monaco, the Indianapolis 500 and Le Mans?|Graham Hill|Jim Clark|Mario Andretti|A. J. Foyt
 Who was crowned World Champion posthumously in 1970?|Jochen Rindt|Ronnie Peterson|Wolfgang von Trips|François Cevert
 Who became champion in 1966 driving a car bearing his own name?|Jack Brabham|Bruce McLaren|Dan Gurney|John Surtees
 Which woman scored half a point at the 1975 Spanish Grand Prix?|Lella Lombardi|Maria Teresa de Filippis|Divina Galica|Desiré Wilson
@@ -193,7 +193,7 @@ Which family's hot-air balloon carried the first untethered human flight in 1783
 What is standard railway gauge in millimetres?|1,435|1,520|1,676|1,000
 Which two airmen made the first non-stop transatlantic flight in 1919?|Alcock and Brown|Read and Hinton|Hawker and Grieve|Nungesser and Coli
 What was the first jet airliner to enter commercial service, in 1952?|de Havilland Comet|Boeing 707|Tupolev Tu-104|Sud Caravelle
-Which German airship was destroyed by fire at Lakehurst in 1937?|Hindenburg|Graf Zeppelin|R101|Shenandoah
+Which British airship crashed near Beauvais in France in 1930?|R101|R100|R34|R38
 Which marking on a ship's hull shows the legal limit for loading?|Plimsoll line|Waterline boot-topping|Draught mark|Sheer line
 Which Yorkshire inventor patented reflecting road studs in the 1930s?|Percy Shaw|John Metcalf|Joseph Aloysius Hansom|John McAdam
 Which surveyor gave his name to a road surface of compacted small stones?|John McAdam|Thomas Telford|John Metcalf|Pierre Trésaguet
@@ -205,7 +205,7 @@ Which American engineer's steamboat began a commercial Hudson River service in 1
 Which Cornish engineer ran a pioneering steam railway locomotive at Penydarren in 1804?|Richard Trevithick|William Murdoch|George Stephenson|William Hedley
 Who designed the Mini, launched in 1959?|Alec Issigonis|Colin Chapman|Dante Giacosa|Laurence Pomeroy
 At which carmaker did Nils Bohlin develop the modern three-point seat belt?|Volvo|Saab|Volkswagen|Fiat
-Which White Star liner sank after striking an iceberg on its maiden voyage in 1912?|Titanic|Lusitania|Britannic|Olympic
+What was the name of Cunard's first transatlantic steamship, which entered service in 1840?|Britannia|Mauretania|Persia|Scotia
 Which record-holding steam locomotive reached 126 mph in 1938?|Mallard|Flying Scotsman|City of Truro|Evening Star
 What class designation did the LNER give Gresley's streamlined Pacific locomotives?|A4|A3|V2|P2
 Which French high-speed rail service first ran between Paris and Lyon in 1981?|TGV|Eurostar|Thalys|AVE
