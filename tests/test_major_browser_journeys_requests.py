@@ -174,7 +174,10 @@ def test_room_lock_first_load_backs_off_and_waits_while_hidden():
             rec = Recorder(page, room.origin)
             failing = [e for e in rec.window(page, 30) if e[1] == "POST /api/room/access {status}"]
             # Every 2 s without backoff would be 15; 2-4-8-16 s backoff is at most 5.
-            assert 1 <= len(failing) <= 5, f"room lock retries without backoff: {failing}"
+            assert 1 <= len(failing) <= 5, (
+                f"room lock retries without backoff: {failing}; refused {len(refused)}, "
+                f"panel hidden {page.locator('#roomLockPanel').get_attribute('hidden') is not None}, "
+                f"state {page.locator('#roomLockState').text_content()!r}")
 
             page.evaluate(HIDE)
             quiet = [e for e in rec.window(page, 20) if e[1] == "POST /api/room/access {status}"]

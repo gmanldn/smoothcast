@@ -50,6 +50,9 @@ class HouseLibrary:
             {"id": "den", "name": "Den PC", "online": True, "folders": [{"label": "Music", "count": TRACKS}]},
         ]}
 
+    def recent(self) -> dict:
+        return {"days": 30, "items": []}
+
     def browse(self, origin, folder, path="", cursor=None):
         """Den PC / Music holds one folder per album, each with one disc folder."""
         if (origin, folder) != ("den", "Music"):
