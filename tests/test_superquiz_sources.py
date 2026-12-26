@@ -12,6 +12,7 @@ import pytest
 import superquiz_fetch
 import superquiz_generators as generators
 import superquiz_providers as providers
+import superquiz_questions as questions
 import superquiz_wikidata as wikidata
 
 
@@ -153,3 +154,18 @@ def test_a_reply_that_closes_the_connection_is_still_read(monkeypatch, sized):
     finally:
         serving.join(5)
         server.server_close()
+
+
+@pytest.mark.parametrize("difficulty", [None, "easy", "medium", "hard"])
+def test_maths_decks_never_run_out_without_live_sources(difficulty):
+    deck = questions.get_questions("Mathematics", 40, difficulty=difficulty)
+    seen = {questions._question_signature(q) for q in deck}
+    again = questions.get_questions("Mathematics", 40, excluded_signatures=seen, difficulty=difficulty)
+    assert len(deck) == len(again) == 40
+    assert not seen & {questions._question_signature(q) for q in again}
+    assert difficulty is None or {q["difficulty"] for q in deck + again} == {difficulty}
+
+
+def test_generators_leave_the_challenge_deck_curated():
+    deck = questions.get_questions("Mathematics", 100, difficulty="challenge")
+    assert all(q["source"] != generators.LABEL for q in deck)
