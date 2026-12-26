@@ -339,9 +339,9 @@ groups:
       status: 'yes'
       source: recalled
     smoothcast:
-      status: module-only
+      status: partial
       issue: 9328
-      note: src/series_model.py is tested but nothing imports it
+      note: a show opens into seasons and episodes and a season can be queued in order; no automatic next episode, no watched marks
   - feature: Music with albums and artists
     vlc:
       status: partial
@@ -354,9 +354,9 @@ groups:
       status: 'yes'
       source: recalled
     smoothcast:
-      status: module-only
+      status: partial
       issue: 9935
-      note: src/music_catalog.py is tested but nothing imports it
+      note: search groups artists and albums and lists an album's songs; not in track order, no album view
   - feature: Photos
     vlc:
       status: 'no'
@@ -408,8 +408,9 @@ groups:
       status: 'yes'
       source: recalled
     smoothcast:
-      status: 'no'
+      status: partial
       issue: 9329
+      note: the Find page lists the room computer's files from the last 30 days by file time; other computers are not included
   - feature: Collections
     vlc:
       status: 'no'
