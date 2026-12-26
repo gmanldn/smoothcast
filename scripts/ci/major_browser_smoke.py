@@ -69,6 +69,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_pane_brand_frames.py",
     "tests/test_guest_cast_now_confirm.py",
     "tests/test_web_controls_browser.py",
+    "tests/test_library_recent_browser.py",
     "tests/test_show_episodes_browser.py",
     "tests/test_portal_blade_rail_browser.py",
     "tests/test_portal_local_preview_first_frame_4410.py",
