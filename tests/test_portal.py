@@ -375,7 +375,7 @@ assert.equal(facts.Status,"Accepted by queue");
 renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"indexing"}}]);
 const crawlRow=queue.children[0];
 assert.match(crawlRow.children[0].children[1].textContent,/Indexing/);
-assert.equal(crawlRow.dataset.expanded,"true");
+assert.equal(crawlRow.dataset.expanded,"false");
 renderQueue([{id:"crawl",title:"Prepared film",crawl:{state:"ready"}}]);
 assert.equal(queue.children[0],crawlRow);
 assert.match(crawlRow.children[0].children[1].textContent,/Ready/);
