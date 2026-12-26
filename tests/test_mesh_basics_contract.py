@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import render_mesh_basics as basics  # noqa: E402
+import render_mesh_basics as basics
 
 
 def test_real_contract_is_valid_and_the_page_is_current():
