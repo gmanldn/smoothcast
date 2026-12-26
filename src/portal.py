@@ -2582,6 +2582,18 @@ class _Handler(BaseHTTPRequestHandler):
         if handler_name == "survey_prefs":
             return portal_survey.post(self, body)
         if handler_name == "magnet_settings_update":
+            if isinstance(body, dict) and set(body) == {"addon"}:   # one addon action, saved at once (#9462)
+                import stremio_addons
+                fetch = getattr(getattr(self.server, "link_readiness_provider", None), "addon_manifest", None)
+                try:
+                    if not callable(fetch):
+                        raise OSError("Addons are unavailable on this computer.")
+                    stremio_addons.change(body["addon"], fetch)
+                except ValueError as exc:   # includes a manifest that could not be fetched or read
+                    return self._error(getattr(exc, "status", 400), str(exc))
+                except OSError as exc:
+                    return self._error(503, str(exc) or "Could not save the addon list.")
+                return self._send(200, {"ok": True, **magnet_sources.settings_snapshot()})
             test = isinstance(body, dict) and body.get("test_trackers") is True
             try:
                 saved = magnet_sources.save_settings(body)

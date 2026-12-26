@@ -9,6 +9,7 @@ import find_extras
 import magnet_provider_defs
 import owner_trackers
 import paths
+import stremio_addons
 import tracker_book
 from store import Store
 from find_extras_view import find_html as find_lists_html  # noqa: F401 - the page imports it here
@@ -260,7 +261,7 @@ def settings_snapshot() -> dict:
                             "ready": registry.ready(provider)}
     ledger = tracker_book.Book()
     policy, book = Policy().read(), ledger.snapshot()
-    return {"policy": policy, "health": health,
+    return {"policy": policy, "health": health, "addons": stremio_addons.snapshot(),
             "find_features": find_extras.Features().read(), "find_daily": find_extras.snapshot(),
             "search_links": SearchLinks().read(), "search_link_limit": MAX_SEARCH_LINKS,
             "tracker_catalogue": tracker_catalogue(policy["trackers"],
