@@ -143,14 +143,30 @@ def test_a_mixed_deck_is_spread_over_topics_and_ordered_for_play():
         assert [x["category"] for x in batch] == topics                  # building the room keeps the order
 
 
-def test_the_room_routes_remember_what_they_dealt(monkeypatch):
-    dealt = []
-    monkeypatch.setattr(questions, "remember_asked", lambda gathered: dealt.append(len(gathered)))
-    source = open(superquiz.__file__, encoding="utf-8").read()
-    assert source.count("questions.remember_asked(gathered)") == 2       # a new room and a rematch
-    assert deck.shared() is deck.shared()
+def test_a_new_room_and_a_rematch_both_remember_what_they_dealt():
+    import json
+
+    from test_portal import PortalRig
+    rig = PortalRig()
+    try:
+        def post(path, body, **headers):
+            status, raw, _ = rig.request("POST", "/superquiz/api" + path, body, origin=f"http://{rig.host}",
+                                         content_type="application/json", extra_headers=headers or None)
+            return status, json.loads(raw)
+
+        def dealt(code):
+            return {row["question"] for row in superquiz.room_store()._rooms[code]["questions"]}
+
+        status, first = post("/rooms", {"host_name": "Ada", "count": 10, "formats": ["multiple_choice"]})
+        assert status == 201 and len(deck.shared().asked()) == 10
+        status, second = post("/rooms", {"host_name": "Bea", "count": 10, "formats": ["multiple_choice"]})
+        assert status == 201 and len(deck.shared().asked()) == 20
+        assert not (dealt(first["code"]) & dealt(second["code"]))        # tonight's room skips last night's questions
+    finally:
+        rig.server.shutdown()
+        rig.server.server_close()
     deck.install(None)
-    assert deck.shared().asked() == {}
+    assert deck.shared().asked() == {}                                   # tests never share a ledger
 
 
 # ------------------------------------------------------------- true or false
