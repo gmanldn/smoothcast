@@ -74,16 +74,19 @@ def test_nothing_is_fetched_after_opting_out_even_mid_pass():
     holder, asked = [], []
 
     def first(topic, count, get_json):
-        asked.append("first")
+        get_json("https://opentdb.com/one")
         holder[0].set_online(False)
+        get_json("https://opentdb.com/two")
         return []
     lanes = (providers.Lane("a", "A", "opentdb.com", first, 5),
              providers.Lane("b", "B", "opentdb.com", lambda t, c, g: (asked.append("second"), [])[1], 5))
-    bank, now, _ = _bank(lanes=lanes)
+    bank, now, calls = _bank(lanes=lanes)
     holder.append(bank)
     bank.request_refill("Science")
     now[0] += 3600
-    assert bank.request_refill("Science") is False and asked == ["first"]
+    assert bank.request_refill("Science") is False
+    assert calls == ["https://opentdb.com/one"] and asked == []
+    assert bank._lane_state["a"]["state"] == "idle"   # stopping is not the source failing
 
 
 def test_a_flood_in_one_topic_does_not_push_out_a_small_one(monkeypatch):

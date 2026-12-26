@@ -45,6 +45,10 @@ FILE, SETTINGS = "question_bank.json", "settings.json"
 Signature = tuple[str, str, str]
 
 
+class _Stopped(Exception):
+    """The switch was turned off, or the pass cancelled, between two requests."""
+
+
 def _group(question: dict[str, object]) -> tuple[str, str]:
     return str(question.get("category")), str(question.get("difficulty"))
 
@@ -249,13 +253,17 @@ class Bank:
                 asked: list[str] = []
 
                 def fetch(url: str, d: float = lane_deadline, asked: list[str] = asked) -> object:
+                    if cancelled() or not self.online:
+                        raise _Stopped
                     asked.append(url)
                     return get(url, d)
                 try:
                     batch = providers.pull(lane, topic, fetch)
                     wanted = bool(topic and asked)
-                    if topic and not asked and self.online:   # a source without that topic still gets its general visit
+                    if topic and not asked:   # a source without that topic still gets its general visit
                         batch = providers.pull(lane, None, fetch)
+                except _Stopped:
+                    break
                 except Exception as exc:  # noqa: BLE001 - any failure of a public source is the same: skip it for a while
                     wait = min(BACKOFF_MAX, max(BACKOFF_FIRST, float(state["wait"]) * 2))   # type: ignore[arg-type]
                     state.update(state="down", wait=wait, retry_at=self._clock() + wait,
