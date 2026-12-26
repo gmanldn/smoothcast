@@ -8,8 +8,9 @@ import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
+READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
@@ -62,7 +63,7 @@ def apply(w, payload: dict) -> dict:
     if engine is None:
         raise PortalRequestError(409, ELSEWHERE)
     op, host = payload.get("op"), payload.get("_portal_host") is True
-    if op != "status" and not host:
+    if op not in READS and not host:
         raise PortalRequestError(403, HOST_ONLY)
     with _owner_settled(w.owner, 1.0) as settled:
         # Mid-change the room may look idle; a poll must not discard the job for that.
@@ -72,6 +73,8 @@ def apply(w, payload: dict) -> dict:
     youtube = native_youtube.video_id(item) is not None
     if op == "install":
         engine.install()
+    elif op == "whole":
+        engine.keep_whole()
     elif op == "stop":
         engine.stop()
     elif op == "start":
@@ -93,11 +96,18 @@ def apply(w, payload: dict) -> dict:
     # A YouTube advert or buffering reads as BUFFERING: the video's captions would not match.
     showing = not (youtube and display and display[2] == "BUFFERING")
     view = engine.view(item, position, showing)
+    if op == "cues":  # a pure read: the status poll drives the TV captions
+        return {**view, **_page(engine, payload, position if showing else None), "can_control": host}
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
-def follow(w) -> dict:
+def _page(engine, payload: dict, position: float | None) -> dict:
+    page = engine.page(payload.get("token", 0), payload.get("since", 0))
+    return {**page, "position": position if page["token"] else None}
+
+
+def follow(w, payload: dict) -> dict:
     """A guest's poll, answered on its own thread so it never queues ahead of the host's
     Pause or Stop. Takes no owner lock and never ends the running transcript."""
     engine = w.speech
@@ -105,6 +115,9 @@ def follow(w) -> dict:
     display = w.owner.playback_display(item) if item else None
     showing = not (display and display[2] == "BUFFERING" and native_youtube.video_id(item) is not None)
     view = engine.view(item, display[0] if display else None, showing, discard=False)
+    if payload.get("op") == "cues":
+        position = display[0] if display and showing else None
+        return {**view, **_page(engine, payload, position), "can_control": False}
     tv = engine.tv.report()
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": False}
 
@@ -127,8 +140,10 @@ def respond(handler, body: dict) -> None:
                        HOST_ONLY if capability == "room:host" else "This needs room control")
         return
     try:
+        where = {name: body[name] for name in ("token", "since")
+                 if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
         result = server.dispatch("transcript", {
-            "op": body["op"], "_portal_auth_key": key,
+            "op": body["op"], **where, "_portal_auth_key": key,
             "_portal_host": bool(server.session_key_has_capability(key, "room:host"))})
     except PortalRequestError as exc:
         handler._error(exc.status, str(exc))

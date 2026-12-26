@@ -908,6 +908,8 @@
           "op": {
             "enum": [
               "status",
+              "cues",
+              "whole",
               "start",
               "stop",
               "install",
@@ -915,6 +917,14 @@
               "tv_off"
             ],
             "type": "string"
+          },
+          "since": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "token": {
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [

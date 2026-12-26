@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import secrets
 import shutil
 import subprocess
 import sys
@@ -29,6 +30,7 @@ LOW_FREE_BYTES = 300 * 1024 * 1024  # while running: playback needs what is left
 LOW_MEMORY = "The transcript stopped because this computer is running low on memory."
 SHOW_AFTER_END = 1.5
 LOG_TAIL = 2000
+CUE_PAGE = 1000  # cues per transcript read; the page asks again for the rest
 FAILURES = {"no_audio": "This film has no audio track to transcribe.",
             "extract": "The film's audio could not be read, so the transcript stopped."}
 
@@ -86,6 +88,10 @@ class SpeechEngine:
         self._finished = False
         self._covered = 0.0  # film time the child has transcribed up to
         self._whole = False  # the TV needs more than the page's short look-ahead
+        self._full = False  # the host wants the whole film transcribed
+        self._position = 0.0  # last playback position a page reported
+        self._began = 0.0  # film time this transcript starts at
+        self._serial = 0  # names this transcript, so a page knows when to start its copy afresh
         self._fetching: object | None = None  # YouTube captions on their way (#9753)
         self._label = ""  # where loaded captions came from; "" for speech
         self._fetch_error = ("", "")  # (item, why its YouTube captions failed)
@@ -182,7 +188,9 @@ class SpeechEngine:
                 raise
             self._temp = temp
             self._child, self._item, self._finished, self._error = child, item, False, ""
-            self._covered, self._whole = max(0.0, position), False
+            self._covered, self._whole, self._full = max(0.0, position), False, False
+            self._began = self._position = self._covered
+            self._serial = secrets.randbelow(2**31) + 1
             self._cues = subtitle_asr.CueSession(item, duration or None)
         cues = self._cues
         self._spawn("speech-cues", "sc-speech-cues", lambda: self._read(child, cues, errors, temp))
@@ -207,6 +215,8 @@ class SpeechEngine:
                     self._finished = self._finished or bool(row.get("finished"))
                     if "done" in row:
                         self._covered = max(self._covered, float(row["done"]))
+                        if self._full:  # the child exits without positions, and the page may be shut
+                            self._send(child, self._position)
                         if self._free() < LOW_FREE_BYTES:
                             self._child, self._error = None, LOW_MEMORY
                             child.kill()
@@ -235,6 +245,7 @@ class SpeechEngine:
             child, self._child, self._cues, self._item = self._child, None, None, ""
             temp, self._temp = self._temp, ""
             self._fetching, self._label, self._fetch_error = None, "", ("", "")
+            self._full = False
             self.tv.reset(discard=discard)
         if child is not None:
             child.kill()
@@ -266,6 +277,8 @@ class SpeechEngine:
             session = subtitle_asr.CueSession(self._item)
             session.cues = list(cues)
             self._cues, self._finished, self._label = session, True, label
+            self._began, self._covered = 0.0, cues[-1].end if cues else 0.0
+            self._serial = secrets.randbelow(2**31) + 1
 
     @property
     def item(self) -> str:
@@ -276,6 +289,43 @@ class SpeechEngine:
         with self._lock:
             cues = list(self._cues.cues) if self._cues is not None else []
             return cues, self._covered, self._finished, self._child is not None
+
+    def page(self, token: int, since: int) -> dict:
+        """One read of the full transcript: cues from ``since`` of the transcript ``token``.
+
+        Another token means another transcript, so the read starts at its first cue."""
+        with self._lock:
+            cues = self._cues.cues if self._cues is not None else []
+            serial = self._serial if self._cues is not None else 0
+            first = min(since, len(cues)) if token == serial else 0
+            rows = []
+            for cue in cues[first:first + CUE_PAGE]:
+                row = {"start": round(cue.start, 3), "end": round(cue.end, 3), "text": cue.text}
+                speaker = getattr(cue, "speaker", None)  # optional, from speaker identification
+                if type(speaker) is int and speaker >= 0:
+                    row["speaker"] = speaker
+                rows.append(row)
+            return {"token": serial, "from": first, "cues": rows, "total": len(cues),
+                    "begins": self._began, "covered": self._covered, "whole": self._full}
+
+    def keep_whole(self) -> None:
+        """The host wants the full transcript: read to the end, whatever the TV needs."""
+        with self._lock:
+            self._full = self._child is not None
+        if self._full:
+            self.read_whole_film()
+
+    def _send(self, child, position: float) -> None:
+        # Owner polls, guest polls and the reader may overlap; one position line at a time is enough.
+        if not self._position_lock.acquire(blocking=False):
+            return
+        try:
+            child.stdin.write(f"pos {position:.1f}\n")
+            child.stdin.flush()
+        except (OSError, ValueError):
+            pass  # the child has just exited; the reader records why
+        finally:
+            self._position_lock.release()
 
     def read_whole_film(self) -> None:
         """Lift the child's look-ahead limit, so a restart of the TV is worth making."""
@@ -292,6 +342,8 @@ class SpeechEngine:
     def read_ahead_only(self) -> None:
         """Put the look-ahead limit back: the TV no longer wants the whole film."""
         with self._lock:
+            if self._full:
+                return
             child, self._whole = (self._child if self._whole else None), False
         if child is not None:
             try:
@@ -327,15 +379,9 @@ class SpeechEngine:
             error = self._error
             # The page keeps asking while there is still text ahead of playback.
             follow = child is not None or bool(last and (position is None or position < last))
-        # Owner and guest polls may overlap; one position line at a time is enough.
-        if child is not None and position is not None and self._position_lock.acquire(blocking=False):
-            try:
-                child.stdin.write(f"pos {position:.1f}\n")
-                child.stdin.flush()
-            except (OSError, ValueError):
-                pass  # the child has just exited; the reader records why
-            finally:
-                self._position_lock.release()
+        if child is not None and position is not None:
+            self._position = position
+            self._send(child, position)
         result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
         if native_youtube.video_id(item):
             with self._lock:

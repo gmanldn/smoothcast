@@ -1,0 +1,244 @@
+"""The full transcript of what is casting, opened from Now Playing (#9948). GTK-free.
+
+The page keeps its own copy of the cues and reads only what is new, only while the
+view is open. Caption text is third-party text: it is placed with ``textContent``,
+never as markup. A cue may carry an optional 0-based ``speaker``; the colour is
+never the only signal, every section is also labelled.
+"""
+from __future__ import annotations
+
+# (light, dark) backgrounds for speakers 1, 2, 3 ...: green, blue, yellow, orange, purple, pink.
+SPEAKER_COLOURS = (("#d5f2da", "#123d24"), ("#d8e8fd", "#132f55"), ("#fdf0b8", "#43370a"),
+                   ("#ffe0c2", "#4e2a0c"), ("#eadcfb", "#37245a"), ("#fbdbea", "#511e3a"))
+
+BUTTON = ('<button id="transcriptOpen" data-entry-action="true" type="button" class="secondary" '
+          'aria-haspopup="dialog" aria-controls="transcriptDialog" '
+          'title="Read the full transcript of this cast" hidden>Transcript...</button>')
+
+_LIGHT = "".join(f"#transcriptDialog .sp{n}{{background:{light}}}" for n, (light, _) in enumerate(SPEAKER_COLOURS))
+_DARK = "".join(f"#transcriptDialog .sp{n}{{background:{dark}}}" for n, (_, dark) in enumerate(SPEAKER_COLOURS))
+
+# grid-column: the narrow heading is a two-column grid, where this button takes its own row.
+_STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;min-height:44px;font-size:.8rem}
+#dashboard #playback #transcriptOpen[hidden]{display:none}
+#dashboard #playback #subtitlesOpen[hidden]~#transcriptOpen{margin-inline-start:auto}
+#transcriptDialog{margin:auto;box-sizing:border-box;width:min(96vw,760px);max-width:96vw;height:min(92vh,900px);max-height:92vh;overflow:auto;padding:12px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:var(--sc-radius-md)}
+#transcriptDialog[open]{display:flex;flex-direction:column;gap:8px}
+#transcriptDialog::backdrop{background:var(--scrim)}
+#transcriptDialog :is(h2,h3,p){margin:0;overflow-wrap:anywhere}
+#transcriptDialog :is(button,input){min-height:44px}
+#transcriptDialog [hidden]{display:none}
+#transcriptDialog .actions{margin:0}
+#transcriptDialog input{box-sizing:border-box;width:100%}
+#transcriptDialog textarea{box-sizing:border-box;width:100%;min-height:96px}
+#transcriptList{position:relative;flex:1 0 35vh;height:35vh;overflow:auto;border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:6px;overscroll-behavior:contain}
+#transcriptList .section{background:var(--input);color:var(--text);border-radius:8px;padding:6px 8px;margin-bottom:6px}
+#transcriptList .section h3{font-size:.85rem}
+#transcriptList .cue{display:flex;gap:8px;padding:2px 4px;border-left:4px solid transparent}
+#transcriptList .cue time{flex:0 0 auto;font-variant-numeric:tabular-nums}
+#transcriptList .cue span{min-width:0;overflow-wrap:anywhere}
+#transcriptList .cue[aria-current]{border-left-color:var(--text);font-weight:700}
+#transcriptList mark{background:#ffd84d;color:#000}
+#transcriptList .rollup{border-top:2px solid var(--border);padding-top:8px}
+#transcriptList .rollup ul{margin:4px 0;padding-left:20px}
+""" + _LIGHT + "\n@media(prefers-color-scheme:dark){" + _DARK + "}"
+
+_SCRIPT = r"""(()=>{
+const get=id=>document.getElementById(id);
+const el=(tag,text,name)=>{const n=document.createElement(tag);if(text)n.textContent=text;if(name)n.className=name;return n};
+const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknown) or a very long one
+const dialog=get("transcriptDialog"),list=get("transcriptList"),search=get("transcriptSearch");
+let token=0,cues=[],rows=[],sections=[],talk=new Map(),info={},title="",begins=0,covered=0,complete=false;
+let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null;
+const clock=(s,ms)=>{const t=Math.max(0,Math.round(s*1000)),p=(n,w)=>String(n).padStart(w||2,"0");
+  const base=p(Math.floor(t/3600000))+":"+p(Math.floor(t/60000)%60)+":"+p(Math.floor(t/1000)%60);
+  return ms?base+","+p(t%1000,3):base};
+const span=s=>{if(s<59.95)return s.toFixed(1)+" s";const t=Math.round(s);
+  return t<3600?Math.floor(t/60)+" min "+String(t%60).padStart(2,"0")+" s"
+    :Math.floor(t/3600)+" h "+String(Math.floor(t/60)%60).padStart(2,"0")+" min"};
+const who=key=>key===null?"Unknown speaker":"Speaker "+(key+1);
+const heading=s=>who(s.key)+" · "+clock(s.start)+" – "+clock(s.end)+" · "+span(s.end-s.start);
+function reset(){
+  cues=[];rows=[];sections=[];talk=new Map();current=null;complete=false;covered=0;following=true;
+  list.replaceChildren(get("transcriptRollup"));
+}
+function mark(row){
+  const q=search.value.trim().toLowerCase(),text=row.cue.text,low=text.toLowerCase();
+  const parts=[];let at=0,hit=q&&low.length===text.length?low.indexOf(q):-1;
+  while(hit>=0){parts.push(text.slice(at,hit),el("mark",text.slice(hit,hit+q.length)));at=hit+q.length;hit=low.indexOf(q,at)}
+  parts.push(text.slice(at));row.words.replaceChildren(...parts);
+  row.node.hidden=Boolean(q)&&!low.includes(q);
+}
+function add(cue){
+  const key=Number.isInteger(cue.speaker)&&cue.speaker>=0?cue.speaker:null;
+  let s=sections[sections.length-1];
+  const total=talk.get(key)||{seconds:0,count:0};talk.set(key,total);
+  if(!s||s.key!==key||cue.start-s.end>=(key===null?PAUSE:LONG_PAUSE)){
+    s={key,start:cue.start,end:cue.end,rows:[],node:el("section","",key===null?"section":"section sp"+key%__COLOURS__),head:el("h3")};
+    s.node.append(s.head);list.insertBefore(s.node,get("transcriptRollup"));sections.push(s);total.count++;
+  }
+  s.end=Math.max(s.end,cue.end);s.head.textContent=heading(s);total.seconds+=cue.end-cue.start;
+  const row={cue,node:el("div","","cue"),words:el("span"),section:s};
+  row.node.append(el("time",clock(cue.start)),row.words);s.node.append(row.node);
+  cues.push(cue);rows.push(row);s.rows.push(row);mark(row);
+  if(!row.node.hidden)s.node.hidden=false;else if(s.rows.length===1)s.node.hidden=true;
+}
+function coverage(){
+  if(!cues.length)return "";
+  const to=Math.max(covered,cues[cues.length-1].end);
+  if(complete)return (begins<1?"Covers the whole film.":"Covers "+clock(begins)+" to the end of the film.")+" Parts skipped by seeking ahead are not included.";
+  return (info.token===token&&token?"Covers only what has been transcribed so far: ":"Covers only what had been transcribed when it stopped: ")+clock(begins)+" to "+clock(to)+".";
+}
+function rollup(){
+  const all=[...talk].sort((a,b)=>(a[0]===null)-(b[0]===null)||a[0]-b[0]);
+  const speech=all.reduce((n,[,t])=>n+t.seconds,0);
+  const lines=all.map(([key,t])=>who(key)+": "+span(t.seconds)+", "+Math.round(speech?100*t.seconds/speech:0)+"%, "+t.count+(t.count===1?" section":" sections"));
+  return {lines,total:"All speech: "+span(speech)+" in "+sections.length+(sections.length===1?" section":" sections")+".",
+    note:"Talk time counts captioned speech. A section's length also includes short pauses inside it."};
+}
+function drawRollup(){
+  const box=get("transcriptRollup");box.hidden=!cues.length;
+  if(!cues.length)return;
+  const r=rollup(),items=el("ul");items.append(...r.lines.map(line=>el("li",line)));
+  box.replaceChildren(el("h3","Time by speaker"),items,el("p",r.total),el("p",coverage()),el("p",r.note,"field-hint"));
+}
+function asText(){
+  const out=["Transcript"+(title?": "+title:""),coverage(),""];
+  for(const s of sections){
+    out.push("["+heading(s)+"]");
+    for(const row of s.rows)out.push(clock(row.cue.start)+"  "+row.cue.text);
+    out.push("");
+  }
+  const r=rollup();
+  return out.concat("Time by speaker",r.lines,r.total,r.note).join("\n")+"\n";
+}
+function asSrt(){
+  return rows.map((row,n)=>(n+1)+"\n"+clock(row.cue.start,true)+" --> "+clock(row.cue.end,true)+"\n"
+    +(row.section.key===null?"":who(row.section.key)+": ")+row.cue.text.replace(/[<>{}\\]/g,"")+"\n\n").join("");
+}
+function follow(){
+  const at=info.token===token&&token?info.position:null;
+  let row=null;
+  if(typeof at==="number")for(let i=rows.length-1;i>=0;i--)if(cues[i].start<=at){row=rows[i];break}
+  if(current!==row){current?.node.removeAttribute("aria-current");row?.node.setAttribute("aria-current","true");current=row}
+  get("transcriptResume").hidden=(following&&!search.value)||!row;
+  if(row&&following&&!search.value)list.scrollTop=Math.max(0,row.node.offsetTop-list.clientHeight/3);
+}
+function statusText(){
+  if(refusal||info.error)return refusal||info.error;
+  if(token&&info.token!==token&&cues.length)return "Transcription has stopped. This is the copy kept on this page.";
+  if(info.state==="running")return "Transcribing. Read up to "+clock(info.covered)+(info.whole?"; carrying on to the end of the film.":".");
+  if(info.state==="finished")return "Transcript complete.";
+  if(info.state==="fetching")return "Fetching YouTube captions.";
+  if(info.state==="installing")return "Installing the speech engine.";
+  if(info.state==="missing")return "The speech engine is not installed. Install it under Smart Subtitles.";
+  if(info.state==="unavailable")return "Speech recognition is not available here.";
+  if(token&&cues.length)return "Transcription has stopped.";
+  return info.state==="ready"?"No transcript yet.":"";
+}
+function draw(){
+  const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
+  get("transcriptViewStart").hidden=!host||running||!["ready","finished"].includes(info.state);
+  get("transcriptViewStop").hidden=!host||!running;
+  get("transcriptViewStatus").textContent=statusText();
+  get("transcriptTitle").textContent=title;
+  get("transcriptBegins").textContent=cues.length&&begins>=1?"Starts at "+clock(begins)+", where transcription was started.":"";
+  for(const id of ["transcriptCopy","transcriptText","transcriptSrt"])get(id).disabled=!cues.length;
+  const q=search.value.trim();
+  get("transcriptMatches").textContent=q?rows.filter(row=>!row.node.hidden).length+" matching lines":"";
+  drawRollup();follow();
+}
+function take(r){
+  info=r;
+  if(r.token){
+    if(r.token!==token){reset();token=r.token;title=get("title").textContent}
+    if(r.from===cues.length)r.cues.forEach(add);
+    begins=r.begins;covered=r.covered;complete=r.state==="finished";
+  }
+}
+async function poll(){
+  if(!dialog.open||document.hidden||typeof csrf==="undefined"||!csrf)return;
+  if(asking){again=true;return}
+  asking=true;
+  try{
+    do{
+      again=false;
+      take(await post("/api/transcript",{op:"cues",token,since:cues.length}));
+    }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
+    // Opening the full transcript is the host asking for all of it, once per transcript.
+    if(info.can_control&&info.state==="running"&&!info.whole&&wholeAsked!==token){
+      wholeAsked=token;await post("/api/transcript",{op:"whole"});
+    }
+    draw();
+  }catch(error){get("transcriptViewStatus").textContent=error.message||"The transcript request failed."}
+  finally{asking=false}
+}
+async function control(op){
+  refusal="";
+  try{await post("/api/transcript",{op})}
+  catch(error){refusal=error.message||"The transcript request failed."}
+  draw();await poll();
+}
+function save(data,kind){
+  const link=el("a"),url=URL.createObjectURL(new Blob([data],{type:"text/plain;charset=utf-8"}));
+  link.href=url;link.download=(title.replace(/[^\p{L}\p{N} ._-]+/gu," ").trim().slice(0,80)||"transcript")+"."+kind;
+  dialog.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
+get("transcriptOpen").addEventListener("click",()=>{
+  refusal="";following=true;get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
+  dialog.showModal();draw();return poll();
+});
+get("transcriptViewStart").addEventListener("click",()=>control("start"));
+get("transcriptViewStop").addEventListener("click",()=>control("stop"));
+get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
+get("transcriptSrt").addEventListener("click",()=>save(asSrt(),"srt"));
+get("transcriptCopy").addEventListener("click",async()=>{
+  const field=get("transcriptFull");field.value=asText();
+  const done=await copyField(field);
+  field.hidden=done;
+  get("transcriptCopyStatus").textContent=done?"Transcript copied.":"Transcript selected. Copy it manually.";
+});
+search.addEventListener("input",()=>{
+  rows.forEach(mark);
+  for(const s of sections)s.node.hidden=s.rows.every(row=>row.node.hidden);
+  if(search.value)list.scrollTop=0;
+  draw();
+});
+// Only a person's own scrolling stops following; the page's scrolling raises none of these.
+const hold=()=>{if(following){following=false;follow()}};
+list.addEventListener("wheel",hold,{passive:true});
+list.addEventListener("touchmove",hold,{passive:true});
+list.addEventListener("pointerdown",event=>{if(event.target===list)hold()});  // the scrollbar
+list.addEventListener("keydown",event=>{if(/^(Arrow|Page|Home|End| )/.test(event.key))hold()});
+get("transcriptResume").addEventListener("click",()=>{
+  following=true;
+  if(search.value){search.value="";search.dispatchEvent(new Event("input"))}else follow();
+});
+setInterval(()=>{
+  const s=typeof shortcutState==="undefined"?null:shortcutState;  // the page's last status
+  get("transcriptOpen").hidden=!(s&&s.active&&!s.external_view)&&!cues.length;
+  return poll();
+},1000);
+})();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS)))
+
+DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeading">
+<h2 id="transcriptViewHeading">Transcript</h2>
+<p id="transcriptTitle"></p>
+<p id="transcriptViewStatus" role="status"></p>
+<p id="transcriptBegins" class="field-hint"></p>
+<div class="actions"><button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start transcription</button>
+<button type="button" data-entry-action="true" id="transcriptViewStop" hidden>Stop transcription</button>
+<button type="button" data-entry-action="true" id="transcriptCopy" class="secondary" disabled>Copy</button>
+<button type="button" data-entry-action="true" id="transcriptText" class="secondary" disabled>Download text</button>
+<button type="button" data-entry-action="true" id="transcriptSrt" class="secondary" disabled>Download SRT</button></div>
+<p id="transcriptCopyStatus" role="status"></p>
+<textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>
+<input id="transcriptSearch" type="search" autocomplete="off" aria-label="Search the transcript" placeholder="Search the transcript">
+<p id="transcriptMatches" class="field-hint" role="status"></p>
+<div id="transcriptList" tabindex="0" role="region" aria-label="Transcript lines"><div id="transcriptRollup" class="rollup" hidden></div></div>
+<div class="actions"><button type="button" data-entry-action="true" id="transcriptResume" class="secondary" hidden>Resume following</button>
+<form method="dialog"><button type="submit" class="secondary">Close</button></form></div>
+<style>""" + _STYLE + """</style>
+<script type="text/javascript">
+""" + _SCRIPT + """
+</script></dialog>""")

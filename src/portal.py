@@ -3353,7 +3353,7 @@ __SC_TRANSCRIPT_PANEL__
 </dialog>
 <div class="home-workspace"><div class="home-player-column">
 <section id="playback" aria-labelledby="playbackHeading">
-<div class="room-heading"><h2 id="playbackHeading" class="pane-title" tabindex="-1">Now Playing</h2><span id="state" class="muted" title="Playback state reported by the TV or speaker; other apps may support only limited controls.">—</span><button id="subtitlesOpen" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="subtitlesDialog" title="Open caption controls for the current cast" hidden>Smart Subtitles…</button></div>
+<div class="room-heading"><h2 id="playbackHeading" class="pane-title" tabindex="-1">Now Playing</h2><span id="state" class="muted" title="Playback state reported by the TV or speaker; other apps may support only limited controls.">—</span><button id="subtitlesOpen" data-entry-action="true" type="button" class="secondary" aria-haspopup="dialog" aria-controls="subtitlesDialog" title="Open caption controls for the current cast" hidden>Smart Subtitles…</button>__SC_TRANSCRIPT_OPEN__</div>
 <p id="recoveryBanner" role="status" aria-live="polite" hidden></p><button type="button" id="recoverCast" class="secondary" hidden></button>
 <p id="takeoverWaiting" class="field-hint" role="timer" hidden></p><p id="takeoverAnnounce" class="sr-only" role="status" aria-live="polite"></p><p id="takeoverFailed" class="field-hint" role="status" aria-live="polite" hidden></p><div id="takeoverRemembered" hidden><p id="takeoverName" class="field-hint" role="status" aria-live="polite"></p><button type="button" id="takeoverPlayNow" class="secondary" title="Cast this remembered film or track now; it starts again from the beginning of the request.">Play now</button></div>
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
@@ -3401,6 +3401,7 @@ __SC_LOCAL_PREVIEW__
 </section>
 </div>
 </div>
+__SC_TRANSCRIPT_VIEW__
 __SC_ROOM_GLANCE__
 <div id="homeInviteSlot"></div>
 <div class="home-grid" id="homeFooter">
@@ -3582,6 +3583,7 @@ def _page_template() -> str:
             if _HTML_BUILT is None:
                 import magnet_sources
                 import portal_float_transport
+                import portal_transcript_view
                 template = (_HTML_RAW.replace("__SC_PAGE_JS__", portal_page_js.JS.strip("\n"))
                          # Its own classic script after the page script: same globals, separate source slice.
                          .replace("</script><!--SC_REDUCE_MOTION-->",
@@ -3595,6 +3597,8 @@ def _page_template() -> str:
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
                          .replace("__SC_TRANSCRIPT_LINE__", portal_transcript.line_html())
+                         .replace("__SC_TRANSCRIPT_OPEN__", portal_transcript_view.BUTTON)
+                         .replace("__SC_TRANSCRIPT_VIEW__", portal_transcript_view.DIALOG)
                          .replace("__SC_SETTINGS_NAV__", settings_catalog.settings_jump_html())
                          .replace("__SC_SETTINGS_CATALOG__", settings_catalog.web_overview_html() + magnet_sources.panel_html()
                                   + portal_room_access.panel_html() + portal_host_receivers.panel_html()

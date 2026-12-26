@@ -33,10 +33,10 @@ class HeadlessOpsMixin(HeadlessMeshCastMixin, HeadlessSubtitlesMixin, HeadlessYo
         def run(operation: str, payload: dict) -> object:
             # Guest polls read beside the owner queue. The first one, before the engine
             # exists, still queues so only the owner thread ever constructs it.
-            if (operation == "transcript" and payload.get("op") == "status"
+            if (operation == "transcript" and payload.get("op") in portal_transcript.READS
                     and payload.get("_portal_host") is False and not self._closing
                     and getattr(self, "_speech", None) is not None):
-                return portal_transcript.follow(self)
+                return portal_transcript.follow(self, payload)
             return portal_dispatch.dispatch(self, operation, payload, scheduler=scheduler)
         return run
 
