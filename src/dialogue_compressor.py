@@ -49,9 +49,10 @@ def clamp(settings) -> dict[str, float]:
     source = settings if isinstance(settings, dict) else {}
     out = {}
     for key, (low, high, default) in RANGES.items():
+        raw = source.get(key, default)
         try:
-            value = float(source.get(key, default))
-        except (TypeError, ValueError):
+            value = default if isinstance(raw, bool) else float(raw)
+        except (TypeError, ValueError, OverflowError):
             value = default
         out[key] = max(low, min(high, value)) if math.isfinite(value) else default
     return out
@@ -71,7 +72,7 @@ def custom_from_config(cfg) -> dict[str, float]:
 
 def settings_for(preset, custom=None) -> dict[str, float]:
     """A named preset's values, or the caller's ``custom`` values for any other name."""
-    if preset in PRESETS:
+    if isinstance(preset, str) and preset in PRESETS:
         return clamp(PRESETS[preset][1])
     return clamp(custom)
 
