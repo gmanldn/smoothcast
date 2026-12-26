@@ -237,9 +237,9 @@ groups:
       source: recalled
       note: video preview thumbnails
     smoothcast:
-      status: module-only
+      status: partial
       issue: 9326
-      note: src/thumb_strip.py is tested but nothing imports it
+      note: a Frame preview panel shows one still at the playhead; there are no thumbnails while hovering the seek bar
   - feature: Skip intro
     vlc:
       status: 'no'
@@ -253,9 +253,9 @@ groups:
       source: plex_skip
       note: detected from audio; needs Plex Pass
     smoothcast:
-      status: module-only
-      issue: 9330
-      note: src/skip_segments.py is tested but nothing imports it
+      status: 'yes'
+      evidence: tests/test_web_controls_browser.py::test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end
+      note: from chapter names; not yet on the screen page
   - feature: Resume where you left off
     vlc:
       status: 'yes'

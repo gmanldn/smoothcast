@@ -18,7 +18,7 @@ How to read it:
 | VLC | 21 | 10 | n/a | 26 |
 | Jellyfin | 38 | 12 | n/a | 7 |
 | Plex | 40 | 10 | n/a | 7 |
-| SmoothCast | 19 | 16 | 9 | 13 |
+| SmoothCast | 20 | 17 | 7 | 13 |
 
 ## Playback
 
@@ -38,8 +38,8 @@ How to read it:
 | Chapters | Yes † | Yes † | Yes † | **Yes** · `tests/test_portal_guest_ux.py::test_web_chapter_jump_uses_the_fenced_seek_envelope` |
 | A-B repeat | Yes † | No † | No † | **Yes** · `tests/test_web_controls_browser.py::test_ab_loop_buttons_mark_and_clear` |
 | Bookmarks | Yes † | No † | No † | **Yes** · `tests/test_portal_host_playback.py::test_bookmark_add_open_and_clear` |
-| Scrub thumbnails on the seek bar | No † | Yes † (trickplay) | Yes † (video preview thumbnails) | **Built, not reachable**: src/thumb_strip.py is tested but nothing imports it · [#9326](https://github.com/gmanldn/smoothcast/issues/9326) |
-| Skip intro | No † | Partly † (media segments, with a plug-in to detect intros) | Yes [4] (detected from audio; needs Plex Pass) | **Built, not reachable**: src/skip_segments.py is tested but nothing imports it · [#9330](https://github.com/gmanldn/smoothcast/issues/9330) |
+| Scrub thumbnails on the seek bar | No † | Yes † (trickplay) | Yes † (video preview thumbnails) | **Partly**: a Frame preview panel shows one still at the playhead; there are no thumbnails while hovering the seek bar · [#9326](https://github.com/gmanldn/smoothcast/issues/9326) |
+| Skip intro | No † | Partly † (media segments, with a plug-in to detect intros) | Yes [4] (detected from audio; needs Plex Pass) | **Yes**: from chapter names; not yet on the screen page · `tests/test_web_controls_browser.py::test_skip_intro_shows_only_inside_the_intro_and_one_press_seeks_to_its_end` |
 | Resume where you left off | Yes † | Yes † | Yes † | **Partly**: a cast of the same file resumes; there is no per-person or cross-computer resume in the room · [#365](https://github.com/gmanldn/smoothcast/issues/365) |
 | Network stream or pasted link | Yes [1] | Partly † (live TV and stream files only) | No † | **Yes** · `tests/test_link_acquisition.py::test_youtube_links_canonicalise_to_one_video` |
 | Playlists (M3U, PLS) | Yes † | Partly † | Partly † | **Built, not reachable**: src/input_playlist_descriptor.py is tested but nothing imports it · [#8199](https://github.com/gmanldn/smoothcast/issues/8199) |
