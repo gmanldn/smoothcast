@@ -31,6 +31,7 @@ class Receiver(FakeReceiver):
 
     def end_youtube(self, *_):
         self.closed += 1
+        self.calls.append(("close", None))
 
 
 def room(items, *, bad=(), taken=False, spawn=False):
@@ -62,13 +63,18 @@ def loads(receiver):
     return [call[1] for call in receiver.calls if call[0] == "load"]
 
 
+def trail(receiver):
+    """LOADs and YouTube closes, in order (#9710 closes the app before a file)."""
+    return [call[1] or call[0] for call in receiver.calls if call[0] in ("load", "close")]
+
+
 @pytest.mark.parametrize("spawn", [False, True], ids=["inline", "worker"])
 def test_a_refused_item_is_skipped(spawn):
     owner, receiver, statuses, drain = room([ITEM, *LOCAL[:2]], bad=["a.mp4"], spawn=spawn)
     finish_first(owner, statuses, drain, ITEM)
     playback = owner.snapshot()["playback"]
-    assert loads(receiver) == [ITEM, "a.mp4", "b.mp4"]
-    assert (playback["item"], playback["status"], receiver.closed) == ("b.mp4", "playing", 0)
+    assert trail(receiver) == [ITEM, "close", "a.mp4", "b.mp4"]
+    assert (playback["item"], playback["status"]) == ("b.mp4", "playing")
 
 
 @pytest.mark.parametrize("spawn", [False, True], ids=["inline", "worker"])
@@ -90,7 +96,15 @@ def test_a_refused_item_a_person_chose_is_only_reported():
 def test_nothing_is_skipped_onto_a_tv_someone_else_took():
     owner, receiver, statuses, drain = room([ITEM, *LOCAL[:2]], bad=["a.mp4"], taken=True)
     finish_first(owner, statuses, drain, ITEM)
-    assert loads(receiver) == [ITEM, "a.mp4"] and not receiver.closed
+    assert trail(receiver) == [ITEM, "close", "a.mp4"]  # closed on finish, nothing after
+
+
+def test_a_close_that_did_not_happen_is_asked_again_when_the_queue_gives_up():
+    owner, receiver, statuses, drain = room([ITEM, LOCAL[0]], bad=LOCAL[:1])
+    close = receiver.end_youtube
+    receiver.end_youtube = lambda *_: close() or False
+    finish_first(owner, statuses, drain, ITEM)
+    assert trail(receiver) == [ITEM, "close", "a.mp4", "close"]
 
 
 def test_next_after_removing_the_playing_item_uses_its_successor():
