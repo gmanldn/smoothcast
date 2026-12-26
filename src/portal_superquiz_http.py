@@ -42,7 +42,7 @@ import superquiz_rooms
 
 PREFIX = "/superquiz"
 MAX_BODY = 16 * 1024
-MAX_QUESTIONS_BODY = 768 * 1024   # the page may send its bounded 4,000-entry seen list
+MAX_QUESTIONS_BODY = 768 * 1024   # the page's seen list is bounded to 640 KiB
 _ROOM = re.compile(r"/api/rooms/([A-Za-z0-9]{1,12})(?:/([a-z]+))?")
 BODY_SECONDS = 10.0               # total time a request body may take to arrive
 MAX_TRACKED_PEERS = 512
@@ -273,6 +273,7 @@ def _questions(handler) -> None:
     else:
         return _fail(handler, "difficulty must be challenge, mixed, easy, medium or hard", 400)
     excluded = questions._parse_excluded_question_signatures(payload.get("exclude_questions"))
+    questions._exclude_seen_ids(payload.get("exclude_questions"), excluded)
     deck = superquiz_mix.draw(topics, count, excluded_signatures=excluded, difficulty=difficulty)
     unseen = len(deck)
     if unseen < count and excluded:   # exhaust the unseen deck first, then cycle older questions
@@ -304,7 +305,7 @@ def _questions(handler) -> None:
         cookie = (f"{questions._LAST_OPENING_COOKIE}={questions._opening_key(deck[0]['question'])}; "
                   f"Max-Age=2592000; HttpOnly; SameSite=Lax; Path={PREFIX}/")
     _json(handler, {
-        "questions": deck, "count": len(deck), "available_questions": len(deck),
+        "questions": questions._with_seen_ids(deck), "count": len(deck), "available_questions": len(deck),
         "difficulty": difficulty or "mixed", "question_memory_reset": reused > 0,
         "unseen_count": unseen, "reused_count": reused,
         "opening_repeated": bool(deck and questions._opening_key(deck[0]["question"]) in previous),

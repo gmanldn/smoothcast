@@ -238,25 +238,29 @@ const savePrefs = () => { store.set("prefs", prefs); document.body.classList.tog
 const profile = Object.assign({name: ""}, store.get("profile", {}));
 const stats = Object.assign({games: 0, answered: 0, correct: 0, bestStreak: 0, bestScore: 0, dailyDay: "", dailyScore: 0}, store.get("stats", {}));
 const calm = () => prefs.calm || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-const SEEN_CAP = 4000;
+const SEEN_CAP = 4000;  // full signatures: daily, generated and older history
+const SEEN_ID_CAP = 16000;  // short server ids: more than the catalogue plus a full bank
 const SEEN_BYTES = 640 * 1024;  // headroom under the server's 768 KiB body cap
-const sigOf = (q) => [q.question, q.answer, q.category || "General"].map((s) => String(s).trim().toLowerCase()).join("\u241f");
+const sigOf = (q) => q.sid || [q.question, q.answer, q.category || "General"].map((s) => String(s).trim().toLowerCase()).join("\u241f");
 function recentSeen(previous, questions = []) {
   const entries = (Array.isArray(previous) ? previous : []).concat(questions.map(sigOf));
   const unique = new Set();
   const encoder = new TextEncoder();
   const result = [];
+  let ids = 0;
   let bytes = 2;  // JSON array brackets
-  for (let i = entries.length - 1; i >= 0 && result.length < SEEN_CAP; i--) {
+  for (let i = entries.length - 1; i >= 0; i--) {
     const value = entries[i];
     const key = typeof value === "string" ? value : Array.isArray(value) && value.length >= 3
       ? value.slice(0, 3).map((s) => String(s).trim().toLowerCase()).join("\u241f") : "";
-    if (!key || unique.has(key)) continue;
+    const short = /^[0-9a-f]{16}$/.test(key);
+    if (!key || unique.has(key) || (short ? ids >= SEEN_ID_CAP : result.length - ids >= SEEN_CAP)) continue;
     const cost = encoder.encode(JSON.stringify(key)).length + 1;
     if (cost + 2 > SEEN_BYTES) continue;
     if (bytes + cost > SEEN_BYTES) break;
     bytes += cost;
     unique.add(key);
+    ids += short;
     result.push(key);
   }
   return result.reverse();
