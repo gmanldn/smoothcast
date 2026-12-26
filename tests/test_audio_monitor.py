@@ -442,6 +442,48 @@ def test_real_ffmpeg_analysis_keeps_no_readings_in_the_temp_dir(tmp_path, monkey
     assert not scratch.exists()
 
 
+def test_without_fifos_the_reading_files_stay_bounded(tmp_path, monkeypatch):
+    """#9836: with no FIFOs (Windows) the readings are files; they must not pile up."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "long.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=300:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    scratch = tmp_path / "cast-mon-z"
+    scratch.mkdir()
+    cap = 512 * 1024
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    monkeypatch.setattr(audio_monitor, "_open_pipe", lambda path: None)
+    monkeypatch.setattr(audio_monitor, "_MAX_SCRATCH_BYTES", cap)
+    monitor = AudioMonitor()
+    largest = 0
+    try:
+        monitor.start(wav, ["volume=-6dB"], reference=["anull"])
+        deadline = time.monotonic() + 60
+        while monitor.analyzed_until < 299.5 and time.monotonic() < deadline:
+            stored = 0
+            for path in scratch.iterdir():
+                try:
+                    stored += path.stat().st_size
+                except FileNotFoundError:
+                    pass
+            largest = max(largest, stored)
+            time.sleep(0.005)
+        times = list(monitor._times)
+        segments = monitor._segment
+    finally:
+        monitor.stop()
+    assert segments >= 2 and times[-1] >= 299.5, (segments, times[-1:])
+    steps = [later - earlier for earlier, later in zip(times, times[1:])]
+    assert 0 < min(steps) and max(steps) < 0.2, (min(steps), max(steps))  # no gap at a seam
+    assert largest < 4 * cap, f"{largest} bytes of readings on disk"
+    assert not scratch.exists()
+
+
 def test_stopping_mid_analysis_is_prompt_and_leaves_nothing(tmp_path, monkeypatch):
     """#9836: a decoder blocked on an unread pipe must not stall stop()."""
     import shutil

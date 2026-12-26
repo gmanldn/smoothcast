@@ -22,7 +22,6 @@ import bisect
 import math
 import os
 import pathlib
-import re
 import shutil
 import subprocess
 import tempfile
@@ -30,49 +29,24 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TextIO
+from audio_monitor_reader import (  # noqa: F401 - part of this module's interface
+    FLOOR_DB, _MAX_PENDING_BYTES, _MAX_READ_BYTES, _Reader, _db,
+)
 import media_tools
 import process_identity
 import task_runtime
 
-FLOOR_DB = -60.0
 # 4096 samples per window ~= 93 ms at 44.1 kHz: responsive without exploding the
 # window count on multi-hour sources.
 _WINDOW = 4096
 _STDERR_TAIL_BYTES = 4096
 _STDERR_TAIL_LINES = 20
-# ``ametadata`` files can accumulate a multi-hour stream's records between
-# polls. Consume them in bounded chunks so a burst (or a slow reader) cannot
-# read an unbounded amount of text into memory at once. Normal astats records
-# are tiny, so these limits never split a real record in practice.
-_MAX_READ_BYTES = 64 * 1024
-_MAX_PENDING_BYTES = 256 * 1024
 # Only what ``_KEYS`` reads: astats otherwise prints dozens of unused lines per window.
 _ASTATS = ("astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level:"
            "measure_overall=Peak_level+RMS_level")
-_FRAME = re.compile(r"^frame:\d+\s+pts:-?\d+\s+pts_time:(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)")
-# astats metadata keys we care about (per-channel index 1=Left, 2=Right).
-_KEYS = {
-    "lavfi.astats.Overall.RMS_level": "rms",
-    "lavfi.astats.Overall.Peak_level": "peak",
-    "lavfi.astats.1.RMS_level": "l",
-    "lavfi.astats.2.RMS_level": "r",
-    "lavfi.astats.1.Peak_level": "pl",
-    "lavfi.astats.2.Peak_level": "pr",
-}
-
-
-def _db(text: object) -> float:
-    """Parse an astats dB value; silence/-inf clamps to the meter floor."""
-    try:
-        value = float(text)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return FLOOR_DB
-    if value != value or value == float("-inf") or value <= FLOOR_DB:  # NaN / -inf
-        return FLOOR_DB
-    if value == float("inf"):
-        return 0.0
-    return max(FLOOR_DB, min(0.0, value))
+# Without FIFOs (Windows) the readings are files. Past this much the decoder is
+# restarted where the analysis got to, and the consumed files are removed (#9836).
+_MAX_SCRATCH_BYTES = 8 * 1024 * 1024
 
 
 @dataclass
@@ -131,75 +105,6 @@ def _open_pipe(path: pathlib.Path) -> _Pipe | None:
         return None
 
 
-class _Reader:
-    """Incrementally parse ``ametadata=mode=print`` output into window records.
-
-    A record is one ``frame:`` line plus the ``key=value`` lines that follow it;
-    the next ``frame:`` line closes the previous record. ``poll`` consumes any
-    newly written bytes; ``finish`` flushes the final record at EOF.
-    """
-
-    def __init__(self, path: pathlib.Path, pipe: _Pipe | None = None) -> None:
-        self.path = path
-        self._fh: TextIO | _Pipe | None = pipe
-        self._pending = ""
-        self.records: list[dict] = []
-        self._current: dict | None = None
-
-    def poll(self) -> bool:
-        """Read one bounded chunk; report whether any data was consumed."""
-        if self._fh is None:
-            try:
-                self._fh = open(self.path, "r")
-            except OSError:
-                return False
-        chunk = self._fh.read(_MAX_READ_BYTES)
-        if not chunk:
-            return False
-        self._pending += chunk
-        lines = self._pending.split("\n")
-        self._pending = lines.pop()  # trailing fragment may be incomplete
-        # A malformed stream without newlines must not grow the fragment
-        # without bound; keep only the newest bytes and resynchronise on the
-        # next complete record.
-        if len(self._pending) > _MAX_PENDING_BYTES:
-            self._pending = self._pending[-_MAX_PENDING_BYTES:]
-        for line in lines:
-            self._consume(line)
-        return True
-
-    def finish(self) -> None:
-        if self._pending:
-            self._consume(self._pending)
-            self._pending = ""
-        if self._current is not None:
-            self.records.append(self._current)
-            self._current = None
-
-    def _consume(self, line: str) -> None:
-        line = line.strip()
-        if not line:
-            return
-        if line.startswith("frame:"):
-            if self._current is not None:
-                self.records.append(self._current)
-            match = _FRAME.match(line)
-            self._current = {"pts": float(match.group(1)) if match else 0.0}  # %g may print 1e-05
-            return
-        key, sep, raw = line.partition("=")
-        field = _KEYS.get(key) if sep else None
-        if field and self._current is not None:
-            self._current[field] = _db(raw)
-
-    def close(self) -> None:
-        try:
-            if self._fh:
-                self._fh.close()
-        except OSError:
-            pass
-        self._fh = None
-
-
 def _filter_path(path) -> str:
     """A file path as a filtergraph option value that ffmpeg parses back verbatim.
 
@@ -236,6 +141,11 @@ class AudioMonitor:
         self._kill_tree: Callable[[int], bool] | None = None  # Windows only
         self._lock = threading.Lock()
         self._offset = 0.0
+        self._shift = 0.0  # how far past ``_offset`` the running decoder began
+        self._segment = 0
+        self._scratch: list[pathlib.Path] = []  # reading files; empty when they are FIFOs
+        self._request: tuple = ()
+        self._proc_lock = threading.Lock()  # a restart must not race stop()
         self._stderr_file: pathlib.Path | None = None
         self._stderr_tail = ""
         # Parallel arrays indexed by window; absolute time in ``_times``.
@@ -266,11 +176,32 @@ class AudioMonitor:
                     self._in_rms, self._out_rms, self._in_peak, self._out_peak, self._out_pl, self._out_pr,
                     self._ref_rms):
             del seq[:]
-        directory = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
-        self._dir = directory
-        in_path = directory / "in.txt"
-        out_path = directory / "out.txt"
-        ref_path = directory / "ref.txt"
+        self._dir = pathlib.Path(tempfile.mkdtemp(prefix="cast-mon-"))
+        self._request = (media_path, chain, reference, audio_track_index, input_args)
+        self._segment = 0
+        self._stderr_tail = ""
+        if not self._launch(self._offset):
+            return
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._scope = scope
+        self._thread = runtime.spawn_daemon(
+            "audio-monitor", scope, self._pump, thread_name="audio-monitor",
+        )
+        if self._thread is None:
+            self.stop()
+
+    def _launch(self, position: float) -> bool:
+        """Start one decoder at ``position`` seconds, with fresh readers."""
+        media_path, chain, reference, audio_track_index, input_args = self._request
+        directory = self._dir
+        assert directory is not None
+        self._shift = position - self._offset
+        tag = self._segment or ""
+        in_path = directory / f"in{tag}.txt"
+        out_path = directory / f"out{tag}.txt"
+        ref_path = directory / f"ref{tag}.txt"
+        paths = (in_path, out_path, *(() if reference is None else (ref_path,)))
         pipes: list[_Pipe | None] = []
         try:
             chain_str = ",".join(chain) if chain else "anull"
@@ -291,17 +222,15 @@ class AudioMonitor:
                     f";[c]{','.join(reference) or 'anull'},asetnsamples={_WINDOW},{_ASTATS},"
                     f"ametadata=mode=print:file={_filter_path(ref_path)}:direct=1[o3]")
             args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
-            if self._offset > 0:
-                args += ["-ss", f"{self._offset:.3f}"]
+            if position > 0:
+                args += ["-ss", f"{position:.3f}"]
             args += [
                 *input_args, "-i", str(media_path),
                 "-filter_complex", filter_complex,
                 "-map", "[o1]", "-map", "[o2]",
                 *([] if reference is None else ["-map", "[o3]"]), "-f", "null", "-",
             ]
-            pipes = [_open_pipe(path) for path in
-                     (in_path, out_path, *(() if reference is None else (ref_path,)))]
-            self._stderr_tail = ""
+            pipes = [_open_pipe(path) for path in paths]
             self._stderr_file = directory / "err.txt"
             try:
                 with open(self._stderr_file, "wb") as err:
@@ -313,7 +242,7 @@ class AudioMonitor:
                 for pipe in filter(None, pipes):
                     pipe.close()
                 self._cleanup()
-                return
+                return False
         except BaseException:  # noqa: BLE001 - release the partial monitor then re-raise
             for pipe in filter(None, pipes):
                 pipe.close()
@@ -322,19 +251,45 @@ class AudioMonitor:
         self._rin = _Reader(in_path, pipes[0])
         self._rout = _Reader(out_path, pipes[1])
         self._rref = None if reference is None else _Reader(ref_path, pipes[2])
-        runtime = task_runtime.shared()
-        scope = runtime.scope()
-        self._scope = scope
-        self._thread = runtime.spawn_daemon(
-            "audio-monitor", scope, self._pump, thread_name="audio-monitor",
-        )
-        if self._thread is None:
-            self.stop()
+        self._scratch = [path for path, pipe in zip(paths, pipes) if pipe is None]
+        return True
+
+    def _scratch_full(self) -> bool:
+        total = 0
+        for path in self._scratch:
+            try:
+                total += path.stat().st_size
+            except OSError:  # not created yet
+                pass
+        return total > _MAX_SCRATCH_BYTES
+
+    def _restart(self, scope: task_runtime.Scope, segment_windows: int) -> bool:
+        """Drop the consumed files and decode on from the last paired window."""
+        if len(self._times) - segment_windows < 2:
+            return False  # no progress: restarting would repeat the same work for ever
+        for reader in (self._rin, self._rout, self._rref):
+            if reader is not None:
+                reader.close()
+        for path in self._scratch:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:  # still held open on Windows; stop() removes the directory
+                pass
+        with self._proc_lock:
+            if scope.cancelled:
+                return False
+            self._segment += 1
+            return self._launch(2 * self._times[-1] - self._times[-2])  # end of that window
 
     def _pump(self, scope: task_runtime.Scope) -> None:
         try:
+            full = False  # this decoder was ended because its files reached the bound
+            segment_windows = 0
             while not scope.cancelled:
                 proc = self._proc
+                if not full and proc is not None and proc.poll() is None and self._scratch_full():
+                    full = True
+                    self._end_decoder(proc)
                 done = proc is not None and proc.poll() is not None
                 read_in = self._rin.poll() if self._rin is not None else False
                 read_out = self._rout.poll() if self._rout is not None else False
@@ -345,6 +300,11 @@ class AudioMonitor:
                     # Pair each bounded batch and check cancellation on every
                     # iteration; only finalise records after both reach EOF.
                     if read_in or read_out or read_ref:
+                        continue
+                    if full:  # the killed decoder's last record may be cut short
+                        if not self._restart(scope, segment_windows):
+                            return
+                        full, segment_windows = False, len(self._times)
                         continue
                     if self._rin is not None:
                         self._rin.finish()
@@ -370,7 +330,7 @@ class AudioMonitor:
             for i in range(total):
                 src = rin[i]
                 dst = rout[i]
-                self._times.append(src.get("pts", 0.0) + self._offset)
+                self._times.append(src.get("pts", 0.0) + self._offset + self._shift)
                 self._in_l.append(src.get("l", FLOOR_DB))
                 self._in_r.append(src.get("r", FLOOR_DB))
                 self._in_rms.append(src.get("rms", FLOOR_DB))
@@ -390,6 +350,18 @@ class AudioMonitor:
             del rout[:total]
             if rref is not None:
                 del rref[:total]
+
+    def _end_decoder(self, proc: subprocess.Popen) -> None:
+        """Kill a decoder and wait, so that its files can be removed."""
+        if self._kill_tree is None or not self._kill_tree(proc.pid):
+            try:
+                proc.kill()
+            except OSError:  # already exiting
+                pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
 
     # ---- query ----
 
@@ -456,7 +428,8 @@ class AudioMonitor:
         if self._scope is not None:
             self._scope.cancel()
             self._scope = None
-        proc = self._proc
+        with self._proc_lock:  # any restart has finished, or sees the cancellation
+            proc = self._proc
         running = proc is not None and proc.poll() is None
         if proc is not None and running:
             # Chocolatey's ffmpeg is a shim: ending it alone leaves the real decoder

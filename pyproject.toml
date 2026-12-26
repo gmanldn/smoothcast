@@ -76,6 +76,7 @@ py-modules = [
     "audio_delay",
     "audio_downmix",
     "audio_monitor",
+    "audio_monitor_reader",
     "av_picture_choice",
     "av_track_choice",
     "benchmark",
