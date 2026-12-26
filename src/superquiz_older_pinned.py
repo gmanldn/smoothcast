@@ -264,7 +264,7 @@ What is a written statement made under oath called?|Affidavit|Subpoena|Indictmen
 What is the term for lying under oath in court?|Perjury|Libel|Fraud|Contempt|Perjury is a criminal offence.
 # Society:hard
 Which sociologist wrote The Protestant Ethic and the Spirit of Capitalism?|Max Weber|Émile Durkheim|Karl Marx|Georg Simmel|Weber linked religious ideas to economic conduct.
-Which thinker's Leviathan argued for a strong sovereign to avoid a state of war?|Thomas Hobbes|John Locke|Jean-Jacques Rousseau|David Hume|It was published in 1651.
+Which French thinker's The Spirit of Law argued for separating legislative, executive and judicial power?|Montesquieu|Voltaire|Denis Diderot|John Locke|It was published in 1748.
 Which French sociologist wrote a study titled Suicide in 1897?|Émile Durkheim|Auguste Comte|Marcel Mauss|Gabriel Tarde|He related rates to social integration.
 What is the legal principle that courts follow earlier decisions called?|Stare decisis|Habeas corpus|Res ipsa loquitur|Mens rea|It underpins common-law precedent.
 Which writ protects against unlawful detention?|Habeas corpus|Mandamus|Certiorari|Quo warranto|It requires a detainee to be brought before a court.
