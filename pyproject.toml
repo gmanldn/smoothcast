@@ -810,6 +810,7 @@ py-modules = [
     "superquiz_presence",
     "superquiz_providers",
     "superquiz_questions",
+    "superquiz_reference",
     "superquiz_rooms",
     "superquiz_specialist",
     "superquiz_specialist_culture",
