@@ -30,6 +30,9 @@ _STYLE = """#dashboard #playback #transcriptOpen{grid-column:1/-1;flex:0 0 auto;
 #transcriptDialog [hidden]{display:none}
 #transcriptDialog .actions{margin:0}
 #transcriptDialog input{box-sizing:border-box;width:100%}
+#transcriptDialog summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+#transcriptNameRows{max-height:25vh;overflow:auto}
+#transcriptNameRows label{display:block}
 #transcriptDialog textarea{box-sizing:border-box;width:100%;min-height:96px}
 #transcriptList{position:relative;flex:1 0 35vh;height:35vh;overflow:auto;border:1px solid var(--border);border-radius:var(--sc-radius-md);padding:6px;overscroll-behavior:contain}
 #transcriptList .section{background:var(--input);color:var(--text);border-radius:8px;padding:6px 8px;margin-bottom:6px}
@@ -49,14 +52,14 @@ const el=(tag,text,name)=>{const n=document.createElement(tag);if(text)n.textCon
 const PAUSE=2,LONG_PAUSE=30;  // a section ends at a clear pause (speaker unknown) or a very long one
 const dialog=get("transcriptDialog"),list=get("transcriptList"),search=get("transcriptSearch");
 let token=0,cues=[],rows=[],sections=[],talk=new Map(),info={},title="",begins=0,covered=0,complete=false;
-let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null;
+let following=true,asking=false,again=false,refusal="",wholeAsked=0,current=null,auto=false,names={},editing="";
 const clock=(s,ms)=>{const t=Math.max(0,Math.round(s*1000)),p=(n,w)=>String(n).padStart(w||2,"0");
   const base=p(Math.floor(t/3600000))+":"+p(Math.floor(t/60000)%60)+":"+p(Math.floor(t/1000)%60);
   return ms?base+","+p(t%1000,3):base};
 const span=s=>{if(s<59.95)return s.toFixed(1)+" s";const t=Math.round(s);
   return t<3600?Math.floor(t/60)+" min "+String(t%60).padStart(2,"0")+" s"
     :Math.floor(t/3600)+" h "+String(Math.floor(t/60)%60).padStart(2,"0")+" min"};
-const who=key=>key===null?"Unknown speaker":"Speaker "+(key+1);
+const who=key=>key===null?"Unknown speaker":names[key]||"Speaker "+(key+1);
 const heading=s=>who(s.key)+" · "+clock(s.start)+" – "+clock(s.end)+" · "+span(s.end-s.start);
 function reset(){
   cues=[];rows=[];sections=[];talk=new Map();current=null;complete=false;covered=0;following=true;
@@ -131,7 +134,9 @@ function statusText(){
   if(info.state==="finished")return "Transcript complete.";
   if(info.state==="fetching")return "Fetching YouTube captions.";
   if(info.state==="installing")return "Installing the speech engine.";
-  if(info.state==="missing")return "The speech engine is not installed. Install it under Smart Subtitles.";
+  if(info.state==="missing")return "The speech engine is not installed."+(info.can_control
+    ?" Installing downloads it and a small model on the SmoothCast computer (a few hundred MB)."
+    :" Only the SmoothCast computer can install it.");
   if(info.state==="unavailable")return "Speech recognition is not available here.";
   if(token&&cues.length)return "Transcription has stopped.";
   return info.state==="ready"?"No transcript yet.":"";
@@ -140,21 +145,51 @@ function draw(){
   const host=Boolean(info.can_control),running=info.state==="running"||info.state==="fetching";
   get("transcriptViewStart").hidden=!host||running||!["ready","finished"].includes(info.state);
   get("transcriptViewStop").hidden=!host||!running;
+  get("transcriptViewInstall").hidden=!host||info.state!=="missing";
   get("transcriptViewStatus").textContent=statusText();
   get("transcriptTitle").textContent=title;
   get("transcriptBegins").textContent=cues.length&&begins>=1?"Starts at "+clock(begins)+", where transcription was started.":"";
   for(const id of ["transcriptCopy","transcriptText","transcriptSrt"])get(id).disabled=!cues.length;
   const q=search.value.trim();
   get("transcriptMatches").textContent=q?rows.filter(row=>!row.node.hidden).length+" matching lines":"";
-  drawRollup();follow();
+  drawNames();drawRollup();follow();
 }
 function take(r){
-  info=r;
+  info=r;rename(r.names||{});
   if(r.token){
     if(r.token!==token){reset();token=r.token;title=get("title").textContent}
     if(r.from===cues.length)r.cues.forEach(add);
     begins=r.begins;covered=r.covered;complete=r.state==="finished";
   }
+}
+const casting=()=>{const s=typeof shortcutState==="undefined"?null:shortcutState;return Boolean(s&&s.active&&!s.external_view)};
+// Opening the view asks for a transcript: the host's only, once per opening, never after their
+// Stop for this cast, and never an install (that stays behind its own button).
+async function autoStart(){
+  if(!auto||!info.can_control)return false;
+  if(info.stopped||["running","finished","fetching"].includes(info.state)){auto=false;return false}
+  if(info.state!=="ready"||!casting())return false;
+  auto=false;
+  try{await post("/api/transcript",{op:"start"});return true}
+  catch(error){refusal=error.message||"The transcript request failed.";return false}
+}
+// Rows are rebuilt only when the set of speakers changes, so a name being typed is left alone.
+function drawNames(){
+  const keys=[...talk.keys()].filter(key=>key!==null).sort((a,b)=>a-b);
+  get("transcriptNames").hidden=!info.can_control||!keys.length;
+  if(editing===String(keys))return;
+  editing=String(keys);
+  get("transcriptNameRows").replaceChildren(...keys.map(key=>{
+    const label=el("label","Speaker "+(key+1)),input=el("input");
+    input.type="text";input.maxLength=40;input.autocomplete="off";input.value=names[key]||"";
+    input.addEventListener("change",()=>control("rename",{speaker:key,name:input.value}));
+    label.append(input);return label;
+  }));
+}
+function rename(next){
+  if(JSON.stringify(next)===JSON.stringify(names))return;
+  names=next;editing="";
+  for(const s of sections)s.head.textContent=heading(s);
 }
 async function poll(){
   if(!dialog.open||document.hidden||typeof csrf==="undefined"||!csrf)return;
@@ -164,6 +199,7 @@ async function poll(){
     do{
       again=false;
       take(await post("/api/transcript",{op:"cues",token,since:cues.length}));
+      if(await autoStart())again=true;
     }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
     // Opening the full transcript is the host asking for all of it, once per transcript.
     if(info.can_control&&info.state==="running"&&!info.whole&&wholeAsked!==token){
@@ -173,9 +209,9 @@ async function poll(){
   }catch(error){get("transcriptViewStatus").textContent=error.message||"The transcript request failed."}
   finally{asking=false}
 }
-async function control(op){
-  refusal="";
-  try{await post("/api/transcript",{op})}
+async function control(op,extra){
+  refusal="";if(op==="start"||op==="stop")auto=false;
+  try{await post("/api/transcript",{op,...extra})}
   catch(error){refusal=error.message||"The transcript request failed."}
   draw();await poll();
 }
@@ -185,11 +221,12 @@ function save(data,kind){
   dialog.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 get("transcriptOpen").addEventListener("click",()=>{
-  refusal="";following=true;get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
+  refusal="";following=true;auto=true;editing="";get("transcriptCopyStatus").textContent="";get("transcriptFull").hidden=true;
   dialog.showModal();draw();return poll();
 });
 get("transcriptViewStart").addEventListener("click",()=>control("start"));
 get("transcriptViewStop").addEventListener("click",()=>control("stop"));
+get("transcriptViewInstall").addEventListener("click",()=>control("install"));
 get("transcriptText").addEventListener("click",()=>save(asText(),"txt"));
 get("transcriptSrt").addEventListener("click",()=>save(asSrt(),"srt"));
 get("transcriptCopy").addEventListener("click",async()=>{
@@ -215,8 +252,7 @@ get("transcriptResume").addEventListener("click",()=>{
   if(search.value){search.value="";search.dispatchEvent(new Event("input"))}else follow();
 });
 setInterval(()=>{
-  const s=typeof shortcutState==="undefined"?null:shortcutState;  // the page's last status
-  get("transcriptOpen").hidden=!(s&&s.active&&!s.external_view)&&!cues.length;
+  get("transcriptOpen").hidden=!casting()&&!cues.length;
   return poll();
 },1000);
 })();""".replace("__COLOURS__", str(len(SPEAKER_COLOURS)))
@@ -226,13 +262,15 @@ DIALOG = ("""<dialog id="transcriptDialog" aria-labelledby="transcriptViewHeadin
 <p id="transcriptTitle"></p>
 <p id="transcriptViewStatus" role="status"></p>
 <p id="transcriptBegins" class="field-hint"></p>
-<div class="actions"><button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start transcription</button>
+<div class="actions"><button type="button" data-entry-action="true" id="transcriptViewInstall" hidden>Install speech engine</button>
+<button type="button" data-entry-action="true" id="transcriptViewStart" hidden>Start transcription</button>
 <button type="button" data-entry-action="true" id="transcriptViewStop" hidden>Stop transcription</button>
 <button type="button" data-entry-action="true" id="transcriptCopy" class="secondary" disabled>Copy</button>
 <button type="button" data-entry-action="true" id="transcriptText" class="secondary" disabled>Download text</button>
 <button type="button" data-entry-action="true" id="transcriptSrt" class="secondary" disabled>Download SRT</button></div>
 <p id="transcriptCopyStatus" role="status"></p>
 <textarea id="transcriptFull" readonly aria-label="Transcript text" hidden></textarea>
+<details id="transcriptNames" hidden><summary>Rename speakers</summary><p class="field-hint">For this cast only, shown to everyone in the room.</p><div id="transcriptNameRows"></div></details>
 <input id="transcriptSearch" type="search" autocomplete="off" aria-label="Search the transcript" placeholder="Search the transcript">
 <p id="transcriptMatches" class="field-hint" role="status"></p>
 <div id="transcriptList" tabindex="0" role="region" aria-label="Transcript lines"><div id="transcriptRollup" class="rollup" hidden></div></div>

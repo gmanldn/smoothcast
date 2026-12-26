@@ -2,18 +2,34 @@
 from __future__ import annotations
 
 import contextlib
+import unicodedata
 
 import error_log
 import native_youtube
 from portal_errors import PortalRequestError
 
 # Starting, stopping and TV captions reload the film: the host's alone. Guests read the text.
-OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "start": "room:host", "stop": "room:host", "install": "room:host",
+OPS = {"status": "room:read", "cues": "room:read", "whole": "room:host", "rename": "room:host", "start": "room:host", "stop": "room:host", "install": "room:host",
        "tv_on": "room:host", "tv_off": "room:host"}
 READS = ("status", "cues")  # what a guest may ask
 HOST_ONLY = "Only the SmoothCast computer can control the live transcript"
 NO_TV = "YouTube captions are shown on this page only."
 ELSEWHERE = "Live transcripts need SmoothCast's background room, which is not running here."
+
+
+NAME_CHARS, SPEAKERS = 40, 100
+BAD_NAME = f"A speaker name is plain text of up to {NAME_CHARS} characters."
+
+
+def _speaker_name(speaker: object, name: object) -> str:
+    """The name to keep for ``speaker``. No control or format characters and no markup:
+    it goes into the page and into downloaded subtitle files."""
+    if type(speaker) is not int or not 0 <= speaker < SPEAKERS or not isinstance(name, str):
+        raise PortalRequestError(400, BAD_NAME)
+    name = " ".join(name.split())
+    if len(name) > NAME_CHARS or any(c in "<>{}\\" or unicodedata.category(c).startswith("C") for c in name):
+        raise PortalRequestError(400, BAD_NAME)
+    return name
 
 
 @contextlib.contextmanager
@@ -40,7 +56,10 @@ def _current_item(w, engine) -> str | None:
 def watch(w) -> None:
     """Every status publish: a Stop, another film or a new cast ends the work for the old one."""
     engine = w._speech
-    if engine is None or not engine.item:
+    if engine is None:
+        return
+    engine.names(getattr(w.owner, "cast_session", 0))  # an ended cast forgets the speaker names
+    if not engine.item:
         return
     try:
         with _owner_settled(w.owner, 0) as settled:
@@ -75,9 +94,14 @@ def apply(w, payload: dict) -> dict:
         engine.install()
     elif op == "whole":
         engine.keep_whole()
+    elif op == "rename":
+        engine.rename(w.owner.cast_session, payload.get("speaker"),
+                      _speaker_name(payload.get("speaker"), payload.get("name")))
     elif op == "stop":
         engine.stop()
+        engine.held = (item, w.owner.cast_session)
     elif op == "start":
+        engine.held = None
         if item is None or position is None:
             raise PortalRequestError(409, "Start a film on the TV or speaker first.")
         if youtube:
@@ -97,14 +121,17 @@ def apply(w, payload: dict) -> dict:
     showing = not (youtube and display and display[2] == "BUFFERING")
     view = engine.view(item, position, showing)
     if op == "cues":  # a pure read: the status poll drives the TV captions
-        return {**view, **_page(engine, payload, position if showing else None), "can_control": host}
+        stopped = engine.held is not None and engine.held == (item, w.owner.cast_session)
+        return {**view, **_page(w, engine, payload, position if showing else None), "stopped": stopped,
+                "can_control": host}
     tv = engine.tv.tick(w, engine, item, position, host)
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": host}
 
 
-def _page(engine, payload: dict, position: float | None) -> dict:
+def _page(w, engine, payload: dict, position: float | None) -> dict:
     page = engine.page(payload.get("token", 0), payload.get("since", 0))
-    return {**page, "position": position if page["token"] else None}
+    return {**page, "position": position if page["token"] else None,
+            "names": engine.names(getattr(w.owner, "cast_session", 0))}
 
 
 def follow(w, payload: dict) -> dict:
@@ -117,7 +144,7 @@ def follow(w, payload: dict) -> dict:
     view = engine.view(item, display[0] if display else None, showing, discard=False)
     if payload.get("op") == "cues":
         position = display[0] if display and showing else None
-        return {**view, **_page(engine, payload, position), "can_control": False}
+        return {**view, **_page(w, engine, payload, position), "can_control": False}
     tv = engine.tv.report()
     return {**view, **tv, "follow": view["follow"] or tv["tv_wanted"], "can_control": False}
 
@@ -142,6 +169,8 @@ def respond(handler, body: dict) -> None:
     try:
         where = {name: body[name] for name in ("token", "since")
                  if op == "cues" and type(body.get(name)) is int and body[name] >= 0}
+        if op == "rename":
+            where = {"speaker": body.get("speaker"), "name": body.get("name")}
         result = server.dispatch("transcript", {
             "op": body["op"], **where, "_portal_auth_key": key,
             "_portal_host": bool(server.session_key_has_capability(key, "room:host"))})

@@ -89,6 +89,8 @@ class SpeechEngine:
         self._covered = 0.0  # film time the child has transcribed up to
         self._whole = False  # the TV needs more than the page's short look-ahead
         self._full = False  # the host wants the whole film transcribed
+        self.held: object = None  # the cast the host pressed Stop for: opening a view must not restart it
+        self._names: tuple[int, dict] = (0, {})  # (cast, speaker -> name the host gave); memory only
         self._position = 0.0  # last playback position a page reported
         self._began = 0.0  # film time this transcript starts at
         self._serial = 0  # names this transcript, so a page knows when to start its copy afresh
@@ -190,6 +192,7 @@ class SpeechEngine:
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._covered, self._whole, self._full = max(0.0, position), False, False
             self._began = self._position = self._covered
+            self._names = (0, {})  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
             self._cues = subtitle_asr.CueSession(item, duration or None)
         cues = self._cues
@@ -278,6 +281,7 @@ class SpeechEngine:
             session.cues = list(cues)
             self._cues, self._finished, self._label = session, True, label
             self._began, self._covered = 0.0, cues[-1].end if cues else 0.0
+            self._names = (0, {})
             self._serial = secrets.randbelow(2**31) + 1
 
     @property
@@ -307,6 +311,22 @@ class SpeechEngine:
                 rows.append(row)
             return {"token": serial, "from": first, "cues": rows, "total": len(cues),
                     "begins": self._began, "covered": self._covered, "whole": self._full}
+
+    def names(self, cast: int) -> dict:
+        """The host's speaker names for this cast; another cast forgets them."""
+        with self._lock:
+            if self._names[0] != cast:
+                self._names = (cast, {})
+            return dict(self._names[1])
+
+    def rename(self, cast: int, speaker: int, name: str) -> None:
+        """Name one speaker for this cast; an empty name goes back to the number."""
+        with self._lock:
+            names = self.names(cast)
+            names.pop(str(speaker), None)
+            if name:
+                names[str(speaker)] = name
+            self._names = (cast, names)
 
     def keep_whole(self) -> None:
         """The host wants the full transcript: read to the end, whatever the TV needs."""

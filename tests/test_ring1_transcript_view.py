@@ -160,3 +160,85 @@ def test_sections_rollup_downloads_and_a_copy_that_outlives_stop():
     assert out["srt"].startswith("1\n00:00:00,000 --> 00:00:04,000\nSpeaker 1: hello b\n\n2\n")
     assert "All speech" not in out["srt"] and "\nnoise\n" in out["srt"]
     assert "when it stopped" in out["copy"] and "stopped" in out["status"]
+
+
+def test_a_stop_is_remembered_for_this_cast_only(room):
+    ask = {"_portal_auth_key": "host", "_portal_host": True}
+
+    def stopped():
+        return portal_transcript.apply(room, {"op": "cues", **ask})["stopped"]
+
+    assert stopped() is False
+    room.ask("stop")
+    assert stopped() is True
+    room.new_cast()
+    assert stopped() is False
+    room.ask("stop")
+    room.ask("start")
+    assert stopped() is False
+
+
+def _rename(room, speaker, name, host=True):
+    return portal_transcript.apply(room, {"op": "rename", "speaker": speaker, "name": name,
+                                          "_portal_auth_key": "k", "_portal_host": host})
+
+
+def test_the_host_names_speakers_for_one_cast_and_guests_see_them(room, tmp_path):
+    _rename(room, 0, "  Anna \n Lee ")
+    assert read(room)["names"] == {"0": "Anna Lee"}
+    room.ask("stop")
+    assert read(room)["names"] == {"0": "Anna Lee"}  # still this cast
+    with pytest.raises(PortalRequestError) as refused:
+        _rename(room, 0, "Mallory", host=False)
+    assert refused.value.status == 403
+    for speaker, name in ((0, "<b>"), (0, "a\u202eb"), (0, "x" * 41), (-1, "a"), (True, "a"), (0, None)):
+        with pytest.raises(PortalRequestError) as refused:
+            _rename(room, speaker, name)
+        assert refused.value.status == 400, (speaker, name)
+    _rename(room, 0, "")
+    assert read(room)["names"] == {}
+    _rename(room, 1, "Bo")
+    room.new_cast()
+    room.publish()
+    assert room.speech._names[1] == {} and read(room)["names"] == {}
+    assert not [p for p in tmp_path.rglob("*") if p.is_file() and b"Anna" in p.read_bytes()]
+
+
+_OPEN = r"""
+const nodes={};
+function node(){const n={hidden:false,textContent:"",value:"",handlers:{},open:false,
+  append(){},replaceChildren(){},setAttribute(){},removeAttribute(){},
+  addEventListener(k,f){n.handlers[k]=f},showModal(){n.open=true}};return n}
+const get=id=>nodes[id]||(nodes[id]=node());
+global.document={getElementById:get,createElement:node,hidden:false};
+global.csrf="t";global.setInterval=()=>{};
+(async()=>{
+  const out={};
+  for(const [name,first,extra] of [["host","ready",{}],["guest","ready",{can_control:false}],
+      ["stopped","ready",{stopped:true}],["complete","finished",{}],["running","running",{}],
+      ["idle","ready",{casting:false}],["missing","missing",{}],["refused","ready",{refuse:"Turn it on."}]]){
+    for(const id in nodes)delete nodes[id];
+    let state=first;const posts=[];global.shortcutState={active:extra.casting!==false};
+    global.post=async(_,{op})=>{posts.push(op);
+      if(op==="start"){if(extra.refuse)throw new Error(extra.refuse);state="running"}
+      return {token:0,total:0,cues:[],can_control:true,whole:true,...extra,state}};
+    eval(SCRIPT);
+    await get("transcriptOpen").handlers.click();
+    out[name]={ops:posts.filter(op=>op!=="cues"),install:!get("transcriptViewInstall").hidden,
+      status:get("transcriptViewStatus").textContent};
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_opening_the_view_starts_only_for_a_host_who_has_not_stopped():
+    source = f"const SCRIPT={json.dumps(portal_transcript_view._SCRIPT)};\n{_OPEN}"
+    done = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30, check=True)
+    out = json.loads(done.stdout)
+    assert {name: row["ops"] for name, row in out.items()} == {
+        "host": ["start"], "guest": [], "stopped": [], "complete": [], "running": [], "idle": [],
+        "missing": [], "refused": ["start"]}
+    assert [name for name, row in out.items() if row["install"]] == ["missing"]
+    assert out["refused"]["status"] == "Turn it on."
