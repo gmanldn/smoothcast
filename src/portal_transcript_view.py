@@ -167,7 +167,7 @@ async function poll(){
     }while(dialog.open&&(again||info.token&&cues.length<info.total&&info.cues.length));
     // Opening the full transcript is the host asking for all of it, once per transcript.
     if(info.can_control&&info.state==="running"&&!info.whole&&wholeAsked!==token){
-      wholeAsked=token;await post("/api/transcript",{op:"whole"});
+      await post("/api/transcript",{op:"whole"});wholeAsked=token;  // a failed ask is retried
     }
     draw();
   }catch(error){get("transcriptViewStatus").textContent=error.message||"The transcript request failed."}
