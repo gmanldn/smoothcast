@@ -113,6 +113,7 @@ DESKTOP_STATE = {
     "ab_repeat": {"a": None, "b": None, "a_label": "Mark A", "b_label": "Mark B"},
     "rate": 1.0,
     "volume": 42,
+    "muted": False,
     "queue": [{"id": "abc123", "title": "Next.mp3", "duration": 30.0}],
     "queue_total": 0,
     "queue_revision": 7,
@@ -152,10 +153,9 @@ def test_table_matches_the_desktop_status_document():
 def test_web_change_detector_observes_only_declared_fields():
     observed = web_observed_keys()
     assert observed, "could not read the room change detector"
-    # Derived by portal_preview and portal_cover for the web room only, plus ``muted`` which only
-    # the headless owner publishes (headless_portal via receiver_audio, #3764); the desktop status
+    # Derived by portal_preview and portal_cover for the web room only; the desktop status
     # document never publishes them, so the parity table must not declare them.
-    web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year", "muted"}
+    web_only = {"preview_id", "can_preview", "cover_id", "cover_title", "cover_year"}
     # The daemon additionally publishes provisional runtime and startup state.
     # Verify the actual producer, rather than treating new SSE fields as unchecked exceptions.
     headless_only = {"duration_provisional", "starting", "cast_takeover"}
