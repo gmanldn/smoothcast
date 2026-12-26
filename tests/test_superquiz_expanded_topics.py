@@ -21,9 +21,9 @@ def test_expanded_topic_offline_http_deck(rig, category):
     status, body, _ = call(rig, "POST", "/api/questions", {
         "category": category, "count": 100, "difficulty": "mixed",
     })
-    assert status == 200 and body["count"] == 8
+    assert status == 200 and body["count"] == 60
     deck = body["questions"]
-    assert len({q["question"] for q in deck}) == 8
+    assert len({q["question"] for q in deck}) == 60
     assert {q["category"] for q in deck} == {category}
     assert {q["difficulty"] for q in deck} == {"easy", "medium", "hard"}
     for q in deck:
@@ -32,7 +32,7 @@ def test_expanded_topic_offline_http_deck(rig, category):
     status, body, _ = call(rig, "POST", "/api/questions", {
         "category": category, "count": 100, "difficulty": "hard",
     })
-    assert status == 200 and body["count"] == 2
+    assert status == 200 and body["count"] == 20
     assert all(q["category"] == category and q["difficulty"] == "hard"
                for q in body["questions"])
 

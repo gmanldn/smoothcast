@@ -1,11 +1,12 @@
 """Packaged offline question catalogue for SuperQuiz (#9442): curated questions.
 
-The specialist categories (#9862) are appended from ``superquiz_specialist``, after the Daily snapshot.
+The specialist categories (#9862) are appended from ``superquiz_specialist``, then the older-topic top-ups from ``superquiz_older``, both after the Daily snapshot.
 
 Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). Data only.
 """
 from __future__ import annotations
 
+import superquiz_older
 import superquiz_specialist
 
 QUESTIONS: list[dict[str, object]] = [
@@ -460,3 +461,4 @@ QUESTIONS.extend([
 ])
 
 QUESTIONS.extend(superquiz_specialist.QUESTIONS)
+QUESTIONS.extend(superquiz_older.QUESTIONS)

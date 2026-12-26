@@ -185,7 +185,8 @@ const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": 
   "Mathematics": "➗", "Technology": "💻", "Art": "🎨", "Sports": "⚽", "Music": "🎵", "Food": "🍜", "Film & TV": "🎬",
   "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️", "Space & Astronomy": "🪐", "Engineering": "⚙️",
   "Physics": "⚛️", "Chemistry": "🧪", "Biology": "🧬", "Medicine & Anatomy": "🩺", "Computing": "🖥️", "British History": "👑",
-  "World History": "📜", "Classical Music": "🎻", "Nature": "🌿", "Philosophy": "🤔", "Economics": "📈", "Architecture": "📐"};
+  "World History": "📜", "Classical Music": "🎻", "Nature": "🌿", "Philosophy": "🤔", "Economics": "📈", "Architecture": "📐",
+  "AI": "🤖", "Languages": "🗣️", "Film": "🎞️", "Television": "📺", "Football": "🥅", "Motor Sport": "🏎️", "Transport": "🚆"};
 
 const h = (tag, props, ...kids) => {
   const el = document.createElement(tag);
