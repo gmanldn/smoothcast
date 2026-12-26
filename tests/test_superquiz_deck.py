@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import collections
+import os
 import random
 import re
 
@@ -43,7 +44,8 @@ def test_the_ledger_keeps_fingerprints_and_dates_and_nothing_readable(tmp_path):
     assert "Question" not in text and "Answer" not in text and "Science" not in text and "science" not in text
     assert all(re.fullmatch(r"[0-9a-f]{16}", key) for key in asked)
     assert deck.Ledger(tmp_path).asked() == asked                      # it survives a restart
-    assert (tmp_path / deck.FILE).stat().st_mode & 0o077 == 0          # private to the owner
+    if os.name != "nt":  # Windows has no POSIX mode bits (always 0o666); the profile ACL guards it
+        assert (tmp_path / deck.FILE).stat().st_mode & 0o077 == 0      # private to the owner
 
 
 def test_the_ledger_is_bounded_and_forgets_the_oldest_first(tmp_path, monkeypatch):

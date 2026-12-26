@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 
@@ -30,7 +31,7 @@ def _press(h, action, **body):
 
 
 def _on(h):
-    return h.now_playing.rsplit("/", 1)[-1][0]
+    return Path(h.now_playing).name[0]  # native separators: "\\" on Windows
 
 
 @pytest.mark.parametrize("action,start,once,twice", [("next", 0, "b", "c"), ("previous", 3, "c", "b")])
