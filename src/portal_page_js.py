@@ -1453,9 +1453,18 @@ async function sendLink(url){
 const liveLinkForm=$("liveLinkForm");
 if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
   const input=$("liveLinkInput"),status=$("liveLinkStatus");
-  const say=(text,bad)=>{
+  // Keep the normal status short. Host troubleshooting remains accessible on demand.
+  const feedback=document.createElement("div"),details=document.createElement("details"),
+    summary=document.createElement("summary"),explanation=document.createElement("p");
+  feedback.id="liveLinkFeedback";feedback.hidden=true;
+  details.id="liveLinkDetails";details.hidden=true;
+  summary.textContent="Setup details";details.append(summary,explanation);
+  status.before(feedback);feedback.append(status,details);
+  const say=(text,bad,detail="",invalid=bad)=>{
     status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
-    input.setAttribute("aria-invalid",bad?"true":"false");
+    details.open=false;details.hidden=!detail;explanation.textContent=detail;
+    feedback.hidden=!text;
+    input.setAttribute("aria-invalid",invalid?"true":"false");
   };
   input.addEventListener("input",()=>say(""));
   liveLinkForm.addEventListener("submit",async event=>{
@@ -1465,7 +1474,15 @@ if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
     if(url.length>1500)url=magnetFromText(url)||url;
     const intent=classifyLink(url);
     const problem=intent.kind?linkRefusal(intent.kind):intent.message||"Paste a YouTube video or magnet link first.";
-    if(problem){say(problem,true);input.focus();return}
+    if(problem){
+      const unavailable=intent.kind?linkSourceName(intent.kind)+" unavailable in this room.":"";
+      if(unavailable&&problem.startsWith(unavailable+" ")){
+        say(unavailable,true,problem.slice(unavailable.length+1),false);
+      }else if(intent.kind&&problem===LINK_STORAGE_BUSY){
+        say("Download storage unavailable.",true,problem,false);
+      }else say(problem,true);
+      input.focus();return;
+    }
     say("Sending to the SmoothCast computer…");
     try{const message=await sendLink(url);input.value="";say(message)}
     catch(error){say(error.message,true)}
