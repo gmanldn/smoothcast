@@ -87,6 +87,7 @@ class SpeechEngine:
         self._cues: subtitle_asr.CueSession | None = None
         self._finished = False
         self._covered = 0.0  # film time the child has transcribed up to
+        self._ended = False  # read to the end of the film; earlier parts may remain
         self._whole = False  # the TV needs more than the page's short look-ahead
         self._full = False  # the host wants the whole film transcribed
         self.held: object = None  # the cast the host pressed Stop for: opening a view must not restart it
@@ -103,9 +104,15 @@ class SpeechEngine:
     def ready(self) -> bool:
         return (self._folder() / "ready").is_file() and self._present()
 
+    def upgradable(self) -> bool:
+        """An older install without the better speech model or the voice model (#9950)."""
+        folder = self._folder()
+        return self.ready() and not ((folder / "base" / "ready").is_file()
+                                     and (folder / "voxceleb_resnet34_LM.onnx").is_file())
+
     def install(self) -> bool:
         with self._lock:
-            if self._closed or self._installing or self.ready() or not (self._present() or self._can_install()):
+            if self._closed or self._installing or (self.ready() and not self.upgradable()) or not (self._present() or self._can_install()):
                 return False
             self._installing, self._error = True, ""
         self._spawn("speech-install", "sc-speech-install", self._install)
@@ -191,6 +198,7 @@ class SpeechEngine:
             self._temp = temp
             self._child, self._item, self._finished, self._error = child, item, False, ""
             self._covered, self._whole, self._full = max(0.0, position), False, False
+            self._ended = False
             self._began = self._position = self._covered
             self._names = (0, {})  # a new transcript numbers its voices afresh
             self._serial = secrets.randbelow(2**31) + 1
@@ -215,7 +223,9 @@ class SpeechEngine:
                         break
                     if "cue" in row:
                         session.accept(session.source_id, session.generation, subtitle_asr.Cue(**row["cue"]))
-                    self._finished = self._finished or bool(row.get("finished"))
+                    if row.get("finished"):
+                        self._finished, self._began = True, 0.0  # nothing is left unread
+                    self._ended = self._ended or bool(row.get("ended"))
                     if "done" in row:
                         self._covered = max(self._covered, float(row["done"]))
                         if self._full:  # the child exits without positions, and the page may be shut
@@ -248,7 +258,7 @@ class SpeechEngine:
             child, self._child, self._cues, self._item = self._child, None, None, ""
             temp, self._temp = self._temp, ""
             self._fetching, self._label, self._fetch_error = None, "", ("", "")
-            self._full = False
+            self._full = self._ended = False
             self.tv.reset(discard=discard)
         if child is not None:
             child.kill()
@@ -294,12 +304,18 @@ class SpeechEngine:
             cues = list(self._cues.cues) if self._cues is not None else []
             return cues, self._covered, self._finished, self._child is not None
 
+    @property
+    def read_to_end(self) -> bool:
+        """Nothing is left to read ahead of where the transcript started."""
+        return self._finished or self._ended
+
     def page(self, token: int, since: int) -> dict:
         """One read of the full transcript: cues from ``since`` of the transcript ``token``.
 
         Another token means another transcript, so the read starts at its first cue."""
         with self._lock:
-            cues = self._cues.cues if self._cues is not None else []
+            session = self._cues  # arrival order, so that ``since`` stays right
+            cues = [] if session is None else session.cues if session.log is None else session.log
             serial = self._serial if self._cues is not None else 0
             first = min(since, len(cues)) if token == serial else 0
             rows = []
@@ -310,7 +326,8 @@ class SpeechEngine:
                     row["speaker"] = speaker
                 rows.append(row)
             return {"token": serial, "from": first, "cues": rows, "total": len(cues),
-                    "begins": self._began, "covered": self._covered, "whole": self._full}
+                    "begins": self._began, "covered": self._covered, "whole": self._full,
+                    "earlier": self._ended and not self._finished and self._began > 0}
 
     def names(self, cast: int) -> dict:
         """The host's speaker names for this cast; another cast forgets them."""
@@ -390,8 +407,9 @@ class SpeechEngine:
                 line = next((c.text for c in reversed(cues.cues)
                              if c.start <= position < c.end + SHOW_AFTER_END), "")
             ready = self.ready()
-            state = ("installing" if self._installing else
-                     "running" if child is not None else
+            upgrade = not self._installing and self.upgradable()
+            state = ("running" if child is not None else
+                     "installing" if self._installing else
                      "finished" if cues is not None and self._finished else
                      "ready" if ready else
                      "missing" if self._present() or self._can_install() else "unavailable")
@@ -402,12 +420,13 @@ class SpeechEngine:
         if child is not None and position is not None:
             self._position = position
             self._send(child, position)
-        result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow}
+        result = {"state": state, "line": line, "cues": count, "error": error, "follow": follow,
+                  "upgrade": upgrade, "installing": self._installing}
         if native_youtube.video_id(item):
             with self._lock:
                 fetching = self._fetching is not None
                 failed, why = self._fetch_error
-                result.update(youtube=True, label=self._label, error=why if failed == item else "",
+                result.update(youtube=True, upgrade=False, label=self._label, error=why if failed == item else "",
                               follow=fetching or follow,
                               state="fetching" if fetching else "finished" if cues is not None else "ready")
         return result
