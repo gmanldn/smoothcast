@@ -178,3 +178,43 @@ def test_a_short_playback_state_is_a_chip_not_a_bar_on_a_phone(room_page, width)
       return {width: chip.width, gap: row.right - chip.right};
     }""")
     assert seen["width"] < 120 and abs(seen["gap"]) < 2, seen
+
+
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_missing_worker_details_are_disclosed_without_a_tall_error_column(room_page, width):  # noqa: F811
+    page, net = room_page
+    _open_live(page, width, youtube=False, magnet=False)
+    page.evaluate("""() => {
+      linkCapabilities.magnet = false;
+      linkStorageAvailable = true;
+      linkOwnerEnabled = {magnet: true};
+      linkLocalPrerequisites = {magnet: {engine: false, probe: true, isolation: true}};
+      const input = document.getElementById('liveLinkInput');
+      input.value = 'magnet:?xt=urn:btih:' + 'a'.repeat(40);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      document.getElementById('liveLinkForm').requestSubmit();
+    }""")
+    status = page.locator("#liveLinkStatus")
+    details = page.locator("#liveLinkDetails")
+    expect(status).to_have_text("BitTorrent magnets unavailable in this room.")
+    expect(page.locator("#liveLinkInput")).to_have_attribute("aria-invalid", "false")
+    expect(details.locator("summary")).to_be_visible()
+    expect(details.locator("p")).not_to_be_visible()
+    layout = page.evaluate("""() => {
+      const box = id => document.getElementById(id).getBoundingClientRect();
+      return {feedback: box('liveLinkFeedback'), form: box('liveLinkForm'),
+              card: box('quickCastCard'), sideways: document.documentElement.scrollWidth -
+              document.documentElement.clientWidth};
+    }""")
+    assert layout["feedback"]["height"] <= 72, layout
+    assert layout["form"]["width"] >= layout["card"]["width"] - 2, layout
+    assert layout["sideways"] == 0, layout
+    details.locator("summary").focus()
+    details.locator("summary").press("Enter")
+    expect(details.locator("p")).to_be_visible()
+    expect(details.locator("p")).to_contain_text("aria2c")
+    expect(details.locator("p")).to_contain_text("Settings → Maintenance")
+    page.locator("#liveLinkInput").fill("changed")
+    expect(details).to_be_hidden()
+    expect(status).to_be_hidden()
+    assert net.calls == []
