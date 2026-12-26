@@ -62,6 +62,7 @@ class DaemonLinks:
         self._lock = threading.Lock()
         self._closed = False
         self._catalogue_scope: task_runtime.Scope | None = None
+        self._deferred_scope: task_runtime.Scope | None = None
         self.provider: Any = None
 
     def attach(self) -> None:
@@ -129,23 +130,73 @@ class DaemonLinks:
 
         self._spawn("room-search-qualification", work)
 
+    def _clear_deferred_locked(self) -> None:
+        if self._deferred_scope is not None:
+            self._deferred_scope.cancel()
+            self._deferred_scope = None
+        self.server.link_deferred_kinds = frozenset()
+
+    def _defer_rebind_locked(self, jobs, kinds: frozenset) -> bool:
+        """One owned waiter, only while an existing acquisition prevents rebind."""
+        busy = getattr(jobs, "rebind_busy", None)
+        if not kinds or not callable(busy) or not busy():
+            self._clear_deferred_locked()
+            return False
+        if self._deferred_scope is not None and not self._deferred_scope.cancelled:
+            self.server.link_deferred_kinds = kinds
+            return True
+        runtime = task_runtime.shared()
+        scope = runtime.scope()
+        self._deferred_scope = scope
+
+        def work(worker_scope):
+            try:
+                while not worker_scope.wait(2.0):
+                    with self._lock:
+                        stopping = getattr(self.server, "stopping", None)
+                        if (self._deferred_scope is not scope or self._closed
+                                or (stopping is not None and stopping.is_set())
+                                or self.server.link_jobs is not jobs):
+                            return
+                        if busy():
+                            continue
+                        # Release this waiter before retrying: a concurrent
+                        # admission may make the journal busy again.
+                        self._clear_deferred_locked()
+                    self.refresh_readiness()
+                    return
+            finally:
+                with self._lock:
+                    if self._deferred_scope is scope:
+                        self._clear_deferred_locked()
+
+        thread = runtime.spawn_daemon("room-link-rebind", scope, work,
+                                      thread_name="room-link-rebind")
+        if thread is None:
+            self._clear_deferred_locked()
+            return False
+        self.server.link_deferred_kinds = kinds
+        return True
+
     def refresh_readiness(self) -> str:
         """Reconnect a newly qualified worker, without replacing a live job journal.
 
         Returns the actual room state: ``ready`` (downloads admitted),
-        ``owner_off`` (no link kind allowed), ``restart_needed`` (a live journal
-        predates the worker), ``search_only`` or ``unavailable``.
+        ``owner_off`` (no link kind allowed), ``deferred`` (busy journal),
+        ``restart_needed``, ``search_only`` or ``unavailable``.
         """
         import link_acquisition
         factory = self._factory or link_acquisition.CommandProvider
         with self._lock:
             stopping = getattr(self.server, "stopping", None)
             if self._closed or (stopping is not None and stopping.is_set()):
+                self._clear_deferred_locked()
                 return "unavailable"
             kinds = self.provider.kinds if self.provider is not None else link_kinds(self.cfg)
             jobs = self.server.link_jobs
             if jobs is not None:
                 if not kinds:
+                    self._clear_deferred_locked()
                     return "owner_off"
                 live = jobs.capabilities()
                 candidate = None if all(live.get(k) for k in kinds) else factory(kinds)
@@ -154,14 +205,20 @@ class DaemonLinks:
                 if candidate is not None and callable(rebind) and rebind(candidate):
                     self.provider = self.server.link_readiness_provider = candidate
                     self.server.link_restart_kinds = frozenset()
+                    self._clear_deferred_locked()
                     return "ready"
                 # Busy or unavailable journals remain untouched.
                 self.server.link_restart_kinds = frozenset(k for k, ok in fresh.items() if ok and not live.get(k))
+                if (not any(ok and not fresh.get(k) for k, ok in live.items())
+                        and self._defer_rebind_locked(jobs, self.server.link_restart_kinds)):
+                    return "deferred"
+                self._clear_deferred_locked()
                 if any(live.values()):
                     return "ready"
                 return "restart_needed" if any(fresh.values()) else "search_only"
             # Re-read executable paths and the newly qualified wrapper. Retain
             # the permissions of this room, not the setup utility's permissions.
+            self._clear_deferred_locked()
             provider = factory(kinds)
             self.provider = self.server.link_readiness_provider = provider
         self._publish()
@@ -190,6 +247,7 @@ class DaemonLinks:
     def close(self) -> None:
         with self._lock:
             self._closed = True
+            self._clear_deferred_locked()
             if self._catalogue_scope is not None:
                 self._catalogue_scope.cancel()
             jobs = getattr(self.server, "link_jobs", None)
