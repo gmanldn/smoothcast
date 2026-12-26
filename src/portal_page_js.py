@@ -4313,12 +4313,47 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     return items.length;
   }
+  // Viewing order, as the server sorts it: season, then episode; specials and unnumbered rows last.
+  function episodeRank(it){
+    const s=Number.isInteger(it.season)?it.season:null,e=Number.isInteger(it.episode)?it.episode:null;
+    return [s===null?1:0,s===0?1:0,s||0,e===null?1:0,e||0];
+  }
+  function byEpisode(a,b){
+    const x=episodeRank(a),y=episodeRank(b);
+    for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];
+    return String(a.title||"").localeCompare(String(b.title||""));
+  }
+  // A long show arrives a page at a time; this fetches the next page and redraws the whole list in order.
+  function moreEpisodes(d,group,settled){
+    const wrap=document.createElement("div");wrap.className="season-more";
+    const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
+    const more=document.createElement("button");more.type="button";more.className="tiny more";more.textContent="Show more episodes";
+    more.addEventListener("click",async()=>{
+      if(more.disabled)return;
+      more.disabled=true;note.textContent="Loading more episodes…";
+      const session=csrf,query=String(d.q||input.value);
+      try{
+        const response=await fetch("/api/search?q="+encodeURIComponent(query)+"&limit=100&cursor="+encodeURIComponent(d.next),{credentials:"same-origin"});
+        const page=await response.json();
+        if(!response.ok)throw Error(page.error||FAILED_REQUEST_COPY);
+        if(csrf!==session||input.value.trim()!==query.trim())return;
+        const extra=((page.groups||[]).find(x=>x.type==="episodes")||{}).items||[];
+        const seen=new Set((group.items||[]).map(it=>it.id));
+        const items=[...(group.items||[]),...extra.filter(it=>!seen.has(it.id))].sort(byEpisode);
+        render({...d,next:extra.length?page.next:null,groups:d.groups.map(x=>x===group?{...group,items}:x)},settled);
+      }catch(err){
+        if(csrf!==session)return;
+        note.textContent=err.message||"Could not load more episodes. Retry.";more.disabled=false;
+      }
+    });
+    wrap.append(more,note);return wrap;
+  }
   function render(d,settled=false){
     const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
     try{
     out.replaceChildren();let n=0;
     for(const g of d.groups||[]){
-      if(g.type==="episodes"){n+=renderEpisodes(g,out);continue}
+      if(g.type==="episodes"){n+=renderEpisodes(g,out);if(d.next)out.append(moreEpisodes(d,g,settled));continue}
       if(g.type==="shows"&&(d.groups||[]).some(x=>x.type==="episodes"))continue; // its episodes are listed below
       const h=document.createElement("h3");h.textContent=LABELS[g.type]||g.type;
       const ul=document.createElement("ul");ul.setAttribute("aria-label",h.textContent);ul.className="find-list";

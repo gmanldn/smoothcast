@@ -50,12 +50,20 @@ class QueueHost(RoomHost):
         return super().dispatch(action, payload)
 
 
+MARATHON = [ep("Marathon", 1 + n // 60, 1 + n % 60, f"Leg {n + 1}") for n in range(130)]
+
+
 @pytest.fixture
-def house(monkeypatch, tmp_path):
+def library_rows():
+    return LIBRARY
+
+
+@pytest.fixture
+def house(monkeypatch, tmp_path, library_rows):
     monkeypatch.setattr(browser_journeys, "RoomHost", QueueHost)
     index = li.LibraryIndexer(tmp_path / "db.sqlite3", probe=lambda p: {})
     keys = {}
-    for i, spec in enumerate(LIBRARY):
+    for i, spec in enumerate(library_rows):
         entry = {c: None for c in li.ENTRY_COLUMNS}
         entry.update(content_key=f"qh:{i:032d}", folder_id="f_1", rel_path=f"{i}.mkv", kind="video",
                      size=1, mtime_ns=1, ino=str(i))
@@ -71,6 +79,7 @@ def house(monkeypatch, tmp_path):
         return iter([("results", {**index.search(text, limit), "pending_origins": []}), ("done", {})])
 
     room.server.library_search_stream = library
+    room.server.library_search = index.search
     yield room, keys, asked
     room.close()
 
@@ -154,3 +163,25 @@ def test_a_refusal_part_way_says_how_far_it_got_and_can_be_retried(house):
         assert room.app.added == [keys["Arrival"], keys["The Crossing"]]
         expect(button).to_be_enabled()
         expect(button).to_have_text("Add season to Up Next")
+
+
+@pytest.mark.parametrize("library_rows", [MARATHON])
+def test_a_long_show_loads_the_rest_in_order_with_one_press(house):
+    room, _keys, _asked = house
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (1280, 900))
+        g.open("findPanel")
+        page = g.page
+        _find(g, 'show:"Marathon"')
+        rows = page.locator('ul.find-list[aria-label^="Marathon, "] > li')
+        expect(rows).to_have_count(50, timeout=10000)           # the first page
+        expect(page.locator(".season-head h4")).to_have_text(["Season 1"])
+        more = page.get_by_role("button", name="Show more episodes")
+        more.click()
+        expect(rows).to_have_count(130, timeout=10000)
+        expect(page.locator(".season-head h4")).to_have_text(["Season 1", "Season 2", "Season 3"])
+        expect(page.locator(".season-head .muted")).to_have_text(["60 episodes", "60 episodes", "10 episodes"])
+        titles = rows.locator("strong").all_text_contents()
+        assert titles == [f"E{1 + n % 60:02d} · Leg {n + 1}" for n in range(130)]
+        assert page.get_by_role("button", name="Show more episodes").count() == 0     # nothing left to load
+        g.assert_clean()
