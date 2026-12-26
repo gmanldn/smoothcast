@@ -150,6 +150,23 @@ def test_poller_feeds_position_and_state_into_the_room(tv, port, clip):
     assert owner.room.snapshot()["playback"]["status"] == "paused"
 
 
+def test_poller_keeps_the_queue_item_so_next_and_previous_work(tv, port, clip):
+    second = clip.with_name("Second.mp4")
+    second.write_bytes(b"x" * 64)
+    owner = HeadlessOwner(port=port)
+    for media in (clip, second):
+        assert owner.handle("queue.add", {"media": str(media)})["accepted"]
+    assert owner.handle("play", {"media": str(clip)})["accepted"]
+    poller = dlna_receiver_port.DlnaStatusPoller(
+        port, owner.room.observe_receiver_status, lambda: None, 1.0)
+    for delta, expected in ((1, second), (-1, clip)):
+        tv.advance(5)
+        assert poller.tick() is True
+        assert owner.room.snapshot()["playback"]["item"] != tv.renderer().name
+        assert owner.step(delta)["accepted"]
+        assert owner.room.snapshot()["playback"]["item"] == str(expected)
+
+
 def test_poller_skips_when_no_session(tv, port):
     seen = []
     assert dlna_receiver_port.DlnaStatusPoller(port, lambda *a: seen.append(a), lambda: None, 1).tick() is False
