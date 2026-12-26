@@ -11,7 +11,7 @@ observed SmoothCast physical-device pass. Keep real results in DEVICE_COMPATIBIL
 | [async-upnp-client change history](https://github.com/StevenLooman/async_upnp_client/blob/development/CHANGES.rst) | Malformed DIDL-Lite metadata and slow SOAP responses occur in interoperability work. | Malformed/missing metadata, dropped status and recovery; delay bounds remain separate |
 | [Sonos AVTransport observations](https://sonos.svrooij.io/services/av-transport) | Group member may not support the same actions as coordinator; seek may return 701. | Existing SOAP fault capability; group topology follow-up |
 | [Home Assistant #181324](https://github.com/home-assistant/core/issues/181324) | Reported transition failures involving Pioneer, KEF, Denon and Sony. | Follow-up: no preliminary STOP when NO_MEDIA_PRESENT; preserve playback ownership |
-| [Home Assistant #172284](https://github.com/home-assistant/core/issues/172284) | Some Android TV Cast app versions report empty MEDIA_STATUS while media is playing. | Follow-up: empty media status, active app remains, no destructive inference |
+| [Home Assistant #172284](https://github.com/home-assistant/core/issues/172284) | Some Android TV Cast app versions report empty MEDIA_STATUS while media is playing. | Six native TLS scenarios: empty media status, active app remains, no destructive inference; qualification pending |
 | [Home Assistant #159790](https://github.com/home-assistant/core/issues/159790) | Stereo-paired Cast speakers can report idle in a group. | Follow-up: group/individual ownership and conflicting status |
 | [Home Assistant #19890](https://github.com/home-assistant/core/issues/19890) | Reported inaccurate HDMI active-input/CEC state. | Follow-up: absent/false input flag must not prove playback completion |
 | [Home Assistant #160455](https://github.com/home-assistant/core/issues/160455) | High-frequency fractional position updates reported. | Follow-up: coalescing, bounded status delivery |
@@ -46,3 +46,17 @@ foreign session or switched input, and exact recovery evidence only when
 confirmed. The matrix complements, not replaces, native TLS/SOAP tests.
 It does not reproduce the raw Android TV empty MEDIA_STATUS wire message or
 certify any particular firmware; those protocol-level tests remain follow-ups.
+
+
+## Raw CASTV2 empty status (third slice)
+
+`tests/test_virtual_cast_empty_status.py` covers three synthetic receiver
+profiles in playing and paused states. The fake sends a real unsolicited
+MEDIA_STATUS frame with an empty status array twice while leaving the active
+app and playback unchanged. The production PyChromecast adapter must publish
+unknown media, retain the receiver app identity, and not resurrect cached
+media on a receiver-only refresh. A subsequent fresh media snapshot restores
+the position. The production ReceiverWatch must not emit a terminal event,
+and the wire command journal permits only read-only status/connection traffic.
+These are six protocol regression scenarios, not six verified hardware runs.
+Run with `python3 -m pytest -q tests/test_virtual_cast_empty_status.py`.
