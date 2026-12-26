@@ -756,9 +756,6 @@ CSS += r"""
 }
 """
 
-# The queue fragment stays last: tests pin that the finish CSS ends with it.
-CSS += QUEUE_FINISH_CSS
-
 # Settings: shared visual hierarchy, compact navigation and readable group guidance.
 CSS += r"""
 #advancedPanel :is(.preference-map>h4,#hostSettingsControls>section>h4){font-size:1rem;font-weight:700;letter-spacing:normal;text-transform:none;color:var(--text);line-height:1.3;margin:0 0 var(--sc-space-sm)}
@@ -775,3 +772,6 @@ CSS += r"""
  #advancedPanel :is(#hostSettingsControls,#settingsYou,#magnetSettingsPanel) label.host-setting:has(>input[type="checkbox"]){grid-template-columns:minmax(0,1fr) auto}
 }
 """
+
+# The queue fragment stays last: tests pin that the finish CSS ends with it.
+CSS += QUEUE_FINISH_CSS
