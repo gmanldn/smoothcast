@@ -48,6 +48,7 @@ def service(tmp_path, monkeypatch, isolated_headless_runtime):
         host = headless_portal.HeadlessPortalHost(
             owner, cfg=dict(config_defaults.DEFAULTS), save=lambda _cfg: None,
             scan_source=lambda: ([], [tv.renderer()]))
+        owner.settings = lambda: host.cfg  # as the daemon wires it (sc_core_steps)
         host.receivers.refresh()
         assert until(lambda: host.receivers.rows() != []), isolated_headless_runtime.errors
         portal = headless_portal.HostedPortal(host, ("127.0.0.1", 0), e2e.PIN)
@@ -151,3 +152,36 @@ def test_web_volume_and_mute_are_409_when_the_renderer_has_no_rendering_control(
             assert status == 409, (action, status, data)
         assert bare.calls_of("SetVolume") == [] and bare.calls_of("SetMute") == []
         assert client.state()["volume"] is None and client.state()["muted"] is None
+
+
+def dlna_position(owner):
+    return owner.room.snapshot()["playback"]["position"]
+
+
+@pytest.mark.parametrize("autonext", [True, False])
+def test_a_finished_item_hands_on_to_the_queue_only_with_autoplay(service, autonext):
+    """#9947: the fake TV reaches the end by itself; only the status poller can tell."""
+    owner, tv, client, clip, publish = service
+    client.login()
+    second = Path(clip).with_name("Second.mp4")
+    second.write_bytes(b"x" * 64)
+    client.set_setting("autonext", autonext)
+    _status, listed, _ = client.request("POST", "/api/receivers", {"op": "list"})
+    row = next(r for r in listed["receivers"] if r["kind"] == "dlna")
+    client.request("POST", "/api/receivers", {"op": "select", "id": row["id"]})
+    for media in (clip, str(second)):
+        assert owner.handle("queue.add", {"media": media})["accepted"]
+    publish()
+    client.play_queue_item(client.queue_ids()[0])
+    assert until(lambda: tv.state == "PLAYING"), "the renderer never started"
+    tv.advance(tv.duration - 4)
+    assert until(lambda: dlna_position(owner) == tv.duration - 4)
+    tv.advance(10)
+    if autonext:
+        assert until(lambda: len(tv.calls_of("SetAVTransportURI")) == 2 and tv.state == "PLAYING")
+        assert until(lambda: owner.room.snapshot()["playback"]["item"] == str(second))
+    else:
+        assert until(lambda: owner.room.snapshot()["playback"]["status"] == "idle")
+        reads = len(tv.calls_of("GetTransportInfo"))  # two more polls find nothing to do
+        assert until(lambda: len(tv.calls_of("GetTransportInfo")) >= reads + 2)
+        assert len(tv.calls_of("SetAVTransportURI")) == 1 and tv.calls_of("Stop") == []

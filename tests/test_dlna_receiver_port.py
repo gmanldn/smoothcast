@@ -181,6 +181,125 @@ def test_end_of_media_is_observed_as_idle(tv, port, clip):
     assert owner.room.snapshot()["playback"]["status"] == "idle"
 
 
+# -- natural end of media (#9947) ------------------------------------------------------------
+
+class Ends:
+    """A poller over ``port`` recording what reaches the room and each end reported."""
+
+    def __init__(self, port, clip):
+        self.fired, self.seen = [], []
+        port.on_media_end = self.fired.append
+        assert port.load(str(clip))
+        self.poller = dlna_receiver_port.DlnaStatusPoller(
+            port, lambda _name, info: self.seen.append(info and info["player_state"]),
+            lambda: None, 1.0)
+
+    def tick(self, times=1):
+        for _ in range(times):
+            self.poller.tick()
+
+
+def play_to(tv, ends, position):
+    tv.position, tv.state = float(position), "PLAYING"
+    ends.tick()
+
+
+def test_natural_end_is_reported_once_and_never_reaches_the_room_as_idle(tv, port, clip):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    tv.advance(10)
+    ends.tick()
+    assert ends.fired == []  # one stopped reading is not enough
+    ends.tick(3)
+    assert ends.fired == [str(clip)] and ends.seen == ["PLAYING"]
+
+
+def test_playback_restarted_at_the_tv_after_the_end_is_observed_as_usual(tv, port, clip):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    tv.state = "STOPPED"
+    ends.tick(2)
+    play_to(tv, ends, 100)  # its remote starts the film again
+    tv.state = "STOPPED"
+    ends.tick()
+    assert ends.seen[-1] == "IDLE" and ends.fired == [str(clip)]
+
+
+@pytest.mark.parametrize("case", ["early", "paused", "no_length", "no_position"])
+def test_a_stop_that_is_not_a_natural_end_is_only_observed(tv, port, clip, case):
+    ends = Ends(port, clip)
+    if case == "no_length":
+        tv.duration = 0.0
+    play_to(tv, ends, {"early": 3590, "no_position": 0}.get(case, 3596))
+    if case == "paused":
+        tv.state = "PAUSED_PLAYBACK"
+        ends.tick()
+    tv.state = "STOPPED"
+    ends.tick(3)
+    assert ends.fired == [] and ends.seen[-1] == "IDLE"
+
+
+@pytest.mark.parametrize("between", ["playing", "unreachable"])
+def test_stopped_readings_must_be_consecutive(tv, port, clip, between):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    tv.state = "STOPPED"
+    ends.tick()
+    if between == "playing":
+        play_to(tv, ends, 100)
+    else:
+        tv.drop("GetTransportInfo", times=2)  # the read and its one retry
+        ends.tick()
+    tv.state = "STOPPED"
+    ends.tick()
+    assert ends.fired == []
+
+
+@pytest.mark.parametrize("action", ["stop", "seek", "pause", "reload", "failed_reload"])
+def test_our_own_commands_are_never_a_natural_end(tv, port, clip, action):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    if action == "stop":
+        assert port.stop()
+    elif action == "seek":
+        assert port.seek(10)
+    elif action == "pause":
+        assert port.pause()
+    else:
+        if action == "failed_reload":
+            tv.fail("SetAVTransportURI", upnp_code=716)
+        assert port.load(str(clip)) is (action == "reload")
+    tv.state = "STOPPED"
+    ends.tick(3)
+    assert ends.fired == []
+
+
+def test_a_reading_taken_while_we_stop_is_discarded(tv, port, clip):
+    ends = Ends(port, clip)
+    play_to(tv, ends, 3596)
+    tv.state = "STOPPED"
+    ends.tick()
+    read = port.poll
+
+    def stopping():
+        info = read()
+        port.stop()
+        return info
+    port.poll = stopping
+    ends.tick()
+    assert ends.fired == []
+
+
+def test_the_end_is_reported_to_the_load_that_played_it(tv, port, clip):
+    ends = Ends(port, clip)
+    later = []
+    port.on_media_end = later.append  # wired for the next LOAD, which has not landed
+    play_to(tv, ends, 3596)
+    tv.state = "STOPPED"
+    ends.tick(2)
+    assert ends.fired == [str(clip)] and later == []
+
+
 # -- choosing the port by receiver kind ------------------------------------------------------
 
 def test_kind_of_distinguishes_cast_and_dlna():

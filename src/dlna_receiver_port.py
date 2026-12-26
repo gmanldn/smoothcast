@@ -29,6 +29,7 @@ import streamer
 import task_runtime
 
 POLL_INTERVAL_S = 1.5
+END_WINDOW_S = 5.0  # a stop this close to a known length is the item ending (#9947)
 NO_FORMAT = "The receiver advertises no supported MP4 or MPEG-TS format. Choose another receiver."
 REFUSED = "The receiver did not accept the media."
 
@@ -37,6 +38,39 @@ def resolve_renderer(location: str) -> dlna.Renderer:
     """Fetch and parse a renderer description (private LAN only, as discovery does)."""
     host = urlsplit(location).hostname or ""
     return dlna.parse_renderer(dlna._http_get(location, expected_host=host), location, host)
+
+
+class _Playback:
+    """What the poller has seen of one LOAD, to tell a natural end from a stop (#9947)."""
+
+    def __init__(self, media: str, on_end: Callable[[str], None] | None) -> None:
+        self.media, self.on_end = media, on_end
+        self.near_end = False  # last seen PLAYING (not paused) within the end window
+        self.stops = 0  # consecutive stopped readings after that
+        self.ended = False  # reported: its stopped readings are the owner's to settle
+
+    def sample(self, info: dict | None) -> tuple[bool, bool]:
+        """``(withhold this reading from the room, report the end now)``."""
+        state = info.get("player_state") if info else None
+        if state == "IDLE":
+            if self.ended:
+                return True, False
+            if not self.near_end or self.on_end is None:
+                return False, False
+            self.stops += 1
+            self.ended = self.stops >= 2
+            # Withheld: an idle room would make the owner drop the finished event.
+            return True, self.ended
+        self.stops = 0
+        if self.ended and state in {"PLAYING", "PAUSED", "BUFFERING"}:  # restarted at the TV
+            self.ended, self.near_end, self.on_end = False, False, None
+        elif state == "PLAYING":
+            position, duration = info.get("current_time"), info.get("duration")
+            # 0.0 is also what an unreadable clock parses to.
+            self.near_end = bool(position and duration and duration - position <= END_WINDOW_S)
+        elif state == "PAUSED":
+            self.near_end = False
+        return False, False
 
 
 class DlnaReceiverPort:
@@ -53,6 +87,9 @@ class DlnaReceiverPort:
         self._probe = probe or (lambda path: streamer.ffprobe(path))
         self._local_ip = local_ip or (lambda host: streamer.host_ip(host))
         self._session: Any = None
+        self._playback: _Playback | None = None
+        # Called with the media once it ends by itself; each LOAD keeps the one set for it.
+        self.on_media_end: Callable[[str], None] | None = None
         self._lock = threading.RLock()
         self._audio: dict = {"volume": None, "muted": None}  # last acknowledged or observed
         self._loaded = threading.Event()  # clear while an accepted play is still loading
@@ -71,6 +108,9 @@ class DlnaReceiverPort:
 
     def _load(self, media: str, start: float) -> bool:
         self.last_error = ""
+        on_end = self.on_media_end
+        with self._lock:
+            self._playback = None  # replaced: nothing it reads now is an end
         path = pathlib.Path(media)
         session = None
         try:
@@ -92,6 +132,7 @@ class DlnaReceiverPort:
             return False
         with self._lock:
             previous, self._session = self._session, session
+            self._playback = _Playback(media, on_end)
         if previous is not None:
             self._stop_session(previous, send_stop=False)
         return True
@@ -108,14 +149,27 @@ class DlnaReceiverPort:
             return False
         return True
 
+    def _forget_end(self) -> None:
+        """Our own command moves or halts playback: earlier readings prove nothing."""
+        with self._lock:
+            if self._playback is not None:
+                self._playback = _Playback(self._playback.media, self._playback.on_end)
+
+    def _interrupting(self, action: Callable[..., None], *args) -> bool:
+        self._loaded.wait(60)
+        self._forget_end()
+        ok = self._command(action, *args)
+        self._forget_end()  # a reading taken while the command was in flight
+        return ok
+
     def pause(self) -> bool:
-        return self._command(dlna.pause)
+        return self._interrupting(dlna.pause)
 
     def resume(self) -> bool:
         return self._command(dlna.play)
 
     def seek(self, position: float) -> bool:
-        return self._command(dlna.seek, position)
+        return self._interrupting(dlna.seek, position)
 
     def set_volume(self, level: float) -> bool:
         """``level`` is 0..1 (the portal scale); RenderingControl wants a percentage."""
@@ -166,6 +220,7 @@ class DlnaReceiverPort:
         self._loaded.wait(60)
         with self._lock:
             session, self._session = self._session, None
+            self._playback = None
         if session is None:
             return False
         # Session.stop sends Stop only if this session owns the renderer (SetAVTransportURI
@@ -283,11 +338,18 @@ class DlnaStatusPoller:
         """Observe once while a session is live (the loop stops reading a TV nothing plays on)."""
         if not self._port.has_session or not self._port._loaded.is_set():
             return False
+        playback = self._port._playback
         info = self._port.poll()
+        if playback is not self._port._playback or not self._port._loaded.is_set():
+            return False  # we loaded, stopped or sought meanwhile: the reading is stale
+        withhold, ended = playback.sample(info) if playback is not None else (False, False)
         if info is not None:  # no title: it would replace the room's queue item (#9847)
             info = {key: info[key] for key in ("player_state", "current_time") if key in info}
-        self._observe(self._port.name, info)
+        if not withhold:
+            self._observe(self._port.name, info)
         self._publish()
+        if ended:
+            playback.on_end(playback.media)  # no lock held: the owner may LOAD inline
         return True
 
     def _run(self) -> None:
