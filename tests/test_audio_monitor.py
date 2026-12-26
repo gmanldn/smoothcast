@@ -407,3 +407,82 @@ def test_selected_audio_track_is_the_one_measured(tmp_path):
         assert sample is not None, f"track {track}: no sample"
         peaks[track] = sample.in_peak
     assert peaks[0] - peaks[1] == pytest.approx(20.0, abs=0.7), peaks
+
+
+def test_real_ffmpeg_analysis_keeps_no_readings_in_the_temp_dir(tmp_path, monkeypatch):
+    """#9836: the temp dir is often RAM (tmpfs); readings must not pile up there."""
+    import shutil
+    import subprocess
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    wav = tmp_path / "long.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=300:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    scratch = tmp_path / "cast-mon-x"
+    scratch.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    monitor = AudioMonitor()
+    try:
+        monitor.start(wav, ["volume=-6dB"], reference=["anull"])
+        deadline = time.monotonic() + 60
+        while monitor.analyzed_until < 299.5 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        stored = sum(p.stat().st_size for p in scratch.iterdir())
+        sample = monitor.sample_at(299.0)
+    finally:
+        monitor.stop()
+    assert sample is not None and sample.out_peak_l is not None and sample.ref_rms is not None
+    assert stored < 4096, f"{stored} bytes left in the temp dir"
+    assert not scratch.exists()
+
+
+def test_stopping_mid_analysis_is_prompt_and_leaves_nothing(tmp_path, monkeypatch):
+    """#9836: a decoder blocked on an unread pipe must not stall stop()."""
+    import shutil
+    import time
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    scratch = tmp_path / "cast-mon-y"
+    scratch.mkdir()
+    monkeypatch.setattr(audio_monitor.tempfile, "mkdtemp", lambda prefix="": str(scratch))
+    wav = tmp_path / "long.wav"
+    import subprocess
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=900:sample_rate=44100",
+                    str(wav)], check=True, timeout=60)
+    monitor = AudioMonitor()
+    monitor.start(wav, [])
+    proc = monitor._proc
+    assert proc is not None
+    deadline = time.monotonic() + 30
+    while monitor.analyzed_until <= 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    began = time.monotonic()
+    monitor.stop()
+    assert time.monotonic() - began < 1.5
+    assert proc.poll() is not None and not scratch.exists()
+
+
+def test_quieter_astats_reports_the_same_readings_as_the_full_one(tmp_path):
+    """#9836: trimming unused astats keys leaves every parsed record identical."""
+    import shutil
+    import subprocess
+    import pytest
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    records = []
+    for index, astats in enumerate(("astats=metadata=1:reset=1", audio_monitor._ASTATS)):
+        target = tmp_path / f"{index}.txt"
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=d=2:seed=1:amplitude=0.5",
+                        "-af", f"aformat=channel_layouts=stereo,asetnsamples=4096,{astats},"
+                        f"ametadata=mode=print:file={audio_monitor._filter_path(target)}",
+                        "-f", "null", "-"], check=True, timeout=60)
+        reader = audio_monitor._Reader(target)
+        while reader.poll():
+            pass
+        reader.finish()
+        reader.close()
+        records.append(reader.records)
+    assert records[0] == records[1] and set(records[0][0]) == {"pts", "rms", "peak", "l", "r", "pl", "pr"}
