@@ -37,10 +37,10 @@ class SetupContractTests(unittest.TestCase):
             with self.subTest(manager=manager):
                 installed = {"yt-dlp", "curl", "bwrap"}
 
-                def which(tool, **_kwargs):
+                def which(tool, *, installed=installed, **_kwargs):
                     return "/trusted/" + tool if tool in installed else None
 
-                def install(_command, **_kwargs):
+                def install(_command, *, installed=installed, **_kwargs):
                     installed.add("aria2c")
 
                 with mock.patch.object(bootstrap.shutil, "which", side_effect=which), \
