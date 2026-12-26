@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import re
 import threading
 import time
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 NS = "{http://torznab.com/schemas/2015/feed}"
@@ -277,9 +278,28 @@ def search_reviewed_catalogue(query, endpoint, catalogue, read_policy, cancelled
     return ReviewedResult(rows[:limit], True, complete, fault, overran)
 
 
+def _at_once(endpoints, ask, seconds):
+    """Ask every endpoint together; answers in enrolment order, None for one which never ran.
+
+    Each ``ask`` bounds itself by the search deadline. The wait is bounded too, so
+    a task dropped by a closing runtime cannot hold the caller.
+    """
+    from concurrent.futures import wait
+    import task_runtime
+
+    runtime = task_runtime.shared()
+    scope = runtime.scope()
+    futures = [runtime.submit("torznab", scope, lambda _scope, one=endpoint: ask(one))
+               for endpoint in endpoints]
+    wait([future for future in futures if future is not None], timeout=max(0.0, seconds) + 1)
+    scope.cancel()
+    return tuple(future.result() if future is not None and future.done() and not future.cancelled()
+                 else None for future in futures)
+
+
 def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_policy, cancelled, deadline,
                                *, clock=time.monotonic):
-    """One bounded aggregate worker; return only independently verified rows.
+    """Ask the enrolled endpoints in parallel; return only independently verified rows.
 
     The snapshot is private. Any enrolment change invalidates the whole answer,
     including key rotation; an empty or skipped check is not a live success.
@@ -299,20 +319,29 @@ def search_enrolled_catalogues(query, registry, endpoints, catalogue, read_polic
     attempted = False
     ready = _rested(endpoints, clock())
     complete = len(ready) == len(endpoints)  # a cooling indexer was not asked
-    for index, endpoint in enumerate(ready):
+    reading = threading.Lock()   # one catalogue read at a time, so none finds it locked
+
+    def read(*args, **kwargs):
+        with reading:
+            return catalogue.search(*args, **kwargs)
+
+    def ask(endpoint):
         if stopped() or not unchanged():
-            return ReviewedResult((), attempted, False)
-        # Reserve a fair share for the remaining endpoints even on a slow peer.
-        now = clock()
-        budget = now + max(0.0, deadline - now) / (len(ready) - index)
+            return None
         result = search_reviewed_catalogue(
-            query, endpoint, catalogue, read_policy,
-            lambda: cancelled() or not unchanged(), budget, clock=clock)
+            query, endpoint, SimpleNamespace(search=read), read_policy,
+            lambda: cancelled() or not unchanged(), deadline, clock=clock)
         if result.attempted and not cancelled() and unchanged():
             if result.overran is None:
                 _note(endpoint, result.fault, clock(), query, "verified")
             elif result.overran >= MIN_OVERRUN_SECONDS:
                 _note_overrun(endpoint, clock(), query, "verified")
+        return result
+
+    for result in _at_once(ready, ask, deadline - clock()):
+        if result is None:
+            complete = False
+            continue
         attempted |= result.attempted
         complete &= result.complete
         for row in result.rows:
@@ -404,33 +433,37 @@ def _ask_unverified(text, endpoints, cancelled, deadline, clock):
 
     ready = _rested(endpoints, clock())
     complete = len(ready) == len(endpoints)
-    rows: dict = {}
-    for index, endpoint in enumerate(ready):
+
+    def stopped():
+        return cancelled() or clock() >= deadline
+
+    def ask(endpoint):
+        """The endpoint's rows, or None when it gave no usable answer."""
         now = clock()
-        if cancelled() or now >= deadline:
-            return tuple(rows.values())[:MAX_UNVERIFIED], False
-        budget = now + (deadline - now) / (len(ready) - index)
-
-        def stopped(budget=budget):
-            return cancelled() or clock() >= budget
-
+        if stopped():
+            return None
         try:
-            caps = torznab_caps.parse(endpoint.fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, budget))
+            caps = torznab_caps.parse(endpoint.fetch({"t": "caps"}, torznab_caps.MAX_BYTES, stopped, deadline))
             # No advertised media category means the query cannot be narrowed: not asked.
             if not caps.supports("search", "q") or not caps.categories:
-                complete = False
-                continue
+                return None
             found = parse_unverified(endpoint.fetch(
                 {"t": "search", "q": text, "limit": str(PAGE_SIZE), "offset": "0",
-                 "cat": ",".join(map(str, caps.categories))}, MAX_BYTES, stopped, budget))
+                 "cat": ",".join(map(str, caps.categories))}, MAX_BYTES, stopped, deadline))
         except (OSError, ValueError) as exc:
-            complete = False
             if not stopped():
                 _note(endpoint, getattr(exc, "retry_after", 0), clock(), text, "unverified")
-            elif not cancelled() and budget - now >= MIN_OVERRUN_SECONDS:
+            elif not cancelled() and deadline - now >= MIN_OVERRUN_SECONDS:
                 _note_overrun(endpoint, clock(), text, "unverified")
-            continue
+            return None
         _note(endpoint, None, clock())
+        return found
+
+    rows: dict = {}
+    for found in _at_once(ready, ask, deadline - clock()):
+        if found is None:
+            complete = False
+            continue
         for row in found:
             rows.setdefault(row["id"], row)
     return tuple(rows.values())[:MAX_UNVERIFIED], complete

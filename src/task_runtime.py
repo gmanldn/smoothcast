@@ -25,6 +25,9 @@ LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           # One admitted magnet query: three built-ins plus the enrolled indexer
           # aggregate must enter together; a slow source must not occupy another slot.
           "catalogue": 4,
+          # Enrolled Torznab indexers asked in parallel (their enrolment maximum);
+          # the catalogue worker running the aggregate waits for them.
+          "torznab": 8,
           # Torrent reads inside a magnet search: the two Archive sources, three each.
           # Their own lane, because the catalogue workers wait for them.
           "archive_reads": 6,
