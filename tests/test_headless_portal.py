@@ -397,7 +397,8 @@ def test_a_transport_press_during_a_slow_start_is_refused_in_words_not_stalled()
 
 def test_a_publish_with_no_page_open_ends_the_transcript_of_a_stopped_film():
     stopped = []
-    engine = types.SimpleNamespace(item="/a.mkv", stop=lambda **kw: stopped.append(kw))
+    engine = types.SimpleNamespace(item="/a.mkv", stop=lambda **kw: stopped.append(kw),
+                                   names=lambda cast: {})
     owner = headless_owner.HeadlessOwner()
     served = hp.HeadlessPortalHost(owner, cfg={}, save=lambda cfg: None)
     served._speech = engine
