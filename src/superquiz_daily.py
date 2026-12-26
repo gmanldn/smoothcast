@@ -27,7 +27,7 @@ def deck(day: str) -> list[dict[str, object]]:
     """Ten questions for a date: three easy, four medium, three hard, in a fixed order."""
     rng = random.Random(f"superquiz-daily-{day}")
     by_level: dict[str, list[dict[str, object]]] = {"easy": [], "medium": [], "hard": []}
-    for question in superquiz_catalogue.QUESTIONS:
+    for question in superquiz_catalogue.DAILY_QUESTIONS:
         level = str(question.get("difficulty", "medium"))
         if level in by_level and len(question.get("incorrect_answers") or []) >= 3:   # type: ignore[arg-type]
             by_level[level].append(question)
