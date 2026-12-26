@@ -17,6 +17,7 @@ import math
 import dialogue_compressor
 import parametric_eq
 from html import escape
+from settings import DEFAULT_AUTO_NEXT
 from typing import Literal, TypedDict, cast
 
 
@@ -46,7 +47,7 @@ PREFERENCES = (
     ("Playback", (
         ("Picture and delivery", "Changes to encoding take effect on the next cast or transcode restart."),
         ("Colour adjustments", "Optional FFmpeg adjustments for transcoded output. A change applies to the selected film; with no film selected it becomes the default. Neutral settings preserve the source and keep direct play available."),
-        ("Queue behaviour", "These options control what happens when the current film finishes."),
+        ("Queue behaviour", "Choose what happens when media finishes: advance through Up Next, repeat, or stop."),
         ("Shared room", "Give this hosted room a recognisable name. Joining links and playback stay unchanged."),
         ("Playback alerts", "Alerts stay inside SmoothCast and never add a counter to the OS dock."),
         ("Artwork", "Shown in the preview above the scrubber."),
@@ -121,7 +122,7 @@ SETTING_WHY: dict[str, str] = {
     "external_title_duration_lookup": "casts from other apps show no poster, year or length.",
     "burn_subs": "your TV cannot show separate captions.",
     "auto_theme": "you want a light screen by day and a dark one at night without switching.",
-    "autonext": "you want an evening to run on without picking the next film.",
+    "autonext": "you want films, episodes or music to continue in queue order without another click.",
     "loop": "you want one film or song to repeat, such as background video.",
     "loop_all": "you want the whole queue to start again when it ends.",
     "auto_shutdown": "SmoothCast should close itself once the last film ends.",
@@ -479,9 +480,9 @@ HOST_CONTROLS: dict[str, HostControl] = {
     },
     "autonext": {
         "group": "Queue behaviour",
-        "title": "Play next film automatically",
-        "description": "Advance to the next item without another click.",
-        "kind": "boolean", "default": False,
+        "title": "Autoplay next queue item",
+        "description": "Play the next item in Up Next when the current one finishes; stop at the end unless repeat is enabled.",
+        "kind": "boolean", "default": DEFAULT_AUTO_NEXT,
         "apply_timing": "Applies when the current item finishes.",
     },
     "loop": {
@@ -1064,7 +1065,8 @@ def host_controls_html() -> str:
     sections = []
     for page, groups in pages.items():
         group_sections = "".join(
-            f'<section aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<section class="settings-group" aria-label="{escape(group)} settings"><h5>{escape(group)}</h5>'
+            f'<p class="settings-group-description">{escape(group_description(page, group))}</p>'
             f'<div class="host-setting-grid">{"".join(items)}</div></section>'
             for group, items in groups.items()
         )
