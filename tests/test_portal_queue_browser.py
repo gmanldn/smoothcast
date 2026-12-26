@@ -766,6 +766,17 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                 details = accepted.locator(".queue-row-inspect")
                 expect(details).to_be_hidden()
                 compact = accepted.bounding_box()["height"]
+                if width == 1440:
+                    assert compact <= 76, compact
+                # YouTube links create a second inspector child. A collapsed
+                # inspector must not leave an implicit grid track for that child.
+                page.evaluate("""() => {
+                    const detail = document.querySelector('#queue [data-queue-id="accepted"] .queue-row-inspect');
+                    const extra = document.createElement('div'); extra.id = 'inspection-probe';
+                    extra.style.height = '100px'; detail.append(extra);
+                }""")
+                assert abs(accepted.bounding_box()["height"] - compact) <= 1
+                page.locator("#inspection-probe").evaluate("el => el.remove()")
                 neighbour = page.locator('#queue [data-queue-id="neighbour"]')
                 neighbour_details = neighbour.locator(".queue-row-inspect")
                 expect(neighbour_details).to_be_hidden()
@@ -816,12 +827,23 @@ def test_active_queue_details_expand_and_accepted_rows_are_compact(width):
                     renderRoomTransfers({room_transfers:[{id:'transfer', title:'Incoming clip', stage:'receiving', received:5000000, committed:4000000, size:10000000, media_kind:'video', intent:'queue'}]});
                     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
                     const e = document.querySelector('#queue [data-incoming-id="stransfer"]');
-                    return e && {expanded: e.dataset.expanded, text: e.textContent,
-                                 inspect: !!e.querySelector('.queue-row-inspect'),
-                                 progress: e.querySelector('progress') && e.querySelector('progress').value};
+                    if(!e)return null;
+                    const inspect=e.querySelector('.queue-row-inspect');
+                    const compact=e.getBoundingClientRect().height;
+                    const closed=getComputedStyle(inspect).display==='none';
+                    e.focus({preventScroll:true});
+                    const open=getComputedStyle(inspect).display==='grid';
+                    const expandedHeight=e.getBoundingClientRect().height;
+                    document.getElementById('queueHeading').focus({preventScroll:true});
+                    return {expanded: e.dataset.expanded, text: e.textContent,
+                            closed, open, compact, expandedHeight,
+                            restored:e.getBoundingClientRect().height,
+                            progress: e.querySelector('progress') && e.querySelector('progress').value};
                 }""")
                 assert row, "the injected transfer row did not render"
-                assert row["expanded"] == "true" and row["inspect"], row
+                assert row["expanded"] == "false" and row["closed"] and row["open"], row
+                assert row["expandedHeight"] > row["compact"], row
+                assert abs(row["restored"] - row["compact"]) <= 1, row
                 for part in ("50%", "Durable bytes", "Time left"):
                     assert part in row["text"], (part, row["text"])
                 assert row["progress"] == 5000000, row
