@@ -213,7 +213,7 @@ def test_missing_worker_details_are_disclosed_without_a_tall_error_column(room_p
     details.locator("summary").press("Enter")
     expect(details.locator("p")).to_be_visible()
     expect(details.locator("p")).to_contain_text("aria2c")
-    expect(details.locator("p")).to_contain_text("Settings → Maintenance")
+    expect(details.locator("p")).to_contain_text("BitTorrent peer setup")
     page.locator("#liveLinkInput").fill("changed")
     expect(details).to_be_hidden()
     expect(status).to_be_hidden()
