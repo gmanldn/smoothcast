@@ -27,6 +27,7 @@ import paths
 import native_youtube
 import queue_core
 import room_checkpoint
+import room_journal
 
 
 def checkpoint_file() -> Path:
@@ -212,13 +213,15 @@ class QueueCheckpoint:
             self._marker_ready = True
         path = self._room_checkpoint_file
         if not path.exists():
+            room_journal.follow(self.owner.room, path, None, True, self._console)
             return None
-        saved = room_checkpoint.load_checkpoint(path)
+        saved = room_checkpoint.load_checkpoint(path, journal=lambda: room_journal.queue_for(path, self._console))
         if saved.error:
             self._console(f"Saved room queue kept for inspection: {saved.error}")
             self.offer = {"restored": 0, "unavailable": 0, "error": saved.error}
             return self.offer
         if not saved.items and not saved.unavailable:
+            room_journal.follow(self.owner.room, path, saved, True, self._console)
             return None
         restored = rejected = 0
         kept = list(saved.items)
@@ -231,6 +234,7 @@ class QueueCheckpoint:
                     kept.append(item)
             restored = len(kept)
             rejected = len(saved.items) - restored
+        room_journal.follow(self.owner.room, path, saved, not (saved.unavailable or rejected), self._console)
         self._recovered_names = dict(saved.display_names)
         self._pending_resume = saved.resume if saved.resume and saved.resume[0] in kept else None
         # The restored queue is what is on disk now: do not rewrite it unchanged.

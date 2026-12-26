@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Protocol
 
 from queue_successor import SuccessorMemory
+import room_journal
 from room_events import QueuePort
 import room_playback as rp
 import room_store as rs
@@ -70,6 +71,16 @@ class RoomService:
         self._poller_token: str | None = None
         self._poller_sequence = 0
         self._observer_token = secrets.token_hex(12)
+
+    def start_journal(self, path) -> None:
+        """From now on an edit is acknowledged only once it is on disk (#9374)."""
+        with self._lock:
+            if self._queue_backend is None:
+                self.queue.adopt_journal(room_journal.RoomJournal(path))
+
+    @property
+    def journaled(self) -> bool:
+        return self._queue_backend is None and self.queue.journaled
 
     def bind_receiver(self, backend: StatusBackend, receiver: str) -> bool:
         """Attach one backend status stream to this room's playback store.
