@@ -205,7 +205,10 @@ def test_reviewed_bridge_rechecks_authority_and_reports_coverage(monkeypatch, ev
 
 @pytest.mark.parametrize("case", ["complete", "partial", "revoked", "expired", "empty", "overcap"])
 def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatch):
+    import threading
+
     import torznab_search as a
+    together = threading.Barrier(2)   # breaks if one endpoint waits for the other
 
     now = [0.0]
     endpoints = ("one", "two") if case != "empty" else ()
@@ -218,7 +221,7 @@ def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatc
     def search(query, endpoint, catalogue, read_policy, cancelled, deadline, *, clock):
         calls.append((endpoint, deadline))
         assert not cancelled()
-        now[0] += 1
+        together.wait(5)
         if case == "revoked":
             active[0] = ()
             assert cancelled()
@@ -236,9 +239,9 @@ def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatc
     if case == "empty":
         assert not result.attempted and not result.complete and not calls
     elif case in ("revoked", "expired"):
-        assert result == a.ReviewedResult((), True, False) and len(calls) == 1
+        assert result == a.ReviewedResult((), True, False) and len(calls) == 2
     else:
-        assert calls == [("one", 5), ("two", 10)]
+        assert sorted(calls) == [("one", 10), ("two", 10)]   # neither gets a divided budget
         assert result.attempted and result.complete == (case == "complete")
         assert len(result.rows) == (50 if case == "overcap" else 3)
         assert len({row["id"] for row in result.rows}) == len(result.rows)
@@ -438,8 +441,37 @@ def test_an_indexer_only_row_comes_through_the_real_find_search_and_http(monkeyp
     assert asked[1]["cat"] == ["2000"] and asked[1]["q"] == ["open film"]
 
 
+def test_unverified_search_asks_every_indexer_at_once_and_keeps_enrolment_order(monkeypatch):
+    import threading
+
+    import torznab_search as a
+    from torznab_transport import LocalEndpoint
+
+    monkeypatch.setattr(a, "_cooling", {})
+    a.forget_unverified()
+    endpoints = tuple(LocalEndpoint("prowlarr", str(n), 9696, "x" * 32) for n in range(1, 9))
+    together = threading.Barrier(len(endpoints))
+    caps = CAPS.replace(b"<caps>", b'<caps><categories><category id="2000" name="Movies"/></categories>')
+
+    def fetch(self, params, *_):
+        if params["t"] == "caps":
+            together.wait(5)
+            return caps
+        digest = self.indexer * 40
+        return feed([f'<item><title>Film {self.indexer}</title><category>2000</category>'
+                     f'<attr xmlns="http://torznab.com/schemas/2015/feed" name="infohash" value="{digest}"/></item>'])
+
+    monkeypatch.setattr(LocalEndpoint, "fetch", fetch)
+    rows, complete = a.search_unverified("Open film", endpoints, lambda: False, 10, clock=lambda: 0)
+    a.forget_unverified()
+    assert complete
+    assert [row["title"] for row in rows] == [f"Film {n}" for n in range(1, 9)]
+
+
 def _hanging_pair(monkeypatch):
     """A healthy indexer and one which, when told to, holds a request past our budget."""
+    import threading
+
     import torznab_search as a
     from torznab_transport import LocalEndpoint, RequestFailed
 
@@ -455,9 +487,19 @@ def _hanging_pair(monkeypatch):
         def search(self, query, **_):
             return [{"id": A, "provider": "archive", "title": "Open film"}]
 
+    answered, note = threading.Event(), a._note
+
+    def noted(endpoint, *args):
+        note(endpoint, *args)
+        if endpoint == good:
+            answered.set()
+
+    monkeypatch.setattr(a, "_note", noted)
+
     def fetch(self, params, max_bytes, cancelled, deadline):
         state["calls"].append(self.indexer)
         if self == hung and state["hang"]:
+            assert answered.wait(5)   # the healthy one finishes while this one hangs
             state["now"], state["cancelled"] = deadline, state["cancel"]
             raise RequestFailed("request")
         return CAPS if params["t"] == "caps" else feed([item(A)])
@@ -466,6 +508,7 @@ def _hanging_pair(monkeypatch):
 
     def ask(at, budget=20):
         state.update(now=at, cancelled=False)
+        answered.clear()
         state["calls"].clear()
         result = a.search_enrolled_catalogues(
             "Open film", Registry(), (hung, good), Catalogue(), lambda: {"archive": True, "result_limit": 8},
@@ -503,6 +546,6 @@ def test_cancelled_or_unfairly_short_requests_are_not_overruns(monkeypatch):
     ask(100)
     assert ask(120)[1]
     state["cancel"] = False
-    ask(200, budget=2)  # each indexer's share is too small to judge it by
-    ask(300, budget=2)
+    ask(200, budget=1.5)  # too short to judge an indexer by, once the reread is reserved
+    ask(300, budget=1.5)
     assert ask(320)[1]
