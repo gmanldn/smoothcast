@@ -369,3 +369,68 @@ def test_reply_trailer_rejects_unsafe_etags():
     assert tb.read_reply(b'x\ny\n200 W/"ab"') == (b"x\ny", b"200", 'W/"ab"')
     for bad in (b"%header{etag}", b'"a b"', b'"a"\r', b"bare", b'"' + b"a" * 129 + b'"'):
         assert tb.read_reply(b"x\n200 " + bad)[2] == ""
+
+
+def test_sqlite_migrates_legacy_policy_and_retains_it_across_restart(tmp_path):
+    import sqlite3
+
+    legacy = tmp_path / "book.json"
+    path = tmp_path / "book.sqlite3"
+    old = tb.Book(legacy, clock=lambda: 1000.0)
+    url = "https://fixture.example.org/announce"
+    old.ingest({"ngosang-all": [url]})
+    old.set_sources({"ngosang-best": False})
+    old.record_probe(url, ok=True, peers=3, millis=10)
+    old.set_enabled(False)
+    before = old.store.read()
+    migrated = tb.Book(path, clock=lambda: 1000.0)
+    assert migrated.store.read() == before
+    assert migrated.set_enabled(True)
+    restored = tb.Book(path, clock=lambda: 1000.0)
+    assert restored.store.read() == {**before, "enabled": True}
+    assert old.store.read() == before
+    assert path.read_bytes().startswith(b"SQLite format 3")
+    from contextlib import closing
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_successful_feed_replaces_membership_but_failure_preserves_other_sources(tmp_path):
+    b = tb.Book(tmp_path / "book.sqlite3", clock=lambda: 1000.0)
+    old, shared, fresh = ["https://" + x + ".example.org/announce"
+                          for x in ("old", "shared", "fresh")]
+    b.ingest({"ngosang-all": [old, shared], "ngosang-best": [shared]})
+    b.ingest({"ngosang-all": [fresh]}, attempted=("ngosang-all", "ngosang-best"))
+    rows = b.store.read()["trackers"]
+    assert set(rows) == {fresh, shared}
+    assert set(rows[shared]["sources"]) == {"ngosang-best"}
+
+
+def test_blacklist_comments_canonicalisation_persistence_and_last_good(tmp_path):
+    now = [1000.0]
+    path = tmp_path / "book.sqlite3"
+    b = tb.Book(path, clock=lambda: now[0])
+    bad = "https://blocked.example.org/announce"
+    good = "https://approved.example.org/announce"
+    b.ingest({"ngosang-all": [bad, good]})
+    assert tb.refresh_blacklist(lambda *_: b"https://BLOCKED.example.org:443/announce # suspicious\n"
+                                b"wss://unavailable.example.org/announce # unsupported", b)
+    b = tb.Book(path, clock=lambda: now[0])
+    assert b.blocked() == {bad}
+    assert b.ordered([bad, good]) == [good]
+    assert b.owner_due_for_probe([bad], before=2000) == []
+    assert b.snapshot()["blacklist_count"] == 1 and not b.blacklist_due()
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": [bad, good]}
+    options = magnet_sources.tracker_options(policy, [bad, good], blocked=b.blocked())
+    assert bad not in " ".join(options) and good in " ".join(options)
+    now[0] += tb.REFRESH_SECONDS
+    assert b.blacklist_due()
+    assert not tb.refresh_blacklist(lambda *_: b"<html>error</html>", b)
+    assert b.blocked() == {bad} and not b.blacklist_due()
+    now[0] += tb.RETRY_SECONDS
+    assert b.blacklist_due()
+    before = b.store.read()
+    assert not tb.refresh_blacklist(lambda *_: b"", b, cancelled=lambda: True)
+    assert b.store.read() == before
+    b.ingest({"ngosang-all": [bad, good]})
+    assert bad not in dict(b.ranked())
