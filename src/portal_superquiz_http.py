@@ -266,11 +266,6 @@ def _questions(handler) -> None:
         return _fail(handler, "difficulty must be challenge, mixed, easy, medium or hard", 400)
     excluded = questions._parse_excluded_question_signatures(payload.get("exclude_questions"))
     deck = questions.get_questions(category_name, count, excluded_signatures=excluded, difficulty=difficulty)
-    unseen = len(deck)
-    if unseen < count and excluded:   # exhaust the unseen deck first, then cycle older questions
-        played = {questions._question_signature(q) for q in deck}
-        deck.extend(questions.get_questions(category_name, count - unseen, excluded_signatures=played,
-                                            difficulty=difficulty))
     previous = {_cookie(handler, questions._LAST_OPENING_COOKIE)}
     last = payload.get("last_opening")
     if isinstance(last, str) and 0 < len(last) <= 4096:
@@ -280,16 +275,11 @@ def _questions(handler) -> None:
         def alternates():
             blocked = {questions._question_signature(q) for q in deck}
             openings = previous | {questions._opening_key(q["question"]) for q in deck}
-            return (questions.get_questions(category_name, 1, excluded_signatures=blocked | excluded,
-                                            excluded_openings=openings, difficulty=difficulty)
-                    or questions.get_questions(category_name, 1, excluded_signatures=blocked,
-                                               excluded_openings=openings, difficulty=difficulty))
+            return questions.get_questions(category_name, 1, excluded_signatures=blocked | excluded,
+                                           excluded_openings=openings, difficulty=difficulty)
         deck = questions._avoid_previous_opening(deck, previous, alternates)
-        opening, tail = deck[0], deck[1:]
-        deck = [opening, *(q for q in tail if questions._question_signature(q) not in excluded),
-                *(q for q in tail if questions._question_signature(q) in excluded)]
-        unseen = sum(questions._question_signature(q) not in excluded for q in deck)
-    reused = len(deck) - unseen
+    unseen = len(deck)
+    reused = 0
     size = questions.catalogue_size()
     cookie = None
     if deck:
