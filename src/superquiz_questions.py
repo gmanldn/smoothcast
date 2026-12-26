@@ -14,6 +14,7 @@ from typing import Optional
 import superquiz_bank
 import superquiz_catalogue
 import superquiz_deck
+import superquiz_generators
 import superquiz_providers
 
 VERSION = "2.0.0-sc2"
@@ -326,10 +327,23 @@ def _topic(category: Optional[str]) -> Optional[str]:
     return superquiz_providers.topic_for(name, default=name)
 
 
-def _request_refill(category: Optional[str]) -> None:
+def _request_refill(category: Optional[str], difficulty: Optional[str] = None, shortfall: int = 0) -> None:
     """Top up for next time; a specialist subject no source offers asks for a general mix."""
     topic = _topic(category)
-    superquiz_bank.shared().request_refill(None if topic in _specialist_names() else topic)
+    superquiz_bank.shared().request_refill(None if topic in _specialist_names() else topic, difficulty, shortfall)
+
+
+def _generated(category: Optional[str], count: int, taken: set[tuple[str, str, str]],
+               difficulty: Optional[str] = None, openings: Optional[set[str]] = None) -> list[dict[str, object]]:
+    """Maths and logic made here fill a shortfall. No network, so the live switch does not apply."""
+    if count <= 0:
+        return []
+    # Over-asked because difficulty is fixed per kind of question, so a strict round keeps only some.
+    made = [_normalize_question(q, superquiz_generators.LABEL)
+            for q in superquiz_generators.generate(_topic(category), count * 12) if _difficulty_matches(difficulty, q)]
+    if openings:
+        made = [q for q in made if _opening_key(q["question"]) not in openings]
+    return _randomize_unique_questions(made, count, excluded_signatures=taken)
 
 
 def availability(category: Optional[str] = None) -> dict[str, int]:
@@ -366,11 +380,13 @@ def gather_questions(category: Optional[str], count: int,
         return superquiz_deck.pick(_randomize_unique_questions(pool, len(pool)), wanted, ledger.asked(), _question_signature)
 
     gathered = fresh_first(_pool(category, excluded), count)
+    shortfall = count - len(gathered)
+    gathered.extend(_generated(category, shortfall, excluded | {_question_signature(q) for q in gathered}))
     if len(gathered) < count and excluded:
         taken = {_question_signature(q) for q in gathered}
         gathered.extend(fresh_first([q for q in _pool(category, set()) if _question_signature(q) not in taken],
                                     count - len(gathered)))
-    _request_refill(category)
+    _request_refill(category, shortfall=shortfall)
     return superquiz_deck.arrange(gathered)
 
 
@@ -394,10 +410,15 @@ def get_questions(category: Optional[str], count: int, *,
             pool = [q for q in pool if _difficulty_matches(difficulty, q)]
     if excluded_openings:
         pool = [q for q in pool if _opening_key(q["question"]) not in excluded_openings]
-    _request_refill(category)
     drawn = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
+    shortfall = max(0, count - len(drawn))
+    _request_refill(category, None if difficulty == "challenge" else difficulty, shortfall)
     # Balanced by topic, so "Any topic" is not ruled by whichever subjects hold the most questions.
-    return superquiz_deck.pick(drawn, count, {}, _question_signature)
+    deck = superquiz_deck.pick(drawn, count, {}, _question_signature)
+    if difficulty != "challenge":
+        taken = excluded | {_question_signature(q) for q in drawn}
+        deck.extend(_generated(category, shortfall, taken, difficulty, excluded_openings))
+    return deck
 
 
 def catalogue_size() -> int:
