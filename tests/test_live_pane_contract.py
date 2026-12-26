@@ -423,3 +423,22 @@ def test_live_output_strip_uses_available_width_without_overflow(pane, width, sc
     assert m["scroll"] <= m["client"] + 1
     m = page.evaluate(measure, {"hidden": True, "clip": False, "text": "Metering unavailable"})
     assert m["meter"]["h"] == 0
+
+
+def test_wide_live_pane_puts_room_status_beside_the_player(pane):
+    """Issue 9992, owner: "Reduce and compact smartly every single pane not to waste space"."""
+    probe = """() => { const r = id => document.getElementById(id).getBoundingClientRect();
+      const p = r('playback'), g = r('glance'), i = r('homeInviteSlot'), c = r('companionOffer');
+      return {playerRight: p.right, playerTop: p.top, playerBottom: p.bottom, glanceLeft: g.left, glanceTop: g.top,
+              inviteLeft: i.left, inviteTop: i.top, offerLeft: c.width ? c.left : null,
+              overflow: document.documentElement.scrollWidth - innerWidth}; }"""
+    for width, beside in ((1440, True), (1200, False)):
+        pane.page.set_viewport_size({"width": width, "height": 900})
+        seen = pane.page.evaluate(probe)
+        assert seen["overflow"] <= 0, (width, seen)
+        if beside:
+            assert min(seen["glanceLeft"], seen["inviteLeft"]) >= seen["playerRight"], seen
+            assert seen["glanceTop"] - seen["playerTop"] <= 2 and seen["inviteTop"] < seen["playerBottom"], seen
+            assert seen["offerLeft"] is None or seen["offerLeft"] >= seen["playerRight"], seen
+        else:
+            assert min(seen["glanceTop"], seen["inviteTop"]) >= seen["playerBottom"], seen
