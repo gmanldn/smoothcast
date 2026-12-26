@@ -104,7 +104,7 @@ class CastReceiverYouTubeMixin:
             self._youtube_session = now
 
     _left_youtube: tuple[str, str, str] | None = None  # held until the next LOAD lands
-
+    _left_for_file = False  # it was left by a file LOAD of ours: not a takeover
     def taken_over(self) -> bool:
         """After a refused LOAD: the TV left the app session our video was in."""
         left, seen = None if self._left_for_file else self._left_youtube, self._youtube_buffering
