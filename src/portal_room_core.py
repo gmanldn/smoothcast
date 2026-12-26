@@ -15,7 +15,7 @@ from portal_errors import PortalRequestError
 import portal_commands
 import portal_host_ops
 import portal_join
-from settings import RoomSettings
+from settings import PlaybackSettings, RoomSettings
 from ui_async import Async
 
 
@@ -125,7 +125,7 @@ def publish_status(host) -> None:
             if marks:
                 # Chapter-named intro/recap the room may skip with one press (#9330).
                 state["skip_marks"] = marks
-                state["skip_auto"] = host.cfg.get("skip_intro_auto") is True
+                state["skip_auto"] = PlaybackSettings.from_config(host.cfg).skip_intro_auto
         if host.external:
             from playback_state import external_details, external_media_labels, external_runtime
             from castctl import fmt_time
