@@ -45,14 +45,18 @@ def _note(endpoint, fault, now, query=None, path=None):
         if fault is None:
             _cooling.pop(endpoint, None)
             return
-        failures, until, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
-        twin = _twin(mark, query, path, now)
-        failures = max(1, failures) if twin else min(8, failures + 1)
-        delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
-                    min(MAX_RETRY_AFTER_SECONDS, fault))
-        # An overlapping lookup may fail without the original Retry-After.
-        _cooling[endpoint] = failures, max(until, now + delay), overruns, None if twin else (
-            _mark(query, path, now) or mark)
+        _note_fault_locked(endpoint, fault, now, query, path)
+
+
+def _note_fault_locked(endpoint, fault, now, query, path):
+    failures, until, overruns, mark = _cooling.get(endpoint, (0, 0, 0, None))
+    twin = _twin(mark, query, path, now)
+    failures = max(1, failures) if twin else min(8, failures + 1)
+    delay = max(min(MAX_BACKOFF_SECONDS, BACKOFF_SECONDS * 2**(failures - 1)),
+                min(MAX_RETRY_AFTER_SECONDS, fault))
+    # An overlapping lookup may fail without the original Retry-After.
+    _cooling[endpoint] = failures, max(until, now + delay), overruns, None if twin else (
+        _mark(query, path, now) or mark)
 
 
 def _note_overrun(endpoint, now, query=None, path=None):
@@ -64,8 +68,8 @@ def _note_overrun(endpoint, now, query=None, path=None):
             return
         overruns = min(OVERRUN_LIMIT, overruns + 1)
         _cooling[endpoint] = failures, until, overruns, _mark(query, path, now)
-    if overruns >= OVERRUN_LIMIT:
-        _note(endpoint, 0, now)
+        if overruns >= OVERRUN_LIMIT:
+            _note_fault_locked(endpoint, 0, now, None, None)
 
 
 def _rested(endpoints, now):
