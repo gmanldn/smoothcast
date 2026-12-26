@@ -1,33 +1,35 @@
-# Magnet discovery settings
+# Magnet discovery: Stremio addons
 
-Find uses reviewed Internet Archive and curated WebTorrent open-film catalogues by default. The host Settings pane enables/disables each and sets a maximum of 1–8 results, displays provider health, and configures DHT and additional HTTP(S) announce trackers for new authorised acquisitions on this node. Tracker URLs are not title search endpoints and do not establish licence or measured seed count. No tracker contact occurs merely from configuring settings or searching titles. Default DHT is enabled. New profiles and Restore defaults include the operator-published public HTTPS endpoint https://open.ftorrent.com/announce (also listed by https://ngosang.github.io/trackerslist/ on 2 December 2026); existing explicit empty lists remain empty. Its inclusion is not a live qualification. Owner-entered public DNS HTTP(S) /announce endpoints are allowed only on their default port, no credentials or parameters; HTTPS is preferred. UDP is not enabled before separate datagram egress qualification. Actual network isolation is still enforced by the qualified launcher; syntax validation is not a DNS/egress security boundary. No automatic download, guest tracker propagation, or new dependencies.
+Owner decision, 26 December 2026 (#9462): magnet discovery uses the addon system Stremio uses. SmoothCast ships no torrent source of its own, so this repository lists none, and the settings stay simple. The built-in Internet Archive and WebTorrent catalogues, their harvest and catalogue cache, Torznab indexers, torrent search links and the managed tracker list were removed.
 
-## Reference harvest (2 December 2026)
+## Addons
 
-The owner-supplied torrents-api 1.1.7 archive (MIT, Joy Biswas 2024) contains 18 configurable website adapters; six advertise pagination; normalised Name, Size, Seeders, Leechers, Magnet and Url fields; persisted result refresh and duplicate suppression. Adopt provider configuration and independent failure handling, bounded result selection, and separate peer-discovery configuration. Existing SmoothCast find_schema keeps seed observation provenance and unknown/zero separate; avoid its reference's zero-seed filtering and URL/name-size dedup (canonical infohash is authoritative). The sample environment lists catalogue origins, not BitTorrent announce endpoints. Do not import brittle HTML selectors, protection cookies, CAPTCHA workarounds, databases, Node dependencies, or general unreviewed indexing sites. Further licensed catalogue adapters and verified seed observations remain #2070; live sandbox/acquisition qualification #588. aria2 documents --bt-tracker as additional announce URLs in its manual: https://aria2.github.io/manual/en/html/aria2c.html .
+The host installs an addon by pasting its install link (`https://…/manifest.json` or `stremio://…`) at the top of Magnet settings. The manifest is fetched once through the qualified curl and only a few facts are kept (`stremio-addons.json`): its name, which catalogues answer a title search, and which types and id prefixes its stream resource serves. A fresh install has one addon, Cinemeta (Stremio's own metadata addon); it names titles and serves no streams. A saved list is authoritative, even when empty. At most 16 addons; each can be switched off or removed.
 
-## Discovery without a download worker
-
-The bundled Linux reference launcher intentionally refuses aria2 peer traffic. A qualified HTTPS curl/yt-dlp provider can still serve read-only Find searches without a download queue. Search and download capabilities are independent; session revocation still fences the search. Canonical hash-only magnets can be copied without acquisition. Additional peer trackers are used only when an authorised download is submitted to a qualified worker. Provider health can be refreshed from Settings without initiating a search. No new dependencies.
-
-## Managed tracker list (#2270)
-
-Trackers widen peer discovery for a chosen authorised magnet; they do not widen title search (that is the catalogue adapters, #2070). SmoothCast keeps up to 100 public announce trackers in `magnet-trackers.json`, harvested at most daily (lazily, when a magnet search runs, off the request path) from a fixed registry of published lists: newtrackon `stable` and ngosang/trackerslist `best`/`all`, fetched over HTTPS through the qualified curl launcher with a size cap. Arbitrary torrent-site scraping is deliberately not done. Every harvested line is untrusted and must pass `tracker_book.canonical` (http, https or udp; public DNS name or global IPv4; valid port; no credentials, query, commas or private suffixes) before storage or use.
-
-Priority score = upstream liveness (weighted by how many lists carry it) + recency of last sighting + our own usage and success − failures; entries not listed for 14 days are evicted and only the top 100 survive. A tracker with recent failures cools down with capped exponential backoff. New downloads receive owner-entered trackers first, then up to 40 ranked harvested trackers via `--bt-tracker`. Host Settings has a single toggle; off restores owner-only behaviour. Owner decision 2 Dec 2026: owner-entered and harvested trackers may now be `udp://` or use non-default ports; datagram isolation remains the qualified launcher's job (#588).
-
-## Reviewed book catalogue (#7985)
-
-Find also searches the Internet Archive's public-domain and openly licensed texts with an explicit recognised licence URL and a ready torrent. Lending-program items (`access-restricted-item` or the `loggedin` collection) are excluded before any fetch, because their torrent file is private and cannot be read anonymously. Each candidate's torrent metadata is still authenticated and one supported document (EPUB, PDF, DjVu, MOBI or plain text) is selected within bounded pages, candidate count and time; a candidate without a document is skipped without failing healthy sources. Book rows are discovery-only: Find states that book downloads are not supported yet, offers the canonical magnet to copy, and never asks the download worker or the queue to take a document. Host Settings toggles this catalogue separately (`archive_texts`). Provider health, backoff, partial-coverage reporting and the tracker rules are unchanged and remain independent per source.
-
-## Stremio addons (#9462, owner directive 26 December 2026)
-
-Owner decision: magnet discovery moves to the addon system Stremio uses, so this repository lists no source of its own and the settings stay simple. Slice 1 (this section) adds addons beside the catalogues above; slice 2 removes the built-in catalogues, Torznab, the torrent search links and the managed tracker list.
-
-The host installs an addon by pasting its install link (`https://…/manifest.json` or `stremio://…`) at the top of Magnet settings. The manifest is fetched once through the qualified curl and only a few facts are kept: its name, which catalogues answer a title search, and which types and id prefixes its stream resource serves. A fresh install has one addon, Cinemeta (Stremio's own metadata addon); it names titles and serves no streams, so no torrent source ships with SmoothCast. A saved list is authoritative, even when empty. At most 16 addons.
-
-A magnet search follows Stremio's order. Catalogue addons are asked `/catalog/{type}/{id}/search={query}.json`; the exact title matches (at most three) are then put to every stream addon that serves them as `/stream/{type}/{id}.json`, with `:{season}:{episode}` for a show (the first episode when the search names none, which is also where season packs are listed). A search that is an IMDb id (`tt…`) skips the catalogue step. Only streams with an `infoHash` become Find rows; direct, YouTube and external streams are ignored. Addon rows join the catalogue rows by infohash and stand alone when every catalogue is off or failing. One addon failing never fails the search; the answer is then not cached as complete.
-
-A stream's `tracker:` sources are validated like any tracker and given to that download after the owner's own trackers. Its `fileIdx` is a hint for which file of a pack to take: it is used only when that file is supported media that passed the same checks, otherwise the largest media file is taken as before. Both hints are held in memory only.
+Only public HTTPS addresses on the default port are accepted: no credentials, query or fragment, no private or local names. Syntax validation is not an egress boundary; isolation is still the qualified launcher's job.
 
 An install link can carry its owner's own key. Addresses are therefore host-only: they appear in the host settings reply and nowhere else, and the row a guest sees names the addon, never its address. SmoothCast does not choose or check what an addon lists; the settings text says so.
+
+## A search
+
+A magnet search follows Stremio's order. Catalogue addons are asked `/catalog/{type}/{id}/search={query}.json`; the exact title matches (at most three) are then put to every stream addon that serves them as `/stream/{type}/{id}.json`, with `:{season}:{episode}` for a show (the first episode when the search names none, which is also where season packs are listed). A search that is an IMDb id (`tt…`) skips the catalogue step. Only streams with an `infoHash` become Find rows; direct, YouTube and external streams are ignored.
+
+With no stream addon installed a search is refused with a message that says so and where to add one; nothing is contacted. One addon failing never fails the search: the answer is marked incomplete, the page says so, and it is not replayed from memory. When no addon answers, that is an error, not an empty result. A complete answer is remembered for ten minutes per query, settings and addon list; a streamed search shows what is remembered and asks again. One magnet search runs at a time; a second is told to try again shortly.
+
+Bounds: 20 seconds for the whole search, 1 MiB per catalogue answer, 2 MiB per stream answer, 100 rows, then the host's result limit (1 to 50).
+
+## Seeds, trackers and files
+
+Seed honesty is unchanged (`find_schema`): a count an addon reports is not a measured one. It orders the rows and is never shown as a number. The number shown is the one this computer measures itself by scraping the owner's HTTPS trackers.
+
+The owner's own announce trackers ("My trackers", up to 100) are given to every download, best measured first. A stream's `tracker:` sources are validated like any tracker and follow the owner's, up to 40 in all beyond the owner's own. DHT is a host switch, on by default. Guest-supplied tracker and webseed parameters are still discarded.
+
+A stream's `fileIdx` is a hint for which file of a pack to take: it is used only when that file is supported media that passed the same checks, otherwise the largest media file is taken as before. Stream hints are held in memory only and are forgotten when the addon list changes.
+
+## Settings
+
+Magnet settings have four parts: Addons, My trackers (with the measured order of use), DHT, and the maximum number of results. List and automatic search switches sit below them. `magnet-discovery.json` holds `dht`, `result_limit` and `trackers`; a file saved by an older build keeps those three and its catalogue switches are ignored. `magnet-trackers.json` holds the measurements of the owner's trackers; the managed list an older build kept there is dropped on the next write.
+
+## Not done
+
+Direct (`url`) streams are not offered. A show's episode list is not browsed: name the episode in the search. The 2 GiB download limit is unchanged and many addon results exceed it.

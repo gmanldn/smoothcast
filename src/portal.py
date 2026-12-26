@@ -1978,12 +1978,6 @@ class _Handler(BaseHTTPRequestHandler):
             return
         return portal_find_watch.read_key(self)
 
-    def _get_torznab_settings(self) -> None:
-        if not self._authorized("/api/settings/torznab", "GET") or self._throttle("read"):
-            return
-        import torznab_settings
-        return torznab_settings.read(self)
-
     def _post_state_import(self, body: dict) -> None:
         """Host-only watched-state import; dry run unless ``apply`` is true (#2094, #435)."""
         import base64
@@ -2032,7 +2026,6 @@ class _Handler(BaseHTTPRequestHandler):
         "settings_shared": lambda self, path: self._get_shared_settings(),
         "magnet_settings": lambda self, path: self._get_magnet_settings(),
         "tmdb_settings": lambda self, path: self._get_tmdb_settings(),
-        "torznab_settings": lambda self, path: self._get_torznab_settings(),
         "find_links": lambda self, path: self._get_find_links(),
         "status": lambda self, path: self._get_status(),
         "pool": lambda self, path: self._pool_read(path),
@@ -2246,7 +2239,7 @@ class _Handler(BaseHTTPRequestHandler):
             portal_cover.route(self, "POST", path)
             return
         if (handler_name in {"login", "action", "profile", "room_rename", "room_access", "survey_prefs", "host_receivers", "transcript", "settings_update", "state_import",
-                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update", "torznab_settings_update",
+                             "link_jobs", "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_playback", "link_jobs_inspect", "magnet_settings_update", "find_watch", "tmdb_settings_update",
                              "search_youtube", "search_magnets", "search_magnets_stream"}
                 or path.startswith("/api/uploads")) and not self._client_compatible():
             return
@@ -2595,7 +2588,7 @@ class _Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 return self._error(400, str(exc))
             except OSError:
-                return self._error(503, "Could not save magnet discovery settings.")
+                return self._error(503, "Could not save magnet settings.")
             started = False
             if test:   # the owner asked to measure their own trackers now; off the request path
                 measure = getattr(getattr(self.server, "link_readiness_provider", None), "test_trackers", None)
@@ -2675,8 +2668,7 @@ class _Handler(BaseHTTPRequestHandler):
                         offset = link_acquisition._search_offset(body["offset"])
                         return (search(owner, body.get("q"), offset) if jobs is not None
                                 else search(body.get("q"), cancelled, offset=offset))
-                    options = ({"more": True} if body.get("more") is True
-                               and handler_name != "search_youtube" else {})  # #9183 keep searching
+                    options = {}
                     if progressive:
                         options["on_source"] = on_source
                     if jobs is not None:
@@ -2687,12 +2679,12 @@ class _Handler(BaseHTTPRequestHandler):
                     lookup = getattr(self.server, "find_lookup", None)
                     verified = getattr(provider, "_read_only_verified", None)
                     live_identity = None
-                    catalogue_ready = callable(verified) and verified("curl", getattr(provider, "archive_curl", None))
+                    catalogue_ready = callable(verified) and verified("curl", getattr(provider, "search_curl", None))
                     tmdb_search = None
                     if (portal_find_watch._title_lookup_allowed(self.server)
                             and portal_find_watch.available(self.server)):
                         tmdb_search = portal_find_watch.service(self.server).search_films
-                    if (catalogue_ready or tmdb_search) and body.get("more") is not True:  # already identified
+                    if catalogue_ready or tmdb_search:
                         def live_identity(name, stopped, deadline):
                             fetch = (portal_external_identify._fetcher(provider, stopped, deadline)
                                      if catalogue_ready else None)
@@ -3529,7 +3521,7 @@ __SC_ROOM_GLANCE__
 <ul id="youtubeResults" class="find-list" aria-label="YouTube videos"></ul>
 <button id="youtubeMore" type="button" class="secondary" hidden>More YouTube results</button>
 <p id="youtubeEnd" class="field-hint" hidden></p></section>
-<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section><section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section><details id="magnetManualSearches" class="help"><summary>Manual website searches</summary><div id="magnetSearchLinks" class="find-watch" aria-label="Manual website searches; opens another site"></div></details>
+<section id="magnetResultsPanel" aria-labelledby="magnetResultsHeading" hidden><h3 id="magnetResultsHeading">Magnet search results</h3><p id="magnetSearchStatus" class="sr-only" role="status" aria-live="polite"></p><p id="magnetLiveSummary" class="field-hint"></p><ul id="magnetResults" class="find-list" aria-label="Open torrent results"></ul></section><section id="findOnlineOffers" aria-label="Online viewing availability"><p id="findOnlineSummary" class="field-hint"></p><div id="findOnlineWatch" class="find-watch" role="group" aria-label="Where to watch"></div></section>
 <!--SC_FIND_LISTS--><details id="libraries" class="help"><summary>Browse libraries on the network</summary><button id="libRefresh" type="button" class="tiny secondary">Refresh shared libraries</button><p id="libStatus" class="field-hint" role="status" aria-live="polite"></p><div id="libBody" class="muted">Loading libraries...</div></details>
 <details class="help"><summary>How search and availability work</summary><div class="help-body"><p>Search finds films and music on the SmoothCast computers in your home. <strong>Available now</strong> limits results to items that can currently be reached; a computer that is switched off may come back later.</p><p>Use a house result to add it to Up Next, or select <strong>YouTube</strong> to send your query only to YouTube. SmartFind searches all enabled search families concurrently. YouTube results are downloaded and checked before they enter Up Next. If you have a file on your own device, use <a href="#uploadCard">Add files in Queue</a> instead.</p></div></details>
 </section>

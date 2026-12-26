@@ -22,7 +22,7 @@ import bencode_lite
 import find_schema
 import input_playlist_descriptor
 import link_acquisition
-import magnet_catalogue
+import torrent_metadata_cache
 import matroska_index
 import mesh_rpc
 import mesh_share_rpc
@@ -161,7 +161,7 @@ def _magnet(data: bytes) -> None:
         assert find_schema.canonical_infohash(text) in {None, source.identity}
     digest = find_schema.canonical_infohash(text)
     assert digest is None or len(digest) == 40
-    ident = magnet_catalogue.identity(text)
+    ident = torrent_metadata_cache.identity(text)
     assert ident is None or len(ident) == 20
 
 
@@ -243,11 +243,9 @@ def _torrent(data: bytes) -> None:
 
 
 def _trackers(data: bytes) -> None:
-    found = tracker_book.parse_list(data.decode("utf-8", "replace"))
-    assert len(found) == len(set(found))
-    assert all(tracker_book.canonical(url) == url for url in found)
-    body, _status, etag = tracker_book.read_reply(data)
-    assert len(body) <= len(data) and etag.isascii() and "\r" not in etag and "\n" not in etag
+    for line in data.decode("utf-8", "replace").splitlines()[:200]:
+        found = tracker_book.canonical(line.strip())
+        assert found is None or tracker_book.canonical(found) == found
 
 
 @pytest.mark.parametrize("kind,target,seed_kind", [

@@ -174,7 +174,7 @@ async function postMagnetStream(body,signal,onSource){
   const response=await fetch("/api/search/magnets/stream",{
     method:"POST",credentials:"same-origin",signal,
     headers:{"Content-Type":"application/json","X-CSRF-Token":csrf,...clientHeaders},
-    body:JSON.stringify(arguments[3]?{...body,more:true}:body)  // 4th: automatic further pass
+    body:JSON.stringify(body)
   });
   if(!response.ok){
     let data={};
@@ -1317,7 +1317,7 @@ function updateLinkControls(){
   if(magnetSearch&&magnetAvailability){
     magnetSearch.disabled=false;
     magnetAvailability.hidden=!!linkCapabilities.magnet_search&&!!linkCapabilities.magnet;
-    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search titles, artists, subjects and books across reviewed open catalogues. A host who turns on unverified indexer results also sees those, marked unverified.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
+    magnetAvailability.textContent=linkCapabilities.magnet_search?(linkCapabilities.magnet?"Search by title with the addons the host has installed. Results come from those addons; make sure you may use what you pick.":"Search and copy magnets now; no qualified download worker available."):"Magnet discovery needs a qualified HTTPS search worker and curl. Download readiness is separate.";
   }
   const input=$("linkInput"),button=$("linkSubmit"),label=$("linkAvailability");
   if(!input||!button||!label)return false;
@@ -4512,24 +4512,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   if(!input||!button||!panel||!status||!out)return;
   let generation=0,busy=false,pending=null,activeMagnetController=null,progressBox=null,rejoinedFor="",corrected=null;
   const progressRows=new Map();
-  // #9183: one submission keeps checking the reviewed sources by itself. Stops
-  // only when a pass finds nothing left or makes no progress (cooldown), and on any new search.
-  const harvestPauseMs=8000;  // the pause leaves the single search slot to other guests
-  const harvestRetryLimit=4,harvestRetryMs=30000;  // a cooldown or a busy slot is a wait, not the end
-  const harvestPassLimit=1000;  // generous: over two hours of passes for one search
-  let shownResults=[];
-  function harvestOn(job,response){
-    const harvest=response.harvest;
-    const idle=!job.pass||harvest?.progress?0:(job.idle||0)+1;  // passes in a row that added nothing
-    if((job.pass&&harvest&&!harvest.more)||idle>harvestRetryLimit||job.pass>=harvestPassLimit)return false;
-    const next=()=>{
-      if(job.generation!==generation||csrf!==job.session||busy||pending)return;
-      if(document.hidden){setTimeout(next,harvestPauseMs);return}  // nobody is looking: wait, do not crawl
-      pending={...job,pass:(job.pass||0)+1,idle};void drain();
-    };
-    setTimeout(next,idle?harvestRetryMs:harvestPauseMs);
-    return true;
-  }
   const magnetResultLimit=50; // Match the server policy maximum; retained rows share this cap.
   // #2070: rows keyed by validated infohash, so a repeat search for the shown query
   // updates seed counts in place (focus, collapse and filter survive) instead of re-rendering.
@@ -4539,7 +4521,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){shownResults=[];rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers();if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks("");const manual=$("magnetManualSearches");if(manual)manual.open=false}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -4558,7 +4540,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const current=++generation;
     pending=null;searchNote="";
     if(q!==shownQuery||session!==shownSession)forget();
-    if(typeof paintMagnetSearchLinks==="function")paintMagnetSearchLinks(q);
     if(q.length<3){panel.hidden=false;status.textContent="Enter at least three characters.";paintMagnetSummary(status.textContent);input.focus();return}
     pending={q,session,generation:current,kind:kindOverride};
     if(progressBox){progressBox.hidden=true;progressBox.replaceChildren();progressRows.clear()}
@@ -4633,7 +4614,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(total&&kindFilter)status.textContent=(shown?shown+" of "+total+" open torrents match this filter.":"No open torrents match this filter. Clear it to see all "+total+".")+(staleNote?" "+staleNote:"");
     else if(total&&lastStatus)status.textContent=lastStatus+(staleNote?" "+staleNote:"");
     const count=shown+partial;
-    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total+provisional?"No magnets match this filter":"No magnets found in automatic catalogues")+(magnetIncomplete?" · Search incomplete":""));
+    paintMagnetSummary((count?count+" magnet "+(count===1?"result":"results"):total+provisional?"No magnets match this filter":"No magnets found")+(magnetIncomplete?" · Search incomplete":""));
     return {count,total:total+provisional};
   }
   input.addEventListener("sc-find-kind",event=>{kindFilter=typeof event.detail==="string"?event.detail:"";applyKind();syncPicks()});
@@ -4677,8 +4658,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(Number.isFinite(next))scheduleSeedExpiry(now,next);
   }
   function metaText(result){
-    const downloads=Number.isSafeInteger(result.downloads)?result.downloads.toLocaleString()+" Archive downloads":"";
-    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"Internet Archive",result.creator||"",downloads,result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
+    return [result.title_match_rank===2?"Exact title text":result.title_match_rank===1?"Possible title match":result.title_match_rank===0?"Related result · title differs":"",result.discovery_only===true||result.kind==="book"?"Discovery only; book downloads are not supported yet":"",result.source||"",result.format||"",seedText(result),Number.isFinite(result.size)?(result.size/1048576).toFixed(0)+" MiB":""].filter(Boolean).join(" · ");
   }
   // A row stays live while it is still the shown row for this hash and session, so its
   // buttons keep working across in-place count updates and die when the query changes.
@@ -4703,9 +4683,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     title.textContent=result.title||"Open media";meta.className="muted";
     meta.textContent=metaText(result);
     info.append(title,meta);
-    const source=document.createElement("a");
-    source.target="_blank";source.rel="noopener noreferrer";source.textContent="Check source and licence";
-    updateSourceLink(source,result);info.append(source);
     const discoveryOnly=result.discovery_only===true||result.kind==="book";
     const add=document.createElement("button");add.type="button";add.className="tiny";add.textContent="Add to queue";
     const actions=document.createElement("div");actions.className="queue-actions";if(!discoveryOnly)actions.append(add);
@@ -4744,7 +4721,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!discoveryOnly)row.castNow=submit;
     const pick=document.createElement("input");pick.type="checkbox";pick.className="find-pick";
     pick.setAttribute("aria-label","Select "+(result.title||"Open media"));pick.addEventListener("change",()=>{pick.dataset.picked=pick.checked?String(++pickSeq):"";syncPicks()});
-    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;entry.source=source;return entry;
+    row.append(info,actions);if(!discoveryOnly)row.append(pick);entry.row=row;entry.meta=meta;entry.title=title;return entry;
   }
   const groupKind=result=>result.title_match_rank===0?"related":(["book","film","music","show"].includes(result.kind)?result.kind:"other");
   function workSummary(work){
@@ -4910,30 +4887,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     }
     if(workBox.hidden===shown)workBox.hidden=!shown;
   }
-  function catalogueId(result){
-    if(result.source==="Internet Archive"||(result.provider==="archive"&&result.source==="Cached archive"))return "archive";
-    if(result.source==="Internet Archive books"||(result.provider==="archive_texts"&&result.source==="Cached Internet Archive books"))return "archive_texts";
-    if(result.source==="WebTorrent · Blender Foundation"||(result.provider==="webtorrent"&&result.source==="Cached webtorrent"))return "webtorrent";
-    return "";
-  }
-  function updateSourceLink(anchor,result){
-    const provider=catalogueId(result);
-    const url=(provider==="archive"||provider==="archive_texts")&&typeof result.archive_id==="string"&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$/.test(result.archive_id)
-      ?"https://archive.org/details/"+encodeURIComponent(result.archive_id)
-      :provider==="webtorrent"?"https://webtorrent.io/free-torrents":"";
-    anchor.href=url;anchor.hidden=!url;
-  }
   function boundedMagnetRows(response){
-    return Array.isArray(response.results)?response.results.slice(0,response.harvest?1000:magnetResultLimit):[];
+    return Array.isArray(response.results)?response.results.slice(0,magnetResultLimit):[];
   }
   function retainUnavailableRows(rows,seen,groups,response){
-    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
     let retained=0;
-    // Fresh rows have priority. Keep only reviewed failed-source rows, within
+    // Fresh rows have priority. When an addon did not answer, keep what was shown, within
     // the same bounded result set; never treat old seed counts as fresh.
     for(const [id,entry] of rows){
       if(seen.has(id))continue;
-      if(seen.size<magnetResultLimit&&entry.provider&&(typeof response.discovery_error==="string"||unavailable.includes(entry.provider)||(Array.isArray(response.partial_sources)&&response.partial_sources.includes(entry.provider)))){
+      if(seen.size<magnetResultLimit&&(typeof response.discovery_error==="string"||response.incomplete===true)){
         entry.meta.textContent=entry.freshMeta+" · Previous result; seed count not refreshed";
         groups[entry.kind].push(entry.row);seen.add(id);retained++;
       }else{entry.row.remove();rows.delete(id)}
@@ -4975,14 +4938,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     return out_;
   }
   function coverageNote(response){
-    const unavailable=Array.isArray(response.unavailable_sources)?response.unavailable_sources:[];
-    const partial=Array.isArray(response.partial_sources)?response.partial_sources:[];
-    const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
-    const cooling=id=>response.harvest?.sources?.[id]==="cooling";
-    const resting=sources.filter(([id])=>cooling(id)).map(([,name])=>name);
-    const oversize=response.harvest?.too_large>0?response.harvest.too_large:0;
-    const names=sources.filter(([id])=>unavailable.includes(id)&&!cooling(id)).map(([,name])=>name);
-    const limited=sources.filter(([id])=>partial.includes(id)&&!unavailable.includes(id)).map(([,name])=>name);
     const metadata=response.metadata_coverage;
     const kinds=[["film","Movies"],["show","TV"],["music","Music"],["book","Books"]];
     const unavailableMetadata=metadata&&typeof metadata==="object"?kinds.filter(([id])=>metadata[id]==="unavailable").map(([,label])=>label):[];
@@ -4991,13 +4946,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     return [unavailableMetadata.length?"Live metadata unavailable: "+unavailableMetadata.join(", ")+". Cached matches may still be shown.":"",
       missing.length?"Live metadata not checked: "+missing.join(", ")+". Cached matches may still be shown.":"",
       incomplete.length?"Partial live metadata: "+incomplete.join(", ")+". More titles may exist.":"",
-      typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",names.length?"Incomplete search: "+names.join(" and ")+" unavailable. Other sources may have more results.":"",
-      resting.length?"Incomplete search: "+resting.join(" and ")+" resting after errors. Other sources may have more results.":"",
-      oversize?oversize+(oversize===1?" torrent":" torrents")+" over the 2 GiB download limit not listed.":"",
-      limited.length?"Partial catalogue coverage: "+limited.join(" and ")+". More candidates may exist.":"",
-      response.indexer_coverage==="unavailable"?"The connected indexer did not answer in time, so these results come from the catalogues alone.":
-        response.indexer_coverage==="incomplete"?"The connected indexer answered only in part; the catalogue results are complete without it.":
-        response.indexer_coverage==="not_checked"?"The connected indexer was not asked about this title.":""].filter(Boolean).join(" ");
+      typeof response.discovery_error==="string"&&response.discovery_error?"Incomplete search: "+response.discovery_error:"",
+      response.incomplete===true?"Incomplete search: one of the addons did not answer. The others may have more results.":""].filter(Boolean).join(" ");
   }
   // #8070: identified-kind chip + change menu; the override lives in page memory only (session).
   const kindNames={show:"TV show",film:"Film",music:"Music",book:"Book",unknown:"Not sure"};
@@ -5099,17 +5049,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       out.before(progressBox);
     }
     progressBox.hidden=false;
-    const limit=current.pass?1000:magnetResultLimit;
-    for(const result of payload.results.slice(0,limit)){
+    for(const result of payload.results.slice(0,magnetResultLimit)){
       if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id))continue;
       const id=result.id;
       if(rows.has(id))continue;
       let row=progressRows.get(id);
       if(!row){
-        if(!current.pass){
-          if(rows.size+progressRows.size>=magnetResultLimit)continue;
-        }
-        else if(rows.size+progressRows.size>=limit)continue;
+        if(rows.size+progressRows.size>=magnetResultLimit)continue;
         row=document.createElement("li");row.className="queue-item";row.dataset.findAnchor="magnet:"+id;
         const info=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("div");
         const link=document.createElement("input"),copy=document.createElement("button"),actions=document.createElement("div");
@@ -5140,7 +5086,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(busy||!pending)return;
     const job=pending;pending=null;busy=true;
     const current=()=>job.generation===generation&&csrf===job.session;
-    current.pass=job.pass;
     try{
       if(!current())return;
       searchNote="Searching SmoothCast’s known sources…";
@@ -5151,7 +5096,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
         try{
         // #9237: preserve query identity, disclosure state and visible anchor.
-        if(job.pass&&Array.isArray(payload.works))return;  // the identity is already shown
         if(Array.isArray(payload.works)){shownQuery=job.q;shownSession=job.session;panel.hidden=false;showWorks(payload.works,payload.metadata_coverage);placeWorks(payload.works.filter(w=>w?.match_rank===2));return}  // a typo waits for the final answer (#8820)
         if(!Array.isArray(payload.results))return;
         updateProgressRows(payload,current);
@@ -5160,7 +5104,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         }finally{restore()}
       };
       const response=await postMagnetStream(job.kind?{q:job.q,kind:job.kind}:{q:job.q},
-        activeMagnetController.signal,showProgress,Boolean(job.pass));
+        activeMagnetController.signal,showProgress);
       rejoinedFor="";
       if(!current())return;
       const restore=globalThis.scCaptureFindViewport?.()||(()=>{});
@@ -5169,13 +5113,8 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // #8820: the typed words named one film but no download; search its title.
       const named=(Array.isArray(response.works)?response.works:[]).filter(w=>w&&w.kind==="film"&&w.match_rank===0&&typeof w.title==="string");
       // Editions share a title ("The Godfather", "Godfather"): search it once.
-      if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!job.pass&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
+      if(new Set(named.map(w=>w.title.toLowerCase().replace(/^the /,""))).size===1&&(!job.kind||job.kind==="film")&&!boundedMagnetRows(response).length&&input.value.trim()===job.q){
         corrected={from:job.q,title:named[0].title};input.value=named[0].title;request();return;
-      }
-      // A further pass adds to what is shown; it never takes rows away.
-      if(job.pass&&Array.isArray(response.results)){
-        const have=new Set(response.results.map(r=>r&&r.id));
-        response.results=response.results.concat(shownResults.filter(r=>r&&!have.has(r.id)));
       }
       const ranks=response.title_matches&&typeof response.title_matches==="object"?response.title_matches:{};
       // A title sharing no word with the search goes below those that do.
@@ -5189,23 +5128,21 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const active=document.activeElement,hadFocus=Boolean(active&&out.contains(active));
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
-      shownQuery=job.q;shownSession=job.session;shownResults=results.slice();
-      if(!job.pass){
+      shownQuery=job.q;shownSession=job.session;
       showKind(response.classification);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
       void showWatch(response,job,current);
-      }
       const groups={book:[],film:[],music:[],show:[],other:[],related:[]},seen=new Set();
       for(const result of results){
         if(!result||typeof result.id!=="string"||!/^[a-f0-9]{40}$/.test(result.id)||seen.has(result.id))continue;
         seen.add(result.id);
         let entry=rows.get(result.id);
         if(entry&&entry.kind!==groupKind(result)){entry.row.remove();entry=null}
-        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media";updateSourceLink(entry.source,result)}
+        if(entry){entry.meta.textContent=metaText(result);entry.title.textContent=result.title||"Open media"}
         else{entry=makeRow(result,job.session);rows.set(result.id,entry)}
-        entry.provider=catalogueId(result);entry.freshMeta=metaText(result);
+        entry.freshMeta=metaText(result);
         groups[entry.kind].push(entry.row);
       }
       const retained=retainUnavailableRows(rows,seen,groups,response);
@@ -5239,21 +5176,16 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||(Array.isArray(response.unavailable_sources)&&response.unavailable_sources.length)||(Array.isArray(response.partial_sources)&&response.partial_sources.length)||["unavailable","incomplete","not_checked"].includes(response.indexer_coverage));
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh catalogue results.":shown?shown+" catalogue "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Check source and licence before requesting a download.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
-      harvestOn(job,response);
       }finally{restore()}
     }catch(err){
-      if(job.pass&&err?.status!==401){  // the rows already found stay; say that checking stopped
-        if(current()){const again=[429,502,503,504].includes(err?.status)&&harvestOn(job,{});searchNote="";if(progressBox)progressBox.hidden=true;status.textContent=lastStatus+(again?" Further checking will retry: ":" Further checking stopped: ")+(err.message||"search unavailable.");applyKind()}
-        return;
-      }
       if(err&&err.status===401&&job.generation===generation&&rejoinedFor!==job.q){
         rejoinedFor=job.q;
         status.textContent="SmoothCast restarted. Rejoining and searching again…";paintMagnetSummary(status.textContent);
@@ -5269,12 +5201,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       else status.textContent=haveProgress?"Some results arrived before search stopped. "+message:message;
       const kept=applyKind();
       paintMagnetSummary((kept.count?kept.count+" magnet "+(kept.count===1?"result":"results")+" retained":kept.total?"No magnets match this filter":"No magnets returned")+" · Search incomplete"+(kept.total?"":": "+message));  // #9138: the sr-only status is not enough
-      // A failed first answer continues by itself, after the retry wait.
-      if([429,502,503,504].includes(err?.status)){
-        lastStatus=status.textContent;
-        if(job.q!==shownQuery||job.session!==shownSession)shownResults=[];  // never merge another search's rows
-        if(harvestOn({...job,pass:1,idle:0},{}))status.textContent+=" Checking will retry.";
-      }
     }
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }

@@ -337,9 +337,6 @@
       },
       "MagnetSearch": {
         "properties": {
-          "more": {
-            "type": "boolean"
-          },
           "q": {
             "maxLength": 200,
             "minLength": 1,
@@ -353,12 +350,32 @@
       },
       "MagnetSettings": {
         "additionalProperties": false,
+        "description": "Either every setting (dht, result_limit, trackers) or one addon action alone.",
         "properties": {
-          "archive": {
-            "type": "boolean"
-          },
-          "archive_texts": {
-            "type": "boolean"
+          "addon": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "enum": [
+                  "install",
+                  "remove",
+                  "switch"
+                ],
+                "type": "string"
+              },
+              "on": {
+                "type": "boolean"
+              },
+              "url": {
+                "maxLength": 2048,
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "url"
+            ],
+            "type": "object"
           },
           "dht": {
             "type": "boolean"
@@ -375,44 +392,8 @@
             "minimum": 1,
             "type": "integer"
           },
-          "search_links": {
-            "items": {
-              "additionalProperties": false,
-              "properties": {
-                "guests": {
-                  "type": "boolean"
-                },
-                "name": {
-                  "maxLength": 60,
-                  "type": "string"
-                },
-                "on": {
-                  "type": "boolean"
-                },
-                "url": {
-                  "maxLength": 512,
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "url",
-                "on"
-              ],
-              "type": "object"
-            },
-            "maxItems": 24,
-            "type": "array"
-          },
           "test_trackers": {
             "type": "boolean"
-          },
-          "tracker_lists": {
-            "additionalProperties": {
-              "type": "boolean"
-            },
-            "maxProperties": 8,
-            "type": "object"
           },
           "trackers": {
             "items": {
@@ -421,22 +402,8 @@
             },
             "maxItems": 100,
             "type": "array"
-          },
-          "use_harvested_trackers": {
-            "type": "boolean"
-          },
-          "webtorrent": {
-            "type": "boolean"
           }
         },
-        "required": [
-          "archive",
-          "webtorrent",
-          "archive_texts",
-          "dht",
-          "result_limit",
-          "trackers"
-        ],
         "type": "object"
       },
       "MixProjects": {
@@ -849,57 +816,6 @@
         },
         "required": [
           "torrent"
-        ],
-        "type": "object"
-      },
-      "TorznabSettings": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "enum": [
-              "enrol",
-              "rotate",
-              "enable",
-              "disable",
-              "remove",
-              "test",
-              "unverified",
-              "search"
-            ],
-            "type": "string"
-          },
-          "api_key": {
-            "maxLength": 128,
-            "type": "string"
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "indexer": {
-            "maxLength": 64,
-            "type": "string"
-          },
-          "port": {
-            "maximum": 65535,
-            "minimum": 1024,
-            "type": "integer"
-          },
-          "q": {
-            "maxLength": 200,
-            "minLength": 3,
-            "type": "string"
-          },
-          "service": {
-            "enum": [
-              "prowlarr",
-              "jackett",
-              "torznab"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
         ],
         "type": "object"
       },
@@ -1590,7 +1506,7 @@
             "session": []
           }
         ],
-        "summary": "Ticked search links the host shows to guests, list switches and new releases",
+        "summary": "List-search switches and new release titles for anyone who may search",
         "tags": [
           "search"
         ]
@@ -3741,7 +3657,7 @@
             "session": []
           }
         ],
-        "summary": "Read host magnet discovery policy and provider health",
+        "summary": "Read host magnet settings: addons, trackers and their measurements",
         "tags": [
           "settings"
         ]
@@ -3783,7 +3699,7 @@
             "csrf": []
           }
         ],
-        "summary": "Save host magnet discovery policy",
+        "summary": "Save host magnet settings, or install, switch or remove one addon",
         "tags": [
           "settings"
         ]
@@ -3888,79 +3804,6 @@
           }
         ],
         "summary": "Set or clear the optional TMDB key (write-only, host only)",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
-    "/api/settings/torznab": {
-      "get": {
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {}
-            },
-            "description": "Success"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "summary": "Read the owner's own Torznab indexers on this computer (never a key)",
-        "tags": [
-          "settings"
-        ]
-      },
-      "post": {
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TorznabSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {}
-            },
-            "description": "Success"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "security": [
-          {
-            "session": []
-          },
-          {
-            "csrf": []
-          }
-        ],
-        "summary": "Manage one own Torznab indexer, or switch on and read unverified results (key write-only, host only)",
         "tags": [
           "settings"
         ]

@@ -170,11 +170,11 @@ def test_a_stream_becomes_a_find_row_with_private_hints():
     (first, hints), (second, bare) = sa.parse_streams(raw, title, "Example Streams")
     assert first == {"id": A, "title": "Big.Buck.Bunny.2008.1080p.mkv", "kind": "film",
                      "work": "Big Buck Bunny (2008)", "source": "Example Streams", "addon": True,
-                     "size": int(1.5 * 1024**3), "format": "MKV", "seeders": 412, "seed_provenance": "provider"}
-    assert hints == {"trackers": ("udp://tracker.example.org:1337/announce",), "file": 3}
+                     "size": int(1.5 * 1024**3), "format": "MKV", "seeders": None, "seed_provenance": "provider"}
+    assert hints == {"trackers": ("udp://tracker.example.org:1337/announce",), "reported": 412, "file": 3}
     assert (second["id"], second["title"], second["size"], second["seeders"], second["seed_provenance"]) == (
         B, "BBB 720p", 700, None, "unknown")
-    assert bare == {"trackers": (), "file": None}
+    assert bare == {"trackers": (), "reported": 0, "file": None}
 
 
 @pytest.mark.parametrize("raw", [b"", b"[]", b"\xff", b"{"])
@@ -202,7 +202,8 @@ def test_search_asks_catalogues_for_the_title_then_stream_addons_for_its_torrent
                        {"infoHash": A, "title": "duplicate"})
 
     rows, complete = sa.search("big buck bunny", installed(tmp_path).active(), fetch)
-    assert complete and [(r["id"], r["seeders"]) for r in rows] == [(B, 90), (A, 5)]   # best seeded first
+    assert complete and [r["id"] for r in rows] == [B, A]   # the addon's own count orders them
+    assert all(r["seeders"] is None and r["seed_provenance"] == "provider" for r in rows)   # but is never shown as measured
     assert all(r["work"] == "Big Buck Bunny (2008)" and r["source"] == "Example Streams" for r in rows)
     assert sum("/stream/" in url for url in asked) == 1      # only the exact title match is followed
     assert sa.hints_for(B)["trackers"] == ("https://t.example.org/announce",)

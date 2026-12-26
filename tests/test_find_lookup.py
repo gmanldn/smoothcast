@@ -282,8 +282,6 @@ def test_busy_magnet_search_with_coverage_only_retains_429(monkeypatch):
     import pytest
     from find_lookup import MetadataMatches, with_live_fallback
 
-    monkeypatch.setattr(la.magnet_catalogue, "cached_results", lambda *_: [])
-
     def search():
         raise la.LinkError(429, "Magnet search is busy.")
 
@@ -324,26 +322,17 @@ assert.equal(coverageNote({}),"");
 assert.equal(coverageNote({metadata_coverage:{film:"searched",show:"searched",
   music:"searched",book:"searched"}}),"");
 const note=coverageNote({metadata_coverage:{film:"searched",show:"partial",
-  music:"unavailable",book:"not_searched"},unavailable_sources:["archive"]});
+  music:"unavailable",book:"not_searched"},incomplete:true});
 assert.ok(note.includes("Live metadata unavailable: Music"));
 assert.ok(note.includes("Live metadata not checked: Books"));
 assert.ok(note.includes("Partial live metadata: TV"));
-assert.ok(note.includes("Internet Archive unavailable"));
+assert.ok(note.includes("one of the addons did not answer"));
 assert.ok(!note.includes("Movies"));
-const sources=[["archive","Internet Archive"],["archive_texts","Internet Archive books"],["webtorrent","WebTorrent"]];
-for(const [id,label] of sources){
-  assert.equal(coverageNote({unavailable_sources:[id]}),"Incomplete search: "+label+" unavailable. Other sources may have more results.");
-  assert.equal(coverageNote({partial_sources:[id]}),"Partial catalogue coverage: "+label+". More candidates may exist.");
-  assert.equal(coverageNote({unavailable_sources:[id],partial_sources:[id]}),"Incomplete search: "+label+" unavailable. Other sources may have more results.");
-}
-assert.equal(coverageNote({unavailable_sources:["archive_texts"],partial_sources:["archive","webtorrent"]}),
-  "Incomplete search: Internet Archive books unavailable. Other sources may have more results. Partial catalogue coverage: Internet Archive and WebTorrent. More candidates may exist.");
-assert.equal(coverageNote({unavailable_sources:"archive_texts",partial_sources:null}),"");
-assert.equal(coverageNote({indexer_coverage:"complete"}),"");
-assert.equal(coverageNote({indexer_coverage:"not_checked"}),"The connected indexer was not asked about this title.");
-assert.equal(coverageNote({indexer_coverage:"unavailable"}),"The connected indexer did not answer in time, so these results come from the catalogues alone.");
-assert.equal(coverageNote({indexer_coverage:"incomplete"}),"The connected indexer answered only in part; the catalogue results are complete without it.");
-assert.equal(coverageNote({indexer_coverage:"unknown"}),"");
+assert.equal(coverageNote({incomplete:true}),"Incomplete search: one of the addons did not answer. The others may have more results.");
+assert.equal(coverageNote({incomplete:"yes"}),"");
+assert.equal(coverageNote({discovery_error:"Your addons did not answer. Try again shortly."}),"Incomplete search: Your addons did not answer. Try again shortly.");
+// Fields from before addons say nothing now.
+assert.equal(coverageNote({unavailable_sources:["archive"],partial_sources:["webtorrent"],indexer_coverage:"unavailable"}),"");
 """
     subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
                    check=True, timeout=10)

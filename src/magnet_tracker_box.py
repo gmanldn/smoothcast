@@ -85,7 +85,6 @@ function trackerTestSummary(rows,since,running){
   return "Measured "+done+" of "+can.length+" that can be measured. The order of use below follows the result.";
 }
 function setTrackerDraft(entries){
-  for(const value of entries){const url=trackerCandidate(value);if(url)magnetCatalogue.add(url)}
   $("magnetSettingTrackers").value=entries.join("\n");paintMagnetTrackers();
 }
 function trackerMeasureText(row){
@@ -97,7 +96,6 @@ function trackerMeasureText(row){
   return "Not measured yet";
 }
 function paintMagnetTrackers(){
-  paintTrackerTicks();
   const list=$("magnetTrackerRows"),count=$("magnetTrackerCount"),box=$("magnetSettingTrackers");if(!list||!count||!box)return;
   const tidy=tidyTrackers(box.value,magnetTrackerLimit);
   count.textContent=tidy.entries.length+" of "+magnetTrackerLimit;
@@ -117,7 +115,7 @@ function paintMagnetTrackers(){
     if(!row.pending)state.dataset.health=row.health;
     item.append(name,state);list.append(item);
   }
-  if(!tidy.entries.length){const row=document.createElement("li");row.textContent="No trackers of your own. The managed list and DHT can still find peers.";list.append(row)}
+  if(!tidy.entries.length){const row=document.createElement("li");row.textContent="No trackers of your own. DHT and the trackers an addon lists can still find peers.";list.append(row)}
   const measured=known.filter(row=>row.health==="returning"||row.health==="responding").length;
   $("magnetTrackerMeasured").textContent=known.length?measured+" of "+known.length+" answering":"";
 }

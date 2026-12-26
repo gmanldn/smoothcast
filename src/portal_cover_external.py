@@ -108,15 +108,15 @@ def fetch_external(cover: ExternalCover, provider, cancelled) -> Art | None:
     """Fetch only canonical public thumbnails through qualified isolation."""
     url = canonical_external_art(cover.url)
     launcher = getattr(provider, "launcher", None)
-    curl = getattr(provider, "archive_curl", None)
+    curl = getattr(provider, "search_curl", None)
     if not url or url != cover.url or not launcher or not curl or cancelled():
         return None
     import link_sandbox_probe
-    from link_acquisition import _archive_fetch
+    from link_acquisition import _https_fetch
     if not link_sandbox_probe.is_verified(launcher, {"curl": curl}):
         return None
     try:
-        data = _archive_fetch(launcher, curl, url, MAX_ART_BYTES, cancelled,
+        data = _https_fetch(launcher, curl, url, MAX_ART_BYTES, cancelled,
                               time.monotonic() + 6)
     except (OSError, ValueError):
         return None

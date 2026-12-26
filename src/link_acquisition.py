@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
-from concurrent.futures import FIRST_COMPLETED, wait
+from concurrent.futures import wait
 from dataclasses import dataclass, field
 import error_log
 import find_query
@@ -23,7 +23,6 @@ import json
 import math
 import os
 from pathlib import Path
-import paths
 import re
 import secrets
 import shutil
@@ -35,17 +34,12 @@ import tempfile
 import threading
 import unicodedata
 import time
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from typing import Callable
 import media_tools
 import find_extras
-import magnet_provider_defs
 import magnet_sources
-import magnet_catalogue
-import magnet_harvest
 import stremio_addons
-import torznab_enrollment
-import torznab_search
 from torrent_arrival import ArrivingFile
 import torrent_bandwidth
 import torrent_frontier
@@ -91,11 +85,6 @@ _SEARCH_SLOT = threading.BoundedSemaphore(1)
 # Distinct discovery sources must not starve each other; still one in-flight
 # request per source across all rooms, with existing time/output bounds.
 _MAGNET_SEARCH_SLOT = threading.BoundedSemaphore(1)
-# A continuation pass holds that slot without anybody waiting on it, so a new
-# search asks it to finish early instead of being refused.
-_SLOT_HELD_BY_CONTINUATION = threading.Event()
-_SEARCH_WAITING = threading.Event()
-SEARCH_YIELD_SECONDS = 6  # one sandboxed fetch; stays inside the mesh bridge's bound
 
 
 def search_seconds(depth: int) -> int:
@@ -108,34 +97,17 @@ def page_seconds(offset: int) -> int:
     return search_seconds(SEARCH_MAX_ROWS if offset else 0)
 
 
-def search_waiting() -> bool:
-    return _SEARCH_WAITING.is_set()
-
-
-def _take_search_slot(continuation: bool, cancelled=lambda: False) -> None:
-    taken = _MAGNET_SEARCH_SLOT.acquire(blocking=False)
-    if not taken and not continuation and _SLOT_HELD_BY_CONTINUATION.is_set():
-        _SEARCH_WAITING.set()
-        try:
-            until = time.monotonic() + SEARCH_YIELD_SECONDS
-            while not taken and not cancelled() and time.monotonic() < until:
-                taken = _MAGNET_SEARCH_SLOT.acquire(timeout=0.1)
-        finally:
-            _SEARCH_WAITING.clear()
-    if not taken:
+def _take_search_slot() -> None:
+    if not _MAGNET_SEARCH_SLOT.acquire(blocking=False):
         raise LinkError(429, "Magnet search is busy. Try again shortly.")
-    if continuation:
-        _SLOT_HELD_BY_CONTINUATION.set()
-    else:
-        _SLOT_HELD_BY_CONTINUATION.clear()
 
 
 def _release_search_slot() -> None:
-    _SLOT_HELD_BY_CONTINUATION.clear()
     _MAGNET_SEARCH_SLOT.release()
 
 
 _MAGNET_CACHE = magnet_cache.Cache()
+NO_STREAM_ADDON = "No addon that lists torrents is installed. The host can add one in Settings, under Addons."
 # Live length resolution has its own bounded capacity; guest discovery cannot
 # starve the current playback metadata. All existing isolation gates still apply.
 _DURATION_SLOT = threading.BoundedSemaphore(1)
@@ -159,18 +131,8 @@ class OversizedResponse(LinkError):
 
 
 class MagnetSearchResults(list):
-    """List-compatible discovery rows with advisory, reviewed source coverage."""
-    cursor: object = None          # where a "keep searching" pass stopped (magnet_harvest)
-    refused: bool = False          # that pass stopped because the source kept refusing reads
-    harvest: dict | None = None    # per-source state of an accumulated answer
-    indexer_coverage: str | None = None  # optional private enrolment aggregate, no endpoint details
-
-    def __init__(self, rows, unavailable_sources=(), partial_sources=()):
-        super().__init__(rows)
-        self.unavailable_sources = tuple(name for name in magnet_sources.ORIGINS
-                                         if name in unavailable_sources)
-        self.partial_sources = tuple(name for name in magnet_sources.ORIGINS
-                                     if name in partial_sources)
+    """Magnet rows, and whether every addon that was asked gave an answer."""
+    complete: bool = True
 
 
 def season_groups(results: list[dict]) -> list[dict]:
@@ -220,10 +182,8 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
             for row in results if isinstance(row, dict) and isinstance(row.get("id"), str)
         }
     if query is not None or kind is not None:
-        coverage, found = {}, {row.get("id") for row in results if isinstance(row, dict)}
-        classification, work, works = find_classify.classify_with_works(
-            query, lookup, kind, coverage=coverage, vetted=[
-                {"kind": "film", "title": title} for title, _, digest in _WEBTORRENT_FILMS if digest in found])
+        coverage: dict = {}
+        classification, work, works = find_classify.classify_with_works(query, lookup, kind, coverage=coverage)
         if coverage:
             payload["metadata_coverage"] = coverage
         if works:
@@ -234,20 +194,13 @@ def magnet_search_response(results: list[dict], query: object = None, kind: obje
     seasons = season_groups(results)
     if seasons:
         payload["seasons"] = seasons
-    if isinstance(results, MagnetSearchResults):
-        if getattr(results, "harvest", None):
-            payload["harvest"] = results.harvest
-        if results.unavailable_sources:
-            payload["unavailable_sources"] = list(results.unavailable_sources)
-        if results.partial_sources:
-            payload["partial_sources"] = list(results.partial_sources)
-        if results.indexer_coverage is not None:
-            payload["indexer_coverage"] = results.indexer_coverage
+    if getattr(results, "complete", True) is False:
+        payload["incomplete"] = True   # an addon did not answer; the rows shown are from the others
     return payload
 
 
 def magnet_discovery_response(search, query, kind, lookup, cancelled):
-    """An upstream outage must not hide independently identified work metadata."""
+    """An addon outage must not hide independently identified work metadata."""
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
     try:
@@ -257,23 +210,13 @@ def magnet_discovery_response(search, query, kind, lookup, cancelled):
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
         if exc.status not in (429, 502, 503, 504):
             raise
-        retained = []
-        if isinstance(query, str) and 3 <= len(query.strip()) <= 200:
-            policy = magnet_sources.Policy().read()
-            if any(policy.get(name) for name in magnet_sources.ORIGINS):
-                retained = magnet_catalogue.cached_results(_search_text(query), policy)
+        payload = magnet_search_response([], query, kind, lookup)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        payload = magnet_search_response(retained, query, kind, lookup)
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-        if not retained and "work" not in payload and not payload.get("works"):
+        if "work" not in payload and not payload.get("works"):
             if exc.status == 429 or not payload.get("metadata_coverage"):
                 raise
-        payload["discovery_error"] = ("Showing previously verified magnet links. Live sources could not be refreshed."
-                                      if retained else "Magnet discovery could not complete. Try again.")
-        if exc.status == 429:
-            payload["discovery_error"] += " Magnet search is busy; try again shortly."
+        payload["discovery_error"] = exc.message
         return payload
     if cancelled():
         raise LinkError(403, guest_messages.ACCESS_REMOVED)
@@ -460,38 +403,6 @@ def inspect_torrent(data: bytes, identity: str, *, prefer: int | None = None) ->
         return TorrentMedia(info_bytes, relative, -neg_index, size, offset,
                             info[b"piece length"], total, pieces,
                             tuple((path, start, length) for length, _, path, start in entries))
-    except LinkError:
-        raise
-    except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
-        raise LinkError(422, "Torrent metadata is invalid, unsafe or unsupported.") from None
-
-
-# Documents are discovery-only: no download, extraction or playback is offered
-# until a separate bounded path exists (#2070). These suffixes are never added
-# to the playback allowlist and never inferred from untrusted filenames.
-_DOCUMENT_SUFFIXES = (".epub", ".pdf", ".djvu", ".mobi", ".txt")
-
-
-def _document_rank(relative: Path) -> int:
-    return _DOCUMENT_SUFFIXES.index(relative.suffix.lower()) if relative.suffix.lower() in _DOCUMENT_SUFFIXES else -1
-
-
-def inspect_document(data: bytes, identity: str) -> tuple[Path, int]:
-    """Authenticate metadata; choose the preferred supported book document.
-
-    Same path, size and duplicate-name validation as the playback selection,
-    with a wider file bound because page scans may carry many files. Selecting
-    a document here is not a claim that it can be downloaded or opened.
-    """
-    try:
-        _, _, entries, _, _ = _parse_torrent(data, identity, max_files=ARCHIVE_TEXT_MAX_FILES)
-        candidates = [(_document_rank(relative), size, neg_index, relative)
-                      for size, neg_index, relative, _ in entries if size]
-        candidates = [item for item in candidates if item[0] >= 0]
-        if not candidates:
-            raise LinkError(422, "Torrent contains no supported book document.")
-        _, size, _, relative = min(candidates, key=lambda item: (item[0], -item[1], -item[2]))
-        return relative, size
     except LinkError:
         raise
     except (KeyError, TypeError, ValueError, IndexError, RecursionError, OverflowError):
@@ -786,155 +697,7 @@ def _youtube_search_command(launcher: str, executable: str, text: str, cancelled
         slot.release()
 
 
-ARCHIVE_CANDIDATE_LIMIT = 12
-ARCHIVE_PAGE_SIZE = 30
-ARCHIVE_MAX_PAGES = 3
-ARCHIVE_METADATA_RESERVE = 7.0
-ARCHIVE_RESULT_LIMIT = 8
-# Copy-only reviewed book catalogue (Internet Archive texts, #7985): the same
-# qualified origin and licence proof as the media lanes, with separate health,
-# budget and result bounds. Documents are never offered for download here.
-ARCHIVE_TEXT_MAX_PAGES = 2
-ARCHIVE_TEXT_CANDIDATE_LIMIT = 8
-ARCHIVE_TEXT_METADATA_RESERVE = 6.0
-ARCHIVE_TEXT_RESULT_LIMIT = 8
-ARCHIVE_TEXT_MAX_FILES = 512  # page scans may carry many files; copy-only scan
-_ARCHIVE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
-_ARCHIVE_LICENSE = re.compile(
-    r"https?://creativecommons\.org/(?:licenses/(?:by|by-sa)/[1-4]\.0(?:/[a-z]{2})?"
-    r"|licenses/publicdomain|publicdomain/(?:zero|mark)/1\.0)/?\Z", re.I)
-
-
-def _archive_field(value: object, limit: int = 512) -> str:
-    """Bound multi-valued search fields before ranking or presentation."""
-    values = value[:8] if isinstance(value, list) else [value]
-    return " ".join(_search_label(part, limit) for part in values)[:limit]
-
-
-def _needed_terms(count: int) -> int:
-    """Query words a hit must match: one for short queries, all but one from three words up (#8145)."""
-    return max(1, count - 1) if count >= 3 else 1
-
-
-def _archive_page(raw: bytes) -> tuple[list, int | None]:
-    """Read one bounded page; missing or malformed counts never trigger pagination."""
-    if len(raw) > SEARCH_OUTPUT_LIMIT:
-        raise OversizedResponse("Archive search returned too much data.")
-    try:
-        envelope = json.loads(raw)
-        response = envelope["response"]
-        rows = response["docs"]
-    except (ValueError, KeyError, TypeError, RecursionError):
-        raise LinkError(502, "Archive search returned invalid data.") from None
-    if not isinstance(rows, list):
-        raise LinkError(502, "Archive search returned invalid results.")
-    count = response.get("numFound")
-    count = count if type(count) is int and count >= 0 else None
-    return rows[:ARCHIVE_PAGE_SIZE], count
-
-
-def archive_candidates(raw: bytes, query: str) -> list[dict]:
-    """Only explicit open/public-domain licence claims; popularity is downloads, not seeds."""
-    rows, _ = _archive_page(raw)
-    return _rank_archive_candidates(rows, query)
-
-
-def _rank_archive_candidates(rows: list, query: str, limit: int = ARCHIVE_CANDIDATE_LIMIT) -> list[dict]:
-    phrase = " ".join(re.findall(r"[^\W_]+", query.casefold()))
-    terms = set(phrase.split())
-    found = []
-    seen = set()
-    for row in rows[:ARCHIVE_PAGE_SIZE * ARCHIVE_MAX_PAGES]:
-        if not isinstance(row, dict):
-            continue
-        ident, license_url = row.get("identifier"), row.get("licenseurl")
-        # Advanced Search may represent a single metadata value as an array.
-        if isinstance(license_url, list) and len(license_url) == 1:
-            license_url = license_url[0]
-        if (not isinstance(ident, str) or not _ARCHIVE_ID.fullmatch(ident)
-                or ident in seen or not isinstance(license_url, str)
-                or not _ARCHIVE_LICENSE.fullmatch(license_url)):
-            continue
-        title = _search_label(row.get("title"), 200)
-        if not title:
-            continue
-        title_phrase = " ".join(re.findall(r"[^\W_]+", title.casefold()))
-        creator = _archive_field(row.get("creator"), 160)
-        context = " ".join((creator, _archive_field(row.get("subject")),
-                            _archive_field(row.get("description"), 1024)))
-        title_terms = set(title_phrase.split())
-        context_terms = set(re.findall(r"[^\W_]+", context.casefold()))
-        overlap = find_query.count_matches(terms, title_terms | context_terms)
-        if overlap < _needed_terms(len(terms)):
-            continue
-        title_overlap = find_query.count_matches(terms, title_terms)
-        exact_title_hits = len(terms & title_terms)
-        # Select the best title candidates before spending the bounded torrent
-        # metadata budget. Context-only hits remain useful for artist/subject
-        # searches, but must not displace a matching title or edition.
-        if phrase and title_phrase == phrase:
-            title_rank = 4
-        elif phrase and f" {phrase} " in f" {title_phrase} ":
-            title_rank = 3
-        elif title_overlap == len(terms):
-            title_rank = 2
-        elif title_overlap:
-            title_rank = 1
-        else:
-            title_rank = 0
-        kind = {"movies": "film", "audio": "music", "texts": "book"}.get(_archive_field(row.get("mediatype"), 16), "unknown")
-        downloads = row.get("downloads")
-        downloads = downloads if type(downloads) is int and 0 <= downloads <= 10**12 else 0
-        seen.add(ident)
-        found.append((title_rank, exact_title_hits, title_overlap, overlap, downloads, ident, {
-            "archive_id": ident, "title": title, "license": license_url,
-            "downloads": downloads, "creator": creator, "kind": kind,
-        }))
-    found.sort(key=lambda item: (-item[0], -item[1], -item[2], -item[3], -item[4], item[5]))
-    return [item[6] for item in found[:limit]]
-
-
-def archive_torrent_result(candidate: dict, data: bytes) -> dict:
-    """Derive the exact v1 infohash and reuse the acquisition safety validator."""
-    if len(data) > 2 * 1024**2:
-        raise LinkError(422, "Archive torrent metadata is too large.")
-    try:
-        parser = _Bencode(data)
-        parser.read()
-        if parser.info is None or parser.pos != len(data):
-            raise ValueError("missing info")
-        digest = hashlib.sha1(parser.info).hexdigest()
-    except (ValueError, TypeError, RecursionError, IndexError):
-        raise LinkError(422, "Invalid Archive torrent metadata.") from None
-    media = inspect_torrent(data, digest)
-    return {**candidate, "id": digest, "size": media.size, "source": "Internet Archive",
-            "format": media.relative.suffix[1:].upper(),  # the verified file the worker would take
-            "seeders": None, "seed_provenance": "unknown"}
-
-
-def archive_text_result(candidate: dict, data: bytes) -> dict:
-    """A copy-only book magnet from authenticated public torrent metadata.
-
-    Discovery only: Find can show and copy it, and nothing here authorises a
-    download, extraction or playback action for the document.
-    """
-    if len(data) > 2 * 1024**2:
-        raise LinkError(422, "Archive torrent metadata is too large.")
-    try:
-        parser = _Bencode(data)
-        parser.read()
-        if parser.info is None or parser.pos != len(data):
-            raise ValueError("missing info")
-        digest = hashlib.sha1(parser.info).hexdigest()
-    except (ValueError, TypeError, RecursionError, IndexError):
-        raise LinkError(422, "Invalid Archive torrent metadata.") from None
-    relative, size = inspect_document(data, digest)
-    return {**candidate, "id": digest, "size": size, "source": "Internet Archive books",
-            "format": relative.suffix[1:].upper(), "seeders": None,
-            "seed_provenance": "unknown", "discovery_only": True}
-
-
-_CURL_REASONS = {6: "could not resolve archive.org", 7: "could not connect", 22: "archive.org refused the request",
+_CURL_REASONS = {6: "could not resolve the address", 7: "could not connect", 22: "the server refused the request",
                  35: "TLS handshake failed", 51: "TLS certificate check failed", 52: "empty reply",
                  56: "connection dropped", 60: "TLS certificate check failed", 126: "sandbox launcher cannot run curl",
                  127: "sandbox launcher or curl is missing"}
@@ -945,11 +708,11 @@ def _curl_reason(code: int) -> str:
     return _CURL_REASONS.get(code, f"curl exit {code}")
 
 
-def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
+def _https_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                    deadline: float, *, user_agent: str | None = None, etag: str | None = None,
                    max_seconds: int = 6, redirects: int = 2) -> bytes:
     """Public HTTPS only (fixed or validated by the caller), through the qualified egress sandbox."""
-    with tempfile.TemporaryDirectory(prefix="smoothcast-archive-") as directory:
+    with tempfile.TemporaryDirectory(prefix="smoothcast-fetch-") as directory:
         with tempfile.TemporaryFile(dir=directory) as output:
             seconds = max(1, min(max_seconds, int(deadline - time.monotonic())))
             command = [launcher, curl, "--disable", "--silent", "--show-error",
@@ -971,22 +734,22 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                     if cancelled():
                         raise LinkError(403, guest_messages.ACCESS_REMOVED)
                     if time.monotonic() >= deadline:
-                        raise LinkError(504, "Archive search timed out.")
+                        raise LinkError(504, "The request timed out.")
                     if os.fstat(output.fileno()).st_size > limit:
-                        raise OversizedResponse("Archive response exceeded its size limit.")
+                        raise OversizedResponse("The answer exceeded its size limit.")
                     time.sleep(0.05)
                 if cancelled():
                     raise LinkError(403, guest_messages.ACCESS_REMOVED)
                 if process.returncode == 28:
-                    raise LinkError(504, "Archive search timed out.")
+                    raise LinkError(504, "The request timed out.")
                 if process.returncode == 63:  # --max-filesize
-                    raise OversizedResponse("Archive response exceeded its size limit.")
+                    raise OversizedResponse("The answer exceeded its size limit.")
                 if process.returncode:
-                    raise LinkError(502, f"Archive source unavailable ({_curl_reason(process.returncode)}).")
+                    raise LinkError(502, f"Source unavailable ({_curl_reason(process.returncode)}).")
                 output.seek(0)
                 data = output.read(limit + 1)
                 if len(data) > limit:
-                    raise OversizedResponse("Archive response exceeded its size limit.")
+                    raise OversizedResponse("The answer exceeded its size limit.")
                 return data
             finally:
                 if process.poll() is None:
@@ -998,471 +761,6 @@ def _archive_fetch(launcher: str, curl: str, url: str, limit: int, cancelled,
                     except OSError:
                         pass
                     process.wait(timeout=5)
-
-
-# Curated publisher-authorised films from https://webtorrent.io/free-torrents.
-# Pin the published infohash; never trust a replacement torrent or its trackers.
-_WEBTORRENT_FILMS = (
-    ("Big Buck Bunny", "big-buck-bunny", "dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"),
-    ("Cosmos Laundromat", "cosmos-laundromat", "c9e15763f722f23e98a29decdfae341b98d53056"),
-    ("Sintel", "sintel", "08ada5a7a6183aae1e09d831df6748d566095a10"),
-    ("Tears of Steel", "tears-of-steel", "209c8226b299b308beaf2b9cd3fb49212dbd13ec"),
-)
-
-
-def _publisher_title_matches(text: str, title: str) -> bool:
-    """Match only reviewed titles; spelling relevance never establishes availability."""
-    terms = set(re.findall(r"[^\W_]+", text.casefold()))
-    if not terms:
-        return False
-    return (terms.issubset(set(re.findall(r"[^\W_]+", title.casefold())))
-            or find_query.title_relevance_rank(text, title) > 0
-            or find_query.title_identity_rank(text, title) > 0)
-
-
-def _webtorrent_results(launcher: str, curl: str, text: str, cancelled,
-                        deadline: float) -> list[dict]:
-    results = []
-    failure = None
-    for title, slug, digest in _WEBTORRENT_FILMS:
-        if not _publisher_title_matches(text, title):
-            continue
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if deadline - time.monotonic() < 1:
-            failure = LinkError(504, "Open film metadata search timed out.")
-            break
-        try:
-            raw = _archive_fetch(launcher, curl, f"https://webtorrent.io/torrents/{slug}.torrent",
-                                 2 * 1024**2, cancelled, deadline)
-            media = inspect_torrent(raw, digest)
-        except LinkError as exc:
-            if exc.status not in (413, 422, 502, 503, 504):
-                raise
-            failure = exc
-            continue
-        results.append({"id": digest, "title": title, "size": media.size,
-                        "license": "https://creativecommons.org/licenses/by/3.0/",
-                        "source": "WebTorrent · Blender Foundation", "kind": "film",
-                        "format": media.relative.suffix[1:].upper(),
-                        "seeders": None, "seed_provenance": "unknown"})
-    if cancelled():
-        raise LinkError(403, guest_messages.ACCESS_REMOVED)
-    if not results and failure is not None:
-        raise failure
-    return MagnetSearchResults(results, partial_sources=("webtorrent",) if failure else ())
-
-
-_WEBTORRENT_WARM_LOCK = threading.Lock()
-_WEBTORRENT_WARM_NEXT = 0.0
-_WEBTORRENT_WARM_CURSOR = 0
-_WEBTORRENT_WARM_INTERVAL = 3600.0
-_WEBTORRENT_OBSERVATION_MAX_AGE = 24 * 60 * 60
-
-
-def _warm_reviewed_catalogue(launcher, curl, enabled) -> bool:
-    """Prewarm pinned public publisher identities, not arbitrary search terms.
-
-    One bounded maintenance job, separate from the foreground catalogue lane.
-    No payload acquisition or tracker announcement is performed.
-    """
-    if not enabled() or not _WEBTORRENT_WARM_LOCK.acquire(blocking=False):
-        return False
-    if time.monotonic() < _WEBTORRENT_WARM_NEXT:
-        _WEBTORRENT_WARM_LOCK.release()
-        return False
-
-    def run(scope):
-        global _WEBTORRENT_WARM_NEXT, _WEBTORRENT_WARM_CURSOR
-        _WEBTORRENT_WARM_NEXT = time.monotonic() + _WEBTORRENT_WARM_INTERVAL
-        deadline = time.monotonic() + 16.0
-        films = _WEBTORRENT_FILMS
-        start = _WEBTORRENT_WARM_CURSOR
-        for offset in range(len(films)):
-            if scope.cancelled or not enabled() or time.monotonic() >= deadline:
-                return
-            index = (start + offset) % len(films)
-            title, _slug, digest = films[index]
-            fresh = magnet_catalogue.has_observation(
-                "webtorrent", digest, max_age=_WEBTORRENT_OBSERVATION_MAX_AGE)
-            if fresh is None:
-                return
-            # Resume after the last attempted identity on the next bounded sweep.
-            # A slow or failing early publisher item must not starve later ones.
-            _WEBTORRENT_WARM_CURSOR = (index + 1) % len(films)
-            if fresh:
-                continue
-            try:
-                rows = _webtorrent_results(launcher, curl, title,
-                                           lambda: scope.cancelled or not enabled(), deadline)
-            except (LinkError, OSError):
-                continue
-            if scope.cancelled or not enabled():
-                return
-            verified = [row for row in rows if row.get("id") == digest]
-            if verified and not magnet_catalogue.commit_observations("webtorrent", verified):
-                return
-
-    try:
-        runtime = task_runtime.shared()
-        future = runtime.submit("network_probe", runtime.scope(deadline=20.0), run)
-    except (OSError, RuntimeError):
-        _WEBTORRENT_WARM_LOCK.release()
-        return False
-    if future is None:
-        _WEBTORRENT_WARM_LOCK.release()
-        return False
-    future.add_done_callback(lambda _: _WEBTORRENT_WARM_LOCK.release())
-    return True
-
-
-def _archive_candidate_deadline(deadline: float, remaining: int) -> float:
-    """Give up to three remaining candidates a fair share of source time.
-
-    A slow metadata fetch must not spend all the time reserved for later
-    candidates. Recalculate after each response; fast candidates leave their
-    unused time for the rest. Never extend the original deadline.
-    """
-    now = time.monotonic()
-    return min(deadline, now + max(1.0, (deadline - now) / min(3, remaining)))
-
-
-def _archive_query_params(text: str, *, texts: bool = False, fuzzy: bool = False,
-                          fields: tuple = ("title", "creator", "subject", "description")) -> list[tuple[str, str]]:
-    """The reviewed Advanced Search query; empty when there are no search words.
-
-    Words are exact unless ``fuzzy``, the fallback for when exact finds nothing.
-    """
-    terms = re.findall(r"[^\W_]+", text, re.UNICODE)[:12]
-    if not terms:
-        return []
-    clauses = ["(" + " OR ".join(find_query.archive_clause(field, term) if fuzzy else f'{field}:"{term}"'
-                                 for field in fields) + ")"
-               for term in terms]
-    scope = ('mediatype:texts AND licenseurl:* AND NOT access-restricted-item:true AND NOT collection:loggedin'
-             if texts else 'mediatype:(movies OR audio) AND licenseurl:*')
-    query = f'format:"Archive BitTorrent" AND {scope} AND ' + " AND ".join(clauses)
-    params = [("q", query), ("rows", str(ARCHIVE_PAGE_SIZE)), ("output", "json")]
-    return params + [("fl[]", field) for field in ("identifier", "title", "licenseurl", "downloads",
-                                                   "mediatype", "creator", "subject", "description")]
-
-
-def _archive_search_results(launcher: str, curl: str, text: str, cancelled,
-                            deadline: float) -> list[dict]:
-    if not _archive_query_params(text):
-        return []
-    # Reads stop starting in the last fifth: a partial answer beats the source limit.
-    last_fifth = (deadline - time.monotonic()) / 5
-    rows, partial, failure = magnet_harvest.first_listing(
-        sys.modules[__name__], launcher, curl, text, cancelled, deadline,
-        reserve=ARCHIVE_METADATA_RESERVE, pages=ARCHIVE_MAX_PAGES)
-    results = []
-    seen = set()
-    candidates = _rank_archive_candidates(rows, text)
-    for index, candidate in enumerate(candidates):
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if deadline - time.monotonic() < 1:
-            partial = True
-            break
-        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
-            partial = True
-            break
-        ident = quote(candidate["archive_id"], safe="")
-        url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
-        try:
-            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
-        except OversizedResponse:
-            continue  # this one item is too big to read; the source is healthy
-        except LinkError as exc:
-            if exc.status not in (502, 503, 504):
-                raise
-            if exc.status == 504:
-                partial = True  # listed but slow to read: not an outage, no cooldown
-            else:
-                failure = exc
-            continue
-        try:
-            row = archive_torrent_result(candidate, data)
-        except LinkError as exc:
-            if exc.status not in (413, 422):
-                raise
-            continue
-        if row["id"] not in seen:
-            seen.add(row["id"])
-            results.append(row)
-            if len(results) >= ARCHIVE_RESULT_LIMIT:
-                break
-    if cancelled():
-        raise LinkError(403, guest_messages.ACCESS_REMOVED)
-    if not results and failure is not None:
-        raise failure
-    return MagnetSearchResults(results, partial_sources=("archive",) if partial or failure else ())
-
-
-def _archive_texts_search_results(launcher: str, curl: str, text: str, cancelled,
-                                  deadline: float) -> list[dict]:
-    """Books from the reviewed Archive texts catalogue; copy-only discovery rows.
-
-    Lending-restricted items are excluded before any fetch: the torrent file of
-    a restricted item is private and cannot be read anonymously. Torrent
-    metadata is still authenticated per candidate, and one bounded document is
-    selected; anything else is skipped without failing healthy providers.
-    """
-    if not _archive_query_params(text, texts=True):
-        return []
-    # Reads stop starting in the last fifth: a partial answer beats the source limit.
-    last_fifth = (deadline - time.monotonic()) / 5
-    rows, partial, failure = magnet_harvest.first_listing(
-        sys.modules[__name__], launcher, curl, text, cancelled, deadline,
-        reserve=ARCHIVE_TEXT_METADATA_RESERVE, pages=ARCHIVE_TEXT_MAX_PAGES, texts=True)
-    results = []
-    seen = set()
-    candidates = _rank_archive_candidates(rows, text)[:ARCHIVE_TEXT_CANDIDATE_LIMIT]
-    for index, candidate in enumerate(candidates):
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if deadline - time.monotonic() < 1:
-            partial = True
-            break
-        if index and deadline - time.monotonic() <= last_fifth:  # at least one read is tried
-            partial = True
-            break
-        ident = quote(candidate["archive_id"], safe="")
-        url = f"https://archive.org/download/{ident}/{ident}_archive.torrent"
-        try:
-            candidate_deadline = _archive_candidate_deadline(deadline, len(candidates) - index)
-            data = _archive_fetch(launcher, curl, url, 2 * 1024**2, cancelled, candidate_deadline)
-        except OversizedResponse:
-            continue  # this one item is too big to read; the source is healthy
-        except LinkError as exc:
-            if exc.status not in (502, 503, 504):
-                raise
-            if exc.status == 504:
-                partial = True  # listed but slow to read: not an outage, no cooldown
-            else:
-                failure = exc
-            continue
-        try:
-            row = archive_text_result(candidate, data)
-        except LinkError as exc:
-            if exc.status not in (413, 422):
-                raise
-            continue
-        if row["id"] not in seen:
-            seen.add(row["id"])
-            results.append(row)
-            if len(results) >= ARCHIVE_TEXT_RESULT_LIMIT:
-                break
-    if cancelled():
-        raise LinkError(403, guest_messages.ACCESS_REMOVED)
-    if not results and failure is not None:
-        raise failure
-    return MagnetSearchResults(results, partial_sources=("archive_texts",) if partial or failure else ())
-
-
-def _archive_search_command(launcher: str, curl: str, text: str, cancelled,
-                            registry: magnet_sources.Registry | None = None,
-                            policy: dict | None = None, *, observe=None, cached=None,
-                            on_source=None, adapters=None, result_cap=None,
-                            indexer_registry=None, continuation=False) -> list[dict]:
-    """Search concurrently, optionally reporting bounded rows on the request thread."""
-    _take_search_slot(continuation, cancelled)
-    scope = None
-    futures = {}
-    try:
-        deadline = time.monotonic() + SEARCH_SECONDS
-        policy = magnet_sources.validate_policy(policy) if policy is not None else magnet_sources.DEFAULT_POLICY
-        adapters = {"webtorrent": _webtorrent_results, "archive": _archive_search_results,
-                    "archive_texts": _archive_texts_search_results, **(adapters or {})}
-        cap = result_cap or policy["result_limit"]
-        runtime = task_runtime.shared()
-        scope = runtime.scope(deadline=SEARCH_SECONDS)
-        failures = {}
-        results = {}
-        plan = magnet_provider_defs.search_plan(policy, SEARCH_SECONDS)
-        for provider, budget in plan:
-            search = adapters[provider]
-            if provider == "webtorrent" and not any(
-                    _publisher_title_matches(text, title) for title, _, _ in _WEBTORRENT_FILMS):
-                continue
-            if registry is not None and not registry.ready(provider):
-                failures[provider] = LinkError(503, "A magnet source is temporarily cooling down. Try again shortly.")
-                continue
-            if cancelled():
-                raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            # A worker must finish before the coordinator stops waiting, or the
-            # rows it verified are thrown away as a timeout.
-            limit = min(deadline - SEARCH_SETTLE_SECONDS, time.monotonic() + budget)
-
-            def work(worker_scope, search=search, limit=limit):
-                # Runtime returns results, not exceptions; preserve typed provider
-                # failures for the coordinator without sharing mutable result lists.
-                def stopped():
-                    return worker_scope.revoked or cancelled()
-
-                try:
-                    if stopped():
-                        raise LinkError(403, guest_messages.ACCESS_REMOVED)
-                    if limit - time.monotonic() < 1:
-                        raise LinkError(504, "Magnet search timed out.")
-                    return search(launcher, curl, text, stopped, limit), None
-                except Exception as exc:  # noqa: BLE001 - re-raised or classified by coordinator
-                    return [], exc
-
-            future = runtime.submit("catalogue", scope, work)
-            if future is None:
-                failures[provider] = LinkError(503, "Magnet search worker unavailable.")
-            else:
-                futures[provider] = future
-
-        indexer_snapshot = ()
-        indexer_coverage = None
-        indexer_rows = ()
-        if indexer_registry is not None:
-            try:
-                indexer_snapshot = indexer_registry.active()
-            except (OSError, ValueError):
-                indexer_coverage = "unavailable"
-
-        def indexers_current():
-            try:
-                return (indexer_registry.active() == indexer_snapshot
-                        and magnet_sources.Policy().read() == policy)
-            except (OSError, ValueError):
-                return False
-
-        if indexer_snapshot:
-            indexer_coverage = "unavailable"
-
-            def indexer_work(worker_scope):
-                def stopped():
-                    return worker_scope.cancelled or cancelled() or not indexers_current()
-
-                if stopped():
-                    return torznab_search.ReviewedResult((), False, False)
-                catalogue = magnet_catalogue.Catalogue(
-                    paths.state_dir() / "magnet-catalogue" / "catalogue.sqlite", timeout=0.15)
-                return torznab_search.search_enrolled_catalogues(
-                    text, indexer_registry, indexer_snapshot, catalogue,
-                    magnet_sources.Policy().read, stopped, deadline)
-
-            future = runtime.submit("catalogue", scope, indexer_work)
-            if future is not None:
-                futures["torznab"] = future
-
-        retained_rows = cached(text, policy) if cached is not None else []
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if on_source is not None and retained_rows:
-            on_source("retained", [row.copy() for row in retained_rows[:cap]])
-
-        pending = set(futures.values())
-        while pending and not cancelled() and not scope.revoked:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            done, pending = wait(pending, timeout=min(0.1, remaining), return_when=FIRST_COMPLETED)
-            for provider, future in futures.items():
-                if future not in done:
-                    continue
-                if cancelled() or scope.revoked:
-                    raise LinkError(403, guest_messages.ACCESS_REMOVED)
-                if provider == "torznab":
-                    try:
-                        outcome = None if future.cancelled() else future.result()
-                    except (OSError, ValueError):
-                        outcome = None
-                    if isinstance(outcome, torznab_search.ReviewedResult) and indexers_current():
-                        indexer_rows = outcome.rows
-                        indexer_coverage = ("complete" if outcome.complete else
-                                            "incomplete" if outcome.attempted else "not_checked")
-                        if on_source is not None and indexer_rows:
-                            on_source("torznab", [row.copy() for row in indexer_rows[:cap]])
-                    continue
-                outcome = None if future.cancelled() else future.result()
-                if outcome is None:  # runtime declined expired work before entry
-                    failures[provider] = LinkError(504, "Magnet search timed out.")
-                    continue
-                rows, error = outcome
-                if error is None:
-                    results[provider] = rows
-                    if on_source is not None and rows:
-                        on_source(provider, [row.copy() for row in rows[:cap]])
-                elif isinstance(error, LinkError):
-                    if error.status not in (413, 422, 502, 503, 504):
-                        raise error
-                    failures[provider] = error
-                elif isinstance(error, (OSError, subprocess.TimeoutExpired)):
-                    failures[provider] = LinkError(503, "Magnet source unavailable.")
-                else:
-                    raise error
-
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        for provider, future in futures.items():
-            if future in pending and provider != "torznab":
-                failures[provider] = LinkError(504, "Magnet search timed out.")
-        unique = {}
-        partial_sources = set()
-        failure = None
-        # Stable provider priority, regardless of completion order.
-        for provider, _ in plan:
-            if provider in results:
-                partial_sources.update(getattr(results[provider], "partial_sources", ()))
-                if registry is not None:
-                    registry.record(provider, success=not getattr(results[provider], "refused", False))
-                if observe is not None:
-                    observe(provider, results[provider])
-                for row in results[provider]:
-                    unique.setdefault(row["id"], row)
-            elif provider in failures:
-                failure = failures[provider]
-                if (registry is not None and provider in futures
-                        and failure.status in (502, 503, 504)):
-                    registry.record(provider, success=False)
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if indexer_snapshot and not indexers_current():
-            indexer_rows, indexer_coverage = (), "not_checked"
-        for row in indexer_rows:
-            unique.setdefault(row["id"], row)
-        for row in retained_rows:
-            unique.setdefault(row["id"], row)
-        if cancelled() or scope.revoked:
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if not unique and failure is not None:
-            raise failure
-        answer = MagnetSearchResults(
-            sorted(unique.values(), key=lambda row: find_query.title_order(text, row.get("title")))[:cap],
-            unavailable_sources=failures, partial_sources=partial_sources,
-        )
-        answer.indexer_coverage = indexer_coverage
-        return answer
-    finally:
-        if scope is not None:
-            scope.cancel()
-        # A timed-out query must not admit a replacement until every old
-        # worker has actually stopped. Callbacks also cover queued cancellation.
-        outstanding = list(futures.values())
-        if not outstanding:
-            _release_search_slot()
-        else:
-            release_lock = threading.Lock()
-            remaining_workers = len(outstanding)
-
-            def settled(_future):
-                nonlocal remaining_workers
-                with release_lock:
-                    remaining_workers -= 1
-                    if remaining_workers == 0:
-                        _release_search_slot()
-
-            for future in outstanding:
-                future.cancel()
-                future.add_done_callback(settled)
-
 
 
 def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None) -> float | None:
@@ -1598,7 +896,7 @@ def _title_duration_result(query: tuple, fetch, cancelled, *, film_fallback=None
 def _read_only_isolated(provider) -> bool:
     """True only for a provider that can verify the read-only launcher; any other provider is not isolated."""
     verify = getattr(provider, "_read_only_verified", None)
-    return bool(callable(verify) and verify("curl", getattr(provider, "archive_curl", None)))
+    return bool(callable(verify) and verify("curl", getattr(provider, "search_curl", None)))
 
 
 def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float | None:
@@ -1630,7 +928,7 @@ def catalogue_title_duration(query: tuple, cancelled, *, provider=None) -> float
                 return shared_json(url, cancelled, request_deadline)
             options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
                        if wikidata else {})
-            raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
+            raw = _https_fetch(provider.launcher, provider.search_curl, url,
                                  SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
             return json.loads(raw)
 
@@ -1663,7 +961,7 @@ def catalogue_title_metadata(query: tuple, cancelled, *, provider=None) -> dict 
                 return shared_json(url, cancelled, request_deadline)
             options = ({"user_agent": "SmoothCast/2 (https://github.com/gmanldn/smoothcast)"}
                        if wikidata else {})
-            raw = _archive_fetch(provider.launcher, provider.archive_curl, url,
+            raw = _https_fetch(provider.launcher, provider.search_curl, url,
                                  SEARCH_OUTPUT_LIMIT, cancelled, request_deadline, **options)
             return json.loads(raw)
 
@@ -1716,7 +1014,7 @@ class CommandProvider:
         self.tools = {"youtube": youtube or shutil.which("yt-dlp"),
                       "magnet": shutil.which("aria2c")}
         self.probe = media_tools.find_media_tool("ffprobe")
-        self.archive_curl = shutil.which("curl")
+        self.search_curl = shutil.which("curl")
         self.kinds = frozenset(kinds)
         self._walks: dict[str, SearchWalk] = {}
         self._walk_lock = threading.Lock()
@@ -1732,7 +1030,7 @@ class CommandProvider:
                 required["yt-dlp"] = engine
             elif kind == "magnet":
                 required["aria2c"] = engine
-                required["curl"] = self.archive_curl
+                required["curl"] = self.search_curl
             return (bool(self.launcher) and all(required.values())
                     and link_sandbox_probe.is_verified(self.launcher, required))
         except Exception:  # noqa: BLE001 - an unverifiable sandbox counts as not verified
@@ -1751,7 +1049,7 @@ class CommandProvider:
             requirements = [
                 ("yt-dlp" if kind == "youtube" else "aria2c", self.tools[kind]),
                 ("ffprobe", self.probe),
-                ("curl", self.archive_curl if kind == "magnet" else True),
+                ("curl", self.search_curl if kind == "magnet" else True),
                 ("owner-configured isolation launcher", self.launcher),
                 ("qualified isolation (run smoothcast --link-check --qualify)",
                  not self.launcher or verified),
@@ -1821,12 +1119,12 @@ class CommandProvider:
             except (LinkError, OSError, ValueError):
                 # Extraction can be blocked while public oEmbed still answers.
                 pass
-        if cancelled() or not self._read_only_verified("curl", self.archive_curl):
+        if cancelled() or not self._read_only_verified("curl", self.search_curl):
             return None
         try:
             url = ("https://www.youtube.com/oembed?format=json&url="
                    "https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + video_id)
-            raw = _archive_fetch(self.launcher, str(self.archive_curl), url, 64 * 1024,
+            raw = _https_fetch(self.launcher, str(self.search_curl), url, 64 * 1024,
                                  cancelled, time.monotonic() + 6)
             data = json.loads(raw)
             if (not isinstance(data, dict) or data.get("provider_name") != "YouTube"
@@ -1865,9 +1163,10 @@ class CommandProvider:
         return catalogue_title_duration(query, cancelled, provider=self)
 
     def magnet_search_available(self) -> bool:
-        return self._search_verified("magnet", "curl", self.archive_curl)
+        return self._search_verified("magnet", "curl", self.search_curl)
 
-    def search_magnets(self, value: object, cancelled, on_source=None, more=False) -> list[dict]:
+    def search_magnets(self, value: object, cancelled, on_source=None) -> list[dict]:
+        """Ask the host's Stremio addons (#9462); they are the whole magnet search."""
         if not isinstance(value, str) or not 3 <= len(value.strip()) <= 200:
             raise LinkError(400, "Enter a search of 3 to 200 characters.")
         text = _search_text(value)
@@ -1875,75 +1174,51 @@ class CommandProvider:
             raise LinkError(503, "Magnet discovery is unavailable in this room. Try again later.")
         policy = magnet_sources.Policy().read()
         addons = stremio_addons.Registry().active()
-        streams = any(addon["manifest"]["stream"] for addon in addons)
-        if not any(policy.get(key) for key in magnet_sources.ORIGINS):
-            if not streams:
-                raise LinkError(503, "Magnet catalogues are disabled in host Settings.")
-            return self._addon_only(text, addons, policy, cancelled, on_source)
+        if not any(addon["manifest"]["stream"] for addon in addons):
+            raise LinkError(503, NO_STREAM_ADDON)
         self._refresh_trackers()
-        if more:  # #9183: resume every source past the first answer, uncached
-            return magnet_harvest.run(sys.modules[__name__], self.launcher, str(self.archive_curl), text, cancelled, policy,
-                                      registry=magnet_sources.Registry(), on_source=on_source,
-                                      measure=self._measure_seeds)
+        limit = policy["result_limit"]
         key = (" ".join(re.findall(r"[^\W_]+", text.casefold())), json.dumps(policy, sort_keys=True),
-               *([stremio_addons.signature(addons)] if streams else []))
+               stremio_addons.signature(addons))
         cached = _MAGNET_CACHE.get(key)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
         if cached is not None:
             if on_source is None:
-                self._warm_public_catalogue(policy)
                 return MagnetSearchResults(cached)
-            # An explicit streamed Find is a refresh, not a ten-minute
-            # suppression of live discovery. The cache remains advisory:
-            # the final response is built from the canonical live/retained lane.
-            on_source("retained", cached[:policy["result_limit"]])
-            if cancelled():
-                raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        addon_rows = self._addon_lane(text, addons, cancelled, on_source, policy["result_limit"])
+            # An explicit streamed Find is a refresh: show what is held, then ask again.
+            on_source("retained", cached[:limit])
+        _take_search_slot()
         try:
-            found = _archive_search_command(self.launcher, str(self.archive_curl), text, cancelled,
-                                            registry=magnet_sources.Registry(), policy=policy,
-                                            observe=magnet_catalogue.commit_observations,
-                                            cached=magnet_catalogue.cached_results, on_source=on_source,
-                                            indexer_registry=torznab_enrollment.Registry())
-        except LinkError as exc:
-            if cancelled():
-                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-            if exc.status in (429, 502, 503, 504) and addon_rows()[0]:
-                # The catalogues failed but the host's addons answered: their rows stand alone.
-                return self._addon_answer(MagnetSearchResults(()), addon_rows(), text, policy, None, cancelled)
-            if (on_source is None or not cached or exc.status not in (429, 502, 503, 504)
-                    or magnet_sources.Policy().read() != policy):
-                raise
-            # The streamed retained event was advisory. If the refresh could
-            # not complete, keep that same policy's still-valid observations
-            # even when the durable catalogue has not caught up. Do not renew
-            # the cache TTL or claim a fresh swarm observation.
-            retained = _MAGNET_CACHE.get(key)
-            if cancelled():
-                raise LinkError(403, guest_messages.ACCESS_REMOVED) from exc
-            if not retained:
-                raise
-            return MagnetSearchResults(retained[:policy["result_limit"]],
-                                       unavailable_sources=tuple(name for name in magnet_sources.ORIGINS
-                                                                 if policy.get(name) is True))
+            rows, complete = self._addon_lane(text, addons, cancelled, on_source, limit)()
+        finally:
+            _release_search_slot()
+        if cancelled():
+            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        if not rows and not complete:
+            if cached:   # the refresh failed: what was held is still the best answer
+                return MagnetSearchResults(cached[:limit])
+            raise LinkError(502, "Your addons did not answer. Try again shortly.")
+        found = MagnetSearchResults(rows)
+        found.complete = complete
         self._measure_seeds(found, policy, cancelled)
         if cancelled():
             raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        found = self._addon_answer(found, addon_rows(), text, policy, key, cancelled)
-        self._warm_public_catalogue(policy)
+        found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
+        del found[limit:]
+        # An incomplete answer is never replayed for a query; submit still needs the listed title and size.
+        _MAGNET_CACHE.put(key if complete else ("rows", *key), found)
         return found
 
     def _addon_lane(self, text: str, addons: list[dict], cancelled, on_source, cap: int):
-        """Ask the host's Stremio addons beside the catalogues (#9462).
+        """Ask the host's Stremio addons on their own lane (#9462).
 
         Returns a call that waits for ``(rows, complete)``; it never raises for an
         addon that failed, and it reports its rows to ``on_source`` once.
         """
         if not any(addon["manifest"]["stream"] for addon in addons):
             return lambda: ([], True)
-        launcher, curl = self.launcher, str(self.archive_curl)
+        launcher, curl = self.launcher, str(self.search_curl)
         deadline = time.monotonic() + SEARCH_SECONDS - SEARCH_SETTLE_SECONDS
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=SEARCH_SECONDS)
@@ -1952,7 +1227,7 @@ class CommandProvider:
             return cancelled() or scope.revoked or time.monotonic() >= deadline
 
         def fetch(url: str, limit: int) -> bytes:
-            return _archive_fetch(launcher, curl, url, limit, stopped, deadline, max_seconds=10)
+            return _https_fetch(launcher, curl, url, limit, stopped, deadline, max_seconds=10)
 
         def at_once(jobs):
             futures = [runtime.submit("addons", scope, lambda _scope, job=job: job()) for job in jobs]
@@ -1980,73 +1255,30 @@ class CommandProvider:
 
         return join
 
-    def _addon_answer(self, found, addon, text: str, policy: dict, key, cancelled):
-        """Join addon rows to the catalogue answer, title matches first, and remember them."""
-        rows, complete = addon
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        listed = {row["id"] for row in found}
-        found.extend(row for row in rows if row["id"] not in listed)
-        found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
-        del found[policy["result_limit"]:]
-        if (key is not None and complete and not found.unavailable_sources and not found.partial_sources
-                and found.indexer_coverage in (None, "complete")):
-            _MAGNET_CACHE.put(key, found)
-        elif key is not None:  # never replayed for a query; submit still needs the listed title and size
-            _MAGNET_CACHE.put(("rows", *key), found)
-        else:
-            _MAGNET_CACHE.put(("rows", "addons", text), found)
-        return found
-
-    def _addon_only(self, text: str, addons: list[dict], policy: dict, cancelled, on_source):
-        """Every catalogue is off: the host's addons are the whole magnet search."""
-        _take_search_slot(False, cancelled)
-        try:
-            rows, complete = self._addon_lane(text, addons, cancelled, on_source, policy["result_limit"])()
-        finally:
-            _release_search_slot()
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
-        if not rows and not complete:
-            raise LinkError(502, "Your addons did not answer. Try again shortly.")
-        return self._addon_answer(MagnetSearchResults(()), (rows, complete), text, policy, None, cancelled)
 
     def addon_manifest(self, url: str) -> bytes:
         """Fetch one addon manifest the host is installing, through the qualified curl."""
-        if not self._read_only_verified("curl", self.archive_curl):
+        if not self._read_only_verified("curl", self.search_curl):
             raise OSError("Addons need the qualified search worker and curl on this computer.")
         try:
-            return _archive_fetch(self.launcher, str(self.archive_curl), url, stremio_addons.MAX_MANIFEST_BYTES,
+            return _https_fetch(self.launcher, str(self.search_curl), url, stremio_addons.MAX_MANIFEST_BYTES,
                                   lambda: False, time.monotonic() + 8)
         except LinkError as exc:
             raise LinkError(502, "That addon address did not answer. Check the link and try again.") from exc
 
     def maintain_public_catalogue(self, active):
-        """Room maintenance may refresh reviewed identities without a user query."""
+        """Room maintenance keeps the owner's trackers measured and the daily check fresh."""
         if active() and self.magnet_search_available():
-            self._warm_public_catalogue(magnet_sources.Policy().read(), active=active)
             self._refresh_trackers(active=active)
 
-    def _warm_public_catalogue(self, policy, *, active=lambda: True):
-        if not policy.get("webtorrent") or "magnet" not in getattr(self, "kinds", ()):
-            return
-        launcher, curl = self.launcher, str(self.archive_curl)
-
-        def enabled():
-            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
-                    and self.magnet_search_available()
-                    and magnet_sources.Policy().read().get("webtorrent") is True)
-
-        _warm_reviewed_catalogue(launcher, curl, enabled)
 
     def _measure_seeds(self, rows: list[dict], policy: dict, cancelled) -> None:
         """Scrape each result on the best proven trackers, then sort by measured seeders (stable)."""
         book = tracker_book.Book()
-        ranked = book.ordered(policy["trackers"], limit=6, schemes=("https",)) if book.enabled() \
-            else [u for u in policy["trackers"] if u.startswith("https://")][:6]
+        ranked = book.owner_ranked(policy["trackers"], schemes=("https",))[:6]
         if not ranked or not rows:
             return
-        launcher, curl = self.launcher, str(self.archive_curl)
+        launcher, curl = self.launcher, str(self.search_curl)
 
         runtime = task_runtime.shared()
         scope = runtime.scope(deadline=5.0)
@@ -2060,7 +1292,7 @@ class CommandProvider:
                 def fetch(url: str, limit: int) -> bytes:
                     if stopped():
                         raise LinkError(504, "Seed observation expired.")
-                    return _archive_fetch(launcher, curl, url, limit, stopped,
+                    return _https_fetch(launcher, curl, url, limit, stopped,
                                           # ends before the publish cut: a slow tracker keeps earlier counts
                                           min(deadline - 0.5, time.monotonic() + 3))
 
@@ -2102,29 +1334,13 @@ class CommandProvider:
         rows.sort(key=lambda row: -(row["seeders"] if row.get("seed_provenance") == "observed" else -1))
 
     def _refresh_trackers(self, *, active=lambda: True) -> None:
-        """Re-harvest reviewed feeds without delaying search or room maintenance."""
+        """Start the daily check and re-measure the owner's trackers when due; never waits."""
         self.refresh_daily(active=active)
-        book = tracker_book.Book()
         if not active():
             return
         owner = magnet_sources.Policy().read()["trackers"]
-        if book.owner_due_for_probe(owner, 1):   # re-measured every few hours, managed list on or off
+        if tracker_book.Book().owner_due_for_probe(owner, 1):   # re-measured every few hours
             self.test_trackers(owner, force=False, active=active)
-        if not book.enabled():
-            return
-        launcher, curl = self.launcher, str(self.archive_curl)
-
-        def enabled():
-            return (active() and self.launcher == launcher and str(self.archive_curl) == curl
-                    and book.enabled())
-
-        def fetch(url: str, limit: int, etag: str | None = None) -> bytes:
-            if not enabled():
-                raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(),
-                                  time.monotonic() + 8, etag=etag)
-
-        tracker_book.refresh_in_background(fetch, book, conditional=fetch, active=enabled)
 
     def test_trackers(self, owner, *, force: bool = True, active=lambda: True) -> bool:
         """Measure the owner's own announce trackers in the background (#9559); True when started.
@@ -2132,31 +1348,31 @@ class CommandProvider:
         Uses the same qualified curl and the same harmless scrape as the managed check.
         Nothing is measured when the egress tool is not verified.
         """
-        if not active() or not self._read_only_verified("curl", self.archive_curl):
+        if not active() or not self._read_only_verified("curl", self.search_curl):
             return False
-        launcher, curl = self.launcher, str(self.archive_curl)
+        launcher, curl = self.launcher, str(self.search_curl)
 
         def enabled():
-            return active() and self.launcher == launcher and str(self.archive_curl) == curl
+            return active() and self.launcher == launcher and str(self.search_curl) == curl
 
         def fetch(url: str, limit: int) -> bytes:
             if not enabled():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            return _archive_fetch(launcher, curl, url, limit, lambda: not enabled(), time.monotonic() + 6)
+            return _https_fetch(launcher, curl, url, limit, lambda: not enabled(), time.monotonic() + 6)
 
         return owner_trackers.test_in_background(fetch, owner, force=force, active=enabled)
 
     def refresh_daily(self, *, active=lambda: True) -> None:
         """Start the day's source check through the qualified curl, or not at all."""
-        if not active() or not self._read_only_verified("curl", self.archive_curl):
+        if not active() or not self._read_only_verified("curl", self.search_curl):
             return
-        launcher, curl = self.launcher, str(self.archive_curl)
+        launcher, curl = self.launcher, str(self.search_curl)
 
         def fetch(url: str, limit: int) -> bytes:
             # GitHub and Wikimedia ask for a named agent; the SPARQL query takes about 8 s.
             if not active():
                 raise LinkError(403, guest_messages.ACCESS_REMOVED)
-            return _archive_fetch(launcher, curl, url, limit, lambda: not active(), time.monotonic() + 25,
+            return _https_fetch(launcher, curl, url, limit, lambda: not active(), time.monotonic() + 25,
                                   user_agent="SmoothCast/2 (https://github.com/gmanldn/smoothcast)", max_seconds=20)
 
         find_extras.refresh_in_background(fetch)
@@ -2282,12 +1498,7 @@ class CommandProvider:
             # First download only metadata, authenticate and inspect it.
             policy = magnet_sources.Policy().read()
             book = tracker_book.Book()
-            # A direct magnet may be the first request on a fresh installation.
-            # Use bundled endpoints immediately and refresh only via qualified curl.
-            if book.enabled() and self._read_only_verified("curl", self.archive_curl):
-                self._refresh_trackers()
-            ranked = book.ordered(policy["trackers"]) if book.enabled() else book.owner_ranked(policy["trackers"])
-            book.record_use([u for u in ranked if u not in policy["trackers"]])
+            ranked = book.owner_ranked(policy["trackers"])
             # Trackers the addon listed for this torrent follow the owner's own (#9462).
             hints = stremio_addons.hints_for(source.identity)
             ranked = [*ranked, *(u for u in hints["trackers"] if u not in ranked)]
@@ -2351,7 +1562,6 @@ class CommandProvider:
             self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
                       directory, cancelled, progress, deadline, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
-            book.record_use([u for u in ranked if u not in policy["trackers"]], success=True)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
         stage("verifying")
@@ -2674,10 +1884,10 @@ class LinkJobs:
         available = getattr(self.provider, "magnet_search_available", None)
         return bool(not self._closed and callable(available) and available())
 
-    def search_magnets(self, owner: str, value: object, on_source=None, more=False) -> list[dict]:
+    def search_magnets(self, owner: str, value: object, on_source=None) -> list[dict]:
         search = getattr(self.provider, "search_magnets", None)
         if not self.magnet_search_available() or not callable(search):
-            raise LinkError(503, "Archive search is unavailable in this room.")
+            raise LinkError(503, "Magnet search is unavailable in this room.")
         def cancelled():
             return self._closed or not self.owner_active(owner)
         if cancelled():
@@ -2686,7 +1896,7 @@ class LinkJobs:
             if on_source is not None and not cancelled():
                 on_source(source, rows)
 
-        options = {"more": True} if more else {}
+        options = {}
         if on_source is not None:
             options["on_source"] = report
         results = search(value, cancelled, **options)
@@ -3339,7 +2549,7 @@ def diagnostics_main(argv=None) -> int:
             ("yt-dlp", provider.tools["youtube"], "--version"),
             ("aria2c", provider.tools["magnet"], "--version"),
             ("ffprobe", provider.probe, "-version"),
-            ("curl", provider.archive_curl, "--version")):
+            ("curl", provider.search_curl, "--version")):
         if executable is None:
             tools[name] = "missing"
             continue
@@ -3366,7 +2576,7 @@ def diagnostics_main(argv=None) -> int:
                     ("yt-dlp", provider.tools["youtube"], "--version"),
                     ("aria2c", provider.tools["magnet"], "--version"),
                     ("ffprobe", provider.probe, "-version"),
-                    ("curl", provider.archive_curl, "--version")):
+                    ("curl", provider.search_curl, "--version")):
                 if executable is None:
                     engines[name] = "missing"
                     continue
@@ -3396,7 +2606,7 @@ def diagnostics_main(argv=None) -> int:
                             (("yt-dlp", provider.tools["youtube"]),
                              ("aria2c", provider.tools["magnet"]),
                              ("ffprobe", provider.probe),
-                             ("curl", provider.archive_curl))
+                             ("curl", provider.search_curl))
                             if executable and engines.get(name) == "executable"}
             qualification_saved = link_sandbox_probe.save(
                 provider.launcher, qualification, engine_paths,
