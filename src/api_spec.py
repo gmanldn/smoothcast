@@ -264,6 +264,8 @@ PATHS: dict[str, dict] = {
                                         method_body="SenderRelease", tag="companion")},
     "/nodes": {"get": _op("Fallback list of SmoothCast computers (HTML)", auth=False,
                           content="text/html")},
+    "/donate": {"get": _op("Blank donation holding page (HTML)", auth=False,
+                           content="text/html")},
     "/silence.wav": {"get": _op("One second of silence for lock-screen controls", auth=False,
                                 content="audio/wav")},
     "/mesh/library/generation": {"get": _op("Library epoch, sequence, count, capabilities",
@@ -304,6 +306,7 @@ ROUTE_CAPABILITIES: dict[tuple[str, str], str | None] = {
     ("/silence.wav", "get"): None,
     ("/screen", "get"): None,
     ("/nodes", "get"): None,
+    ("/donate", "get"): None,
     ("/companion", "get"): None,
     ("/companion/smoothcast-companion.zip", "get"): None,
     # Mesh library reads are public and read-only.

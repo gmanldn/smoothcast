@@ -4791,6 +4791,35 @@
         ]
       }
     },
+    "/donate": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Blank donation holding page (HTML)",
+        "tags": [
+          "room"
+        ]
+      }
+    },
     "/mesh/file/{key}": {
       "get": {
         "parameters": [

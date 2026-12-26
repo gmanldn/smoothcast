@@ -129,6 +129,7 @@ ROUTES: tuple[Route, ...] = (
     _get("/api/flows", "flows", throttle="read"),
     _post("/api/survey", "survey_prefs", throttle="mutation", body_schema="SurveyPrefs"),
     _get("/screen", "screen_page", auth=False),
+    _get("/donate", "donate_page", auth=False),
     _get("/share/", "share_download", prefix=True, auth=False),
     # Companion extension (#4241): session cookie checked by portal_sender_http, which
     # also admits a browser-extension Origin; the CSRF token is still required.

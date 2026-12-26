@@ -11,7 +11,7 @@ import portal_routing
 
 _GROUPS = {
     "page": ("page", "nodes_page", "screen_page", "openapi", "silence", "companion_page",
-             "companion_archive"),
+             "companion_archive", "donate_page"),
     "status": ("status", "events", "config", "session", "login", "profile", "launch_tab_release",
                "flows"),
     "search": ("search", "search_stream", "search_magnets", "search_magnets_stream", "search_youtube",
