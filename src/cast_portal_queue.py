@@ -16,7 +16,8 @@ import secrets
 import stat
 
 import settings
-from portal_errors import PortalRequestError
+from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
+import room_store
 import portal_uploads
 from queue_component import QueueComponent
 import queue_duplicate
@@ -675,6 +676,8 @@ class PortalQueueController:
                     "item": w.queue[index], "index": position,
                     "base_revision": revision,
                 })
+                if result.get("reason") in QUEUE_NOT_SAVED:
+                    raise PortalRequestError(503, QUEUE_NOT_SAVED[result["reason"]])
                 if not result["ok"]:
                     code = 409 if result["reason"] == "stale_revision" else 400
                     raise PortalRequestError(code, "Up Next changed; refresh before editing")
@@ -823,7 +826,10 @@ class PortalQueueController:
             kind, args = "remove_many", (paths,)
         service = getattr(w, "_room_service", None)
         submit = service.submit_queue if service is not None else store_for(w).submit
-        events = submit(secrets.token_hex(8), kind, *args, expected_revision=revision)
+        try:
+            events = submit(secrets.token_hex(8), kind, *args, expected_revision=revision)
+        except room_store.JournalWriteError as exc:
+            raise PortalRequestError(503, QUEUE_NOT_SAVED["journal_unavailable"]) from exc
         if not events:
             if w._portal_observe_queue() != revision or operation == "queue_remove":
                 raise PortalRequestError(409, "Up Next changed; refresh before editing")
