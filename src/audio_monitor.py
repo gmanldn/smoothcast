@@ -45,6 +45,9 @@ _STDERR_TAIL_LINES = 20
 # are tiny, so these limits never split a real record in practice.
 _MAX_READ_BYTES = 64 * 1024
 _MAX_PENDING_BYTES = 256 * 1024
+# Only what ``_KEYS`` reads: astats otherwise prints dozens of unused lines per window.
+_ASTATS = ("astats=metadata=1:reset=1:measure_perchannel=Peak_level+RMS_level:"
+           "measure_overall=Peak_level+RMS_level")
 _FRAME = re.compile(r"^frame:\d+\s+pts:-?\d+\s+pts_time:(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?)")
 # astats metadata keys we care about (per-channel index 1=Left, 2=Right).
 _KEYS = {
@@ -94,6 +97,38 @@ class LevelSample:
         return self.out_rms - self.in_rms
 
 
+class _Pipe:
+    """The reading end of a metadata FIFO: nothing is ever stored in the temp dir."""
+
+    def __init__(self, path: pathlib.Path) -> None:
+        os.mkfifo(path, 0o600)
+        # Non-blocking and opened before ffmpeg starts, so neither side waits to open.
+        self._fd: int | None = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+
+    def read(self, size: int) -> str:
+        if self._fd is None:
+            return ""
+        try:
+            return os.read(self._fd, size).decode("ascii", "replace")
+        except OSError:  # nothing written yet, or closed by stop()
+            return ""
+
+    def close(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is not None:
+            os.close(fd)
+
+
+def _open_pipe(path: pathlib.Path) -> _Pipe | None:
+    """A FIFO reader, or None where there are none (Windows): ffmpeg then writes a file."""
+    if not hasattr(os, "mkfifo"):
+        return None
+    try:
+        return _Pipe(path)
+    except OSError:
+        return None
+
+
 class _Reader:
     """Incrementally parse ``ametadata=mode=print`` output into window records.
 
@@ -102,9 +137,9 @@ class _Reader:
     newly written bytes; ``finish`` flushes the final record at EOF.
     """
 
-    def __init__(self, path: pathlib.Path) -> None:
+    def __init__(self, path: pathlib.Path, pipe: _Pipe | None = None) -> None:
         self.path = path
-        self._fh: TextIO | None = None
+        self._fh: TextIO | _Pipe | None = pipe
         self._pending = ""
         self.records: list[dict] = []
         self._current: dict | None = None
@@ -230,6 +265,7 @@ class AudioMonitor:
         in_path = directory / "in.txt"
         out_path = directory / "out.txt"
         ref_path = directory / "ref.txt"
+        pipes: list[_Pipe | None] = []
         try:
             chain_str = ",".join(chain) if chain else "anull"
             # Split the decoded stereo stream: [a] measures the untouched source,
@@ -239,14 +275,14 @@ class AudioMonitor:
             filter_complex = (
                 f"[0:a:{track}]aformat=sample_fmts=fltp:channel_layouts=stereo,"
                 f"asplit={2 if reference is None else 3}[a][b]{'' if reference is None else '[c]'};"
-                f"[a]asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"[a]asetnsamples={_WINDOW},{_ASTATS},"
                 f"ametadata=mode=print:file={_filter_path(in_path)}:direct=1[o1];"
-                f"[b]{chain_str},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                f"[b]{chain_str},asetnsamples={_WINDOW},{_ASTATS},"
                 f"ametadata=mode=print:file={_filter_path(out_path)}:direct=1[o2]"
             )
             if reference is not None:
                 filter_complex += (
-                    f";[c]{','.join(reference) or 'anull'},asetnsamples={_WINDOW},astats=metadata=1:reset=1,"
+                    f";[c]{','.join(reference) or 'anull'},asetnsamples={_WINDOW},{_ASTATS},"
                     f"ametadata=mode=print:file={_filter_path(ref_path)}:direct=1[o3]")
             args = [media_tools.resolve_media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-vn"]
             if self._offset > 0:
@@ -257,6 +293,8 @@ class AudioMonitor:
                 "-map", "[o1]", "-map", "[o2]",
                 *([] if reference is None else ["-map", "[o3]"]), "-f", "null", "-",
             ]
+            pipes = [_open_pipe(path) for path in
+                     (in_path, out_path, *(() if reference is None else (ref_path,)))]
             self._stderr_tail = ""
             self._stderr_file = directory / "err.txt"
             try:
@@ -266,14 +304,18 @@ class AudioMonitor:
                         env=process_identity.tagged_environment("monitor"),
                     )
             except (OSError, ValueError):  # ValueError: a path Popen refuses (embedded NUL)
+                for pipe in filter(None, pipes):
+                    pipe.close()
                 self._cleanup()
                 return
         except BaseException:  # noqa: BLE001 - release the partial monitor then re-raise
+            for pipe in filter(None, pipes):
+                pipe.close()
             self._cleanup()
             raise
-        self._rin = _Reader(in_path)
-        self._rout = _Reader(out_path)
-        self._rref = None if reference is None else _Reader(ref_path)
+        self._rin = _Reader(in_path, pipes[0])
+        self._rout = _Reader(out_path, pipes[1])
+        self._rref = None if reference is None else _Reader(ref_path, pipes[2])
         runtime = task_runtime.shared()
         scope = runtime.scope()
         self._scope = scope
@@ -306,7 +348,8 @@ class AudioMonitor:
                         self._rref.finish()
                     self._pair()
                     return
-                scope.wait(0.05)
+                # A full pipe stalls the decoder: barely pause while data is flowing.
+                scope.wait(0.002 if read_in or read_out or read_ref else 0.05)
         except Exception:  # noqa: BLE001 - the meter is best-effort and must never break playback
             return
 
@@ -408,25 +451,22 @@ class AudioMonitor:
             self._scope.cancel()
             self._scope = None
         proc = self._proc
-        if proc is not None and proc.poll() is None:
+        running = proc is not None and proc.poll() is None
+        if proc is not None and running:
             proc.terminate()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+        for reader in (self._rin, self._rout, self._rref):
+            if reader is not None:
+                reader.close()
+        self._rin = self._rout = self._rref = None
+        if proc is not None and running:
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
         self._proc = None
-        if self._thread is not None:
-            self._thread.join(timeout=1.0)
-            self._thread = None
-        if self._rin is not None:
-            self._rin.close()
-            self._rin = None
-        if self._rout is not None:
-            self._rout.close()
-            self._rout = None
-        if self._rref is not None:
-            self._rref.close()
-            self._rref = None
         self._cleanup()
 
     def stderr_tail(self) -> str:
