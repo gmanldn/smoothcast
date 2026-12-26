@@ -439,6 +439,9 @@ body:has(#dashboard:not([hidden])) .invite{max-width:none}
 .host-setting{display:grid;gap:6px;align-content:start}
 .tracker-manager{display:grid;gap:var(--sc-space-sm);min-width:0;margin-top:var(--sc-space-md)}
 .tracker-heading{display:flex;align-items:baseline;justify-content:space-between;gap:var(--sc-space-sm)}
+#magnetSettingsPanel #addonStatus[data-ok="true"]{color:var(--ok)}
+#magnetSettingsPanel #addonStatus[data-ok="false"]{color:var(--danger)}
+#magnetAddonHint{display:inline-block;margin:var(--sc-space-xs) 0;min-height:44px;align-content:center}
 .tracker-manager textarea{box-sizing:border-box;width:100%;min-width:0;resize:vertical}
 .tracker-manager .tracker-row{display:flex;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);flex-wrap:wrap;padding:var(--sc-space-sm);border:1px solid var(--line);border-radius:var(--sc-radius-md)}
 .tracker-url{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;font-family:ui-monospace,monospace}

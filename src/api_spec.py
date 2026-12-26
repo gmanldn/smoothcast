@@ -505,7 +505,7 @@ SCHEMAS = {
             "find_features": {"type": "object", "maxProperties": 12,
                               "additionalProperties": {"type": "boolean"}},
             "addon": {"type": "object", "additionalProperties": False, "required": ["action", "url"], "properties": {
-                "action": {"type": "string", "enum": ["install", "remove", "switch"]},
+                "action": {"type": "string", "enum": ["install", "remove", "switch", "test"]},
                 "url": {"type": "string", "maxLength": 2048}, "on": {"type": "boolean"}}}}},
     "TmdbKey": {"type": "object", "additionalProperties": False, "required": ["key"], "properties": {
         "key": {"type": "string", "maxLength": 64}}},

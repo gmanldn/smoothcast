@@ -170,10 +170,11 @@ def test_a_stream_becomes_a_find_row_with_private_hints():
     (first, hints), (second, bare) = sa.parse_streams(raw, title, "Example Streams")
     assert first == {"id": A, "title": "Big.Buck.Bunny.2008.1080p.mkv", "kind": "film",
                      "work": "Big Buck Bunny (2008)", "source": "Example Streams", "addon": True,
-                     "size": int(1.5 * 1024**3), "format": "MKV", "seeders": None, "seed_provenance": "provider"}
+                     "size": int(1.5 * 1024**3), "format": "MKV", "seeders": None, "seed_provenance": "provider",
+                     "reported_seeders": 412}   # the addon's own figure, kept apart from a measured count
     assert hints == {"trackers": ("udp://tracker.example.org:1337/announce",), "reported": 412, "file": 3}
     assert (second["id"], second["title"], second["size"], second["seeders"], second["seed_provenance"]) == (
-        B, "BBB 720p", 700, None, "unknown")
+        B, "BBB 720p", 700, None, "unknown") and "reported_seeders" not in second
     assert bare == {"trackers": (), "reported": 0, "file": None}
 
 
@@ -287,3 +288,23 @@ def test_remembered_hints_are_bounded_and_forgotten_when_addons_change(tmp_path)
     assert sa.hints_for(f"{0:040x}")["file"] is None and sa.hints_for(f"{sa.MAX_HINTS + 4:040x}")["file"] == sa.MAX_HINTS + 4
     sa.change({"action": "remove", "url": sa.CINEMETA}, lambda url: b"", registry(tmp_path))
     assert sa.hints_for(f"{sa.MAX_HINTS + 4:040x}")["file"] is None
+
+
+def test_testing_an_addon_reports_plainly_and_refreshes_what_is_kept(tmp_path):
+    reg = installed(tmp_path)
+    grown = json.dumps({**json.loads(STREAM_MANIFEST), "name": "Example Streams", "version": "2.0.0", "catalogs": [
+        {"type": "movie", "id": "all", "extraSupported": ["search"]}]}).encode()
+    result = sa.change({"action": "test", "url": STREAMS}, lambda url: grown, reg)
+    assert result == {"url": STREAMS, "ok": True, "message": "Example Streams answered. It names titles and lists torrents."}
+    kept = next(a for a in reg.read() if a["url"] == STREAMS)
+    assert kept["manifest"]["version"] == "2.0.0" and kept["manifest"]["search"] == [["movie", "all"]] and kept["on"] is True
+
+    def down(url):
+        raise OSError("could not connect")
+
+    failed = sa.change({"action": "test", "url": STREAMS}, down, reg)
+    assert failed["ok"] is False and failed["message"] == "Example Streams did not answer: could not connect"
+    assert sa.change({"action": "test", "url": STREAMS}, lambda url: b"<html>", reg)["ok"] is False
+    assert next(a for a in reg.read() if a["url"] == STREAMS)["manifest"]["version"] == "2.0.0"   # a bad answer changes nothing
+    with pytest.raises(ValueError, match="not installed"):
+        sa.change({"action": "test", "url": "https://other.example.org/manifest.json"}, lambda url: grown, reg)

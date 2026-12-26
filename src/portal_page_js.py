@@ -4584,6 +4584,13 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     pickBar.bar.hidden=!n;pickBar.text.textContent=n+" selected:";
     pickBar.add.disabled=pickBar.cast.disabled=linkCapabilities.magnet===false;
   }
+  // No stream addon is a setup step, not a failed search: the host gets the way there.
+  function addonHint(message){
+    let link=$("magnetAddonHint");
+    const show=typeof lastRoom!=="undefined"&&lastRoom?.can_rename===true&&String(message||"").startsWith("No addon that lists torrents is installed");
+    if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
+    if(link)link.hidden=!show;
+  }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
     let shown=0;
@@ -4644,7 +4651,9 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   };
   function seedText(result){
     const count=seedRank(result);
-    return count>=0?count+" seeds (tracker-reported)":"Seeds not measured";
+    if(count>=0)return count+" seeds (tracker-reported)";
+    // An addon's own figure is not a measurement: shown apart and never ranked as one.
+    return Number.isSafeInteger(result.reported_seeders)&&result.reported_seeders>=0?result.reported_seeders.toLocaleString()+" seeds (reported by addon)":"Seeds not measured";
   }
   function expireSeeds(){
     seedTimer=0;seedTimerAt=Infinity;
@@ -5176,7 +5185,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(placed.length!==order.length||order.some((item,n)=>placed[n]!==item))out.append(...order);
       syncPicks();
       if(hadFocus&&active.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
-      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);
+      magnetIncomplete=Boolean(response.discovery_error||response.incomplete===true);addonHint(response.discovery_error);
       staleNote=coverageNote(response)+(retained?" "+retained+" previous "+(retained===1?"result retained.":"results retained."):"");searchNote="";
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
@@ -5194,6 +5203,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       if(!current())return;
       searchNote="";magnetIncomplete=true;
       const message=err.message||"Magnet search unavailable.";
+      addonHint(message);
       const haveProgress=Boolean(progressBox&&progressRows.size);
       if(haveProgress)progressBox.hidden=false;
       // Kept rows from the last good search must not pass for fresh counts (#2070).

@@ -28,18 +28,21 @@ function paintAddons(data){
     const remove=document.createElement("button");remove.type="button";remove.className="tiny secondary";remove.textContent="Remove";
     remove.title="Why use it: stop using this addon and forget its install link.";
     remove.addEventListener("click",()=>changeAddon({action:"remove",url:addon.url},addon.name+" removed."));
-    row.append(on,name,what,remove);list.append(row);
+    const test=document.createElement("button");test.type="button";test.className="tiny secondary";test.textContent="Test";
+    test.title="Why use it: check that this addon answers right now.";test.setAttribute("aria-label","Test "+addon.name);
+    test.addEventListener("click",()=>changeAddon({action:"test",url:addon.url},""));
+    row.append(on,name,what,test,remove);list.append(row);
   }
   if(!data.addons.some(a=>a.on&&a.streams)&&!$("addonStatus").textContent)$("addonStatus").textContent="No addon that lists torrents is installed yet, so Find has no addon results.";
 }
 async function changeAddon(change,done){
   if(addonBusy||!csrf||stalePage||lastRoom?.can_rename!==true)return;
   addonBusy=true;const session=csrf,status=$("addonStatus");$("addonAdd").disabled=true;
-  status.textContent=change.action==="install"?"Reading the addon\u2026":"Saving\u2026";
+  status.textContent=change.action==="install"?"Reading the addon\u2026":change.action==="test"?"Asking the addon\u2026":"Saving\u2026";
   try{
     const data=await post("/api/settings/magnets",{addon:change});
     if(session!==csrf)return;
-    status.textContent=done;paintAddons(data.addons);
+    status.textContent=data.addon_test?data.addon_test.message:done;status.dataset.ok=data.addon_test?String(data.addon_test.ok):"";paintAddons(data.addons);
     if(change.action==="install")$("addonUrl").value="";
   }catch(error){if(session===csrf){paintAddons(addonShown);status.textContent=error.message||"Could not change the addon list."}}
   finally{addonBusy=false;$("addonAdd").disabled=false}

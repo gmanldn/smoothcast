@@ -359,7 +359,8 @@
                 "enum": [
                   "install",
                   "remove",
-                  "switch"
+                  "switch",
+                  "test"
                 ],
                 "type": "string"
               },
