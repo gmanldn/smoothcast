@@ -69,7 +69,7 @@ def test_settings_pane_carries_the_quiet_link():
 
 def test_catalogue_is_offline_complete_and_well_formed():
     catalogue = questions._load_local_question_catalog()
-    assert len(catalogue) == 441 and len(questions._quiz_category_names()) == 18
+    assert len(catalogue) == 1233 and len(questions._quiz_category_names()) == 30
     for item in catalogue:
         assert item["question"].strip() and item["answer"].strip() and item["category"].strip()
         assert item["difficulty"] in {"easy", "medium", "hard"} and len(item["incorrect_answers"]) >= 1
@@ -339,7 +339,7 @@ def test_live_sources_can_be_switched_off_and_the_choice_is_kept(rig, tmp_path, 
     bank = _bank(tmp_path)
     superquiz_bank.install(bank)
     status = call(rig, "GET", "/api/sources")[1]
-    assert status["online"] is True and status["bank_size"] == 6 and status["catalogue_size"] == 441
+    assert status["online"] is True and status["bank_size"] == 6 and status["catalogue_size"] == 1233
     assert "Science" in status["topics"] and len(status["sources"]) == len(providers.LANES)
     assert call(rig, "POST", "/api/sources", {"online": "no"})[0] == 400
     off = call(rig, "POST", "/api/sources", {"online": False})[1]

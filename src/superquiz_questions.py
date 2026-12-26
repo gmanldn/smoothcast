@@ -303,9 +303,37 @@ def _avoid_previous_opening(questions, previous, alternatives):
             return [question, *questions[1:]]
     return questions
 
+def _specialist_names() -> list[str]:
+    """Catalogue categories the public sources have no topic for, in authored order (#9862)."""
+    return list(dict.fromkeys(str(q["category"]) for q in superquiz_catalogue.QUESTIONS
+                              if q["category"] not in superquiz_providers.TOPICS))
+
+
 def _topic(category: Optional[str]) -> Optional[str]:
     name = str(category or "").strip()
-    return superquiz_providers.topic_for(name, default=name) if name else None
+    if not name:
+        return None
+    # A specialist subject keeps its own name: word matching would file "Classical Music" under Music.
+    for specialist in _specialist_names():
+        if name.casefold() == specialist.casefold():
+            return specialist
+    return superquiz_providers.topic_for(name, default=name)
+
+
+def _request_refill(category: Optional[str]) -> None:
+    """Top up for next time; a specialist subject no source offers asks for a general mix."""
+    topic = _topic(category)
+    superquiz_bank.shared().request_refill(None if topic in _specialist_names() else topic)
+
+
+def availability(category: Optional[str] = None) -> dict[str, int]:
+    """Unique playable questions per difficulty right now: the live bank plus the catalogue."""
+    counts = {"easy": 0, "medium": 0, "hard": 0}
+    for question in _randomize_unique_questions(_pool(category, set()), 10**9):
+        level = str(question["difficulty"]).casefold()
+        if level in counts:
+            counts[level] += 1
+    return counts
 
 
 def _pool(category: Optional[str], excluded: set[tuple[str, str, str]]) -> list[dict[str, object]]:
@@ -331,7 +359,7 @@ def gather_questions(category: Optional[str], count: int,
         gathered.extend(_randomize_unique_questions(
             _pool(category, set()), count - len(gathered),
             excluded_signatures={_question_signature(q) for q in gathered}))
-    superquiz_bank.shared().request_refill(_topic(category))
+    _request_refill(category)
     return gathered
 
 
@@ -350,7 +378,7 @@ def get_questions(category: Optional[str], count: int, *,
             pool = [q for q in pool if _difficulty_matches(difficulty, q)]
     if excluded_openings:
         pool = [q for q in pool if _opening_key(q["question"]) not in excluded_openings]
-    superquiz_bank.shared().request_refill(_topic(category))
+    _request_refill(category)
     return _randomize_unique_questions(pool, count, excluded_signatures=excluded)
 
 
@@ -361,4 +389,4 @@ def catalogue_size() -> int:
 def topic_names() -> list[str]:
     """Topics with something to play, in the game's own order."""
     have = set(_quiz_category_names()) | set(superquiz_bank.shared().topics())
-    return [name for name in superquiz_providers.TOPICS if name in have]
+    return [name for name in superquiz_providers.TOPICS if name in have] + _specialist_names()

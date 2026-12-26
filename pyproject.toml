@@ -804,6 +804,8 @@ py-modules = [
     "superquiz_providers",
     "superquiz_questions",
     "superquiz_rooms",
+    "superquiz_specialist",
+    "superquiz_specialist_humanities",
     "superquiz_tv_page",
     "superquiz_tv_script",
     "supervisor",

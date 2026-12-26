@@ -1,8 +1,12 @@
-"""Packaged offline question catalogue for SuperQuiz (#9442): 441 curated questions in 18 categories.
+"""Packaged offline question catalogue for SuperQuiz (#9442): curated questions.
+
+The specialist categories (#9862) are appended from ``superquiz_specialist``, after the Daily snapshot.
 
 Ported from the owner's actifix ``superquiz`` module 1.3.6 (GPL-3.0-or-later). Data only.
 """
 from __future__ import annotations
+
+import superquiz_specialist
 
 QUESTIONS: list[dict[str, object]] = [
     {"question": "What is the capital of France?", "answer": "Paris", "incorrect_answers": ["London", "Berlin", "Madrid"], "category": "Geography", "difficulty": "easy"},
@@ -454,3 +458,5 @@ QUESTIONS.extend([
     {"question":"What is the principal function of a diode in a basic circuit?","answer":"Conduct mainly in one direction","incorrect_answers":["Store mechanical energy","Increase AC frequency","Measure temperature directly"],"category":"Engineering","difficulty":"medium","explanation":"An ideal diode conducts forward current and blocks reverse current."},
     {"question":"Which mechanism uses meshing toothed wheels to change rotational speed and torque?","answer":"Gear train","incorrect_answers":["Heat sink","Flywheel only","Spring balance"],"category":"Engineering","difficulty":"easy","explanation":"The ratio depends on gear tooth counts."},
 ])
+
+QUESTIONS.extend(superquiz_specialist.QUESTIONS)
