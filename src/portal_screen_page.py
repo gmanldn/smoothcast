@@ -312,7 +312,7 @@ function apply(o){
   else if(o.kind==="board"&&typeof o.url==="string"&&o.url.startsWith("/superquiz/tv?")){
     // Show the SuperQuiz board. An order is followed once, so coming back here does not bounce.
     const mark=screenId+":"+o.seq;
-    if(safe(()=>sessionStorage.getItem("sc_board_order"))!==mark){safe(()=>sessionStorage.setItem("sc_board_order",mark));report(true,o.seq);setTimeout(()=>location.assign(o.url),200);return}
+    if(safe(()=>sessionStorage.getItem("sc_board_order"))!==mark){safe(()=>sessionStorage.setItem("sc_board_order",mark));safe(()=>sessionStorage.setItem("sc_board_resume",$("slateName").textContent));report(true,o.seq);setTimeout(()=>location.assign(o.url),200);return}
   }
   report(true,o.seq)}
 const RECOVERY_ERROR="Playback stalled on this screen. Stop and start again.";
@@ -489,6 +489,16 @@ $("startButton").addEventListener("click",begin);
 $("loginForm").addEventListener("submit",login);
 window.addEventListener("pagehide",()=>{if(screenId&&csrf)safe(()=>fetch(`/api/screens/${screenId}`,{method:"DELETE",credentials:"same-origin",keepalive:true,headers:{"X-CSRF-Token":csrf}}))});
 $("name").value=store.get("sc_screen_name");show("loginView");
+// Coming back from the SuperQuiz board: the room session is still good, so no PIN again.
+async function resumeFromBoard(){
+  const name=safe(()=>sessionStorage.getItem("sc_board_resume"));
+  if(!name)return;
+  const done=()=>safe(()=>sessionStorage.removeItem("sc_board_resume"));
+  try{const d=await requestJSON("/api/session",{credentials:"same-origin",cache:"no-store"});
+    if(!d.csrf||joining||started)return;csrf=d.csrf;done();await enter(name);await begin()}
+  catch(err){if(err.status===401)done()}
+}
+resumeFromBoard();
 // #9594: screen-local timed lyrics. Never upload, fetch or guess vocal timing.
 function parseKaraokeLrc(text){
   if(typeof text!=="string"||text.length>524288)return [];
