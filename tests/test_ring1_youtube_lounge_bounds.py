@@ -3,8 +3,8 @@ import threading
 
 import pytest
 import requests
-from pychromecast.controllers import youtube as lounge
 
+import native_youtube
 import youtube_captions
 
 SECRET = "https://www.youtube.com/api/lounge/bc/bind?SID=sid-secret&gsessionid=g-secret"
@@ -78,7 +78,7 @@ def test_only_one_autoplay_sender_runs_and_the_newest_tv_is_sent_next():
 
 
 def test_every_lounge_post_has_a_timeout(monkeypatch):
-    """PyChromecast's session supplies it; casttube's own would not."""
+    """The player's controller supplies it on 13 and 14; casttube's own session would not."""
     timeouts = []
 
     def post(_url, **kwargs):
@@ -86,7 +86,7 @@ def test_every_lounge_post_has_a_timeout(monkeypatch):
         raise requests.Timeout()
 
     monkeypatch.setattr(requests, "post", post)
-    controller = lounge.YouTubeController(timeout=youtube_captions.CAPTION_WAIT)
+    controller = native_youtube.youtube_controller(youtube_captions.CAPTION_WAIT)
     monkeypatch.setattr(controller, "update_screen_id", lambda: setattr(controller, "_screen_id", "s"))
     controller.start_session_if_none()
     for call in (controller._session._start_session,
