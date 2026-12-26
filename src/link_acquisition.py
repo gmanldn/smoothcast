@@ -2533,7 +2533,7 @@ class LinkJobs:
 def peer_engine_preflight(provider) -> str:
     """Missing native engines must not replace a working HTTP-only launcher."""
     required = {"aria2c": provider.tools.get("magnet"),
-                "curl": provider.archive_curl, "ffprobe": provider.probe}
+                "curl": provider.search_curl, "ffprobe": provider.probe}
     missing = [name for name, path in required.items() if not path]
     if not missing:
         return ""
