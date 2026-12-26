@@ -20,6 +20,7 @@ import paths
 import task_runtime
 import tracker_probe
 from store import Store
+from tracker_store import TrackerStore
 
 MAX_BOOK = 100            # trackers kept at all times
 MAX_ACTIVE = 40           # managed trackers top a worker up to this many; each learns the infohash and IP
@@ -28,6 +29,7 @@ OWNER_PROBE_EVERY = 6 * 3600
 MAX_LIST_BYTES = 256 * 1024
 MAX_HELD_URLS = 300       # longer lists are refetched whole rather than held for revalidation
 _ETAG = re.compile(r'(?:W/)?"[\x21\x23-\x7e]{0,128}"\Z')
+BLACKLIST_URL = "https://raw.githubusercontent.com/ngosang/trackerslist/master/blacklist.txt"
 REFRESH_SECONDS = 24 * 3600
 RETRY_SECONDS = 3600      # after a failed refresh
 STALE_SECONDS = 14 * 86400
@@ -228,15 +230,32 @@ class Book:
     """Persisted tracker ranking. Advisory: it never relaxes ``canonical``."""
 
     def __init__(self, path: Path | None = None, *, clock=time.time):
-        self.store = Store(path if path is not None else paths.state_dir() / "magnet-trackers.json")
+        if path is None:
+            root = paths.state_dir()
+            self.store = TrackerStore(root / "magnet-trackers.sqlite3", root / "magnet-trackers.json")
+        elif Path(path).suffix == ".sqlite3":
+            self.store = TrackerStore(Path(path), Path(path).with_suffix(".json"))
+        else:
+            self.store = Store(path)  # compatibility for explicit legacy paths
         self.clock = clock
 
     # -- reads ---------------------------------------------------------
     def _rows(self, data: dict) -> dict[str, dict]:
         rows = data.get("trackers")
         rows = rows if isinstance(rows, dict) else {}
+        blocked = self.blocked(data)
         return {u: _without_unmeasurable(u, _entry(v)) for u, v in rows.items()
-                if isinstance(u, str) and canonical(u) == u}
+                if isinstance(u, str) and canonical(u) == u and u not in blocked}
+
+    def blocked(self, data=None) -> frozenset[str]:
+        rows = (self.store.read() if data is None else data).get("blacklist", [])
+        return frozenset(u for u in rows if canonical(u) == u and isinstance(u, str)) if isinstance(rows, list) else frozenset()
+
+    def blacklist_due(self) -> bool:
+        data = self.store.read()
+        attempt, success = _num(data.get("blacklist_attempt")), _num(data.get("blacklist_success"))
+        now = self.clock()
+        return not attempt or now < attempt or now - attempt >= (RETRY_SECONDS if attempt > success else REFRESH_SECONDS)
 
     def enabled(self) -> bool:
         return self.store.read().get("enabled", True) is True
@@ -293,9 +312,11 @@ class Book:
 
     def owner_ranked(self, owner, *, schemes=("http", "https", "udp")) -> list[str]:
         """The owner's trackers in order of use: best measured first, saved order for ties."""
-        urls = owner_list(owner, schemes)
+        data = self.store.read()
+        blocked = self.blocked(data)
+        urls = [u for u in owner_list(owner, schemes) if u not in blocked]
         now = self.clock()
-        rows = self._owner_rows(self.store.read(), urls)
+        rows = self._owner_rows(data, urls)
         return sorted(urls, key=lambda url: -owner_score(rows[url], now))   # sorted() is stable
 
     def ordered(self, owner: list[str] | tuple[str, ...] = (), *, limit: int | None = None,
@@ -420,10 +441,19 @@ class Book:
 
         def update(data):
             rows = self._rows(data)
+            blocked = self.blocked(data)
             for name, urls in lists.items():
                 if name not in SOURCES:
                     continue
-                for url in urls[:2000]:
+                fresh = {u for u in urls[:2000] if isinstance(u, str) and canonical(u) == u and u not in blocked}
+                # Successful replacement withdraws that feed's old observations immediately.
+                if attempted is not None:
+                    for url, row in list(rows.items()):
+                        if name in row["sources"] and url not in fresh:
+                            del row["sources"][name]
+                            if not row["sources"]:
+                                del rows[url]
+                for url in fresh:
                     row = rows.setdefault(url, _entry(None))
                     row["first_seen"] = row["first_seen"] or now
                     row["last_seen"] = now
@@ -509,7 +539,8 @@ class Book:
 
         ``before`` asks instead for every one not checked since that time.
         """
-        urls = [url for url in owner_list(owner) if measurable(url)]
+        blocked = self.blocked()
+        urls = [url for url in owner_list(owner) if measurable(url) and url not in blocked]
         now = self.clock()
         kept = self.store.read().get("owner")
         kept = kept if isinstance(kept, dict) else {}
@@ -566,6 +597,7 @@ class Book:
         return {"enabled": data.get("enabled", True) is True, "count": len(ranked), "lists": lists,
                 "capacity": MAX_BOOK, "active_limit": MAX_ACTIVE,
                 "last_refresh": _num(data.get("last_success")),
+                "blacklist_count": len(self.blocked(data)), "blacklist_last_refresh": _num(data.get("blacklist_success")),
                 "top": [{"url": u, "score": s} for u, s in ranked[:10]],
                 "returning": sum(health(rows[u], now) == "returning" for u, _ in ranked if u in rows),
                 "entries": [{"url": u, "score": s, "ready": self.ready(rows[u], now),
@@ -625,14 +657,59 @@ def refresh(fetch, book: Book | None = None, *, sources=None, conditional=None,
     return book.ingest(lists, attempted=selected, held=keep)
 
 
+def refresh_blacklist(fetch, book: Book, *, conditional=None, cancelled=lambda: False) -> bool:
+    """Refresh upstream exclusions independently; retain last-good exclusions on failure."""
+    if cancelled():
+        return False
+    try:
+        if conditional:
+            raw, status, _ = read_reply(conditional(BLACKLIST_URL, MAX_LIST_BYTES, ""))
+            if status != b"200":
+                raise ValueError("Blacklist response status")
+        else:
+            raw = fetch(BLACKLIST_URL, MAX_LIST_BYTES)
+        if not isinstance(raw, bytes) or len(raw) > MAX_LIST_BYTES:
+            raise ValueError("Blacklist size")
+        lines = raw.decode("utf-8").splitlines()
+        if len(lines) > 5000:
+            raise ValueError("Blacklist line cap")
+        urls = set()
+        for line in lines:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            token = line.split()[0]  # upstream attaches reason comments after the URL
+            if not token.startswith(("http://", "https://", "udp://", "ws://", "wss://")):
+                raise ValueError("Malformed blacklist")
+            value = canonical(token)
+            if value:
+                urls.add(value)
+        if not urls:
+            raise ValueError("Empty blacklist")
+    except Exception:  # noqa: BLE001 - preserve the last good exclusions
+        if not cancelled():
+            book.store.update(lambda data: data.__setitem__("blacklist_attempt", book.clock()))
+        return False
+    if cancelled():
+        return False
+
+    def publish(data):
+        data["blacklist"] = sorted(urls)
+        data["blacklist_attempt"] = data["blacklist_success"] = book.clock()
+        if "trackers" in data:
+            data["trackers"] = book._rows(data)
+
+    return book.store.update(publish)
+
+
 _REFRESH_LOCK = threading.Lock()
 
 
 def refresh_in_background(fetch, book: Book | None = None, *, conditional=None,
-                          active=lambda: True) -> bool:
+                          active=lambda: True, blacklist=False) -> bool:
     """Schedule one due refresh; release admission even if work never starts."""
     book = book or Book()
-    if (not active() or not book.enabled() or not (book.due() or book.due_for_probe(1))
+    if (not active() or not book.enabled() or not (book.due() or book.due_for_probe(1) or (blacklist and book.blacklist_due()))
             or not _REFRESH_LOCK.acquire(blocking=False)):
         return False
 
@@ -642,8 +719,10 @@ def refresh_in_background(fetch, book: Book | None = None, *, conditional=None,
 
         if cancelled():
             return
+        if blacklist and book.blacklist_due():
+            refresh_blacklist(fetch, book, conditional=conditional, cancelled=cancelled)
         due = book.due_sources()
-        if due:
+        if due and not cancelled():
             refresh(fetch, book, sources=due, conditional=conditional, cancelled=cancelled)
         if not cancelled():
             import tracker_probe  # late: it imports this module
