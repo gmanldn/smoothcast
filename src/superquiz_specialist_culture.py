@@ -266,7 +266,7 @@ Who wrote The Singing Detective?|Dennis Potter|Alan Bleasdale|Jack Rosenthal|Ala
 Who wrote the drama Boys from the Blackstuff?|Alan Bleasdale|Dennis Potter|Jimmy McGovern|Willy Russell
 Which 1966 BBC television play by Ken Loach highlighted homelessness?|Cathy Come Home|Up the Junction|The War Game|Kes
 Who created the American anthology series The Twilight Zone?|Rod Serling|Gene Roddenberry|Ray Bradbury|Leslie Stevens
-Which channel, launched in 1982, commissions programmes rather than making them in-house?|Channel 4|BBC Two|ITV|Channel 5
+Which British public channel was set up to commission its programmes rather than make them itself?|Channel 4|BBC Two|ITV|Channel 5
 Which pair created Fawlty Towers?|John Cleese and Connie Booth|Galton and Simpson|Croft and Perry|Clement and La Frenais
 Which writing pair created Steptoe and Son?|Galton and Simpson|Clement and La Frenais|Croft and Perry|Esmonde and Larbey
 Who composed the original Doctor Who theme realised by Delia Derbyshire?|Ron Grainer|Dudley Simpson|Barry Gray|Laurie Johnson
