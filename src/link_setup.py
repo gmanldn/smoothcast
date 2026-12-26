@@ -16,19 +16,6 @@ import link_provision
 _LOCK = threading.Lock()
 
 
-def peer_engine_preflight(provider) -> str:
-    """Missing native engines must not replace a working HTTP-only launcher."""
-    required = {"aria2c": provider.tools.get("magnet"),
-                "curl": provider.archive_curl, "ffprobe": provider.probe}
-    missing = [name for name, path in required.items() if not path]
-    if not missing:
-        return ""
-    packages = {"aria2c": "aria2", "curl": "curl", "ffprobe": "ffmpeg"}
-    return ("BitTorrent setup needs: " + ", ".join(missing)
-            + ". Install native packages " + ", ".join(packages[name] for name in missing)
-            + " on the SmoothCast host, then retry. Existing isolation is unchanged.")
-
-
 def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bool, str]:
     """Only trust tools that actually execute through the isolated launcher."""
     import link_sandbox_probe as probe
@@ -114,7 +101,7 @@ def setup_and_qualify(*, peer=None) -> tuple[bool, str]:
         return False, "Custom isolation launcher configured; qualify its BitTorrent worker separately."
     with _LOCK:
         if peer is True:
-            missing = peer_engine_preflight(link_acquisition.CommandProvider())
+            missing = link_acquisition.peer_engine_preflight(link_acquisition.CommandProvider())
             if missing:
                 return False, missing
         ok, message = link_provision.install(peer=True) if peer is True else link_provision.install()
