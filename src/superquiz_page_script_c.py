@@ -7,8 +7,8 @@ from __future__ import annotations
 PART = r"""}
 
 function hostSheet() {
-  const saved = Object.assign({topic: "", count: 10, clock: 20, read: 5, listed: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
-  if (!(sources.topics || []).includes(saved.topic)) saved.topic = "";
+  const saved = Object.assign({count: 10, clock: 20, read: 5, listed: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
+  const picker = topicPicker(saved);
   const styles = h("div", {class: "chips", role: "group", "aria-label": "Answer styles"}, STYLES.map(([value, text]) =>
     h("button", {class: "chip", type: "button", "aria-pressed": String(saved.styles.includes(value)), text, onclick: (event) => {
       const on = !saved.styles.includes(value);
@@ -19,13 +19,13 @@ function hostSheet() {
   const go = h("button", {class: "btn primary wide", type: "button", text: "Open the room", onclick: async () => {
     store.set("partySetup", saved); go.disabled = true; go.textContent = "Opening…";
     try {
-      const room = await api("POST", "/rooms", {count: saved.count, host_name: profile.name, category: saved.topic || null, reveal_seconds: saved.read,
+      const room = await api("POST", "/rooms", {count: saved.count, host_name: profile.name, categories: saved.topics, reveal_seconds: saved.read,
         listed: saved.listed, formats: saved.styles, timer_seconds: saved.clock});
       closeSheet(); enterRoom({code: room.code, playerId: room.host_player_id, hostToken: room.host_token});
     } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
   }});
   sheet("Host a room",
-    chipGroup("Topic", topicOptions(), saved.topic, (value) => { saved.topic = value; }),
+    picker,
     chipGroup("Questions", PARTY_LENGTHS, saved.count, (value) => { saved.count = Number(value); }),
     chipGroup("Clock per question", PARTY_CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
     h("div", {class: "field"}, h("span", {text: "Answer styles"}), styles),

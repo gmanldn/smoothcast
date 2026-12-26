@@ -794,6 +794,7 @@ py-modules = [
     "superquiz_catalogue",
     "superquiz_daily",
     "superquiz_fetch",
+    "superquiz_mix",
     "superquiz_name",
     "superquiz_page",
     "superquiz_page_markup",
