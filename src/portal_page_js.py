@@ -3137,7 +3137,7 @@ function renderSmartSubtitles(state){
     view.available?"Caption controls for the current cast. Some changes may restart the stream.":
     "This playback does not currently expose editable captions. Local subtitle controls are independent.";
   // Every accepted command rotates the session (#9467): the dialog follows its own, no other.
-  const ours=dialog.commandPending||view.session===subtitleSession||(view.session&&view.session===dialog.commandFrom);
+  const ours=dialog.commandPending||view.session===subtitleSession||dialog.commandFrom?.has(view.session);
   if(dialog.open&&(!view.active||!ours))dialog.close();
 }
 $("subtitlesOpen").addEventListener("click",()=>{
@@ -3159,11 +3159,13 @@ async function changeSubtitles(action,payload){
     feedback.textContent="Captions "+(payload.value?"on":"off")+" will be sent next.";
     return;
   }
-  if(!state||!csrf||stalePage||!subtitleSession||state.session_id!==subtitleSession||
+  // The room status can lag our last accepted command: send from its receipt, never drop the press.
+  const behind=Boolean(state)&&state.session_id!==subtitleSession&&Boolean(dialog.commandFrom?.has(state.session_id));
+  if(!state||!csrf||stalePage||!subtitleSession||(state.session_id!==subtitleSession&&!behind)||
       !smartSubtitleState(state).available)return;
   subtitlePending=dialog.commandPending=true;
   captionsNext=null;
-  let session=state.session_id,revision=state.revision;
+  let session=subtitleSession,revision=behind?dialog.commandRevision:state.revision;
   const shown=()=>[state.session_id,session,subtitleSession].includes(shortcutState?.session_id);
   try{
     for(;;){
@@ -3174,9 +3176,9 @@ async function changeSubtitles(action,payload){
           expected_session_id:session,expected_revision:revision
         });
         if(subtitleSession!==session)return;
-        dialog.commandFrom=session;
+        (dialog.commandFrom||=new Set()).add(session);
         subtitleSession=response.session_id||session;
-        revision=response.revision??revision;
+        revision=dialog.commandRevision=response.revision??revision;
         if(shown())feedback.textContent=response.message||"Subtitle command accepted.";
       }catch(err){
         if(shown()&&subtitleSession===session)feedback.textContent=err.message;
