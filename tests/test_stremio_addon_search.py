@@ -1,4 +1,4 @@
-"""#9462: the host's Stremio addons answer magnet searches beside, or instead of, the catalogues."""
+"""#9462: the host's Stremio addons are the magnet search."""
 import hashlib
 import json
 
@@ -32,110 +32,145 @@ def provider(monkeypatch, tmp_path):
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
     monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda self, rows, policy, cancelled: None)
-    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy, **kw: None)
     asked = []
 
     def fetch(launcher, curl, url, limit, cancelled, deadline, **kwargs):
         asked.append(url)
         return _answers(url)
 
-    monkeypatch.setattr(la, "_archive_fetch", fetch)
+    monkeypatch.setattr(la, "_https_fetch", fetch)
     sa.forget_hints()
     one = object.__new__(la.CommandProvider)
-    one.launcher, one.archive_curl, one.asked = "/bin/true", "/bin/true", asked
+    one.launcher, one.search_curl, one.asked = "/bin/true", "/bin/true", asked
     return one
 
 
 def _policy(monkeypatch, **changes):
-    policy = {**magnet_sources.DEFAULT_POLICY, **changes}
+    policy = {**magnet_sources.DEFAULT_POLICY, "trackers": [], **changes}
     monkeypatch.setattr(magnet_sources.Policy, "read", lambda self: dict(policy))
     return policy
 
 
-def _catalogues_off(monkeypatch):
-    return _policy(monkeypatch, **{name: False for name in magnet_sources.ORIGINS})
-
-
-def test_with_only_cinemeta_installed_nothing_is_asked_and_the_old_refusal_stands(provider, monkeypatch):
-    _catalogues_off(monkeypatch)
+def test_with_only_cinemeta_installed_the_search_says_what_is_missing_and_asks_nothing(provider, monkeypatch):
+    _policy(monkeypatch)
     with pytest.raises(la.LinkError) as refused:
         provider.search_magnets("big buck bunny", lambda: False)
-    assert refused.value.status == 503 and provider.asked == []
+    assert refused.value.status == 503 and refused.value.message == la.NO_STREAM_ADDON and provider.asked == []
 
 
-def test_addons_are_the_whole_search_when_every_catalogue_is_off(provider, monkeypatch):
-    _catalogues_off(monkeypatch)
+def test_addons_are_the_whole_magnet_search(provider, monkeypatch):
+    _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
     streamed = []
     rows = provider.search_magnets("big buck bunny", lambda: False,
                                    on_source=lambda source, found: streamed.append((source, [r["id"] for r in found])))
-    assert [(r["id"], r["source"], r["seeders"]) for r in rows] == [(A, "Example Streams", 40)]
-    assert streamed == [("addons", [A])]
+    assert [(r["id"], r["source"], r["seed_provenance"]) for r in rows] == [(A, "Example Streams", "provider")]
+    assert rows.complete is True and streamed == [("addons", [A])]
     assert la._MAGNET_CACHE.lookup(A)["title"] == "Big.Buck.Bunny.1080p.mkv"   # a queued job can show its title
     assert sa.hints_for(A) == {"trackers": ("https://addon-tracker.example.org/announce",), "file": 1}
     assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)   # the search slot was given back
     la._MAGNET_SEARCH_SLOT.release()
 
 
-def test_addon_rows_join_the_catalogue_rows_without_repeating_a_torrent(provider, monkeypatch):
+def test_a_repeat_search_is_answered_from_memory_until_the_addons_change(provider, monkeypatch):
     _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
-    monkeypatch.setattr(la, "_archive_search_command", lambda *a, **k: la.MagnetSearchResults([
-        {"id": A, "title": "Big Buck Bunny", "source": "Internet Archive", "seeders": None, "seed_provenance": "unknown"},
-        {"id": B, "title": "Big Buck Bunny (2008)", "source": "Internet Archive", "seeders": None,
-         "seed_provenance": "unknown"}]))
-    rows = provider.search_magnets("big buck bunny", lambda: False)
-    assert sorted((r["id"], r["source"]) for r in rows) == [(A, "Internet Archive"), (B, "Internet Archive")]
+    first = provider.search_magnets("big buck bunny", lambda: False)
     calls = len(provider.asked)
-    assert provider.search_magnets("Big  Buck BUNNY", lambda: False) == rows and len(provider.asked) == calls
+    assert provider.search_magnets("Big  Buck BUNNY", lambda: False) == first and len(provider.asked) == calls
+    sa.Registry().install("https://other.example.org/manifest.json", sa.parse_manifest(MANIFEST))
+    provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls   # a new addon is a new question
 
 
-def test_addon_rows_stand_alone_when_the_catalogues_fail(provider, monkeypatch):
+def test_a_streamed_search_shows_what_is_held_then_asks_again_and_keeps_it_if_the_addons_fail(provider, monkeypatch):
     _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    provider.search_magnets("big buck bunny", lambda: False)
+    calls, streamed = len(provider.asked), []
+    provider.search_magnets("big buck bunny", lambda: False, on_source=lambda source, found: streamed.append(source))
+    assert streamed == ["retained", "addons"] and len(provider.asked) > calls
+    monkeypatch.setattr(la, "_https_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "down")))
+    kept = provider.search_magnets("big buck bunny", lambda: False, on_source=lambda source, found: None)
+    assert [r["id"] for r in kept] == [A]
 
-    def down(*args, **kwargs):
-        raise la.LinkError(503, "Magnet source unavailable.")
 
-    monkeypatch.setattr(la, "_archive_search_command", down)
-    assert [r["id"] for r in provider.search_magnets("big buck bunny", lambda: False)] == [A]
-    monkeypatch.setattr(la, "_archive_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "down")))
-    with pytest.raises(la.LinkError) as failed:   # nothing from either side: the catalogue error is reported
-        provider.search_magnets("another title", lambda: False)
-    assert failed.value.status == 503
+def test_one_silent_addon_leaves_the_answer_marked_incomplete_and_not_replayed(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    sa.Registry().install("https://down.example.org/manifest.json", sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "down.example.org" in url:
+            raise la.LinkError(502, "down")
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets("big buck bunny", lambda: False)
+    assert [r["id"] for r in rows] == [A] and rows.complete is False
+    assert la.magnet_search_response(rows)["incomplete"] is True
+    calls = len(provider.asked)
+    provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls   # asked again rather than replayed
 
 
 def test_the_result_limit_covers_addon_rows(provider, monkeypatch):
-    _policy(monkeypatch, result_limit=1, **{name: False for name in magnet_sources.ORIGINS})
+    _policy(monkeypatch, result_limit=1)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
-    monkeypatch.setattr(la, "_archive_fetch", lambda launcher, curl, url, *a, **k: _answers(url) if "/catalog/" in url
+    monkeypatch.setattr(la, "_https_fetch", lambda launcher, curl, url, *a, **k: _answers(url) if "/catalog/" in url
                         else json.dumps({"streams": [{"infoHash": A, "title": "x"}, {"infoHash": B, "title": "y"}]}).encode())
     assert len(provider.search_magnets("big buck bunny", lambda: False)) == 1
 
 
 def test_silent_addons_are_an_error_not_an_empty_answer(provider, monkeypatch):
-    _catalogues_off(monkeypatch)
+    _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
-    monkeypatch.setattr(la, "_archive_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "down")))
+    monkeypatch.setattr(la, "_https_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "down")))
     with pytest.raises(la.LinkError) as failed:
         provider.search_magnets("big buck bunny", lambda: False)
     assert failed.value.status == 502
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    la._MAGNET_SEARCH_SLOT.release()
+
+
+def test_a_second_search_while_one_runs_is_told_to_wait(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    try:
+        with pytest.raises(la.LinkError) as busy:
+            provider.search_magnets("big buck bunny", lambda: False)
+    finally:
+        la._MAGNET_SEARCH_SLOT.release()
+    assert busy.value.status == 429 and provider.asked == []
 
 
 def test_a_revoked_guest_gets_no_addon_rows(provider, monkeypatch):
-    _catalogues_off(monkeypatch)
+    _policy(monkeypatch)
     sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
     with pytest.raises(la.LinkError) as gone:
         provider.search_magnets("big buck bunny", lambda: True)
     assert gone.value.status == 403 and provider.asked == []
 
 
+def test_an_addon_outage_still_shows_the_identified_work(provider, monkeypatch):
+    def down():
+        raise la.LinkError(502, "Your addons did not answer. Try again shortly.")
+
+    lookup = lambda query: [{"kind": "film", "title": "Big Buck Bunny", "year": 2008}]  # noqa: E731
+    payload = la.magnet_discovery_response(down, "big buck bunny", None, lookup, lambda: False)
+    assert payload["results"] == [] and payload["discovery_error"].startswith("Your addons did not answer")
+    with pytest.raises(la.LinkError):   # nothing identified either: the error is the answer
+        la.magnet_discovery_response(down, "zzzz qqqq", None, lambda query: [], lambda: False)
+
+
 def test_installing_reads_the_manifest_through_the_qualified_curl(provider, monkeypatch):
     monkeypatch.setattr(la.CommandProvider, "_read_only_verified", lambda self, name, tool: True)
-    monkeypatch.setattr(la, "_archive_fetch", lambda launcher, curl, url, limit, *a, **k: MANIFEST
+    monkeypatch.setattr(la, "_https_fetch", lambda launcher, curl, url, limit, *a, **k: MANIFEST
                         if (url, limit) == (STREAMS, sa.MAX_MANIFEST_BYTES) else b"")
     assert provider.addon_manifest(STREAMS) == MANIFEST
-    monkeypatch.setattr(la, "_archive_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "Archive down")))
+    monkeypatch.setattr(la, "_https_fetch", lambda *a, **k: (_ for _ in ()).throw(la.LinkError(502, "Archive down")))
     with pytest.raises(la.LinkError, match="addon address did not answer"):
         provider.addon_manifest(STREAMS)
     monkeypatch.setattr(la.CommandProvider, "_read_only_verified", lambda self, name, tool: False)
@@ -221,7 +256,9 @@ def test_the_host_installs_and_removes_an_addon_and_guests_never_see_addresses(r
 def test_addons_lead_the_magnet_settings_panel_and_paint_from_the_settings_reply():
     import magnet_settings_view
     panel, script = magnet_settings_view.panel_html(), magnet_settings_view.settings_script()
-    assert panel.index('id="addonSection"') < panel.index('id="magnetGuide"') < panel.index('<form id="magnetSettingsForm"')
+    assert panel.index('id="addonSection"') < panel.index('<form id="magnetSettingsForm"')
+    for gone in ("torznab", "magnetGuide", "magnetLink", "magnetSettingArchive", "magnetSettingHarvested"):
+        assert gone not in panel and gone not in script
     for needed in ('id="addonUrl"', 'id="addonAdd"', 'id="addonRows"', 'id="addonStatus"'):
         assert panel.count(needed) == 1
     assert "paintAddons(data.addons)" in script and '{addon:change}' in script

@@ -118,10 +118,10 @@ class _Sandboxed:
     def download(self, url: str, cancelled) -> bytes | None:
         import link_acquisition
         provider = self.provider
-        if cancelled() or not provider._read_only_verified("curl", provider.archive_curl):
+        if cancelled() or not provider._read_only_verified("curl", provider.search_curl):
             return None
-        return link_acquisition._archive_fetch(
-            provider.launcher, str(provider.archive_curl), url, MAX_BYTES, cancelled,
+        return link_acquisition._https_fetch(
+            provider.launcher, str(provider.search_curl), url, MAX_BYTES, cancelled,
             time.monotonic() + 10, max_seconds=8, redirects=0)
 
 

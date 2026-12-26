@@ -24,7 +24,7 @@ def _qualify_builtin(provider, launcher: str, *, require_peer=False) -> tuple[bo
         name: (path, flag) for name, path, flag in (
             ("yt-dlp", provider.tools["youtube"], "--version"),
             ("ffprobe", provider.probe, "-version"),
-            ("curl", provider.archive_curl, "--version"),
+            ("curl", provider.search_curl, "--version"),
         ) if path
     }
     peer = link_provision.is_peer_launcher(launcher)

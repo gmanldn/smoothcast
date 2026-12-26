@@ -293,9 +293,10 @@ def _stream_row(stream: object, title: Title, addon: str) -> tuple[dict, dict] |
     row = {"id": digest, "title": release, "kind": _KINDS.get(title.type, find_schema.UNKNOWN_KIND),
            "work": title.label, "source": addon, "addon": True, "size": size,
            "format": suffix.upper() if suffix.isalnum() and 2 <= len(suffix) <= 4 else None,
-           "seeders": int(seeds.group(1)) if seeds else None,
-           "seed_provenance": "provider" if seeds else "unknown"}
-    return row, {"trackers": tuple(trackers),
+           # Seed honesty (find_schema): a count the addon reports is not a measured one, so it
+           # only orders the rows. The number shown is the one this computer measures itself.
+           "seeders": None, "seed_provenance": "provider" if seeds else "unknown"}
+    return row, {"trackers": tuple(trackers), "reported": int(seeds.group(1)) if seeds else 0,
                  "file": index if type(index) is int and 0 <= index < 100000 else None}
 
 
@@ -385,6 +386,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
             return None
 
     rows: dict[str, dict] = {}
+    reported: dict[str, int] = {}
     for answer in at_once([lambda one=one: ask(*one) for one in asks]):
         if answer is None:
             complete = False
@@ -392,8 +394,9 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
         for row, hints in answer:
             if row["id"] not in rows and len(rows) < MAX_ROWS:
                 rows[row["id"]] = row
+                reported[row["id"]] = hints.pop("reported")
                 remember_hints(row["id"], hints)
-    return sorted(rows.values(), key=lambda row: -(row["seeders"] or 0)), complete
+    return sorted(rows.values(), key=lambda row: -reported[row["id"]]), complete
 
 
 _hints: OrderedDict[str, dict] = OrderedDict()

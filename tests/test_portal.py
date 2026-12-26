@@ -2768,7 +2768,7 @@ def test_magnet_settings_are_host_only_csrf_validated_and_persistent(rig, tmp_pa
     assert status == 200 and decode(body)["policy"] == policy
     status, body, _ = rig.request("GET", path, cookie=host_cookie)
     assert status == 200 and decode(body)["policy"] == policy
-    assert set(decode(body)["health"]) == {"archive", "archive_texts", "webtorrent"}
+    assert "health" not in decode(body) and [a["name"] for a in decode(body)["addons"]["addons"]] == ["Cinemeta"]
     # The dedicated host route accepts the entire bounded tracker list, even
     # when its JSON exceeds the generic action body limit.
     many = [f"https://tracker{i}.example.org/" + "a" * 60 for i in range(100)]
@@ -3067,7 +3067,6 @@ def test_find_metadata_survives_missing_magnet_adapter(rig, monkeypatch, stream)
     rig.server.link_jobs = None
     rig.server.link_readiness_provider = None
     rig.server.find_lookup = lambda name: [{"kind": "film", "title": name, "year": 1996}]
-    monkeypatch.setattr(portal.link_acquisition.magnet_catalogue, "cached_results", lambda *args: [])
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
     cookie, origin = f"sc_portal_session={token}", f"http://{rig.host}"
     path = "/api/search/magnets" + ("/stream" if stream else "")
@@ -3122,8 +3121,8 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
             return True
 
         def search_magnets(self, query, cancelled, on_source=None):
-            on_source("archive", [{"id": "a" * 40, "title": query}])
-            raise portal.link_acquisition.LinkError(503, "WebTorrent is unavailable.")
+            on_source("addons", [{"id": "a" * 40, "title": query}])
+            raise portal.link_acquisition.LinkError(502, "Your addons did not answer. Try again shortly.")
 
     rig.server.link_readiness_provider = Discovery()
     token, csrf, _ = rig.server.login("127.0.0.2", PIN, "Guest")
@@ -3136,9 +3135,8 @@ def test_progressive_magnet_stream_reports_failure_after_successful_source(rig):
     text = body.decode("utf-8")
     assert status == 200
     assert headers.get("Content-Type", "").startswith("text/event-stream")
-    assert "event: source\n" in text and '"source":"archive"' in text
-    assert "event: final\n" in text and '"discovery_error"' in text
-    assert "Incomplete search. Try again." in text or "Magnet discovery could not complete" in text
+    assert "event: source\n" in text and '"source":"addons"' in text
+    assert "event: final\n" in text and '"discovery_error":"Your addons did not answer. Try again shortly."' in text
     assert "event: done\n" in text
 
 

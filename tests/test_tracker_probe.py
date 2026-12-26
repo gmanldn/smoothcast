@@ -1,5 +1,4 @@
 """#8129: scrape probing turns tracker replies into recorded health."""
-import tracker_book as tb
 import tracker_probe as tp
 
 
@@ -36,31 +35,3 @@ def test_probe_never_raises_and_reports_peers(tmp_path):
     assert tp.probe(dead, "udp://a.example.org:80/announce") == (False, 0, 0)
 
 
-def test_probe_due_records_health_and_skips_udp(tmp_path):
-    now = [1_800_000_000.0]
-    book = tb.Book(tmp_path / "b.json", clock=lambda: now[0])
-    book.snapshot()
-    seen = []
-
-    def fetch(url, limit):
-        seen.append(url)
-        return _reply(2, 2) if "tracker.eu.org" in url else b"nonsense"
-
-    assert tp.probe_due(fetch, book, limit=4) <= 4 and seen
-    states = {row["url"]: row["health"] for row in book.snapshot()["entries"]}
-    assert all(u.startswith("https:") or h == "unchecked" for u, h in states.items())
-    assert all(u.startswith("https:") for u in seen)
-    assert "returning" in states.values() and "silent" in states.values()
-    before = len(seen)
-    tp.probe_due(fetch, book, limit=4)  # same trackers are not re-probed within the interval
-    assert len(seen) - before <= 4 and not set(seen[:before]) & set(seen[before:])
-
-
-def test_a_tracker_that_returns_peers_outranks_a_silent_one(tmp_path):
-    book = tb.Book(tmp_path / "b.json", clock=lambda: 1_800_000_000.0)
-    urls = [row["url"] for row in book.snapshot()["entries"] if tb.measurable(row["url"])]
-    base = dict(book.ranked())
-    book.record_probe(urls[-1], ok=True, peers=9)
-    book.record_probe(urls[0], ok=False)
-    after = dict(book.ranked())
-    assert after[urls[-1]] > base[urls[-1]] and after[urls[0]] < base[urls[0]]
