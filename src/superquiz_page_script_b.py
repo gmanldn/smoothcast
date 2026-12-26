@@ -172,11 +172,15 @@ function setupSheet(mode) {
 async function fetchDeck(topic, count, level) {
   const requested = clamp(count, 1, 100);
   const reply = await api("POST", "/questions", {count: requested, category: topic || null, difficulty: level || "mixed",
-    exclude_questions: store.get("seen", []), last_opening: store.get("lastOpening", "")});
+    exclude_questions: recentSeen(store.get("seen", [])), last_opening: store.get("lastOpening", "")});
   const deck = (reply.questions || []).filter((q) => q && q.question && q.answer);
   if (!deck.length) throw new Error("No questions for that mix yet. Try another topic or difficulty.");
   store.set("lastOpening", deck[0].question);
-  if (deck.length < requested) toast("Only " + deck.length + " of " + requested + " questions available for this mix. Playing the shorter round.");
+  const reused = Number(reply.reused_count) || 0;
+  if (deck.length < requested || reused > 0) {
+    const shortfall = deck.length < requested ? "Only " + deck.length + " of " + requested + " questions available for this mix. " : "";
+    toast(shortfall + (reused > 0 ? reused + " previously seen question" + (reused === 1 ? "" : "s") + " reused: fresh questions ran out." : "Playing the shorter round."));
+  }
   return deck;
 }
 
@@ -294,6 +298,8 @@ function startGame(config) {
     onLeave(stop);
     requestAnimationFrame(() => { bar.style.width = (100 * (g.index + 1) / total) + "%"; });
     const heading = view.querySelector(".qtext"); if (heading) heading.focus({preventScroll: true});
+    // Record what was actually displayed, even if the player quits or reloads.
+    if (g.mode !== "practice" && g.mode !== "daily") rememberSeen([q]);
     shownAt = performance.now();
     if (g.clock) {
       deadline = shownAt + g.clock * 1000; lastTick = g.clock + 1;
@@ -325,7 +331,7 @@ function startGame(config) {
 
   const results = () => {
     window.sqBusy = false; window.sqLeave = null;
-    if (g.mode !== "practice") rememberSeen(g.deck);
+    if (g.mode === "daily") rememberSeen(g.deck);
     const me = g.players[0];
     const answered = g.players.reduce((n, p) => n + p.answered, 0), correct = g.players.reduce((n, p) => n + p.correct, 0);
     const bestBefore = stats.bestScore;
