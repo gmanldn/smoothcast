@@ -96,6 +96,11 @@ class CastReceiverYouTubeMixin:
             self.note_length(media, known)
         return True
 
+    def disable_youtube_autoplay(self) -> None:
+        """Ask again, without a LOAD, for the video that is ours."""
+        if self._youtube_session is not None:
+            youtube_captions.disable_autoplay(self._cast)
+
     def _follow_youtube(self, info: dict | None) -> None:
         """Keep transport on our video when the TV gives it a new media session."""
         mine, now = self._youtube_session, native_youtube.session(info)
