@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+import re
 from collections import Counter
 
 import portal_superquiz_http as superquiz
@@ -77,3 +78,11 @@ def test_chips_are_touch_sized_and_result_actions_wrap_on_a_narrow_phone():
     page = superquiz.page_html()
     assert ".chip{min-height:44px;min-width:44px;" in page
     assert ".actions{display:flex;flex-wrap:wrap;" in page
+
+
+def test_every_offered_topic_has_its_own_emoji():
+    block = superquiz.page_html().split("const TOPIC_EMOJI = {", 1)[1].split("};", 1)[0]
+    emoji = dict(re.findall(r'"([^"]+)": "([^"]+)"', block))
+    offered = questions.topic_names()
+    assert not set(offered) - set(emoji)
+    assert len(set(emoji.values())) == len(emoji)
