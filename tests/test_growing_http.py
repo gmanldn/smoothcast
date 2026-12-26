@@ -335,6 +335,38 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
         f"after {last - started:.2f}s, longest recv gap {longest_gap:.2f}s")
 
 
+def test_body_is_sent_in_slices_no_larger_than_the_send_slice(tmp_path, monkeypatch):
+    # Windows takes a whole buffer in one send and blocks the next until it drains,
+    # so a slow reader must never be handed a full CHUNK at once (#9887).
+    import os
+    import socket
+
+    import growing_http
+
+    sizes, real_send = [], socket.socket.send
+
+    def recording_send(sock, data, *args):
+        sizes.append(len(data))
+        return real_send(sock, data, *args)
+
+    monkeypatch.setattr(socket.socket, "send", recording_send)
+    body = os.urandom(2 * growing_http.CHUNK)
+    g = Growing(str(tmp_path / "sliced.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=5.0)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url)
+    received = bytearray()
+    try:
+        while data := sock.recv(growing_http.CHUNK):
+            received += data
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body) and max(sizes) == growing_http.SEND_SLICE
+
+
 def test_reader_that_stops_reading_is_still_dropped_and_releases_its_slot(
         monkeypatch, tmp_path):
     import os

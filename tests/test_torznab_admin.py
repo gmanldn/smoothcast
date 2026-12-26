@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from io import StringIO
 import json
+import os
 import warnings
 
 import pytest
@@ -92,3 +93,23 @@ def test_concurrent_local_enrolments_do_not_overwrite_each_other(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert list(pool.map(add, range(1, 9))) == [0] * 8
     assert {entry.endpoint.indexer for entry in reg.read()} == {str(i) for i in range(1, 9)}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot replace a file that is open")
+def test_a_read_that_overlaps_an_atomic_replace_sees_the_new_file(tmp_path, monkeypatch):
+    reg = Registry(tmp_path / "private" / "endpoints.json")
+    assert invoke(reg, ["enrol", "prowlarr", "1", "9696"])[0] == 0
+    real_open, replaced = os.open, []
+
+    def open_then_replace(path, *args, **kwargs):
+        fd = real_open(path, *args, **kwargs)
+        if path == reg.path and not replaced:
+            replaced.append(True)
+            copy = reg.path.with_name("next")
+            copy.write_bytes(reg.path.read_bytes())
+            copy.chmod(0o600)
+            os.replace(copy, reg.path)  # another writer, between our open and fstat
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_replace)
+    assert [entry.endpoint.indexer for entry in reg.read()] == ["1"] and replaced

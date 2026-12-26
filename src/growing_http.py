@@ -24,6 +24,9 @@ CHUNK = 1024 * 1024
 # so every accepted byte restarts the read wait: it bounds a reader that stopped,
 # not one that is merely slow (low-bitrate media under ``-readrate``) (#3042).
 SEND_BUFFER = 128 * 1024
+# Windows accepts a whole buffer in one ``send`` and blocks the next until it has
+# drained, so a full CHUNK would have to leave within one read wait (#9887).
+SEND_SLICE = 64 * 1024
 READ_WAIT_SECONDS = 20.0
 MAX_READERS = 8
 # A sequential upload cannot deliver bytes this far past its frontier within
@@ -123,7 +126,7 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 view = memoryview(data)
                 while view:  # headers are already flushed: wfile is unbuffered
-                    view = view[self.connection.send(view):]
+                    view = view[self.connection.send(view[:SEND_SLICE]):]
                 pos += len(data)
         except (Stalled, Cancelled, Superseded, OSError):
             # Short body with a fixed Content-Length: the client sees a clean
