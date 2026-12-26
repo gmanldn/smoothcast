@@ -19,7 +19,7 @@ small{font-size:.75rem}textarea{font:inherit}
 /* The idle title sits on the dark scene in both themes: take the scene ink, not page text. */
 #playback .np-description #title{color:inherit}
 #dashboard h4:not(#sc){font-size:.875rem;font-weight:700;line-height:1.3}
-/* Owner 26 Dec (#9984): less dead space in every pane. Touch targets stay 44px. */
+/* Owner 26 Dec (issue 9984): less dead space in every pane. Touch targets stay 44px. */
 #dashboard>section:not(#sc){padding:var(--sc-space-md)}
 @media(max-width:560px){#dashboard>section:not(#homePanel):not(#sc){padding:var(--sc-space-sm)}}
 #dashboard :is(.pane-title,.section-desc):not(#sc){margin-block:0 var(--sc-space-xs)}
