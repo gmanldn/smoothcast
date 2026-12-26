@@ -63,6 +63,8 @@ import portal_open_local
 import portal_brand_scene
 import portal_toasts
 import portal_page_css
+import portal_page_scale_css
+import ui_scale
 import portal_page_js
 import portal_mix_project_ui
 import portal_update_reload
@@ -323,11 +325,12 @@ def _page(*, room_name: object = None, pin_required: bool | None = None,
     # Keep optional panels inside #dashboard: their grid placement and login
     # visibility must follow the rest of the authenticated room controls.
     dashboard_close = '</div>\n<dialog id="shortcutsHelp"'
-    markup = _page_template().replace("<!--SC_MESH_DETAILS-->", portal_mesh_panel.panel_html(), 1)
-    markup = markup.replace("<!--SC_NETWORK_PANEL-->", portal_network_panel.panel_html(), 1)
-    markup = markup.replace("<!--SC_SCREENS_PANEL-->", portal_screen_page.panel_html(), 1)
-    markup = markup.replace(dashboard_close, portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
-                            + portal_audio_scope.panel_html() + portal_video_panel.panel_html() + portal_survey_panel.panel_html()
+    scaled = ui_scale.snapped  # pane styles join the page's one scale; cached per pane
+    markup = _page_template().replace("<!--SC_MESH_DETAILS-->", scaled(portal_mesh_panel.panel_html()), 1)
+    markup = markup.replace("<!--SC_NETWORK_PANEL-->", scaled(portal_network_panel.panel_html()), 1)
+    markup = markup.replace("<!--SC_SCREENS_PANEL-->", scaled(portal_screen_page.panel_html()), 1)
+    markup = markup.replace(dashboard_close, scaled(portal_pool_panel.panel_html() + portal_audio_panel.panel_html()
+                            + portal_audio_scope.panel_html() + portal_video_panel.panel_html() + portal_survey_panel.panel_html())
                             + dashboard_close, 1)
     markup = markup.replace("</head><body>", portal_pwa.REGISTER_HEAD + "</head><body>", 1)
     # With a House PIN the owner's page stays byte-identical to a guest's (#3421), so no offer there.
@@ -3587,7 +3590,7 @@ def _page_template() -> str:
                          .replace("</header><main>", "</header>" + portal_float_transport.HTML + "<main>", 1)
                          .replace("<!--SC_IDENTIFY-->", portal_identify_panel.HTML)
                          .replace("__SC_PAGE_CSS__", portal_page_css.CSS.strip("\n") + portal_identify_panel.CSS + portal_mix_project_ui.CSS
-                                  + portal_float_transport.CSS)
+                                  + portal_float_transport.CSS + portal_page_scale_css.CSS)
                          .replace("__SC_RELOAD_WHEN_BACK__", portal_update_reload.SCRIPT)
                          .replace("/*TOKENS*/", design_tokens.css() + ui_tokens.web_css())
                          .replace("__SC_TRANSCRIPT_PANEL__", portal_transcript.panel_html())
@@ -3613,7 +3616,7 @@ def _page_template() -> str:
                          .replace("__SC_HEADER_SCENE__", portal_brand_scene.city_svg("header"))
                          .replace("__SC_BOOT_BRAND__", smoothcast_assets.brand_svg("scBoot"))
                          .replace("__SC_HEADER_BRAND__", smoothcast_assets.brand_svg()))
-                _HTML_BUILT = template
+                _HTML_BUILT = ui_scale.snap_page(template)  # one spacing/type/radius scale
     return _HTML_BUILT
 
 portal_page_template.register(_page_template)

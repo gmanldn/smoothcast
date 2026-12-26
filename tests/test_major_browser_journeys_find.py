@@ -489,7 +489,7 @@ def test_find_successful_film_lane_opens_film_and_keeps_empty_categories_collaps
             # it a title that wraps on a phone no longer fits the compact row.
             title = catalogue.locator("details[data-kind=film] summary strong").first
             assert title.evaluate("el => [getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight]") \
-                == ["14.4px", "18px"]
+                == ["14px", "17.5px"]  # .9rem snapped to the 14px step (#9854)
             title.evaluate("el => el.innerHTML = 'Example film<br>(1999)'")  # any font: two lines
             assert rows.first.bounding_box()["height"] <= heights[0] + 1
             assert page.evaluate("document.documentElement.scrollWidth") <= viewport[0]
