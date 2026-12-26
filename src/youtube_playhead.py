@@ -112,8 +112,8 @@ class Playhead:
         self.position = position
         self._at, self._playing = self.clock(), state == "PLAYING"
         self._paused = state == "PAUSED"
-        rate = info.get("playback_rate")  # the viewer's speed; odd values read as normal
-        self._rate = float(rate) if type(rate) in (int, float) and 0.05 <= rate <= 4 else 1.0
+        rate = _seconds(info.get("playback_rate"))  # the viewer's speed; odd values read as normal
+        self._rate = rate if rate is not None and 0.05 <= rate <= 4 else 1.0
 
     def played_out(self) -> bool:
         """A short clip of unknown length has just run out. A mid-roll advert's
