@@ -780,6 +780,8 @@ py-modules = [
     "stream_watchdog",
     "streamer",
     "streamer_generation",
+    "stremio_addons",
+    "stremio_addons_view",
     "subtitle_asr",
     "subtitle_charset",
     "subtitle_cues",
