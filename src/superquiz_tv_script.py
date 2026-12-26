@@ -85,7 +85,7 @@ const confetti = () => {
 };
 
 // ---- the room ----
-let code = cleanCode(params.get("room")), snap = null, screenKey = "", timer = 0, deadline = 0, lastTick = 0, lastReaction = 0, firstReactions = true;
+let code = cleanCode(params.get("room")), snap = null, screenKey = "", timer = 0, deadline = 0, advanceAt = 0, lastTick = 0, lastReaction = 0, firstReactions = true;
 let before = {}, standings = {}, seatCount = 0, failures = 0, held = "", returnTimer = 0, introTimer = 0, paint = () => {};
 const roomChip = document.getElementById("roomChip"), progress = document.getElementById("progress"), leave = document.getElementById("leave");
 
@@ -146,6 +146,7 @@ async function poll() {
   if (failures) { if (failures >= 3) note.textContent = held; failures = 0; }
   snap = fresh;
   if (snap.time_remaining_ms !== null && snap.time_remaining_ms !== undefined) deadline = performance.now() + snap.time_remaining_ms;
+  if (snap.advance_in_ms !== null && snap.advance_in_ms !== undefined) advanceAt = performance.now() + snap.advance_in_ms;
   react(snap.reactions || []);
   render();
 }
@@ -206,7 +207,7 @@ const intro = () => {
   progress.textContent = "Question " + (snap.question_index + 1) + " of " + snap.question_count; paint = () => {};
   note.textContent = "Get your phone ready";
   show(h("section", {class: "intro" + (snap.finale ? " finale" : "")},
-    h("div", {class: "eyebrow", text: snap.finale ? "Finale · double points" : "Question " + (snap.question_index + 1)}),
+    h("div", {class: "eyebrow", text: snap.finale ? "Finale · double points" : snap.question_index === 0 ? "Here we go · question 1" : "Question " + (snap.question_index + 1)}),
     h("h1", {text: q.category || "Next question"}),
     h("p", {text: snap.finale ? "Everything can still change." : (q.difficulty ? String(q.difficulty).charAt(0).toUpperCase() + String(q.difficulty).slice(1) : "")})));
   if (snap.finale) sfx.finale(); else sfx.question();
@@ -228,7 +229,7 @@ const playing = () => {
     svg.append(track, fill); ring.append(svg, ringText);
   }
   const tiles = h("div", {class: "tiles" + (typed ? " typed" : "") + (snap.revealed ? " revealed" : "")});
-  const whoBoxes = [];
+  const whoBoxes = [], shareBars = [];
   if (typed) {
     tiles.append(h("div", {class: "tile typed" + (snap.revealed ? " right" : "")},
       h("span", {text: snap.revealed ? String(q.answer || "") : "Type your answer on your phone"})));
@@ -236,15 +237,16 @@ const playing = () => {
     options.forEach((text, i) => {
       const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("class", "shape"); svg.setAttribute("aria-hidden", "true");
       const path = document.createElementNS(NS, "path"); path.setAttribute("d", SHAPES[i % SHAPES.length]); svg.append(path);
-      const who = h("span", {class: "who"}); whoBoxes.push(who);
-      tiles.append(h("div", {class: "tile" + (snap.revealed && same(text, q.answer) ? " right" : "")}, svg, h("span", {text}), who));
+      const who = h("span", {class: "who"}), share = h("i", {class: "share", "aria-hidden": "true"}); whoBoxes.push(who); shareBars.push(share);
+      tiles.append(h("div", {class: "tile" + (String(text).length > 22 ? " wordy" : "") + (snap.revealed && same(text, q.answer) ? " right" : "")},
+        svg, h("span", {class: "label"}, h("span", {text}), who), share));
     });
   }
   const answered = h("div", {class: "answered"}), callout = h("div", {class: "callout"});
   const explain = snap.revealed && q.explanation ? h("p", {class: "explain", text: q.explanation}) : null;
   const text = String(q.question || "");
   progress.textContent = "Question " + (snap.question_index + 1) + " of " + snap.question_count;
-  note.textContent = snap.revealed ? "Next question comes from the phone that made the room" : "Answer on your phone";
+  note.textContent = snap.revealed ? (snap.auto_advance ? "Next question…" : "Next question comes from the phone that made the room") : "Answer on your phone";
   const board = snap.revealed ? rankBoard() : null;
   if (snap.revealed) { sfx.reveal(); calls(callout); } else { lastTick = 0; }
 
@@ -255,8 +257,15 @@ const playing = () => {
         snap.revealed ? h("span", {class: "plus", text: p.correct ? "+" + (p.gained || 0) : (p.answered ? "✕" : "–")}) : (p.answered ? h("span", {text: "✓"}) : null));
     }));
     if (snap.revealed && !typed) options.forEach((option, i) => {
-      whoBoxes[i].textContent = snap.players.filter((p) => same(p.answer, option)).map((p) => p.name).slice(0, 6).join(", ");
+      const chose = snap.players.filter((p) => same(p.answer, option));
+      const part = snap.players.length ? Math.round(100 * chose.length / snap.players.length) : 0;
+      whoBoxes[i].textContent = (chose.length ? part + "% · " : "") + chose.map((p) => p.name).slice(0, 6).join(", ");
+      shareBars[i].style.width = part + "%";
     });
+    if (snap.revealed && snap.auto_advance && snap.advance_in_ms !== null) {
+      const wait = Math.max(0, Math.ceil((advanceAt - performance.now()) / 1000));
+      note.textContent = wait > 0 ? "Next question in " + wait + "…" : "Next question…";
+    }
     if (fill) {
       const left = Math.max(0, (deadline - performance.now()) / 1000), whole = Math.ceil(left);
       fill.setAttribute("stroke-dashoffset", String(163.4 * (1 - Math.min(1, left / snap.timer_seconds))));
@@ -269,7 +278,7 @@ const playing = () => {
       h("h1", {class: "qtext" + (text.length > 150 ? " long" : text.length > 80 ? " mid-length" : ""), text})), fill ? ring : null),
     tiles, h("div", {class: "under"}, h("div", {}, answered, explain), callout), board));
 };
-setInterval(() => { if (snap && snap.state === "playing" && !snap.revealed) paint(); }, 200);
+setInterval(() => { if (snap && snap.state === "playing" && (!snap.revealed || snap.auto_advance)) paint(); }, 200);
 
 const calls = (box) => {
   const lines = [];

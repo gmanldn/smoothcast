@@ -109,11 +109,18 @@ button,input{font:inherit;color:inherit}
 .tiles{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:minmax(0,1fr);gap:calc(var(--u)*1.4);min-height:0;height:100%}
 .tiles.typed{grid-template-columns:1fr}
 .tile{display:flex;align-items:center;gap:calc(var(--u)*1.6);padding:calc(var(--u)*1.8) calc(var(--u)*2.2);border-radius:calc(var(--u)*1.8);
-  font-size:calc(var(--u)*3.1);font-weight:850;color:var(--on-accent);min-height:0;max-height:calc(var(--u)*15);height:100%;align-self:center;overflow:hidden;transition:opacity .4s,transform .4s,filter .4s;animation:rise .5s both}
+  font-size:calc(var(--u)*3.1);font-weight:850;color:var(--on-accent);min-height:0;max-height:calc(var(--u)*16);height:100%;align-self:center;overflow:hidden;transition:opacity .4s,transform .4s,filter .4s;animation:rise .5s both}
 .tile:nth-child(1){background:var(--a)}.tile:nth-child(2){background:var(--b);animation-delay:.06s}
 .tile:nth-child(3){background:var(--c);animation-delay:.12s}.tile:nth-child(4){background:var(--d);animation-delay:.18s}
 .tile .shape{width:calc(var(--u)*4.4);height:calc(var(--u)*4.4);flex:none;fill:var(--on-accent);opacity:.82}
-.tile .who{margin-left:auto;font-size:calc(var(--u)*1.7);font-weight:800;text-align:right;opacity:.9}
+.tile{position:relative}
+.tile .share{position:absolute;left:0;bottom:0;height:calc(var(--u)*.7);width:0;background:rgba(16,33,40,.5);transition:width .8s ease-out}
+.tile .label{display:grid;gap:calc(var(--u)*.3);min-width:0;line-height:1.12}
+.tile .who{font-size:calc(var(--u)*1.6);font-weight:800;opacity:.85;min-height:1.1em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .who:empty{display:none}
+.tile.wordy{font-size:calc(var(--u)*2.4)}
+.has-board .tile{font-size:calc(var(--u)*2.6)}
+.has-board .tile.wordy{font-size:calc(var(--u)*2.1)}
 .tile.typed{background:var(--card);color:var(--text);border:1px solid var(--line)}
 .revealed .tile:not(.right){opacity:.28;filter:saturate(.4)}
 .revealed .tile.right{transform:scale(1.02);box-shadow:0 0 0 calc(var(--u)*.5) var(--text),0 0 calc(var(--u)*5) rgba(126,224,162,.55)}

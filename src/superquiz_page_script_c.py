@@ -7,7 +7,7 @@ from __future__ import annotations
 PART = r"""}
 
 function hostSheet() {
-  const saved = Object.assign({count: 10, clock: 20, read: 5, listed: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
+  const saved = Object.assign({count: 10, clock: 20, read: 5, listed: true, handsFree: true, finale: true, styles: ["multiple_choice"]}, store.get("partySetup", {}));
   const picker = topicPicker(saved);
   const styles = h("div", {class: "chips", role: "group", "aria-label": "Answer styles"}, STYLES.map(([value, text]) =>
     h("button", {class: "chip", type: "button", "aria-pressed": String(saved.styles.includes(value)), text, onclick: (event) => {
@@ -20,7 +20,7 @@ function hostSheet() {
     store.set("partySetup", saved); go.disabled = true; go.textContent = "Opening…";
     try {
       const room = await api("POST", "/rooms", {count: saved.count, host_name: profile.name, categories: saved.topics, reveal_seconds: saved.read,
-        listed: saved.listed, formats: saved.styles, timer_seconds: saved.clock});
+        listed: saved.listed, formats: saved.styles, timer_seconds: saved.clock, auto_advance: saved.handsFree !== false, finale: saved.finale !== false});
       closeSheet(); enterRoom({code: room.code, playerId: room.host_player_id, hostToken: room.host_token});
     } catch (error) { toast(error.message); go.disabled = false; go.textContent = "Try again"; }
   }});
@@ -30,6 +30,8 @@ function hostSheet() {
     chipGroup("Clock per question", PARTY_CLOCKS, saved.clock, (value) => { saved.clock = Number(value); }),
     h("div", {class: "field"}, h("span", {text: "Answer styles"}), styles),
     chipGroup("Time to read the answer", READ_TIMES.map(([v, t]) => [v, t + " · " + v + "s"]), saved.read, (value) => { saved.read = Number(value); }),
+    toggle("Hands-free hosting", "Reveals when everyone has answered and moves on by itself. You can still tap Reveal or Next.", saved.handsFree !== false, (on) => { saved.handsFree = on; }),
+    toggle("Double-points finale", "The last question of a game of three or more counts double", saved.finale !== false, (on) => { saved.finale = on; }),
     toggle("Show in the room list", "People on this Wi-Fi can find it without the code", saved.listed, (on) => { saved.listed = on; }),
     go);
 }
@@ -128,6 +130,18 @@ function enterRoom(seat) {
     load();
   };
 
+  // What happened to me on this question, in one line: place, fastest finger, and when the game moves on.
+  const myLine = (mine) => {
+    const ranked = snap.players.slice().sort((a, b) => b.score - a.score);
+    const place = 1 + ranked.filter((p) => p.score > mine.score).length;
+    const level = ranked.filter((p) => p.score === mine.score).length > 1;
+    const parts = [place === 1 ? (level ? "You share the lead" : "You are in the lead") : "You are " + place + (["th", "st", "nd", "rd"][place] || "th") + " of " + ranked.length];
+    if (snap.fastest && snap.fastest.name === mine.name && mine.correct) parts.push("⚡ fastest finger");
+    if (snap.auto_advance && snap.advance_in_ms !== null && !snap.is_host) parts.push("next in " + Math.max(1, Math.ceil(snap.advance_in_ms / 1000)) + "s");
+    return parts.join(" · ");
+  };
+  const autoText = () => (snap.auto_advance && snap.advance_in_ms !== null ? " · auto in " + Math.max(1, Math.ceil(snap.advance_in_ms / 1000)) + "s" : "");
+
   const rosterChips = () => snap.players.slice().sort((a, b) => b.score - a.score).map((p) => h("div", {class: "score-chip" + (p.id === seat.playerId ? " me" : "")},
     avatar(p.name), h("span", {text: p.name}), h("b", {text: fmt(p.score)}),
     snap.revealed && p.gained ? h("span", {class: "plus", text: "+" + p.gained}) : snap.state === "playing" && !snap.revealed && p.answered ? h("span", {class: "tick", text: "✓"}) : null));
@@ -171,7 +185,7 @@ function enterRoom(seat) {
               : "Open SuperQuiz on another device on this Wi-Fi and type the code."}),
             link ? h("button", {class: "btn small", type: "button", text: "Copy the join link", onclick: () => copyText(link, "Join link copied.")}) : null,
             h("button", {class: "btn small", type: "button", text: "📺 Show on the TV", onclick: tvSheet}),
-            h("p", {class: "dim small", text: snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + "s each" : " · no clock")})))),
+            h("p", {class: "dim small", text: snap.question_count + " questions" + (snap.timer_seconds ? " · " + snap.timer_seconds + "s each" : " · no clock") + (snap.auto_advance ? " · hands-free" : "")})))),
       h("section", {class: "card stack"}, h("div", {class: "row"}, h("h2", {class: "grow", text: "In the room"}), count), players, summary, nearby),
       h("div", {class: "actions"},
         host ? h("button", {class: "btn danger", type: "button", text: "Close room", onclick: async () => { if (await act("close", {})) ended("Room closed", "Thanks for hosting."); }})
@@ -239,6 +253,7 @@ function enterRoom(seat) {
           right && mine.gained ? h("span", {class: "pts", text: "+" + mine.gained}) : null,
           h("b", {text: right ? (mine.streak >= 3 ? mine.streak + " in a row!" : "Correct!") : mine && mine.answered ? "Not quite." : "No answer in time."}),
           h("span", {text: "The answer: " + q.answer}),
+          mine ? h("span", {class: "mine small", text: myLine(mine)}) : null,
           q.explanation ? h("p", {class: "muted small", text: q.explanation}) : null,
           link ? h("a", {class: "small", href: link, target: "_blank", rel: "noopener noreferrer", text: "Read more at " + sourceLabel(q) + " ↗"}) : null));
       } else if (sent) {
@@ -250,7 +265,7 @@ function enterRoom(seat) {
         const left = Math.ceil((snap.reveal_remaining_ms || 0) / 1000);
         hostBar.replaceChildren(
           h("button", {class: "btn danger small", type: "button", text: "End", onclick: async () => { if (confirmLeave() && await act("close", {})) ended("Room closed", "Thanks for hosting."); }}),
-          snap.revealed ? h("button", {class: "btn primary", type: "button", disabled: left > 0, text: left > 0 ? "Next in " + left + "…" : index + 1 >= total ? "Show the results" : "Next question",
+          snap.revealed ? h("button", {class: "btn primary", type: "button", disabled: left > 0, text: left > 0 ? "Next in " + left + "…" : (index + 1 >= total ? "Show the results" : "Next question") + autoText(),
               onclick: () => act("next", {round: snap.round})})
             : h("button", {class: "btn", type: "button", text: "Reveal now", onclick: () => act("reveal", {round: snap.round})}));
       }
