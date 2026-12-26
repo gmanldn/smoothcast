@@ -4517,6 +4517,10 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     catch(err){if(current()){libLoaded=false;libraryStatus(err.message||"Could not load libraries.")}}
     finally{if(generation===libraryGeneration)libraryBusy=false}
   }
+  if(libRefresh)libRefresh.addEventListener("click",showAll);
+  window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
+  lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
+  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
   // Recently added: shown with the empty Find page, loaded the first time that page is on screen.
   const recentBox=$("findRecent"),recentList=$("findRecentList");
   let recentLoaded=false,recentLoading=false,recentGeneration=0;
@@ -4549,10 +4553,6 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!recentLoaded)void loadRecent()}).observe($("findPanel")||empty);
   window.addEventListener("sc-rejoined",()=>{recentLoaded=false;if(empty&&empty.getClientRects().length)void loadRecent()});
   window.addEventListener("hashchange",()=>{if(location.hash==="#findPanel"&&!recentLoaded)void loadRecent()});
-  if(libRefresh)libRefresh.addEventListener("click",showAll);
-  window.addEventListener("sc-rejoined",()=>{if(lib.open&&!libLoaded)showAll()});
-  lib.addEventListener("toggle",()=>{if(lib.open&&!libLoaded)showAll()});
-  input.addEventListener("input",()=>{clearTimeout(timer);stop();out.replaceChildren();if(empty)empty.hidden=Boolean(input.value.trim()||kind);status.textContent="";timer=setTimeout(run,120)});
 })();
 (()=>{
   const input=$("findInput"),search=$("youtubeSearch"),panel=$("youtubeResultsPanel"),
