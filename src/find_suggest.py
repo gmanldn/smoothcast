@@ -159,7 +159,8 @@ def film_prefix_rows(query: str, pages: dict) -> list[dict]:
 class Lookups:
     """Room-wide bound on outbound suggestion lookups.
 
-    At most two requests in flight, about two main reads and one film-only read a second,
+    At most two main and two film-only requests in flight (their own slots, so a slow
+    fill-in never starves a main lookup, #9346), about two main reads and one film-only read a second,
     a short reply cache, and a newer request from one session cancels that
     session's older one.
     """
@@ -167,7 +168,8 @@ class Lookups:
     def __init__(self, clock=time.monotonic, sleep=time.sleep):
         self._clock, self._sleep = clock, sleep
         self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(2)
+        self._main_slots = threading.BoundedSemaphore(2)
+        self._slots = threading.BoundedSemaphore(2)  # the film-only pair's
         self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={
             "wikidata": (6.0, 2.0),
             "films": (4.0, 1.0),  # the fill-in never spends the main search's budget (#9297)
@@ -230,7 +232,8 @@ class Lookups:
             if hit and self._clock() < hit[0]:
                 return list(hit[1])
         self._rate.wait("room", budget, cost, cancelled, self._sleep)  # outside the slot
-        held = sum(self._slots.acquire(timeout=0.5) for _ in range(cost))  # one per request in flight
+        slots = self._slots if budget == "films" else self._main_slots
+        held = sum(slots.acquire(timeout=0.5) for _ in range(cost))  # one per request in flight
         try:
             if held < cost or cancelled() or self._rate.retry_after("room", budget, cost) > 0:
                 return None
@@ -239,7 +242,7 @@ class Lookups:
             return None
         finally:
             for _ in range(held):
-                self._slots.release()
+                slots.release()
         if rows is None:
             return None
         with self._lock:
