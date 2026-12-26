@@ -1,6 +1,8 @@
 """Specialist categories: breadth, strict difficulty and honest counts (Refs #9862)."""
 import collections
 
+import pytest
+
 import superquiz_catalogue
 import superquiz_questions as questions
 import superquiz_specialist
@@ -8,6 +10,11 @@ import superquiz_specialist
 LEVELS = ("easy", "medium", "hard")
 NAMES = ("Physics", "Chemistry", "Biology", "Medicine & Anatomy", "Computing", "British History",
          "World History", "Classical Music", "Nature", "Philosophy", "Economics", "Architecture")
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    monkeypatch.setenv("SMOOTHCAST_SUPERQUIZ_ONLINE", "off")
 
 
 def test_each_specialist_category_has_twenty_well_formed_questions_per_level():

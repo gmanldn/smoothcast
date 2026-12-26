@@ -27,7 +27,7 @@ Which monarch succeeded Queen Elizabeth II?|Charles III|William V|George VII|Edw
 In which year did the Second World War begin for Britain?|1939|1914|1940|1945
 Which ancient monument on Salisbury Plain is famous for its standing stones?|Stonehenge|Skara Brae|Sutton Hoo|Maiden Castle
 Which survey of England did William I order, completed in 1086?|Domesday Book|Magna Carta|Anglo-Saxon Chronicle|Book of Kells
-Which Scottish monarch became James I of England in 1603?|James VI|James V|James IV|Charles Stuart the Younger
+Which Scottish monarch became James I of England in 1603?|James VI|James V|James IV|Charles I
 # British History:medium
 Who won the Battle of Bosworth Field in 1485?|Henry Tudor|Richard III|Edward IV|Henry VI
 In which year was the Battle of Agincourt?|1415|1346|1356|1485
@@ -37,7 +37,7 @@ What is the 1688 replacement of James II by William and Mary called?|Glorious Re
 Who was Lord Protector of the Commonwealth from 1653?|Oliver Cromwell|Thomas Cromwell|John Pym|George Monck
 Who led the Peasants' Revolt of 1381?|Wat Tyler|Jack Cade|Robert Kett|Simon de Montfort
 Which Anglo-Saxon king defeated the Viking Guthrum at Edington?|Alfred the Great|Athelstan|Aethelred II|Offa
-Which English queen was known as the Virgin Queen?|Elizabeth I|Mary I|Anne|Mary II
+Which Welsh leader began a revolt against English rule in 1400?|Owain Glyndŵr|Llywelyn ap Gruffudd|Rhodri Mawr|Hywel Dda
 In which year was the Battle of Waterloo?|1815|1805|1812|1830
 Which 1832 law widened the franchise and redistributed seats?|Great Reform Act|Corn Laws|Factory Act|Test Act
 Who was Prime Minister when the National Health Service began in 1948?|Clement Attlee|Winston Churchill|Harold Macmillan|Aneurin Bevan
@@ -56,8 +56,8 @@ Which king ruled England from 1016 to 1035 as part of a North Sea empire?|Cnut|S
 Who won the Battle of Stamford Bridge in 1066?|Harold Godwinson|Harald Hardrada|William of Normandy|Tostig
 Which empress fought King Stephen for the English throne during the Anarchy?|Matilda|Adela|Eleanor of Aquitaine|Isabella
 Which baron called a notable parliament in 1265?|Simon de Montfort|William Marshal|Roger Mortimer|Richard Neville
-Which 1284 statute settled English government in Wales?|Statute of Rhuddan|Statute of Westminster|Statute of Marlborough|Statute of Kilkenny
-Which 1534 act declared the king head of the Church of England?|Act of Supremacy|Act of Uniformity|Act of Succession of 1701|Toleration Act
+Which 1284 statute settled English government in Wales?|Statute of Rhuddlan|Statute of Westminster|Statute of Marlborough|Statute of Kilkenny
+Which 1534 act declared the king head of the Church of England?|Act of Supremacy|Act of Uniformity|Act of Succession|Toleration Act
 What was the 1536 northern rising against Henry VIII's religious changes?|Pilgrimage of Grace|Kett's Rebellion|Prayer Book Rebellion|Northern Rising
 Which 1645 battle was a decisive defeat for Charles I's main field army?|Naseby|Edgehill|Marston Moor|Worcester
 Which 1701 act barred Roman Catholics from the throne?|Act of Settlement|Act of Union|Triennial Act|Habeas Corpus Act
@@ -142,7 +142,7 @@ What is the 1054 split between the Latin and Greek churches called?|East-West Sc
 Which writing system did Champollion decipher using the Rosetta Stone?|Egyptian hieroglyphs|Linear B|Cuneiform|Mayan glyphs
 Who deciphered Linear B in 1952?|Michael Ventris|Arthur Evans|Henry Rawlinson|Howard Carter
 Who led the excavation that opened Tutankhamun's tomb in 1922?|Howard Carter|Flinders Petrie|Heinrich Schliemann|Leonard Woolley
-Which 1919 to 1933 German state is named after the town where its constitution was drafted?|Weimar Republic|Bonn Republic|Frankfurt Parliament|Confederation of the Rhine
+Which 1713 peace settlement is associated with ending the War of the Spanish Succession?|Treaty of Utrecht|Treaty of Nystad|Treaty of Ryswick|Treaty of Aix-la-Chapelle
 # Classical Music:easy
 Which composer continued to write music after becoming deaf, including the Ninth Symphony?|Beethoven|Mozart|Haydn|Schubert
 Which instrument is played with a pair of sticks and has a stretched skin?|Snare drum|Triangle|Harp|Oboe
@@ -164,7 +164,7 @@ Which plucked orchestral instrument has pedals and a tall triangular frame?|Harp
 Who composed the Pomp and Circumstance marches?|Edward Elgar|William Walton|Hubert Parry|Arthur Sullivan
 What does the musical term "forte" mean?|Loud|Soft|Slow|Fast
 What does the musical term "piano" mean as a dynamic?|Soft|Loud|Fast|Short
-Who composed the opera Carmen?|Bizet|Puccini|Gounod|Massenet
+Who composed the opera Faust?|Gounod|Massenet|Berlioz|Offenbach
 Which composer is famous for the Brandenburg Concertos?|J. S. Bach|Mozart|Telemann|Brahms
 # Classical Music:medium
 Who composed The Firebird?|Stravinsky|Prokofiev|Rachmaninoff|Scriabin
@@ -177,7 +177,7 @@ Who composed The Barber of Seville of 1816?|Rossini|Mozart|Donizetti|Weber
 Who composed the Ring of the Nibelung cycle?|Wagner|Richard Strauss|Bruckner|Mahler
 Who composed Peter and the Wolf?|Prokofiev|Saint-Saëns|Britten|Kabalevsky
 Who composed The Carnival of the Animals?|Saint-Saëns|Poulenc|Offenbach|Chabrier
-Who composed the Enigma Variations?|Elgar|Holst|Delius|Parry
+Who composed the oratorio The Dream of Gerontius?|Elgar|Parry|Stanford|Delius
 Which composer is known for numerous nocturnes, mazurkas and polonaises for piano?|Chopin|Liszt|Schumann|Mendelssohn
 Which composer is often called the father of the symphony and string quartet?|Haydn|Gluck|Salieri|Clementi
 Who composed the "Unfinished" Symphony in B minor?|Schubert|Beethoven|Schumann|Bruckner
@@ -205,8 +205,8 @@ Which catalogue letter precedes numbers of Mozart's works?|K|BWV|D|Hob
 Which catalogue abbreviation identifies J. S. Bach's works?|BWV|HWV|RV|Op. posth.
 The letter D in a work number such as D. 960 refers to which composer's catalogue?|Schubert|Dvořák|Debussy|Donizetti
 How many semitones make up a perfect fifth?|7|5|6|8
-How many sharps are in the key signature of D major?|Two|One|Three|Four
-What is the relative minor of C major?|A minor|C minor|E minor|D minor
+Which instruction tells string players to use the wooden stick of the bow?|Col legno|Sul ponticello|Sul tasto|Con sordino
+Which instruction tells string players to bow close to the bridge?|Sul ponticello|Sul tasto|Col legno|Spiccato
 Which clef is normally used by the viola?|Alto clef|Treble clef|Bass clef|Percussion clef
 Who composed Gaspard de la nuit?|Ravel|Debussy|Franck|Dukas
 Who composed The Sorcerer's Apprentice?|Paul Dukas|Camille Saint-Saëns|Modest Mussorgsky|César Franck
@@ -254,7 +254,7 @@ What partnership of a fungus and an alga or cyanobacterium grows on rocks and ba
 How do ferns reproduce without flowers or seeds?|Spores|Cones|Bulbs only|Fruit
 Which is the largest living land carnivore commonly found in the Arctic?|Polar bear|Walrus|Arctic wolf|Wolverine
 Which is the largest living species of fish?|Whale shark|Great white shark|Ocean sunfish|Basking shark
-What do owls regurgitate containing bones and fur?|Pellets|Casts of soil|Galls|Cud
+What do owls regurgitate containing bones and fur?|Pellets|Casts|Galls|Cud
 Which sense do bats use with calls to locate prey?|Echolocation|Electroreception|Infrared vision|Magnetoreception
 What is an animal active mainly at dawn and dusk called?|Crepuscular|Nocturnal|Diurnal|Cathemeral
 Which conifer sheds all its needles in autumn?|Larch|Scots pine|Yew|Spruce
@@ -266,7 +266,7 @@ Which tree species includes the tallest known living trees?|Coast redwood|Giant 
 Which order of insects includes beetles?|Coleoptera|Lepidoptera|Diptera|Hymenoptera
 Which insect order includes butterflies and moths?|Lepidoptera|Odonata|Hemiptera|Orthoptera
 Which insect order includes bees, wasps and ants?|Hymenoptera|Isoptera|Neuroptera|Diptera
-What is the study of birds called?|Ornithology|Herpetology|Ichthyology|Entomology
+What is the study of fungi called?|Mycology|Phycology|Bryology|Pedology
 What is the study of reptiles and amphibians called?|Herpetology|Ichthyology|Mycology|Mammalogy
 Which form of mimicry has a harmless species resembling a harmful one?|Batesian|Müllerian|Aggressive|Vavilovian
 Which species has an outsized effect on its ecosystem relative to its abundance?|Keystone species|Pioneer species|Indicator species|Invasive species
@@ -276,7 +276,7 @@ Which of these small African mammals is a close living relative of elephants?|Hy
 Which animals are the closest living relatives of whales?|Hippopotamuses|Manatees|Seals|Walruses
 What is the term for a plant that completes its life cycle over two years?|Biennial|Annual|Perennial|Ephemeral
 Which tissue layer produces new wood and bark in a tree?|Vascular cambium|Heartwood|Pith|Cuticle
-What is an abnormal growth on an oak caused by a wasp called?|Gall|Burr seed|Catkin|Canker worm
+What is an abnormal growth on an oak caused by a wasp called?|Gall|Burr|Catkin|Canker
 Which bird of prey is the fastest in a dive?|Peregrine falcon|Golden eagle|Goshawk|Osprey
 What are the horny plates in the mouths of filter-feeding whales called?|Baleen|Radula|Gill rakers|Tusks
 Which marine zone lies between high and low tide?|Intertidal zone|Abyssal zone|Pelagic zone|Bathyal zone
@@ -451,9 +451,9 @@ Which external support transfers the thrust of a high vault to a pier?|Flying bu
 What is the central body of a church called?|Nave|Apse|Transept|Chancel
 What are the arms of a cross-shaped church called?|Transepts|Aisles|Cloisters|Narthexes
 What is the semicircular recess at the east end of many churches called?|Apse|Nave|Vestry|Narthex
-What is the wedge-shaped stone at the top of an arch called?|Keystone|Cornerstone|Capstone of a wall|Quoin
+What is the wedge-shaped stone at the top of an arch called?|Keystone|Cornerstone|Capstone|Quoin
 What is the wall-mounted bracket that supports a weight above it?|Corbel|Finial|Mullion|Plinth
-Which architect designed the Einstein Tower in Potsdam?|Erich Mendelsohn|Bruno Taut|Peter Behrens|Hans Scharoun
+Which architect designed the classic British red telephone box?|Giles Gilbert Scott|Edwin Lutyens|Charles Holden|Herbert Baker
 Which architect designed Casa Milà in Barcelona?|Antoni Gaudí|Lluís Domènech i Montaner|Josep Puig i Cadafalch|Ricardo Bofill
 Who founded the Bauhaus school in 1919?|Walter Gropius|Mies van der Rohe|Paul Klee|Peter Behrens
 Who designed the Guggenheim Museum in Bilbao?|Frank Gehry|Zaha Hadid|Renzo Piano|Santiago Calatrava
@@ -483,7 +483,7 @@ What is the triangular gable above a classical portico called?|Pediment|Entablat
 What is the middle band of a classical entablature called?|Frieze|Architrave|Cornice|Abacus
 What is the slight convex swelling of a column shaft called?|Entasis|Fluting|Batter|Camber
 Which vault has ribs spreading like the sticks of an open fan?|Fan vault|Barrel vault|Groin vault|Sail vault
-What triangular curved segment supports a circular dome over a square space?|Pendentive|Spandrel panel|Tympanum|Squinch arch of timber
+What triangular curved segment supports a circular dome over a square space?|Pendentive|Spandrel|Tympanum|Squinch
 Which Vienna architect wrote the essay "Ornament and Crime"?|Adolf Loos|Otto Wagner|Josef Hoffmann|Gottfried Semper
 Who coined the dictum "form ever follows function"?|Louis Sullivan|Frank Lloyd Wright|Mies van der Rohe|William Le Baron Jenney
 Who designed the Seagram Building in New York?|Mies van der Rohe|Eero Saarinen|Gordon Bunshaft|I. M. Pei

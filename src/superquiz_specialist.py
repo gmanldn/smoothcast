@@ -102,7 +102,7 @@ What is the chemical symbol for sodium?|Na|So|Sd|S
 What is the chemical symbol for helium?|He|H|Hl|Hm
 What is the chemical symbol for carbon?|C|Ca|Cr|Co
 What is the chemical symbol for zinc?|Zn|Z|Zi|Zc
-What is formed when water freezes?|Ice|Steam|Brine|Frost gas
+What is formed when water freezes?|Ice|Steam|Brine|Snow
 Which state of matter has a fixed volume but takes the shape of its container?|Liquid|Solid|Gas|Plasma
 What is the common name for sodium chloride?|Table salt|Baking soda|Chalk|Bleach
 Which of these is a metal?|Aluminium|Sulfur|Iodine|Argon
@@ -223,7 +223,7 @@ Which theory explains mitochondria as descendants of engulfed bacteria?|Endosymb
 Which technique amplifies specific DNA sequences?|Polymerase chain reaction|Gel electrophoresis|Chromatography|Centrifugation
 What is programmed cell death called?|Apoptosis|Necrosis|Mitosis|Autotrophy
 Which model describes the structure of cell membranes?|Fluid mosaic model|Lock and key model|Induced fit model|Sliding filament model
-In whose laboratory was the DNA X-ray image known as Photo 51 produced?|Rosalind Franklin|Dorothy Hodgkin|Barbara McClintock|Lynn Margulis
+Which scientist's X-ray diffraction research is most associated with the DNA image Photo 51?|Rosalind Franklin|Dorothy Hodgkin|Barbara McClintock|Lynn Margulis
 What did Barbara McClintock discover in maize?|Transposable genetic elements|The double helix|Blood groups|Penicillin
 Which principle gives expected genotype frequencies in a non-evolving population?|Hardy-Weinberg equilibrium|Bergmann's rule|Allen's rule|Liebig's law
 Which bacteria in legume root nodules fix nitrogen?|Rhizobium|Lactobacillus|Salmonella|Streptomyces
@@ -237,13 +237,13 @@ Which organ pumps blood around the body?|Heart|Liver|Lungs|Kidney
 Which organs take in oxygen when we breathe?|Lungs|Kidneys|Intestines|Spleen
 Which organ controls the nervous system and thought?|Brain|Heart|Pancreas|Stomach
 Which part of the body do humans use to chew food?|Teeth|Tonsils|Ribs|Sinuses
-What is the liquid part of blood called?|Plasma|Lymph|Bile|Serous fat
+What is the liquid part of blood called?|Plasma|Lymph|Bile|Platelets
 Which blood cells help fight infection?|White blood cells|Red blood cells|Platelets|Fat cells
 What is the common name for the patella?|Kneecap|Collarbone|Shin|Shoulder blade
 What is the common name for the clavicle?|Collarbone|Breastbone|Jawbone|Thighbone
 What is the common name for the scapula?|Shoulder blade|Kneecap|Hip bone|Tailbone
 What is the common name for the sternum?|Breastbone|Shinbone|Collarbone|Spine
-Which bones protect the heart and lungs?|Ribs|Vertebrae only|Pelvis|Skull
+Which bones protect the heart and lungs?|Ribs|Vertebrae|Pelvis|Skull
 Which joint connects the upper arm to the forearm?|Elbow|Knee|Wrist|Shoulder
 Which sense organ contains the retina?|Eye|Ear|Nose|Tongue
 Which part of the body contains the eardrum?|Ear|Eye|Throat|Nose
@@ -292,7 +292,7 @@ Which cells produce antibodies?|Plasma cells|Macrophages|Natural killer cells|Ma
 Which cells resorb bone?|Osteoclasts|Osteoblasts|Chondrocytes|Fibroblasts
 How many pairs of spinal nerves do humans normally have?|31|12|24|33
 Which carpal bone is most commonly fractured?|Scaphoid|Lunate|Capitate|Pisiform
-What is the medical term for a heart attack?|Myocardial infarction|Cerebrovascular accident|Angina pectoris|Cardiac tamponade
+Which protein is the main component of the thick filaments in muscle?|Myosin|Actin|Troponin|Tropomyosin
 Which part of the brain contains the primary visual cortex?|Occipital lobe|Frontal lobe|Parietal lobe|Temporal lobe
 Which bone in the neck does not articulate directly with any other bone?|Hyoid|Atlas|Axis|Vomer
 What is the name of the first cervical vertebra?|Atlas|Axis|Coccyx|Sacrum
@@ -300,7 +300,7 @@ Which organism causes malaria?|Plasmodium|Trypanosoma|Leishmania|Giardia
 Which bacterium causes tuberculosis?|Mycobacterium tuberculosis|Vibrio cholerae|Yersinia pestis|Clostridium tetani
 How many lobes does a typical human right lung have?|Three|Two|Four|Five
 Which muscle is the main driver of quiet breathing?|Diaphragm|Pectoralis major|Trapezius|Sternocleidomastoid
-Which enzyme in saliva begins the digestion of starch?|Amylase|Pepsin|Lipase|Trypsin
+Which hormone, made mainly by the kidneys, stimulates red blood cell production?|Erythropoietin|Renin|Gastrin|Leptin
 # Computing:easy
 Which part of a computer displays images to the user?|Monitor|Router|Keyboard|Power supply
 What is the pointer you move with a mouse called?|Cursor|Cursive|Widget|Toggle
@@ -351,7 +351,7 @@ What kind of address is 192.168.1.1?|A private IPv4 address|An IPv6 address|A MA
 What is the worst-case time complexity of binary search on a sorted array?|O(log n)|O(n)|O(n log n)|O(1)
 What is the worst-case time complexity of quicksort?|O(n squared)|O(n log n)|O(n)|O(log n)
 What is the worst-case time complexity of merge sort?|O(n log n)|O(n squared)|O(n)|O(2 to the n)
-Which complexity class contains decision problems solvable in polynomial time?|P|NP-hard|EXPTIME|PSPACE
+Which complexity class is defined as the decision problems a deterministic machine solves in polynomial time?|P|NP|EXPTIME|PSPACE
 Which shortest-path algorithm can handle negative edge weights from a single source?|Bellman-Ford|Dijkstra|Prim|Kruskal
 Which algorithm builds optimal prefix codes from symbol frequencies?|Huffman coding|Run-length encoding|Lempel-Ziv|Delta encoding
 Who is credited with the relational model of databases?|Edgar F. Codd|Charles Bachman|Jim Gray|Larry Ellison
@@ -369,7 +369,7 @@ Who developed the A-0 system, an early compiler, in the 1950s?|Grace Hopper|Ada 
 Which self-balancing binary search tree was described by Adelson-Velsky and Landis?|AVL tree|B-tree|Splay tree|Trie
 Which theorem says a distributed store cannot guarantee consistency, availability and partition tolerance at once?|CAP theorem|Bayes' theorem|Master theorem|Nyquist theorem
 Which data structure gives expected constant-time lookup by key?|Hash table|Binary search tree|Linked list|Heap
-Which HTTP method is intended to retrieve a resource without changing it?|GET|POST|DELETE|PATCH
+Which HTTP status code means a gateway received an invalid response from an upstream server?|502|503|504|500
 """
 
 QUESTIONS = parse(_DATA) + parse(superquiz_specialist_humanities.DATA)
