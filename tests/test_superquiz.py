@@ -93,12 +93,16 @@ def test_challenge_is_the_curated_medium_and_hard_deck(rig):
     assert body["count"] == 30 and {q["difficulty"] for q in body["questions"]} <= {"medium", "hard"}
 
 
-def test_a_narrow_topic_recycles_seen_questions_only_after_unseen_ones_run_out(rig):
+def test_a_narrow_topic_never_recycles_seen_questions(rig):
     everything = call(rig, "POST", "/api/questions", {"count": 100, "category": "Food"})[1]["questions"]
     seen = [[q["question"], q["answer"], q["category"]] for q in everything[:-2]]
     body = call(rig, "POST", "/api/questions", {"count": 6, "category": "Food", "exclude_questions": seen})[1]
-    assert body["count"] == 6 and body["unseen_count"] == 2 and body["reused_count"] == 4 and body["question_memory_reset"]
-    assert len({q["question"] for q in body["questions"]}) == 6
+    assert body["count"] == 2 and body["unseen_count"] == 2 and body["reused_count"] == 0
+    assert not body["question_memory_reset"]
+    assert {q["question"] for q in body["questions"]} == {q["question"] for q in everything[-2:]}
+    exhausted = call(rig, "POST", "/api/questions", {"count": 6, "category": "Food",
+                     "exclude_questions": everything})[1]
+    assert exhausted["questions"] == [] and exhausted["reused_count"] == 0
 
 
 @pytest.mark.parametrize("payload, message", [
