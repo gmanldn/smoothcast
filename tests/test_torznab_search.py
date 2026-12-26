@@ -204,7 +204,7 @@ def test_reviewed_bridge_rechecks_authority_and_reports_coverage(monkeypatch, ev
 
 
 @pytest.mark.parametrize("case", ["complete", "partial", "revoked", "expired", "empty", "overcap"])
-def test_enrolled_aggregate_asks_in_parallel_and_fences_snapshot(case, monkeypatch):
+def test_enrolled_aggregate_shares_deadline_and_fences_snapshot(case, monkeypatch):
     import threading
 
     import torznab_search as a
