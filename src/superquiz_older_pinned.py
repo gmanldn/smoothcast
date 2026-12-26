@@ -11,55 +11,55 @@ In Disney's The Lion King (1994), what is the name of Simba's father?|Mufasa|Sca
 In Shrek, what kind of animal is Shrek's talkative companion?|A donkey|A horse|A goat|A dragon|Eddie Murphy voices Donkey.
 In Toy Story, what kind of toy is Woody?|A cowboy sheriff|A space ranger|A toy soldier|A robot|Woody is a pull-string cowboy doll.
 In Disney's Aladdin, what does Aladdin rub to summon the Genie?|A lamp|A ring|A bottle|A mirror|The lamp is found in the Cave of Wonders.
-Which school of witchcraft and wizardry does Harry Potter attend?|Hogwarts|Beauxbatons|Durmstrang|Ilvermorny|Hogwarts is where most of the films' action takes place.
+What is the name of the forgetful blue fish voiced by Ellen DeGeneres?|Dory|Marlin|Gill|Bruce|She later starred in her own sequel.
 Which animated family lives in the town of Springfield?|The Simpsons|The Flintstones|The Jetsons|The Griffins|The Simpsons has been set in Springfield since it began.
-In Frozen, what is the name of the talking snowman?|Olaf|Sven|Kristoff|Hans|Olaf is brought to life by Elsa's magic.
-Which actor played Jack Dawson in Titanic (1997)?|Leonardo DiCaprio|Brad Pitt|Johnny Depp|Matt Damon|DiCaprio starred opposite Kate Winslet.
+In Disney's Cinderella, what does the Fairy Godmother turn into a coach?|A pumpkin|A melon|An apple|A turnip|The spell ends at midnight.
+Which Disney heroine gives up her voice in exchange for legs?|Ariel|Belle|Jasmine|Aurora|She appears in The Little Mermaid (1989).
 In Star Wars, which villain is revealed to be Luke Skywalker's father?|Darth Vader|Darth Maul|Count Dooku|Grand Moff Tarkin|The revelation comes in The Empire Strikes Back.
-What sort of creature is Paddington?|A bear|A dog|A rabbit|A monkey|Paddington is a bear who arrives in London from Peru.
-Which superhero is the secret identity of Bruce Wayne?|Batman|Superman|Spider-Man|Iron Man|Bruce Wayne protects Gotham City as Batman.
-In the British series Doctor Who, what is the Doctor's time machine called?|The TARDIS|The Enterprise|The Nostromo|The Liberator|The TARDIS usually looks like a police box.
+Which Disney film features a baby elephant who flies using his huge ears?|Dumbo|Bambi|Tarzan|Robin Hood|It was released in 1941.
+In Despicable Me, what are Gru's small yellow helpers called?|Minions|Smurfs|Oompa-Loompas|Gremlins|They later starred in their own films.
+What is the name of the tiny fairy from Neverland?|Tinker Bell|Wendy|Tiger Lily|Nana|She scatters pixie dust.
 In the animated series with Scooby-Doo, what kind of animal is Scooby?|A dog|A cat|A horse|A mouse|Scooby-Doo is a Great Dane.
 In E.T. the Extra-Terrestrial, what does E.T. want to do?|Phone home|Win a race|Find treasure|Become a film star|The phrase about phoning home became famous.
-Which film features a giant great white shark terrorising the resort of Amity Island?|Jaws|The Abyss|Piranha|Orca|Steven Spielberg directed Jaws in 1975.
+Which Pixar film features a rat who wants to be a chef?|Ratatouille|Flushed Away|Stuart Little|An American Tail|Remy cooks in a Paris restaurant.
 What is the name of Walt Disney's famous cartoon mouse?|Mickey|Jerry|Speedy|Stuart|He starred in Steamboat Willie in 1928.
 In Mary Poppins, what object does Mary use to help her fly?|An umbrella|A broomstick|A carpet|A balloon|She arrives carried by her umbrella.
 # Film & TV:medium
 Who directed the 1975 film One Flew Over the Cuckoo's Nest?|Miloš Forman|Roman Polanski|Sidney Lumet|Hal Ashby|The film stars Jack Nicholson.
 In Casablanca, who plays the nightclub owner Rick Blaine?|Humphrey Bogart|Cary Grant|James Stewart|Clark Gable|Bogart starred opposite Ingrid Bergman.
 Which 1994 film is narrated by a man sitting on a bench with a box of chocolates?|Forrest Gump|Big|Rain Man|The Terminal|Tom Hanks plays the title role.
-In the television series Breaking Bad, what subject does Walter White teach?|Chemistry|Physics|Biology|Mathematics|His chemistry expertise drives the plot.
-Which director made Pulp Fiction?|Quentin Tarantino|Martin Scorsese|David Fincher|Joel Coen|Tarantino also co-wrote its story.
+Which actor played Captain Jack Sparrow in Pirates of the Caribbean?|Johnny Depp|Orlando Bloom|Geoffrey Rush|Javier Bardem|The first film appeared in 2003.
+Who directed the 1998 war film The Thin Red Line?|Terrence Malick|Oliver Stone|Michael Cimino|Francis Ford Coppola|It is set during the Guadalcanal campaign.
 What is the name of the coffee house where the characters of Friends gather?|Central Perk|Monk's Café|MacLaren's|The Peach Pit|Central Perk is the group's regular meeting place.
 Which actress played Holly Golightly in Breakfast at Tiffany's?|Audrey Hepburn|Grace Kelly|Doris Day|Marilyn Monroe|The film was released in 1961.
 In The Godfather, what is the surname of the crime family led by Vito?|Corleone|Soprano|Tattaglia|Barzini|Marlon Brando plays Vito Corleone.
-Which studio made the animated film Spirited Away?|Studio Ghibli|Toei Animation|Madhouse|Sunrise|Hayao Miyazaki directed it for Ghibli.
+Which actress played Hermione Granger in the Harry Potter films?|Emma Watson|Emma Stone|Keira Knightley|Natalie Portman|She was a child when the series began.
 In Back to the Future, what make of car is turned into a time machine?|DeLorean|Ferrari|Porsche|Cadillac|Doc Brown builds the machine into a DeLorean.
 Which British comedy troupe made Life of Brian?|Monty Python|The Goons|The Goodies|Beyond the Fringe|The troupe's members played many roles each.
-Which actor played the title role in the British sitcom Mr. Bean?|Rowan Atkinson|Rik Mayall|John Cleese|Ronnie Barker|Atkinson also co-created the character.
-Which 1939 film includes the song Over the Rainbow?|The Wizard of Oz|Gone with the Wind|Babes in Arms|Snow White and the Seven Dwarfs|Judy Garland sings it as Dorothy.
-Who created the television series The Twilight Zone?|Rod Serling|Gene Roddenberry|Ray Bradbury|Irwin Allen|Serling also introduced the episodes.
+What is the name of the main pub in EastEnders?|The Queen Vic|The Rovers Return|The Woolpack|The Bull|Its full name is The Queen Victoria.
+Which 1965 musical film includes the song My Favourite Things?|The Sound of Music|Oliver!|My Fair Lady|Funny Girl|Julie Andrews plays Maria.
+Which American sitcom follows a psychiatrist who hosts a radio show in Seattle?|Frasier|Cheers|Taxi|Night Court|Kelsey Grammer plays the title role.
 In The Matrix, which colour pill does Neo take to learn the truth?|Red|Blue|Green|Yellow|Morpheus offers him a choice of two pills.
 Which actor played Indiana Jones in Raiders of the Lost Ark?|Harrison Ford|Tom Selleck|Kurt Russell|Michael Douglas|Ford played the adventurous archaeologist.
 What is the name of the fictional African nation ruled by Black Panther?|Wakanda|Zamunda|Genovia|Latveria|Wakanda is the hidden home of T'Challa.
 # Film & TV:hard
 Who directed the Japanese film Seven Samurai?|Akira Kurosawa|Yasujirō Ozu|Kenji Mizoguchi|Masaki Kobayashi|Kurosawa's 1954 epic inspired The Magnificent Seven.
 Which 1927 silent film by Fritz Lang depicts a divided futuristic city?|Metropolis|Nosferatu|M|The Cabinet of Dr. Caligari|Its imagery influenced much later science fiction.
-In Citizen Kane, what is the dying word of Charles Foster Kane?|Rosebud|Xanadu|Susan|Mother|The word drives the reporter's investigation.
+Which director made the 1960 Italian film L'Avventura?|Michelangelo Antonioni|Federico Fellini|Luchino Visconti|Pier Paolo Pasolini|Monica Vitti stars in it.
 Which director made the 1954 Italian film La Strada?|Federico Fellini|Vittorio De Sica|Roberto Rossellini|Luchino Visconti|Giulietta Masina plays Gelsomina.
 Who composed the score for Sergio Leone's The Good, the Bad and the Ugly?|Ennio Morricone|Nino Rota|Bernard Herrmann|Lalo Schifrin|Morricone worked with Leone on several westerns.
-Which Swedish director made The Seventh Seal?|Ingmar Bergman|Victor Sjöström|Lasse Hallström|Bo Widerberg|It shows a knight playing chess with Death.
-What is the name of the computer in 2001: A Space Odyssey?|HAL 9000|MU/TH/UR|WOPR|Colossus|HAL controls the spacecraft Discovery.
-Which French director made The 400 Blows?|François Truffaut|Jean-Luc Godard|Claude Chabrol|Alain Resnais|It is a key film of the French New Wave.
-In Twin Peaks, whose murder sets off the story?|Laura Palmer|Audrey Horne|Donna Hayward|Maddy Ferguson|Agent Dale Cooper is sent to investigate.
+Which director made the 1966 film Andrei Rublev?|Andrei Tarkovsky|Andrei Konchalovsky|Mikhail Kalatozov|Elem Klimov|It follows a medieval icon painter.
+Who directed the 1927 silent epic Napoléon?|Abel Gance|Marcel L'Herbier|Louis Feuillade|Jacques Feyder|Its finale uses three screens side by side.
+Which director made the 1963 film The Leopard?|Luchino Visconti|Vittorio De Sica|Roberto Rossellini|Francesco Rosi|Burt Lancaster plays a Sicilian prince.
+Who wrote the screenplay for Chinatown (1974)?|Robert Towne|William Goldman|Paul Schrader|Buck Henry|The script won an Academy Award.
 Which film won the first Academy Award for Best Animated Feature?|Shrek|Monsters, Inc.|Jimmy Neutron: Boy Genius|Toy Story|The category began with films of 2001.
-Who directed the 1982 film Blade Runner?|Ridley Scott|James Cameron|John Carpenter|Paul Verhoeven|It is based on a Philip K. Dick novel.
+Which cinematographer shot Citizen Kane?|Gregg Toland|James Wong Howe|Stanley Cortez|Karl Freund|The film is noted for its deep focus.
 Which British television serial of 1967 follows a resigned agent held in the Village?|The Prisoner|Danger Man|The Avengers|Adam Adamant Lives!|Patrick McGoohan played Number Six.
 In Vertigo, which actor plays the former detective Scottie Ferguson?|James Stewart|Cary Grant|Gregory Peck|Henry Fonda|Stewart starred opposite Kim Novak.
-Which director made the 1925 film Battleship Potemkin?|Sergei Eisenstein|Vsevolod Pudovkin|Dziga Vertov|Alexander Dovzhenko|Its Odessa Steps sequence is often studied.
-Who wrote the British television drama The Singing Detective?|Dennis Potter|Alan Bleasdale|Jack Rosenthal|Alan Plater|Michael Gambon starred in the 1986 serial.
-Which film editor is famous for her long collaboration with Martin Scorsese?|Thelma Schoonmaker|Dede Allen|Verna Fields|Anne V. Coates|Schoonmaker edited Raging Bull and many later films.
-Who directed the 1953 Japanese film Tokyo Story?|Yasujirō Ozu|Mikio Naruse|Shōhei Imamura|Kon Ichikawa|The film is known for its restrained style.
+Which director made the 1939 French film The Rules of the Game?|Jean Renoir|Marcel Carné|Jean Vigo|René Clair|Renoir also acts in it.
+Who co-directed the 1948 film The Red Shoes with Emeric Pressburger?|Michael Powell|David Lean|Carol Reed|Alexander Korda|The pair worked together as The Archers.
+Which Polish director made Ashes and Diamonds (1958)?|Andrzej Wajda|Krzysztof Kieślowski|Roman Polanski|Andrzej Munk|Zbigniew Cybulski stars in it.
+Who directed the 1972 film Aguirre, the Wrath of God?|Werner Herzog|Rainer Werner Fassbinder|Wim Wenders|Volker Schlöndorff|Klaus Kinski plays Aguirre.
 Which 1941 film noir has Sam Spade hunting for a jewelled bird statuette?|The Maltese Falcon|The Big Sleep|Double Indemnity|Laura|John Huston directed it.
 # Games:easy
 What colour are the houses in Monopoly?|Green|Red|Blue|Yellow|Houses are green and hotels are red.
@@ -85,7 +85,7 @@ How many squares are on a Scrabble board?|225|196|256|289|The standard board is 
 In poker, which hand is five cards of one suit that are not in sequence?|Flush|Straight|Full house|Two pair|Sequence does not matter for a flush.
 Which company created the Mario series?|Nintendo|Sega|Atari|Capcom|Mario first appeared in Donkey Kong.
 In Monopoly, how much money is normally collected for passing Go in the US edition?|$200|$100|$500|$150|Passing Go pays a salary.
-In which game do players take turns removing and capturing by jumping over pieces on dark squares?|Draughts|Go|Backgammon|Reversi|Capture is made by jumping diagonally.
+In which chess move do the king and a rook move in the same turn?|Castling|Promotion|Forking|Pinning|It can be made on either side of the board.
 Which game is played by placing black and white discs that flip the opponent's discs?|Reversi|Mahjong|Go|Nine men's morris|Surrounded lines of discs change colour.
 Who is the usual protagonist of The Legend of Zelda games?|Link|Zelda|Ganon|Epona|Zelda is the princess, not the player hero.
 In bridge, what is bidding and winning all thirteen tricks called?|Grand slam|Small slam|Game|Rubber|A small slam is twelve tricks.
@@ -101,19 +101,19 @@ In Pokémon, what type is Pikachu?|Electric|Fire|Water|Grass|Pikachu is a well-k
 In Go, what is the name for the extra points White receives for moving second?|Komi|Atari|Seki|Joseki|Komi offsets Black's first-move advantage.
 Which chess move lets a pawn capture an enemy pawn that has just advanced two squares past it?|En passant|Castling|Underpromotion|Zugzwang|The capture is only allowed immediately.
 Who designed the original version of Tetris?|Alexey Pajitnov|Shigeru Miyamoto|Gunpei Yokoi|Nolan Bushnell|Pajitnov created it in the Soviet Union.
-Who is credited with inventing the Rubik's Cube?|Ernő Rubik|Martin Gardner|John Conway|Sam Loyd|Rubik was a Hungarian architecture lecturer.
+Who invented the twisty puzzle first sold in Hungary as the Magic Cube?|Ernő Rubik|Martin Gardner|John Conway|Sam Loyd|Rubik was a Hungarian architecture lecturer.
 How many cards are in a standard tarot deck?|78|52|64|72|It has 22 major and 56 minor cards.
 Which mathematician devised the cellular automaton called the Game of Life?|John Conway|Alan Turing|John von Neumann|Stanislaw Ulam|Conway published its rules around 1970.
 In contract bridge, which suit ranks highest in bidding?|Spades|Hearts|Diamonds|Clubs|Only no-trump ranks above spades.
 What is the chess term for being obliged to move when every move worsens your position?|Zugzwang|Zwischenzug|Fianchetto|Skewer|It is common in endgames.
-In poker, what is the name for a hand of ace, king, queen, jack and ten in one suit?|Royal flush|Full house|Four of a kind|Straight|It is the top straight flush.
+How many pips are there in total on a double-six domino set?|168|144|196|121|Each number from blank to six appears eight times.
 In Go, what is the term for a group or stone with only one liberty left?|Atari|Komi|Ko|Tesuji|The group can be captured next move.
 How many points is a single Q tile worth in standard English Scrabble?|10|8|5|4|Q and Z are each worth ten.
 Which 1962 computer game, written at MIT, pitted two spaceships around a star?|Spacewar!|Pong|Asteroids|Computer Space|It ran on the PDP-1.
 In backgammon, what is a single unprotected checker called?|A blot|A prime|An anchor|A pip|A blot can be hit and sent to the bar.
 Which ancient Egyptian board game was buried with Tutankhamun?|Senet|Mancala|Pachisi|Go|Several senet boards were found in his tomb.
 In a standard deck, which king is traditionally depicted without a moustache?|King of hearts|King of spades|King of clubs|King of diamonds|The design quirk is found on French-suited English decks.
-In chess, what is the draw rule triggered when a position occurs three times?|Threefold repetition|Fifty-move rule|Stalemate|Insufficient material|A player may claim the draw.
+What does a chess player traditionally say before adjusting a piece without moving it?|J'adoube|En prise|Gambit|Luft|It is French for 'I adjust'.
 Which Japanese game of generals lets captured pieces be returned to the board?|Shogi|Xiangqi|Go|Janggi|Drops are central to shogi strategy.
 In Diplomacy, the classic board game, in which year does play begin?|1901|1914|1871|1936|Each power starts in spring of that year.
 # Animals:easy
@@ -136,18 +136,18 @@ Which reptile carries a hard shell into which it can withdraw?|Tortoise|Lizard|C
 Which animal often sleeps hanging upside down by its feet?|Bat|Owl|Otter|Hedgehog|A bat's tendons let it hang with little effort.
 # Animals:medium
 What is a group of geese on the ground traditionally called?|A gaggle|A parliament|A pod|A colony|In flight they are often called a skein.
-Which mammal lays eggs and has a duck-like bill?|Platypus|Otter|Beaver|Hedgehog|The platypus is native to Australia.
-What is the largest living bird?|Ostrich|Emu|Albatross|Condor|Ostriches also lay very large eggs.
-Which animal is the fastest land runner over short distances?|Cheetah|Lion|Greyhound|Pronghorn|Cheetahs sprint in short bursts.
-What do herbivores eat?|Plants|Meat|Only insects|Only fungi|Carnivores eat other animals.
+What is a group of kangaroos commonly called?|A mob|A pride|A pod|A colony|Large mobs share grazing areas.
+What is the largest living species of rodent?|Capybara|Beaver|Porcupine|Marmot|It lives near water in South America.
+What is a network of rabbit burrows called?|A warren|A sett|A drey|A holt|Badgers live in setts.
+What is an animal that eats both plants and meat called?|Omnivore|Herbivore|Carnivore|Insectivore|Pigs and bears are examples.
 Which class of animals do frogs and salamanders belong to?|Amphibians|Reptiles|Mammals|Fish|Many amphibians begin life in water.
 What is a female deer called?|Doe|Vixen|Sow|Mare|A male is often called a buck or stag.
 Which animals use echolocation to navigate and hunt, alongside many bats?|Dolphins|Sea turtles|Kangaroos|Giraffes|Dolphins emit clicks and listen for echoes.
 Which insect goes through a nymph stage rather than a pupa?|Grasshopper|Butterfly|Beetle|Housefly|Grasshoppers have incomplete metamorphosis.
 What is a male pig kept for breeding called?|Boar|Sow|Ram|Gander|A female that has had piglets is a sow.
-What is a young horse called?|Foal|Calf|Kid|Cub|Young females are fillies and young males colts.
-How many chambers does a mammal's heart have?|Four|Two|Three|Five|Two atria and two ventricles.
-Which animal builds dams across streams?|Beaver|Otter|Mink|Water vole|Dams create ponds around beaver lodges.
+What is a young hare called?|Leveret|Kit|Joey|Fawn|Hares are born with fur and open eyes.
+What is a female sheep called?|Ewe|Nanny|Doe|Mare|A male sheep is a ram.
+What is a male goose called?|Gander|Drake|Cob|Tom|A female is simply called a goose.
 What name is given to animals that are mainly active at night?|Nocturnal|Diurnal|Crepuscular|Aquatic|Diurnal animals are active by day.
 Which fish is noted for the male carrying the young in a pouch?|Seahorse|Clownfish|Salmon|Pufferfish|Females deposit eggs into the male's pouch.
 What is the hard substance of a rhinoceros horn mainly made of?|Keratin|Bone|Ivory|Cartilage|Keratin also makes up hair and nails.
@@ -155,11 +155,11 @@ Which animal is the giraffe's closest living relative?|Okapi|Camel|Zebra|Llama|B
 # Animals:hard
 Which order of mammals includes koalas and wombats?|Diprotodontia|Rodentia|Primates|Carnivora|The name refers to two forward-pointing lower teeth.
 Which structure do sharks lack that helps many bony fish control buoyancy?|Swim bladder|Gills|Fins|Lateral line|Sharks rely partly on an oily liver.
-What is the name for a fish's sense organ that detects water movement along its sides?|Lateral line|Operculum|Spiracle|Swim bladder|It senses vibration and pressure changes.
+Which order of mammals includes elephants?|Proboscidea|Sirenia|Perissodactyla|Hyracoidea|The name refers to the trunk.
 Which phylum do insects, spiders and crustaceans belong to?|Arthropoda|Mollusca|Annelida|Cnidaria|Arthropods have jointed legs and exoskeletons.
-What is the term for an animal that gives birth to live young?|Viviparous|Oviparous|Ovoviviparous|Parthenogenetic|Oviparous animals lay eggs.
+What is the term for an animal that gives birth to live young?|Viviparous|Oviparous|Hermaphroditic|Parthenogenetic|Oviparous animals lay eggs.
 Which organ in a snake's mouth helps it analyse scent particles from the tongue?|Jacobson's organ|Organ of Corti|Weberian apparatus|Malpighian tubule|It is also called the vomeronasal organ.
-Which order of insects do beetles belong to?|Coleoptera|Lepidoptera|Diptera|Hymenoptera|The name refers to their sheathed wings.
+Which order of insects do dragonflies belong to?|Odonata|Orthoptera|Hemiptera|Neuroptera|Damselflies belong to it too.
 What is the rasping feeding structure of many molluscs called?|Radula|Proboscis|Mandible|Chelicera|Snails scrape food with it.
 To which class do the true jellyfish belong?|Scyphozoa|Anthozoa|Cephalopoda|Holothuroidea|Scyphozoans belong to the cnidarians.
 What do paper wasps chiefly use to make their nests?|Chewed plant fibre|Beeswax|Silk|Pebbles|The fibre is mixed with saliva into a papery pulp.
@@ -217,11 +217,11 @@ Which river of the Greek underworld caused forgetfulness?|Lethe|Styx|Acheron|Phl
 In Norse myth, which squirrel carries messages up and down the world tree?|Ratatoskr|Níðhöggr|Huginn|Sleipnir|It relays insults between eagle and serpent.
 What is the name of Odin's eight-legged horse?|Sleipnir|Gullinbursti|Hófvarpnir|Skinfaxi|Loki was its mother.
 Which Mesoamerican deity's name means feathered serpent?|Quetzalcoatl|Tlaloc|Huitzilopochtli|Tezcatlipoca|He was important in Aztec religion.
-Which Hindu deity has the head of an elephant?|Ganesha|Hanuman|Kartikeya|Varuna|Ganesha is associated with removing obstacles.
-In Greek myth, who was the father of Zeus?|Cronus|Uranus|Oceanus|Hyperion|Cronus had swallowed his other children.
+In Hindu mythology, what is the name of the bird-like mount of Vishnu?|Garuda|Nandi|Airavata|Hamsa|Garuda is an enemy of serpents.
+Which Greek primordial goddess personified the night?|Nyx|Hemera|Eos|Selene|Hesiod makes her a child of Chaos.
 Which Japanese sun goddess hid in a cave and darkened the world?|Amaterasu|Izanami|Benzaiten|Uzume|She was coaxed out by the other gods.
 In Egyptian belief, against what was the heart of the dead weighed?|A feather|A scarab|A gold disc|A lotus|The feather represented Maat.
-Which Greek hero was advised to use a polished shield against Medusa?|Perseus|Bellerophon|Peleus|Meleager|Athena aided him.
+In Egyptian myth, which lioness-headed goddess did Ra send to punish humanity?|Sekhmet|Isis|Nephthys|Nut|She was stopped by being tricked into drinking red beer.
 In Norse cosmology, what is the realm of fire called?|Muspelheim|Niflheim|Alfheim|Midgard|Surtr is associated with it.
 Which Babylonian god defeated the sea monster Tiamat?|Marduk|Enlil|Shamash|Nergal|The story appears in the Enuma Elish.
 In Irish myth, which hero is known as the Hound of Ulster?|Cú Chulainn|Fionn mac Cumhaill|Oisín|Lugh|He defends Ulster in the Táin.
@@ -231,10 +231,10 @@ What is the set of fundamental rules by which a country is governed often called
 What do people cast to choose a representative in an election?|A vote|A tax|A visa|A lease|Voting selects candidates.
 Which official document is usually needed to travel to another country?|A passport|A receipt|A library card|A diploma|It proves identity and nationality.
 What is money paid to the government from income or purchases called?|Tax|Rent|Interest|Dividend|Taxes fund public services.
-Who decides a case in a court of law alongside or without a jury?|A judge|A mayor|A notary|An auditor|The judge applies the law.
+Who is in charge of a trial in a court of law and passes sentence?|A judge|A mayor|A notary|An auditor|The judge applies the law.
 What is a group of citizens who decide the facts in some trials called?|A jury|A cabinet|A committee|A senate|Jurors give a verdict.
 What is the elected head of a town or city council often called?|Mayor|Ambassador|Chancellor|Governor-General|Mayors lead many local governments.
-Which emergency service is mainly responsible for putting out fires?|Fire service|Police|Ambulance service|Coastguard|Firefighters also carry out rescues.
+Which emergency service uses engines carrying hoses and ladders?|Fire service|Police|Ambulance service|Coastguard|Firefighters also carry out rescues.
 What is a place where books are lent to the public called?|Library|Museum|Gallery|Archive|Public libraries lend freely to members.
 What is the money a worker is paid for their job called?|Wages|Taxes|Fines|Premiums|Wages or salary pay for work.
 What is a person who buys goods or services for their own use called?|Consumer|Producer|Wholesaler|Regulator|Consumers are the end users.
@@ -247,15 +247,15 @@ Which national symbol is a piece of cloth flown from a pole?|Flag|Anthem|Motto|C
 # Society:medium
 What is the term for government by the people, usually through elections?|Democracy|Oligarchy|Theocracy|Autocracy|The word comes from Greek for people and rule.
 What is a system of government headed by a hereditary ruler?|Monarchy|Republic|Federation|Anarchy|A monarch may be constitutional or absolute.
-What is the term for a general fall in the price level?|Deflation|Inflation|Devaluation|Recession|It is the opposite of inflation.
+What is a general official pardon for a group of offenders called?|Amnesty|Quarantine|Embargo|Census|It is often used for political offences.
 Which body of the United Nations has five permanent members with veto power?|Security Council|General Assembly|Economic and Social Council|Secretariat|The five can block substantive resolutions.
 What is the term for taxes charged on imported goods?|Tariffs|Subsidies|Excise rebates|Dividends|Tariffs raise the price of imports.
 What is the division of government into legislature, executive and judiciary called?|Separation of powers|Devolution|Federalism|Rule by decree|Each branch checks the others.
 What is the study of human societies and social behaviour called?|Sociology|Geology|Philology|Cartography|Sociologists study institutions and groups.
-What is a market with a single seller called?|Monopoly|Monopsony|Oligopoly|Duopoly|A monopsony has a single buyer.
+What is the temporary release of an accused person awaiting trial, often against security, called?|Bail|Parole|Probation|Remand|Conditions are often attached.
 What is the term for a formal agreement between states?|Treaty|Statute|Bylaw|Writ|Treaties bind the parties under international law.
 Which international court in The Hague settles disputes between states?|International Court of Justice|European Court of Human Rights|International Criminal Court|Court of Arbitration for Sport|It is a principal organ of the UN.
-What is a government's plan of expected revenue and spending called?|Budget|Census|Charter|Manifesto|Budgets are usually annual.
+What is the formal handing over of a suspect to another country's justice system called?|Extradition|Deportation|Naturalisation|Annexation|It is usually governed by treaty.
 What is a party's published statement of policies before an election?|Manifesto|Writ|Affidavit|Communiqué|Voters can compare manifestos.
 What is the right of adults to vote called?|Suffrage|Sovereignty|Tenure|Franchise tax|Universal suffrage extends it to all adults.
 What is the institution that sets a country's monetary policy usually called?|Central bank|Stock exchange|Credit union|Customs service|It often sets a key interest rate.
@@ -272,22 +272,22 @@ What term describes the guilty mind required for many crimes?|Mens rea|Actus reu
 What is rule by a small group of people called?|Oligarchy|Ochlocracy|Gerontocracy|Theocracy|Power sits with a few.
 Which electoral method awards seats in line with each party's share of votes?|Proportional representation|First past the post|Alternative vote|Two-round system|It tends to produce coalitions.
 What is the manipulation of electoral district boundaries for advantage called?|Gerrymandering|Filibustering|Logrolling|Lobbying|The term dates from early nineteenth-century America.
-Which economist wrote The General Theory of Employment, Interest and Money?|John Maynard Keynes|Friedrich Hayek|Joseph Schumpeter|Arthur Pigou|It appeared in 1936.
-What is the loss of the next best alternative when making a choice?|Opportunity cost|Sunk cost|Marginal cost|Fixed cost|It is central to economic reasoning.
+Which German sociologist distinguished Gemeinschaft from Gesellschaft?|Ferdinand Tönnies|Georg Simmel|Werner Sombart|Robert Michels|The terms are often translated as community and society.
+Which sociologist wrote The Presentation of Self in Everyday Life?|Erving Goffman|Harold Garfinkel|George Herbert Mead|Howard Becker|It compares social life to theatre.
 Which term describes tactics of prolonged speaking to delay a vote?|Filibuster|Gerrymander|Cloture|Quorum|Cloture is used to end it.
 What is the minimum number of members needed for a meeting to act?|Quorum|Plurality|Majority leader|Mandate|Rules set it for each body.
 What is the term for the tendency of public goods to be used without paying?|Free-rider problem|Moral hazard|Adverse selection|Tragedy of the commons|Non-excludable goods invite it.
-Which 1648 settlement is often linked to the modern idea of state sovereignty?|Peace of Westphalia|Treaty of Utrecht|Congress of Vienna|Treaty of Versailles|The link is a common shorthand in international relations.
+Which American sociologist coined the phrase 'self-fulfilling prophecy'?|Robert K. Merton|Talcott Parsons|C. Wright Mills|Herbert Blumer|Merton described it in 1948.
 What is the term for acting beyond one's legal powers?|Ultra vires|Sub judice|Pro bono|In camera|Such acts can be set aside.
 Which concept names a state's exclusive authority over its territory?|Sovereignty|Suzerainty|Hegemony|Autarky|Suzerainty is control over a dependent state's foreign affairs.
 Which theorem by Kenneth Arrow concerns the limits of ranked voting systems?|Impossibility theorem|Median voter theorem|Coase theorem|Jury theorem|No ranked system meets all of his fairness conditions.
 # Space & Astronomy:easy
 What is the star at the centre of our solar system?|The Sun|Polaris|Sirius|Vega|The planets orbit it.
-What is Earth's natural satellite called?|The Moon|Titan|Europa|Phobos|Earth has one natural moon.
+Which body has the greatest effect on Earth's ocean tides?|The Moon|The Sun|Jupiter|Venus|The Sun has a smaller effect.
 Which planet is known as the Red Planet?|Mars|Venus|Jupiter|Saturn|Iron oxide gives it its colour.
 Which galaxy contains our solar system?|The Milky Way|Andromeda|Triangulum|Whirlpool|We see its disc as a band across the sky.
 What is a person trained to travel in space called?|Astronaut|Astronomer|Aviator|Astrologer|Russian spacefarers are called cosmonauts.
-Which planet do humans live on?|Earth|Venus|Mars|Saturn|Earth is the third planet from the Sun.
+What is the bowl-shaped hollow left by a space rock's impact called?|Crater|Canyon|Geyser|Delta|The Moon's surface has many of them.
 What is a rock that burns up brightly in the atmosphere commonly called?|Shooting star|Comet|Nebula|Quasar|The streak is a meteor.
 Which instrument is used to view distant stars?|Telescope|Microscope|Periscope|Stethoscope|Telescopes gather and magnify light.
 What force keeps planets in orbit around the Sun?|Gravity|Magnetism|Friction|Air pressure|Gravity pulls them towards the Sun.
@@ -300,7 +300,7 @@ What is the icy body that grows a tail when near the Sun?|Comet|Asteroid|Meteori
 What is a space rock that reaches the ground called?|Meteorite|Meteor|Comet|Asteroid belt|A meteor is the streak of light.
 What is an object placed in orbit around a planet to relay signals called?|Satellite|Telescope|Asteroid|Nebula|Communications satellites link distant places.
 # Space & Astronomy:medium
-Who was the first human to travel into space?|Yuri Gagarin|Alan Shepard|John Glenn|Neil Armstrong|Gagarin orbited Earth in 1961.
+Who was the second person to walk on the Moon?|Buzz Aldrin|Michael Collins|Pete Conrad|Alan Bean|He followed Neil Armstrong on Apollo 11.
 Between which two planets does the main asteroid belt lie?|Mars and Jupiter|Earth and Mars|Jupiter and Saturn|Venus and Earth|Ceres is its largest body.
 Which galaxy is the nearest large neighbour of the Milky Way?|Andromeda|Sombrero|Whirlpool|Pinwheel|Andromeda is also called M31.
 What is the stream of charged particles flowing out from the Sun called?|Solar wind|Cosmic dust|Zodiacal light|Sunspots|It helps to shape comet tails.
@@ -339,7 +339,7 @@ Which Lagrange point lies between Earth and the Sun?|L1|L2|L4|L5|Solar observato
 # Engineering:easy
 Which tool is used to drive nails into wood?|Hammer|Screwdriver|Spanner|Chisel|A hammer delivers a striking force.
 Which tool with fixed or adjustable jaws is used to tighten nuts and bolts?|Spanner|Chisel|Mallet|Plane|It is also called a wrench.
-What structure carries a road across a river?|Bridge|Dam|Tunnel|Silo|Bridges span obstacles.
+Which tool with a flat blade is pushed into the ground with a foot to dig soil?|Spade|Rake|Shears|Broom|Its blade is usually flat or slightly curved.
 What barrier holds back water to form a reservoir?|Dam|Pier|Arch|Kerb|Dams can also generate electricity.
 Which simple machine uses a grooved wheel and a rope to lift loads?|Pulley|Wedge|Inclined plane|Lever|Pulleys can change the direction of a force.
 What is a sloping surface used to raise loads called?|Ramp|Axle|Spring|Valve|It is also called an inclined plane.
@@ -353,7 +353,7 @@ What is a passage dug through a hill for a road or railway?|Tunnel|Viaduct|Cause
 Which part of a car is pressed to slow it down?|Brake pedal|Accelerator|Clutch|Horn|Brakes convert motion into heat.
 What device moves water or other fluids through pipes?|Pump|Gear|Hinge|Beam|Pumps raise pressure.
 What joint lets a door swing open and closed?|Hinge|Rivet|Weld|Dowel|A hinge allows rotation about one axis.
-What common material is made from cement, water, sand and stone?|Concrete|Steel|Glass|Brick clay|Concrete hardens as cement hydrates.
+Which tool uses a bubble to check that a surface is horizontal?|Spirit level|Tape measure|Set square|Plumb bob|The bubble settles between two marks when level.
 # Engineering:medium
 Which metal is the main component of steel?|Iron|Aluminium|Copper|Zinc|Steel is iron alloyed with carbon.
 Which alloy is made mainly of copper and tin?|Bronze|Brass|Solder|Pewter|Brass is copper with zinc.
@@ -364,7 +364,7 @@ What type of force is a cable in a suspension bridge mainly under?|Tension|Compr
 What rotating machine extracts energy from moving fluid?|Turbine|Compressor|Solenoid|Carburettor|Turbines drive generators.
 What converts mechanical energy into electrical energy?|Generator|Motor|Rectifier|Heater|A motor does the reverse.
 Which device converts alternating current into direct current?|Rectifier|Inverter|Transformer|Oscillator|An inverter does the reverse.
-What is the name for the turning effect of a force?|Torque|Momentum|Power|Pressure|It equals force times perpendicular distance.
+What is the process of shaping metal by forcing it through a die opening called?|Extrusion|Casting|Forging|Sintering|Aluminium window frames are made this way.
 Which property describes a material returning to shape after loading?|Elasticity|Plasticity|Ductility|Brittleness|Plastic deformation is permanent.
 What process joins metals by melting them together?|Welding|Riveting|Bolting|Gluing|The joint fuses the parent metal.
 Which curved structure carries loads mainly in compression?|Arch|Cable|Membrane|Tie rod|Masonry arches exploit stone's compressive strength.
@@ -374,7 +374,7 @@ Which component reduces friction between a rotating shaft and its support?|Beari
 What is the process of coating steel with zinc to resist corrosion called?|Galvanising|Anodising|Annealing|Tempering|Zinc corrodes in preference to steel.
 # Engineering:hard
 What is the ratio of stress to strain in the elastic region called?|Young's modulus|Poisson's ratio|Yield strength|Toughness|It measures stiffness.
-Which law states that extension is proportional to load within the elastic limit?|Hooke's law|Boyle's law|Ohm's law|Pascal's law|It applies to springs.
+What is the local rise in stress around a hole or notch called?|Stress concentration|Residual stress|Stress relaxation|Stress corrosion|Rounded corners reduce it.
 What is failure under repeated cyclic loading called?|Fatigue|Creep|Buckling|Yielding|Cracks grow over many cycles.
 What is slow permanent deformation under sustained load called?|Creep|Fatigue|Spalling|Resonance|It matters at high temperatures.
 What is the sideways collapse of a slender column in compression called?|Buckling|Shearing|Creep|Necking|Euler analysed the critical load.
@@ -383,12 +383,12 @@ What cycle underlies steam power stations?|Rankine cycle|Otto cycle|Stirling cyc
 What is the term for vapour bubbles forming and collapsing in a pump?|Cavitation|Water hammer|Turbulence|Surge|Collapse can pit impeller surfaces.
 Which principle relates a fluid's speed rise to a pressure fall in steady flow?|Bernoulli's principle|Archimedes' principle|Le Chatelier's principle|Saint-Venant's principle|It applies along a streamline.
 What type of bridge has beams anchored at one end projecting outwards?|Cantilever|Bowstring|Pontoon|Cable-stayed|The Forth Bridge uses this principle.
-Which controller combines proportional, integral and derivative action?|PID controller|PLC ladder|Bang-bang controller|Kalman filter|The three terms act on the error.
-Which circuit law states that currents at a junction sum to zero?|Kirchhoff's current law|Faraday's law|Lenz's law|Thevenin's theorem|It follows from charge conservation.
+Which common feedback controller acts on present, accumulated and predicted error?|PID controller|PLC ladder|Bang-bang controller|Kalman filter|It is widely used in process control.
+Which law says the charge flowing into a circuit junction each second equals the charge flowing out?|Kirchhoff's current law|Faraday's law|Lenz's law|Thevenin's theorem|It follows from charge conservation.
 What is the name for large vibration when forcing matches natural frequency?|Resonance|Damping|Fatigue|Hysteresis|Damping limits the amplitude.
 What property is the ability to absorb energy before fracturing?|Toughness|Hardness|Stiffness|Conductivity|Tough materials resist cracking under impact.
 Which iron-carbon phase is obtained by rapidly quenching austenite?|Martensite|Ferrite|Cementite|Pearlite|It is very hard and brittle.
 What is the axis of a bent beam where longitudinal strain is zero?|Neutral axis|Principal axis|Centre of pressure|Shear plane|Fibres on either side stretch or compress.
-Which law of induction says the induced current opposes the change causing it?|Lenz's law|Coulomb's law|Ampère's law|Gauss's law|It expresses energy conservation.
+What is the name for the highest stress on an engineering stress-strain curve?|Ultimate tensile strength|Yield strength|Shear strength|Fatigue limit|Ductile specimens begin to neck there.
 What is the lateral contraction to axial extension ratio called?|Poisson's ratio|Young's modulus|Bulk modulus|Aspect ratio|It is about 0.3 for many metals.
 """
