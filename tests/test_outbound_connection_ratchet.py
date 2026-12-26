@@ -28,6 +28,11 @@ ALLOWED = {
     ("streamer.py", "HTTPConnection"): 1,             # the node's own stream URL
 }
 
+# The one recorded banned-client exception, owner approved 26 Dec 2026: PyChromecast 13 offers no
+# per-request timeout and Python 3.10 stays supported, so native_youtube.py posts casttube's fixed
+# YouTube lounge URLs with its own timeout (#9814, #9888). One import and one post; nothing else.
+ALLOWED_IMPORTS = ["native_youtube.py:requests"]
+
 
 def _scan() -> tuple[dict[tuple[str, str], int], list[str]]:
     found: dict[tuple[str, str], int] = {}
@@ -53,8 +58,15 @@ def test_outbound_connections_match_the_reviewed_inventory():
 def test_no_public_internet_client_is_built_outside_the_egress_policy():
     found, imports = _scan()
     assert not {key for key in found if key[1] in PUBLIC_CLIENTS}
-    assert imports == []
+    assert imports == ALLOWED_IMPORTS
     assert not any(name == "egress.py" for name, _ in found)
+
+
+def test_the_requests_exception_covers_a_single_post():
+    tree = ast.parse((ROOT / "src" / "native_youtube.py").read_text(encoding="utf-8"))
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "requests"]
+    posts = [n for n in ast.walk(tree) if isinstance(n, ast.Attribute) and n.attr == "post" and n.value in names]
+    assert len(names) == len(posts) == 1
 
 
 def test_scan_descends_into_source_subpackages(tmp_path, monkeypatch):
