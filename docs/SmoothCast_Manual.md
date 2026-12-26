@@ -164,6 +164,35 @@ The **TV or speaker volume** slider and mute change the television's or speaker'
 
 Guests can also change the sound controls in the Audio pane (tone, compressor, dialogue and language settings). Every other host setting stays host-only.
 
+**Who can do what.** Guests can use each room action in this table, with or without the host computer's browser open; a removed guest or someone who has not joined can use none of them. The 60% volume limit above still applies.
+
+| Action | Host | Guest | Removed guest | Not joined |
+|---|---|---|---|---|
+| Play or pause | Yes | Yes | No | No |
+| Stop | Yes | Yes | No | No |
+| Seek | Yes | Yes | No | No |
+| Audio track | Yes | Yes | No | No |
+| Subtitle track | Yes | Yes | No | No |
+| Picture | Yes | Yes | No | No |
+| Volume | Yes | Yes | No | No |
+| Mute | Yes | Yes | No | No |
+| Next in queue | Yes | Yes | No | No |
+| Previous in queue | Yes | Yes | No | No |
+| Play a queue item now | Yes | Yes | No | No |
+| Remove a queue item | Yes | Yes | No | No |
+| Move a queue item | Yes | Yes | No | No |
+| Play a queue item next | Yes | Yes | No | No |
+| Clear the queue | Yes | Yes | No | No |
+| Vote for a queue item | Yes | Yes | No | No |
+| Add a search result to Up Next | Yes | Yes | No | No |
+| Play a search result now | Yes | Yes | No | No |
+| Subtitle timing | Yes | Yes | No | No |
+| Toggle captions | Yes | Yes | No | No |
+| Audio timing | Yes | Yes | No | No |
+| A–B loop | Yes | Yes | No | No |
+| Recover a failed cast | Yes | Yes | No | No |
+| Normalise audio-only tracks | Yes | Yes | No | No |
+
 > **Status today.** The browser is a client of the headless service. Local preview and room/device playback have distinct control paths. Available controls depend on session authority, media and receiver capabilities; former GTK menu and preference descriptions are historical, not operating instructions.
 
 Sources: docs/LAN_PORTAL.md; docs/WEB_DESKTOP_PARITY.md; src/portal.py
