@@ -480,7 +480,11 @@ SCHEMAS = {
         "address": {"type": "string", "maxLength": 64},
         "id": {"type": "string", "maxLength": 128}}},
     "Transcript": {"type": "object", "required": ["op"], "properties": {
-        "op": {"type": "string", "enum": ["status", "start", "stop", "install", "tv_on", "tv_off"]}}},
+        "op": {"type": "string", "enum": ["status", "cues", "whole", "rename", "start", "stop", "install",
+                                          "tv_on", "tv_off"]},
+        "speaker": {"type": "integer", "minimum": 0, "maximum": 99},
+        "name": {"type": "string", "maxLength": 80},
+        "token": {"type": "integer", "minimum": 0}, "since": {"type": "integer", "minimum": 0}}},
     "SurveyPrefs": {"type": "object", "additionalProperties": False, "required": ["scan"],
                     "properties": {"scan": {"type": "boolean"}}},
     "RoomAccess": {"type": "object", "required": ["op"], "properties": {
