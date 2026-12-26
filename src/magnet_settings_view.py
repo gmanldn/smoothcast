@@ -64,7 +64,8 @@ function magnetSettingsUsable(on){for(const el of $("magnetSettingsForm").elemen
 """ + magnet_tracker_box.SCRIPT + r"""function renderManagedTrackers(book){
   if(!book)return;
   const date=book.last_refresh?new Date(book.last_refresh*1000).toLocaleString():"Not refreshed yet";
-  $("magnetBookStatus").textContent=book.count+" of "+book.capacity+" retained · Last refresh: "+date+" · Up to "+book.active_limit+" total per download, including your entries.";
+  const blacklistDate=book.blacklist_last_refresh?new Date(book.blacklist_last_refresh*1000).toLocaleString():"Not refreshed yet";
+  $("magnetBookStatus").textContent=book.count+" of "+book.capacity+" retained · Last refresh: "+date+" · Blacklist: "+(book.blacklist_count||0)+" excluded ("+blacklistDate+"). Managed tracker limit: "+book.active_limit+".";
   $("magnetManagedSummary").textContent="Managed tracker directory ("+book.count+")";
   const list=$("magnetManagedRows");list.replaceChildren();
   for(const entry of (book.entries||book.top||[]).slice(0,100)){
