@@ -246,6 +246,13 @@ def test_the_host_installs_and_removes_an_addon_and_guests_never_see_addresses(r
                       ({"action": "switch", "url": STREAMS}, 400)):
         status, body, _ = rig.request("POST", path, {"addon": bad}, cookie=host, csrf=host_csrf, origin=origin)
         assert status == code and decode(body)["error"]
+    status, body, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
+                                  cookie=host, csrf=host_csrf, origin=origin)
+    assert status == 200 and decode(body)["addon_test"] == {
+        "url": STREAMS, "ok": True, "message": "Example Streams answered. It lists torrents."}
+    status, _, _ = rig.request("POST", path, {"addon": {"action": "test", "url": STREAMS}},
+                               cookie=guest, csrf=guest_csrf, origin=origin)
+    assert status == 403
     status, body, _ = rig.request("GET", "/api/find/links", cookie=guest)
     assert status == 200 and "streams.example.org" not in json.dumps(decode(body)) and "addons" not in decode(body)
     status, body, _ = rig.request("POST", path, {"addon": {"action": "remove", "url": STREAMS}},
@@ -262,3 +269,36 @@ def test_addons_lead_the_magnet_settings_panel_and_paint_from_the_settings_reply
     for needed in ('id="addonUrl"', 'id="addonAdd"', 'id="addonRows"', 'id="addonStatus"'):
         assert panel.count(needed) == 1
     assert "paintAddons(data.addons)" in script and '{addon:change}' in script
+
+
+def test_an_addon_seed_figure_is_shown_labelled_and_never_ranks_as_measured():
+    import shutil
+    import subprocess
+    from portal_page_js import JS
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    start = JS.index("  const seedRank=result=>{")
+    helpers = JS[start:JS.index("  function expireSeeds(", start)]
+    checks = r"""
+const assert=require("node:assert/strict");
+const seedSeen=new Map(),SEED_FRESH_MS=900000;function scheduleSeedExpiry(){}
+globalThis.performance={now:()=>0};
+assert.equal(seedText({id:"m",seeders:7,seed_provenance:"observed",seeders_observed_at:10,seed_clock:11,reported_seeders:99}),
+  "7 seeds (tracker-reported)");   // a measured count always wins
+const addon={id:"a",seeders:null,seed_provenance:"provider",reported_seeders:1234};
+assert.equal(seedText(addon),(1234).toLocaleString()+" seeds (reported by addon)");
+assert.equal(seedRank(addon),-1);
+assert.equal(seedText({id:"b",seeders:null,seed_provenance:"unknown"}),"Seeds not measured");
+assert.equal(seedText({id:"c",reported_seeders:-1}),"Seeds not measured");
+assert.equal(seedText({id:"d",reported_seeders:"9"}),"Seeds not measured");
+"""
+    ran = subprocess.run(["node", "-"], input=helpers + checks, text=True, capture_output=True, timeout=10)
+    assert ran.returncode == 0, ran.stderr
+
+
+def test_the_host_is_offered_the_way_to_addons_when_none_lists_torrents():
+    from portal_page_js import JS
+    assert 'startsWith("No addon that lists torrents is installed")' in JS and la.NO_STREAM_ADDON.startswith(
+        "No addon that lists torrents is installed")
+    assert 'link.href="#addonSection";link.textContent="Open Addons settings"' in JS
+    assert "lastRoom?.can_rename===true&&" in JS[JS.index("function addonHint("):JS.index("function paintMagnetSummary(")]
