@@ -143,6 +143,14 @@ class MeshLibrary:
         with self._lock:
             return {o["origin_id"]: o for o in self.store.origins()}
 
+    def recent(self, now: float | None = None) -> dict:
+        """Recently added on this computer, from its shared folders only (#9329)."""
+        import library_recent
+        shared = [f.id for f in self.indexer._folders if f.shared]
+        with self.indexer._lock:
+            found = library_recent.rows(self.indexer._conn, shared, time.time() if now is None else now)
+        return {"days": library_recent.DAYS, "items": library_recent.items(found)}
+
     # -- browsing "Libraries on the network" ------------------------------
     def libraries(self) -> dict:
         shared = [f for f in self.indexer._folders if f.shared]
