@@ -258,7 +258,8 @@ function enterRoom(seat) {
     };
     show(
       h("div", {class: "hud"}, h("div", {class: "bar"}, h("i", {style: {width: (100 * (index + 1) / total) + "%"}})),
-        h("span", {class: "pill", text: (index + 1) + " / " + total}), h("span", {class: "pill", translate: "no", text: seat.code})),
+        h("span", {class: "pill", text: (index + 1) + " / " + total}), h("span", {class: "pill", translate: "no", text: seat.code}),
+        snap.finale ? h("span", {class: "pill finale", title: "The last question counts double", text: "Finale ×2"}) : null),
       roster,
       h("article", {class: "qcard"}, fill ? ring : null,
         h("div", {class: "qmeta"}, h("span", {class: "tag", text: (TOPIC_EMOJI[q.category] || "") + " " + (q.category || "General")}),

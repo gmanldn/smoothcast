@@ -1,0 +1,163 @@
+"""Choosing and ordering a party deck so every game feels new (#9867).
+
+``Ledger`` remembers which questions this household has already been asked, as
+fingerprints and dates only: never who played or how anyone answered. ``pick``
+draws never-asked questions first, then the ones asked longest ago, spread across
+topics. ``arrange`` orders the result so topics rotate and the difficulty climbs.
+"""
+from __future__ import annotations
+
+import hashlib
+import random
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable, Optional
+
+import store
+
+FILE = "asked.json"
+MAX_REMEMBERED = 8000
+_RANK = {"easy": 0, "medium": 1, "hard": 2}
+Signature = tuple[str, str, str]
+
+
+def fingerprint(signature: Iterable[str]) -> str:
+    """A short stable mark for one question; the question itself is not stored."""
+    return hashlib.sha256("\x1f".join(str(part) for part in signature).encode("utf-8")).hexdigest()[:16]
+
+
+class Ledger:
+    """When each question was last put in a party deck on this computer."""
+
+    def __init__(self, directory: Optional[Path] = None, *, clock: Callable[[], float] = time.time) -> None:
+        self._dir, self._clock, self._lock = directory, clock, threading.Lock()
+        self._asked: dict[str, int] = {}
+        saved = self._store()
+        if saved is not None:
+            entries = saved.read().get("asked")
+            if isinstance(entries, dict):
+                self._asked = {str(key): int(value) for key, value in entries.items()
+                               if isinstance(key, str) and len(key) == 16 and type(value) is int}
+
+    def _store(self) -> Optional[store.Store]:
+        if self._dir is None:
+            return None
+        try:
+            self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError:
+            return None
+        return store.Store(self._dir / FILE)
+
+    def asked(self) -> dict[str, int]:
+        with self._lock:
+            return dict(self._asked)
+
+    def mark(self, signatures: Iterable[Signature]) -> None:
+        """Record that these questions went into a deck now. Best effort on disk."""
+        now = int(self._clock())
+        with self._lock:
+            for signature in signatures:
+                self._asked[fingerprint(signature)] = now
+            if len(self._asked) > MAX_REMEMBERED:   # forget the oldest; they are due to come round again
+                keep = sorted(self._asked.items(), key=lambda item: item[1])[-MAX_REMEMBERED:]
+                self._asked = dict(keep)
+            snapshot = dict(self._asked)
+        saved = self._store()
+        if saved is not None:
+            saved.write({"asked": snapshot})
+
+    def forget(self) -> None:
+        with self._lock:
+            self._asked = {}
+        saved = self._store()
+        if saved is not None:
+            saved.write({"asked": {}})
+
+
+def _topic(question: dict[str, Any]) -> str:
+    return str(question.get("category", "")).strip().casefold()
+
+
+def pick(pool: list[dict[str, Any]], count: int, asked: dict[str, int], signature: Callable[[dict], Signature],
+         *, rng: Optional[random.Random] = None) -> list[dict[str, Any]]:
+    """``count`` questions: never asked first, then longest ago, no topic hogging the deck."""
+    if count <= 0 or not pool:
+        return []
+    rng = rng or random.SystemRandom()
+    shuffled = list(pool)
+    rng.shuffle(shuffled)
+    shuffled.sort(key=lambda q: asked.get(fingerprint(signature(q)), 0))     # stable: ties stay shuffled
+    topics = {_topic(q) for q in shuffled}
+    share = -(-count // max(1, len(topics))) + 1                             # a fair share, with one to spare
+    marks = [asked.get(fingerprint(signature(q)), 0) for q in shuffled]
+    fresh = [q for q, mark in zip(shuffled, marks) if not mark]
+    stale = [q for q, mark in zip(shuffled, marks) if mark]
+    chosen: list[dict[str, Any]] = []
+    taken: dict[str, int] = {}
+    for tier in (fresh, stale):               # freshness always beats balance: a tier is used up before the next
+        held: list[dict[str, Any]] = []
+        for question in tier:
+            if taken.get(_topic(question), 0) < share:
+                taken[_topic(question)] = taken.get(_topic(question), 0) + 1
+                chosen.append(question)
+            else:
+                held.append(question)
+        chosen.extend(held)
+        if len(chosen) >= count:
+            break
+    return chosen[:count]
+
+
+def arrange(questions: list[dict[str, Any]], *, rng: Optional[random.Random] = None) -> list[dict[str, Any]]:
+    """Easy first, hard last, and never two from one topic in a row while another could go there."""
+    rng = rng or random.SystemRandom()
+    ordered = list(questions)
+    rng.shuffle(ordered)
+    ordered.sort(key=lambda q: _RANK.get(str(q.get("difficulty", "")).strip().casefold(), 1))
+    for index in range(1, len(ordered)):
+        if _topic(ordered[index]) != _topic(ordered[index - 1]):
+            continue
+        # Bring forward the nearest later question from another topic; nearest keeps the climb.
+        for later in range(index + 1, len(ordered)):
+            if _topic(ordered[later]) != _topic(ordered[index - 1]):
+                ordered.insert(index, ordered.pop(later))
+                break
+    for _ in range(len(ordered)):             # a run left at the end: tuck each into the nearest gap that takes it
+        clash = next((i for i in range(1, len(ordered)) if _topic(ordered[i]) == _topic(ordered[i - 1])), None)
+        if clash is None:
+            break
+        moving = ordered.pop(clash)
+        gaps = [j for j in range(len(ordered) + 1)
+                if (j == 0 or _topic(ordered[j - 1]) != _topic(moving)) and (j == len(ordered) or _topic(ordered[j]) != _topic(moving))]
+        if not gaps:
+            ordered.insert(clash, moving)
+            break
+        ordered.insert(min(gaps, key=lambda j: abs(j - clash)), moving)
+    return ordered
+
+
+_SHARED: dict[str, Ledger] = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def shared() -> Ledger:
+    with _SHARED_LOCK:
+        ledger = _SHARED.get("ledger")
+        if ledger is None:
+            import superquiz_fetch
+            directory = None
+            if not superquiz_fetch.under_test():
+                import paths
+                directory = paths.state_dir() / "superquiz"
+            ledger = _SHARED["ledger"] = Ledger(directory)
+        return ledger
+
+
+def install(ledger: Optional[Ledger]) -> None:
+    """Replace (or with None, forget) the shared ledger. For tests and embedding."""
+    with _SHARED_LOCK:
+        if ledger is None:
+            _SHARED.pop("ledger", None)
+        else:
+            _SHARED["ledger"] = ledger
