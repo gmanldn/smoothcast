@@ -793,6 +793,7 @@ py-modules = [
     "superquiz_board",
     "superquiz_catalogue",
     "superquiz_daily",
+    "superquiz_deck",
     "superquiz_fetch",
     "superquiz_name",
     "superquiz_page",

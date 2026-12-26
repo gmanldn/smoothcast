@@ -30,6 +30,7 @@ from collections import OrderedDict
 from functools import lru_cache
 
 import superquiz_bank
+import superquiz_deck
 import superquiz_daily
 import superquiz_fetch
 import superquiz_page
@@ -115,6 +116,7 @@ def reset_for_tests() -> None:
     with _LOCK:
         _STORES.clear()
     superquiz_bank.install(None)
+    superquiz_deck.install(None)
     page_html.cache_clear()
 
 
@@ -337,6 +339,7 @@ def _create_room(handler) -> None:
                   "category": category_name.strip()[:80] if category_name and category_name.strip() else None,
                   "formats": questions._normalize_room_formats(payload.get("formats"))},
         seen_signatures=questions._room_origin_signatures(gathered), owner=_peer(handler))
+    questions.remember_asked(gathered)
     _json(handler, room, 201)
 
 
@@ -372,7 +375,9 @@ def _replay(handler, code: str, payload: dict) -> None:
         batch = questions._room_question_batch(gathered, settings.get("formats")) if gathered else []
         if not batch:
             raise LookupError
-        return store.replay(code, token, round_id, batch, questions._room_origin_signatures(gathered))
+        replayed = store.replay(code, token, round_id, batch, questions._room_origin_signatures(gathered))
+        questions.remember_asked(gathered)
+        return replayed
     try:
         _guarded(handler, run)
     except LookupError:
