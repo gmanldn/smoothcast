@@ -55,7 +55,6 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         self._recovery_evidence = None  # private; never part of room status
         self._auto_load = (0, 0)  # (LOAD generation the queue chose, failures before it)
         self._ran_out = False  # the last outcome's ``WatchEvent.ran_out``
-        self._youtube_closed = False  # this finish/skip chain already closed the app
         self._advanced_at = float("-inf")  # when the queue last moved on by itself
         self._advanced_load = 0  # the LOAD generation that move made
         self._stop_asked: int | None = None  # LOAD a person stopped, acknowledged or not (#9806)
@@ -160,14 +159,13 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             elif event.kind == receiver_watch.FINISHED:
                 items = [entry["item"] for entry in snap["queue"]["items"]]
                 youtube = native_youtube.video_id(event.item) is not None
-                # The TV's YouTube app autoplays its own pick unless the queue takes
-                # over, so a finished video always hands on to the queue.
+                # The TV's YouTube app autoplays its own pick, so a finished video always hands on.
                 config = {**self.settings(), "autonext": True} if youtube else self.settings()
                 successor = self.room.successors.after(event.item, items)
                 if successor is None and items and config.get("loop_all") and self.room.successors.removed(event.item):
                     successor = items[0]  # the removed item was last: repeat all wraps
-                following = receiver_watch.next_item(event.item, items, config, successor=successor)
-                self._youtube_closed = False  # a new chain
+                following, self._youtube_closed = receiver_watch.next_item(  # a new chain
+                    event.item, items, config, successor=successor), False
                 if following and self._stop_asked != generation:  # Stop means nothing follows
                     if youtube and native_youtube.video_id(following) is None:
                         self._end_youtube(port)  # or it autoplays meanwhile
@@ -202,10 +200,6 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
         if self.on_change is not None:
             self.on_change()
 
-    def _end_youtube(self, port) -> None:
-        """Close the YouTube app; a False answer is asked again."""
-        self._youtube_closed = getattr(port, "end_youtube", _ignore)(self._ran_out) is not False
-
     def _advance_locked(self, port, media: str, failures: int) -> None:
         self._auto_load = (self._load_generation + 1, failures)
         self._advanced_load = self._load_generation + 1
@@ -232,10 +226,8 @@ class ReceiverStatusMixin(YouTubeReattachMixin):
             media, items, {**self.settings(), "autonext": True, "loop": False},
             successor=self.room.successors.after(media, items))
         last = not following or following == media or failures + 1 >= SKIP_LIMIT
-        # Close before a file or at the end, once: only a refused video can have reopened the app.
-        if ((last or native_youtube.video_id(following) is None)
-                and (not self._youtube_closed or native_youtube.video_id(media) is not None)):
-            self._end_youtube(port)
+        if last or native_youtube.video_id(following) is None:  # as after a finished video
+            self._end_youtube(port, native_youtube.video_id(media) is None)  # a file opened no app
         if last:
             return False
         self._advance_locked(port, following, failures + 1)
