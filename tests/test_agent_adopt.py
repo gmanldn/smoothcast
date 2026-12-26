@@ -55,6 +55,17 @@ class World:
         monkeypatch.setattr(agent, "issue_context_packet", lambda *a: "brief")
         monkeypatch.setattr(agent, "cmd_claim", self.claim)
         monkeypatch.setattr(agent, "release", lambda n, note: self.released.append(note))
+        # Adopt never prints git's stderr; keep it so an unexpected refusal here is diagnosable (#9956).
+        self.git_errors: list[str] = []
+        remote = agent.agent_network.remote_command
+
+        def recorded(args, **kw):
+            done = remote(args, **kw)
+            if done.returncode:
+                self.git_errors.append(done.stderr)
+            return done
+
+        monkeypatch.setattr(agent.agent_network, "remote_command", recorded)
 
     @staticmethod
     def sh(cwd, *args, env=None) -> str:
@@ -111,7 +122,8 @@ def world(tmp_path, monkeypatch):
 
 def assert_refused(world, capsys, why: str) -> None:
     assert world.adopt() == 3
-    assert why in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert why in out, f"{out}git stderr: {world.git_errors}"
     assert not world.trees() and not world.posted
 
 
@@ -184,6 +196,12 @@ def test_patch_subject_that_edits_source_is_the_authors(world, capsys):
     world.commit("src/y.py", "y\n", f"sneaky {agent.ship_patch.MARKER}", 3)
     world.publish()
     assert_refused(world, capsys, "less than 30 minutes old")
+
+
+def test_failed_fetch_names_the_ref_and_kind_but_not_gits_text(world, capsys):
+    world.sh(world.root, "remote", "set-url", "origin", str(world.pool / "gone.git"))
+    assert_refused(world, capsys, "(fetch -q origin develop: exit 128, ")
+    assert "gone.git" in world.git_errors[0]
 
 
 @pytest.mark.parametrize("rows,why", [

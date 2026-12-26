@@ -28,6 +28,9 @@ LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           # Enrolled Torznab indexers asked in parallel (their enrolment maximum);
           # the catalogue worker running the aggregate waits for them.
           "torznab": 8,
+          # Stremio addon requests in one magnet search; the catalogue worker
+          # running that search waits for them, so they need a lane of their own.
+          "addons": 6,
           # Torrent reads inside a magnet search: the two Archive sources, three each.
           # Their own lane, because the catalogue workers wait for them.
           "archive_reads": 6,

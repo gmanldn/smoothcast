@@ -15,7 +15,7 @@ from portal_errors import PortalRequestError
 import portal_commands
 import portal_host_ops
 import portal_join
-from settings import RoomSettings
+from settings import PlaybackSettings, RoomSettings
 from ui_async import Async
 
 
@@ -119,6 +119,13 @@ def publish_status(host) -> None:
             # Same chapters the desktop menu shows, so the web room can jump to them (#39).
             state["chapters"] = [{"start": round(float(c.start), 2), "title": str(c.title)[:80]}
                                  for c in chapters[:128]]
+            import skip_segments
+
+            marks = skip_segments.for_playback(chapters, getattr(host.media, "duration", 0))
+            if marks:
+                # Chapter-named intro/recap the room may skip with one press (#9330).
+                state["skip_marks"] = marks
+                state["skip_auto"] = PlaybackSettings.from_config(host.cfg).skip_intro_auto
         if host.external:
             from playback_state import external_details, external_media_labels, external_runtime
             from castctl import fmt_time

@@ -549,3 +549,42 @@ def test_cancelled_or_unfairly_short_requests_are_not_overruns(monkeypatch):
     ask(200, budget=1.5)  # too short to judge an indexer by, once the reread is reserved
     ask(300, budget=1.5)
     assert ask(320)[1]
+
+
+def test_overlapping_fault_cannot_shorten_indexer_retry_after(monkeypatch):
+    import torznab_search as ts
+
+    monkeypatch.setattr(ts, "_cooling", {})
+    endpoint = object()
+
+    ts._note(endpoint, 300, 100, "Open film", "reviewed")
+    ts._note(endpoint, 0, 101, "Open film", "unverified")
+
+    assert ts._rested([endpoint], 399) == ()
+    assert ts._rested([endpoint], 400) == (endpoint,)
+
+    ts._note(endpoint, None, 102)
+    assert ts._rested([endpoint], 102) == (endpoint,)
+
+
+def test_completed_overrun_cannot_reapply_cooldown_after_sibling_success(monkeypatch):
+    import torznab_search as ts
+
+    endpoint = object()
+    monkeypatch.setattr(ts, "_cooling", {endpoint: (0, 0, ts.OVERRUN_LIMIT - 1, None)})
+    lock = ts._cooling_lock
+
+    class SuccessfulSiblingAfterUnlock:
+        def __enter__(self):
+            return lock.__enter__()
+
+        def __exit__(self, *exc):
+            lock.__exit__(*exc)
+            monkeypatch.setattr(ts, "_cooling_lock", lock)
+            ts._note(endpoint, None, 100)
+
+    monkeypatch.setattr(ts, "_cooling_lock", SuccessfulSiblingAfterUnlock())
+    ts._note_overrun(endpoint, 100, "Open film", "verified")
+
+    assert endpoint not in ts._cooling
+    assert ts._rested([endpoint], 100) == (endpoint,)

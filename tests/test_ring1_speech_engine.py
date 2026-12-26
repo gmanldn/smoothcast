@@ -67,7 +67,7 @@ def test_low_memory_refuses_and_child_emits_cues_in_film_time(tmp_path, monkeypa
     film.write_bytes(b"x")
     speech, _child = engine(tmp_path, free=1)
     assert "memory" in speech.start(str(film), 0, 0, "ffmpeg")
-    chunks = iter([True, False])
+    chunks = iter([True, False, False])  # one line, the end of the film, nothing before 50 s
     monkeypatch.setattr(subtitle_transcribe, "extract", lambda *a: next(chunks))
     samples = ("samples",)  # stands in for the array, so this runs without numpy
     monkeypatch.setattr(subtitle_transcribe, "load", lambda path: samples)
@@ -80,7 +80,7 @@ def test_low_memory_refuses_and_child_emits_cues_in_film_time(tmp_path, monkeypa
     assert rows[0]["cue"]["start"] == 51.0 and rows[0]["cue"]["language"] == "fr"
     assert rows[-1] == {"finished": True}
     assert heard[0] is samples  # what was loaded, never the WAV's path
-    chunks = iter([True, False])
+    chunks = iter([True, False, False, False])
     seek: queue.Queue = queue.Queue()
     seek.put(600.0)
     subtitle_transcribe.run(model, str(film), 50.0, "ffmpeg", seek)
@@ -203,7 +203,7 @@ def test_the_first_chunk_is_short_and_starts_at_the_playhead(monkeypatch, capsys
     waited: queue.Queue = queue.Queue()
     waited.put(reported)
     subtitle_transcribe.run(None, "film", 50.0, "ffmpeg", waited)
-    assert asked == [(first, 10.0)]
+    assert asked[0] == (first, 10.0)
 
 
 def test_short_chunks_build_a_lead_without_a_hole(monkeypatch, capsys):
@@ -332,3 +332,50 @@ def test_the_film_audio_of_a_child_that_dies_by_itself_is_removed(tmp_path):
         if thread.name == "sc-speech-cues":
             thread.join(2)
     assert not pathlib.Path(seen["TMPDIR"]).exists() and not child.killed
+
+
+def test_the_part_before_the_start_is_read_after_the_rest_once(monkeypatch, capsys):
+    asked, positions = [], queue.Queue()
+
+    def extract(_ffmpeg, _source, start, _target, seconds):
+        asked.append((start, seconds))
+        return start < 100.0
+
+    monkeypatch.setattr(subtitle_transcribe, "extract", extract)
+    monkeypatch.setattr(subtitle_transcribe, "load", lambda _path: [0.0] * 1600)
+    model = SimpleNamespace(transcribe=lambda _a, **_kw: (
+        [], SimpleNamespace(language="en", language_probability=1.0)))
+    subtitle_transcribe.run(model, "film", 45.0, "ffmpeg", positions)
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    starts = [start for start, _ in asked]
+    end = starts.index(0.0)
+    assert starts[0] == 45.0 and starts[:end] == sorted(starts[:end])  # playback to the end first
+    assert asked[end:] == [(0.0, 20.0), (20.0, 20.0), (40.0, 5.0)]  # then up to where it began
+    assert rows.index({"ended": True}) < rows.index({"done": 20.0})
+    assert rows[-1] == {"finished": True} and rows.count({"finished": True}) == 1
+
+
+def test_skipped_parts_are_read_later_and_playback_is_preferred():
+    unread = [[0.0, 50.0], [50.0, float("inf")]]
+    subtitle_transcribe.cut(unread, 50.0, 60.0)
+    assert subtitle_transcribe.pick(unread, 50.0, 300.0) == (300.0, float("inf"), False)
+    subtitle_transcribe.cut(unread, 300.0, float("inf"))  # the end of the film
+    assert unread == [[0.0, 50.0], [60.0, 300.0]]
+    assert subtitle_transcribe.pick(unread, 50.0, 70.0) == (70.0, 300.0, False)
+    assert subtitle_transcribe.pick(unread, 50.0, 310.0) == (0.0, 50.0, True)
+    assert subtitle_transcribe.pick(unread, 50.0, 20.0) == (60.0, 300.0, False)
+
+
+def test_an_older_install_is_offered_the_new_models_and_never_fetches_them_itself(tmp_path):
+    ran = []
+    speech, _child = engine(tmp_path, ran=ran)
+    assert speech.ready() and speech.view(None, None)["upgrade"] is True and ran == []
+    speech._spawn = lambda *_a: None
+    assert speech.install() is True
+    assert speech.view(None, None)["upgrade"] is False
+    folder = tmp_path / "model"
+    (folder / "base").mkdir()
+    (folder / "base" / "ready").write_text("x")
+    (folder / "voxceleb_resnet34_LM.onnx").write_bytes(b"x")
+    speech._installing = False
+    assert speech.view(None, None)["upgrade"] is False and speech.install() is False
