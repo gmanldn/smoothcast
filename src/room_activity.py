@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import re
 
+# Reply to a stale Next/Previous press; nothing moved, so it is not activity (#9832).
+IGNORED_PRESS = "Already moved on; nothing more was skipped."
 MAX_EVENT_AGE = 24 * 3600
 MAX_COMMAND_KEYS = 512
 MAX_ACTION = 40

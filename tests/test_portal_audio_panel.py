@@ -1216,6 +1216,15 @@ eq(railTrim.input.disabled,false);eq(saves.length,8);
 nodes["hostSetting-strip_mode"].value="manual";window.scAudioTabSync();flush();
 nodes.dashboard.attrs["data-room-blade"]="homePanel";
 change(railTrim.input,"5");eq(saves.length,8);eq(railTrim.real.value,"0");
+// A guest's settings gate stays hidden and is flagged for shared sound controls.
+nodes.hostSettingsControls.hidden=true;nodes.hostSettingsControls.dataset.guestAudio="1";window.scAudioTabSync();flush();
+eq(root.hidden,false);eq(bass.input.disabled,false);eq(nodes.liveToneMode.disabled,false);
+change(bass.input,"4");eq(saves.at(-1),["strip_bass","4"]);
+nodes.dashboard.attrs["data-room-blade"]="audioPanel";window.scAudioTabSync();flush();
+eq(rail.hidden,false);eq(railTrim.input.disabled,false);
+change(railTrim.input,"-3");eq(saves.at(-1),["strip_trim","-3"]);
+nodes.hostSettingsControls.dataset.guestAudio="";window.scAudioTabSync();flush();
+eq(root.hidden,true);eq(rail.hidden,true);eq(railTrim.input.disabled,true);
 flush();
 """
     script = audio.LIVE_TONE_SCRIPT.replace("<script>", "").replace("</script>", "")

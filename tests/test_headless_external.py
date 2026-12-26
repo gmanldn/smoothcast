@@ -634,6 +634,7 @@ def test_external_cast_is_reported_with_no_receiver_configured():
     assert status["state"] == "EXTERNAL" and status["receiver"] == ""
     assert status["external"]["receiver"] == "Lounge TV"
     assert status["external"]["app"] == "YouTube" and status["volume"] == 40
+    assert "YouTube is playing this on the TV" in status["levels_note"]
     assert set(made) == set(ports)  # every discovered receiver is observed
     host._portal_handle("play_pause", {})
     host._portal_handle("volume", {"value": 20})
@@ -1182,6 +1183,7 @@ def test_app_presence_is_read_only_in_portal_status():
     assert host.external_watch.tick()
     status = host.status()
     assert status["external"] is None and status["external_app_presence"]["app"] == "Netflix"
+    assert status["levels_note"].startswith("No level meter: Netflix is open on the TV")
     assert not status["active"] and not status["can_seek"] and not status["can_play_pause"]
     assert not port.sent
     with pytest.raises(PortalRequestError):

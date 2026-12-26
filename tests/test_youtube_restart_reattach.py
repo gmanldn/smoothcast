@@ -12,6 +12,7 @@ import headless_owner
 import headless_state
 import native_youtube as yt
 import receiver_watch as rw
+import youtube_captions
 from test_ring1_native_youtube import ITEM, OTHER, Status, status
 
 SECOND = "sc-youtube:" + "B" * 11
@@ -34,6 +35,7 @@ class TV:
 
     def __init__(self, info):
         self.info, self.commands = info, []
+        self.autoplay_off = []  # casts asked to stop autoplaying
 
     def port(self, monkeypatch, address="127.0.0.1:8009"):
         port = cast_receiver_port.CastReceiverPort(address)
@@ -48,6 +50,7 @@ class TV:
         monkeypatch.setattr(port, "load", lambda *a, **k: self.commands.append(("load", *a)) or True)
         monkeypatch.setattr(port, "_command", lambda *a: self.commands.append(a) or True)
         port._cast = SimpleNamespace(quit_app=lambda: self.commands.append(("quit_app",)))
+        monkeypatch.setattr(youtube_captions, "disable_autoplay", self.autoplay_off.append)
         return port
 
 
@@ -81,7 +84,7 @@ def playing_before_restart(tmp_path, monkeypatch):
 
 
 def restart(tmp_path, monkeypatch, tv, info, **port_args):
-    tv.info, tv.commands = info, []
+    tv.info, tv.commands, tv.autoplay_off = info, [], []
     port = tv.port(monkeypatch, **port_args)
     owner, checkpoint, statuses = daemon(tmp_path, port)
     followed = checkpoint.resume_playback()
@@ -103,6 +106,7 @@ def test_the_video_still_on_the_tv_is_followed_without_a_load(tmp_path, monkeypa
     assert followed and state(owner) == (shown, ITEM) and tv.commands == []
     assert statuses[0].watch.item == ITEM
     assert (tmp_path / "youtube-playing.json").exists()
+    assert len(tv.autoplay_off) == 1 and hasattr(tv.autoplay_off[0], "quit_app")  # this port's cast
 
 
 def test_the_reattached_video_hands_on_to_the_queue_when_it_ends(tmp_path, monkeypatch):
@@ -118,6 +122,7 @@ def test_a_video_that_ended_while_down_waits_for_next(tmp_path, monkeypatch):
     owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, ended)
     statuses[0].watch.feed(ended)
     assert followed and state(owner) == ("paused", ITEM) and tv.commands == []
+    assert len(tv.autoplay_off) == 1  # its up-next may still be counting down
     assert owner.step(1)["accepted"] and tv.commands == [("load", SECOND)]
 
 
@@ -130,6 +135,7 @@ def test_anything_else_on_the_tv_is_left_alone_and_the_marker_dropped(tmp_path, 
                         _no_wait(cast_receiver_port.CastReceiverPort.read_youtube))
     owner, _, statuses, followed = restart(tmp_path, monkeypatch, tv, info)
     assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert tv.autoplay_off == []  # never another app's, or another video's
     assert statuses == [] or statuses[0].watch.item is None
     assert not (tmp_path / "youtube-playing.json").exists()
 
@@ -150,7 +156,7 @@ def test_a_stale_foreign_or_broken_marker_is_never_followed(tmp_path, monkeypatc
     owner, checkpoint, _, followed = restart(tmp_path, monkeypatch, tv, at(200), **address)
     checkpoint.save()
     assert not followed and state(owner)[0] == "idle" and tv.commands == []
-    assert not path.exists()
+    assert not path.exists() and tv.autoplay_off == []
 
 
 def test_the_marker_waits_for_a_receiver_and_goes_when_playback_ends(tmp_path, monkeypatch):
@@ -197,6 +203,7 @@ def test_a_video_stopped_on_the_tv_is_not_followed(tmp_path, monkeypatch, info):
     tv = playing_before_restart(tmp_path, monkeypatch)
     owner, _, _, followed = restart(tmp_path, monkeypatch, tv, info)
     assert not followed and state(owner)[0] == "idle" and tv.commands == []
+    assert tv.autoplay_off == []
     assert not (tmp_path / "youtube-playing.json").exists()
 
 

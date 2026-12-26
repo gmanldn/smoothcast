@@ -412,9 +412,13 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
                 if observer is not None:
                     return self._external_command(observer, command, args)
                 return _refuse("no_receiver_owner", command)
+            if command == "play":
+                self.room.forget_successor(args["media"])  # casters skip _receiver_command (#9835)
             if command == "play" and caster is not None:
                 return self._cast_locked(port, args["media"], args.get("start", 0.0), caster)
             reply = self._receiver_command(port, command, args)
+            if reply["accepted"] and command in ("seek", "pause", "resume"):
+                self._stop_asked = None  # watching on after a refused Stop (#9835)
             if command == "stop" and reply.get("reason") == "not_playing":
                 self._clear_takeover_locked()  # Stop leaves no card behind
             return reply
@@ -551,7 +555,6 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         mine = state["owner"] == OWNER_ID
         if command == "play":
             self._ab_clear()  # a new cast, even of the same file, starts unmarked
-            self.room.forget_successor(args["media"])
             return self._play(port, args["media"], start=args.get("start", 0.0))
         if command in ("volume", "mute"):
             return self._audio_command(port, command, args)
@@ -623,7 +626,6 @@ class HeadlessOwner(ABRepeatMixin, AudioLiveMixin, TakeoverMixin, ReceiverStatus
         elif command == "resume":
             ok = port.resume()
             if ok:
-                self._stop_asked = None  # they are watching on
                 self._send("play", item=state["item"] or "")
         else:
             return _refuse("unknown_command", command)

@@ -27,6 +27,7 @@ class ReceiverInfo(TypedDict, total=False):
     media_session_id: int
     error_code: int
     status_stamp: float  # when this media status arrived; same on redelivery
+    playback_rate: float  # the viewer's speed on the TV
     is_stand_by: bool
     is_active_input: bool
     app_id: str  # running Cast app; "" = none. Absent = backend cannot tell.
