@@ -255,7 +255,8 @@ def test_masthead_tagline_uses_shared_separator_spacing_and_desktop_optical_offs
     assert '#appBar .site-tagline::before{content:"-";flex:none}' in layout
     assert '@media(min-width:761px){#appBar .site-tagline{position:relative;top:.2em}}' in layout
     assert '#appBar .site-tagline::before{content:"- "' not in finish
-    assert layout in assembled_page
+    import ui_scale
+    assert ui_scale.snap_css(layout) in assembled_page  # served on the one page scale (#9854)
 
 
 def test_owner_navigation_order_has_find_third_in_assembled_room(assembled_page):

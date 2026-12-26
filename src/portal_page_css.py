@@ -636,7 +636,7 @@ body:has(#dashboard:not([hidden])) .site-intro{position:absolute;width:1px;heigh
 #dashboard>#queuePanel{border-top:var(--hair)}
 #dashboard>#homePanel{display:grid;gap:14px;padding:0;border:0;background:transparent;box-shadow:none}
 #dashboard>section section,#dashboard>section section section,#queuePanel .contribute,#queuePanel #uploadCard,#queuePanel #linkAcquisition,#findPanel .find-source,#findPanel #findEmpty,.transfer-journey,.preference-map,#advancedPanel .settings-scope-list,#queuePanel .queue-transfer-summary{border:var(--hair);border-radius:var(--r-md);background:var(--input);box-shadow:none}
-#dashboard>section section{padding:14px var(--sc-space-lg);margin:var(--sc-space-md) 0 0}
+#dashboard>section section{padding:var(--sc-card-pad);margin:var(--sc-space-md) 0 0}
 #dashboard>section section section,#dashboard #meshPanel>section,#findPanel .find-search{border:0;border-radius:0;background:transparent;padding:0}
 #dashboard>section section section{border-top:var(--hair);margin-top:var(--sc-space-md);padding-top:var(--sc-space-md)}
 #dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2{font-size:1.4rem;font-weight:780;letter-spacing:-.03em}
@@ -736,7 +736,7 @@ input[type="file"]:disabled::file-selector-button{background:var(--button-disabl
 #dashboard #homePanel .home-card summary{min-height:44px}
 .advanced-grid>section:last-child:nth-child(odd){grid-column:1/-1}
 .toggle #musicAutogain{width:20px;height:20px;min-height:20px;margin:1px 0 0}
-#dashboard #meshPanel .advanced-grid>section{margin:0;padding:14px var(--sc-space-lg);border:var(--hair);border-radius:var(--r-md);background:var(--input)}
+#dashboard #meshPanel .advanced-grid>section{margin:0;padding:var(--sc-card-pad);border:var(--hair);border-radius:var(--r-md);background:var(--input)}
 #dashboard #meshPanel .advanced-grid h3{margin:0 0 var(--sc-space-sm)!important}
 /* Ticket 2113: queue first with one add area and transfers last; compact power-user Settings. */
 #queuePanel #queueFeedback{margin:0 0 6px}
