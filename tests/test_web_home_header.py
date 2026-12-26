@@ -616,3 +616,60 @@ def test_update_control_geometry_is_state_invariant(server, scheme, forced):
                     assert geometry == before, case
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(os.environ.get("SMOOTHCAST_BROWSER_SMOKE") != "1",
+                    reason="explicit opt-in: installed Playwright Chromium")
+@pytest.mark.parametrize("projects", [False, True])
+@pytest.mark.parametrize("busy", [False, True])
+def test_now_playing_label_stays_whole_beside_a_long_tv_name(server, projects, busy):
+    """#9788: at 1280 px a long TV name squeezed the chip to "Now pl..."."""
+    from playwright.sync_api import sync_playwright
+    from portal_receiver_chip import CSS as CHIP_CSS
+
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800}, service_workers="block",
+                                    java_script_enabled=False)
+            page.goto(origin + "/", wait_until="domcontentloaded")
+            result = page.evaluate("""([css, projects, busy]) => {
+                document.documentElement.classList.remove("sc-boot");
+                document.getElementById("scBoot").hidden = true;
+                const dashboard = document.getElementById("dashboard");
+                dashboard.hidden = false;
+                dashboard.setAttribute("data-room-blade", "queuePanel");
+                const style = document.createElement("style");
+                style.textContent = css;
+                document.head.append(style);
+                const chip = document.createElement("button");
+                chip.id = "receiverChip";
+                chip.className = "receiver-chip";
+                chip.textContent = "TV: Living Room Chromecast with Google TV Ultra HD";
+                document.getElementById("appBar").append(chip);
+                document.getElementById("projectHeaderControl").hidden = !projects;
+                for (const node of document.querySelectorAll("#projectHeaderSelect"))
+                    { node.hidden = !projects; node.options[0].textContent = "Family film night 2026"; }
+                if (busy) {
+                    document.getElementById("updateBtn").textContent = "Update available";
+                    document.getElementById("updateBtn").hidden = false;
+                    document.getElementById("barTransferCount").textContent = "2 transfers";
+                    document.getElementById("barTransferProgress").textContent = "12 MB/s";
+                    document.getElementById("barTransfers").hidden = false;
+                }
+                document.getElementById("barNow").hidden = false;
+                document.getElementById("barNowTitle").textContent = "A long currently playing title";
+                const label = document.querySelector(".bar-now-label").getBoundingClientRect();
+                const text = document.querySelector(".bar-now-text").getBoundingClientRect();
+                const now = document.getElementById("barNow").getBoundingClientRect();
+                const root = document.documentElement;
+                return {label: label.width, labelRight: label.right, textRight: text.right, now: now.width,
+                        chip: chip.getBoundingClientRect().width,
+                        overflow: root.scrollWidth - root.clientWidth};
+            }""", [CHIP_CSS, projects, busy])
+            # Room for the whole label and the ellipsis of a shortened title after it.
+            assert result["textRight"] >= result["labelRight"] + 12, result
+            assert result["overflow"] <= 0, result
+        finally:
+            browser.close()
