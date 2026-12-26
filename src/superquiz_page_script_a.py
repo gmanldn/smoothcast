@@ -183,7 +183,7 @@ const layer = document.getElementById("layer");
 const TONES = ["#32CFDB", "#42A6FF", "#F5C451", "#7EE0A2", "#FFB4A9", "#BEC9D3"];
 const TOPIC_EMOJI = {"General Knowledge": "🧠", "Science": "🔬", "History": "🏛️", "Geography": "🌍", "Literature": "📚",
   "Mathematics": "➗", "Technology": "💻", "Art": "🎨", "Sports": "⚽", "Music": "🎵", "Food": "🍜", "Film & TV": "🎬",
-  "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️"};
+  "Games": "🎮", "Animals": "🐾", "Mythology": "⚡", "Society": "🏙️", "Space & Astronomy": "🪐", "Engineering": "⚙️"};
 
 const h = (tag, props, ...kids) => {
   const el = document.createElement(tag);
