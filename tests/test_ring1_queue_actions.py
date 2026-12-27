@@ -669,7 +669,7 @@ const elements={videoFile:picker,uploadQueue:{checked:false},uploadButton:{},
   uploadSelectionSummary:{},transferDestination:{},uploadCard:{dataset:{}},
   pauseUpload:{},cancelUpload:{},queueFeedback:{},linkInput:linkDraft,
   openUploadEntry:{disabled:false,focus(){focused="opener"}},
-  reloadNow:{focus(){focused="reload"}}};
+  updateBtn:{focus(){focused="reload"}}};
 const $=id=>elements[id],endQuickCastFlow=()=>ended++,
   setLocalUploads=files=>{assert.deepEqual(files,[]);localClears++},
   transferView=(...args)=>views.push(args),showError=(id,msg)=>{assert.equal(id,"uploadStatus");assert.equal(msg,"");feedbacks++};
@@ -908,7 +908,7 @@ const dialog={open:true,close(){assert(this.open);this.open=false;closes++}};
 const files={files:[]},opener={disabled:false};
 const elements={queueAddDialog:dialog,videoFile:files,openUploadEntry:opener,
   updateNotice:{hidden:true,querySelector(){return null}},login:{hidden:false},
-  reloadNow:{addEventListener(){},focus(){if(!dialog.open)focuses++}},
+  reloadNow:{addEventListener(){}},updateBtn:{dataset:{},focus(){if(!dialog.open)focuses++}},
   dashboard:{getAttribute(){return "queuePanel"}}};
 const document={getElementById:id=>elements[id]},location={reload(){reloads++}},
   sessionStorage={setItem(){}},window={scHasDrafts:()=>drafts},roomEvents={stop(){}};
@@ -925,7 +925,8 @@ timers[0]();assert(elements.updateNotice.hidden);
 dialog.open=true;const selection=[{name:"draft.mp4"}];files.files=selection;
 uploading=true;drafts=true;showUpdateNotice();
 assert.equal(closes,2);assert(!dialog.open);assert(opener.disabled);
-assert.equal(focuses,1);assert(!elements.updateNotice.hidden);
+assert.equal(focuses,1);assert(elements.updateNotice.hidden);
+assert.equal(elements.updateBtn.dataset.pageRollPending,"1");
 assert.equal(reloads,1);assert.equal(files.files,selection);
 assert.equal(watches.length,2);showUpdateNotice();assert.equal(watches.length,2);
 uploading=false;watches[1]();assert.equal(reloads,1);
