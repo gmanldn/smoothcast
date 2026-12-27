@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from http.client import HTTPConnection, HTTPException
 from functools import lru_cache
-import hashlib
 import mimetypes
 import re
 from pathlib import Path
@@ -45,12 +44,9 @@ _HASHING = threading.Lock()      # one whole-file hash at a time: a peer can ask
 
 
 @lru_cache(maxsize=64)
-def _sha256(path: str, size: int, mtime_ns: int) -> str:
-    hasher = hashlib.sha256()
-    with open(path, "rb") as handle:
-        while chunk := handle.read(CHUNK):
-            hasher.update(chunk)
-    return hasher.hexdigest()
+def _sha256(path: str, generation: str) -> str:
+    import portal_local_rendition    # the hardened, bounded full digest; no second opener here
+    return portal_local_rendition.verified_digest(Path(path), generation)
 
 
 def _with_digest(local: Path, handler, head: bool, write_headers):
@@ -58,9 +54,9 @@ def _with_digest(local: Path, handler, head: bool, write_headers):
     def write(status: int, headers: dict) -> None:
         headers = {**headers, "X-SmoothCast-Digest": "sha256"}
         if head and status == 200 and handler.headers.get("X-SmoothCast-Want-Digest") == "sha256":
-            info = local.stat()
             with _HASHING:
-                headers["X-SmoothCast-SHA256"] = _sha256(str(local), info.st_size, info.st_mtime_ns)
+                headers["X-SmoothCast-SHA256"] = _sha256(str(local),
+                                                         portal_media.file_generation(local.stat()))
         write_headers(status, headers)
     return write
 
