@@ -75,6 +75,17 @@ def test_served_room_slows_downloads_only_while_the_owned_buffer_is_thin(room, m
     assert limit(provider) == DEFAULT  # recovered
 
 
+def test_a_receiver_quiet_through_steady_play_stays_measured(room, monkeypatch):
+    """Cast receivers report changes only, so an old report must not switch the throttle off."""
+    owner, provider = room
+    port = cast(owner, monkeypatch)
+    later = SimpleNamespace(monotonic=lambda: 110.0)  # a minute with no new report
+    monkeypatch.setattr(headless_position, "time", later)
+    port._session.out_time = 74.0  # at 2x: played to source second 240, encoded to 248
+    assert provider.playback_state()["buffer_s"] == 8.0
+    assert limit(provider) == THIN
+
+
 @pytest.mark.parametrize("change", [
     lambda owner, port: port.observe({"player_state": "PAUSED", "current_time": 10.0}, True),
     lambda owner, port: setattr(port._session, "done", True),

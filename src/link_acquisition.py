@@ -501,6 +501,14 @@ def job_seconds(size: int) -> float:
     return min(float(MAX_JOB_SECONDS), MAX_SECONDS * max(1.0, size / SIZED_BYTES))
 
 
+class _Relaunch(Exception):
+    """The worker must restart with new arguments; ``until`` keeps the time it had earned."""
+
+    def __init__(self, until: float) -> None:
+        super().__init__()
+        self.until = until
+
+
 def _spare_bytes(directory: Path) -> int:
     """Bytes a new download may use while leaving the computer room to work."""
     return max(0, shutil.disk_usage(directory).free - START_RESERVE)
@@ -1432,14 +1440,15 @@ class CommandProvider:
         return ("Worker configured; OS isolation is not verified. "
                 + ("Enabled on next room restart." if row["enabled_by_owner"] else "Owner permission is off."))
 
-    def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None, needed=0):
+    def _run(self, executable, args, directory, cancelled, progress, deadline, watch=None, needed=0,
+             retune=None, started=None):
         if cancelled():
             raise LinkError(409, guest_messages.DOWNLOAD_CANCELLED)
         spare = _spare_bytes(directory)
         if not spare or spare < needed:
             raise LinkError(507, "There is not enough space on the SmoothCast computer for that download"
                             + (f" ({needed / 1e9:.1f} GB)." if needed >= 1e8 else "."))
-        started = time.monotonic()
+        started = time.monotonic() if started is None else started
         # The worker reports the real size as it goes, and a larger file earns more time.
         until = [deadline]
         command = [self.launcher, str(executable), *args]
@@ -1491,12 +1500,17 @@ class CommandProvider:
                     raise LinkError(504, "The download took too long and was stopped.")
                 if _tree_bytes(directory) > MAX_BYTES or shutil.disk_usage(directory).free < FREE_RESERVE:
                     raise LinkError(507, "The SmoothCast computer ran out of space, so the download was stopped.")
-                if watch is not None and time.monotonic() >= next_watch:
+                if (watch is not None or retune is not None) and time.monotonic() >= next_watch:
                     next_watch = time.monotonic() + 1.0
+                    due = False
                     try:
-                        watch()
+                        if watch is not None:
+                            watch()
+                        due = retune is not None and retune()
                     except Exception:  # noqa: BLE001 - a status probe must never fail the download
                         pass
+                    if due:
+                        raise _Relaunch(until[0])
                 time.sleep(0.25)
             if process.returncode:
                 raise LinkError(502, "The download failed, or the source is unavailable.")
@@ -1520,6 +1534,27 @@ class CommandProvider:
                 reader.join(timeout=1)
             if process.stdout is not None:
                 process.stdout.close()
+
+    def _download_at_live_limit(self, tool, args, live, control, directory, cancelled, progress,
+                                deadline, needed, **extra):
+        """``_run`` the torrent download, restarting it when playback changes its limit (#10113).
+
+        aria2 resumes from its ``control`` file; rehashing is skipped then, so a restart costs a
+        struggling cast no disk reads."""
+        if self.playback_state:
+            extra.update(retune=live.due, started=time.monotonic())
+        while True:
+            # Read at each launch: the buffer may have changed while the metadata resolved.
+            resumable = control.is_file()
+            args = [f"--check-integrity={'false' if resumable else 'true'}"
+                    if arg.startswith("--check-integrity=") else
+                    "--max-overall-download-limit=" + live.launch()
+                    if arg.startswith("--max-overall-download-limit=") else arg for arg in args]
+            try:
+                return self._run(tool, args, directory, cancelled, progress, deadline,
+                                 needed=needed, **extra)
+            except _Relaunch as relaunch:
+                deadline, needed = relaunch.until, 0  # the space check ran; partial bytes are ours
 
     supports_frontier = True
     supports_early_metadata = True
@@ -1558,14 +1593,14 @@ class CommandProvider:
             # Trackers the addon listed for this torrent follow the owner's own (#9462).
             hints = stremio_addons.hints_for(source.identity)
             ranked = [*ranked, *(u for u in hints["trackers"] if u not in ranked)]
+            live = torrent_bandwidth.LiveLimit(self.playback_state)
             common = [
                 "--no-conf=true", "--enable-rpc=false", "--seed-time=0",
                 *magnet_sources.tracker_options(policy, ranked),
                 "--enable-dht6=false", "--bt-enable-lpd=false",
                 "--enable-peer-exchange=false", "--file-allocation=none",
                 "--bt-max-peers=32",
-                "--max-overall-download-limit=" + torrent_bandwidth.download_limit_arg(
-                    self.playback_state() if self.playback_state else None),
+                "--max-overall-download-limit=" + live.launch(),
                 "--max-overall-upload-limit=128K", "--summary-interval=1",
                 "--human-readable=false", "--bt-stop-timeout=120",
                 "--dht-file-path=" + str(directory / "dht.dat"),
@@ -1615,9 +1650,11 @@ class CommandProvider:
                     if seconds is not None and 0 < seconds <= MAX_SECONDS * 48 and not cancelled():
                         metadata(seconds)
                         reported = True
-            self._run(tool, bt_download_args(common, payload, selected.index, str(clean)),
-                      directory, cancelled, progress, deadline, needed=selected.size,
-                      **({"watch": watch} if watch else {}))
+            # aria2 names it after the torrent's top directory, not the selected file.
+            self._download_at_live_limit(
+                tool, bt_download_args(common, payload, selected.index, str(clean)), live,
+                payload / (selected.relative.parts[0] + ".aria2"), directory, cancelled, progress,
+                deadline, needed=selected.size, **({"watch": watch} if watch else {}))
             path = _safe_media(payload, payload / selected.relative)
             if path.stat().st_size != selected.size:
                 raise LinkError(422, "Torrent media size does not match verified metadata.")
