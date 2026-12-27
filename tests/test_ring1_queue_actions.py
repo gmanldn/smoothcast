@@ -1793,7 +1793,12 @@ def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
     assert CSS.count(".queue-actions>[data-queue-action]") >= 2
     assert ".queue-actions>[data-entry-action]" not in CSS
     assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
-    assert "background:var(--card);color:var(--danger);border:1px solid var(--danger)" in CSS
+    assert "background:linear-gradient(135deg,var(--negative-fill),var(--negative-fill-end))" in CSS
+    assert "color:var(--negative-text);border:1px solid var(--negative-line)" in CSS
+    assert "#dashboard #queuePanel :is(#removeSelectedQueue,#clearQueue):not(:disabled)" in CSS
+    assert "background:var(--negative-fill);color:var(--negative-text)" in CSS
+    assert "@media(prefers-contrast:more),(forced-colors:active)" in CSS
+    assert "#clearQueueSelection):not(:disabled)" not in CSS
 
 
 def test_remove_paused_external_playback_is_view_only_and_session_scoped():
