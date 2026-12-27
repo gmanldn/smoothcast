@@ -125,6 +125,7 @@ def test_video_transcode_output_conforms(media_corpus, name, tmp_path):
         assert video["profile"] in H264_PROFILES
         assert 0 < video["level"] <= 41
         assert video["pix_fmt"] == "yuv420p"
+        # layout-limit: decoded video frame height, not page layout; 1080 is the #9203 Cast ceiling, no slack
         assert 0 < video["height"] <= 1080
         _check_audio(streams)
         first = _ffprobe(segment, "-select_streams", "v", "-read_intervals", "%+#1",
