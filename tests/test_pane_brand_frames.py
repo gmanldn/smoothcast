@@ -49,6 +49,11 @@ def test_live_frames_its_player_card_because_the_pane_itself_is_frameless():
         assert f"#dashboard #homePanel {part}" in FINISH.split("{border-color:var(--pane-rule)}")[1]
 
 
+def test_no_python_style_comment_swallows_a_css_rule():
+    """CSS has no '#' comments: one joins the next selector and the browser drops that rule (#10053)."""
+    assert not re.findall(r"(?m)^[ \t]*#[ \t].*$", CSS)
+
+
 def test_pane_headings_use_the_masthead_blue():
     assert "color:var(--info)" in _rule("#dashboard>section>h2,#dashboard .room-heading h2,#findPanel .find-intro h2")
     assert _rule("#dashboard>section>.row>h2") == "color:var(--info)"
