@@ -5,6 +5,7 @@ import pathlib
 import threading
 
 import playback_state
+import settings
 import queue_successor
 import queue_metadata
 import streamer
@@ -32,11 +33,12 @@ class QueuePrewarmController:
     def _next_queue_item(self) -> str | None:
         w = self.w
         current = w.now_playing or getattr(w, "_local_video_path", None)
+        playback = settings.PlaybackSettings.from_config(w.cfg)
         following = playback_state.next_media(
             current, w.queue,
-            repeat_current=bool(w.cfg.get("loop")),
-            auto_next=bool(w.cfg.get("autonext")),
-            repeat_all=bool(w.cfg.get("loop_all")),
+            repeat_current=playback.loop,
+            auto_next=playback.auto_next,
+            repeat_all=playback.loop_all,
             successor=queue_successor.removed_successor(w, current),
         )
         return following if following and following != current else None
