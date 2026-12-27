@@ -270,8 +270,9 @@ def _never_touch_real_runtime_dir():
                     f"private XDG_RUNTIME_DIR: {hits[:5]}", pytrace=False)
 
 
-# Only this module exercises the real FFmpeg version probe (#242).
-_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window"}
+# Only these modules use the real FFmpeg version probe (#242, real encodes #9203).
+_REAL_FFMPEG_PROBE_MODULES = {"test_ffmpeg_version_guard", "test_streamer_startup_window",
+                              "test_transcode_conformance"}
 
 
 def leak_snapshot() -> tuple[frozenset[str], dict[str, str]]:
