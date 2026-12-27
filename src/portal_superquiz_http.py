@@ -275,11 +275,6 @@ def _questions(handler) -> None:
     excluded = questions._parse_excluded_question_signatures(payload.get("exclude_questions"))
     questions._exclude_seen_ids(payload.get("exclude_questions"), excluded)
     deck = superquiz_mix.draw(topics, count, excluded_signatures=excluded, difficulty=difficulty)
-    unseen = len(deck)
-    if unseen < count and excluded:   # exhaust the unseen deck first, then cycle older questions
-        played = {questions._question_signature(q) for q in deck}
-        deck.extend(superquiz_mix.draw(topics, count - unseen, excluded_signatures=played,
-                                       difficulty=difficulty))
     previous = {_cookie(handler, questions._LAST_OPENING_COOKIE)}
     last = payload.get("last_opening")
     if isinstance(last, str) and 0 < len(last) <= 4096:
@@ -289,16 +284,9 @@ def _questions(handler) -> None:
         def alternates():
             blocked = {questions._question_signature(q) for q in deck}
             openings = previous | {questions._opening_key(q["question"]) for q in deck}
-            return (superquiz_mix.draw(topics, 1, excluded_signatures=blocked | excluded,
-                                       excluded_openings=openings, difficulty=difficulty)
-                    or superquiz_mix.draw(topics, 1, excluded_signatures=blocked,
-                                          excluded_openings=openings, difficulty=difficulty))
+            return superquiz_mix.draw(topics, 1, excluded_signatures=blocked | excluded,
+                                      excluded_openings=openings, difficulty=difficulty)
         deck = questions._avoid_previous_opening(deck, previous, alternates)
-        opening, tail = deck[0], deck[1:]
-        deck = [opening, *(q for q in tail if questions._question_signature(q) not in excluded),
-                *(q for q in tail if questions._question_signature(q) in excluded)]
-        unseen = sum(questions._question_signature(q) not in excluded for q in deck)
-    reused = len(deck) - unseen
     size = questions.catalogue_size()
     cookie = None
     if deck:
@@ -306,8 +294,8 @@ def _questions(handler) -> None:
                   f"Max-Age=2592000; HttpOnly; SameSite=Lax; Path={PREFIX}/")
     _json(handler, {
         "questions": questions._with_seen_ids(deck), "count": len(deck), "available_questions": len(deck),
-        "difficulty": difficulty or "mixed", "question_memory_reset": reused > 0,
-        "unseen_count": unseen, "reused_count": reused,
+        "difficulty": difficulty or "mixed", "question_memory_reset": False,
+        "unseen_count": len(deck), "reused_count": 0,   # seen prompts are never recycled (#9871)
         "opening_repeated": bool(deck and questions._opening_key(deck[0]["question"]) in previous),
         "version": questions.VERSION, "cache_buster": _cache_buster(),
         "cache_size": size, "cache_target_size": size}, cookie=cookie)
@@ -394,7 +382,7 @@ def _replay(handler, code: str, payload: dict) -> None:
     try:
         _guarded(handler, run)
     except LookupError:
-        _fail(handler, "Could not load new questions right now. The results are unchanged; try again.", 503)
+        _fail(handler, "No unseen questions are left for this mix. The results are unchanged; try other topics.", 503)
 
 
 def _room_post(handler, code: str, action: str) -> None:
