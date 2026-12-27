@@ -191,6 +191,24 @@ def test_new_approval_configuration_retries_at_once_but_admits_nothing(tmp_path,
     assert len(sim.comments) == 1
 
 
+def test_approving_a_test_retirement_lifts_its_hold_at_once(tmp_path, monkeypatch):
+    ledger = tmp_path / h.HOLDS_NAME
+    monkeypatch.setattr(iq, "_holds_path", lambda: ledger)
+    monkeypatch.setattr(iq, "gh", lambda *args: None)
+    monkeypatch.delenv(iq.RETIREMENT_ENV, raising=False)
+    for _ in range(h.THRESHOLD):
+        iq.note_hold(42, "test scopes removed", head=HEAD, retirements="")
+    held = h.suppressed(ledger, 42, HEAD, iq.time.time())
+    assert held and not iq.hold_lifted(held, HEAD)      # nothing approved yet: keep backing off
+    monkeypatch.setenv(iq.RETIREMENT_ENV, "e" * 64)
+    assert iq.hold_lifted(held, HEAD)                   # reconfigured: run the real check again
+    h.carry(ledger, 42, HEAD, "c" * 40)                 # admitted and published
+    assert h.load(ledger) == {}
+    for _ in range(h.THRESHOLD):                        # any other author hold ignores the setting
+        iq.note_hold(43, "unregistered browser suite", head=HEAD)
+    assert not iq.hold_lifted(h.suppressed(ledger, 43, HEAD, iq.time.time()), HEAD)
+
+
 def test_publishing_drops_the_visual_hold_and_a_dry_run_records_none(tmp_path, monkeypatch):
     sim = _oracle_refusal(tmp_path, monkeypatch)
     sim.attempt(apply=False)
