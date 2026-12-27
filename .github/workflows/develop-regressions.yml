@@ -218,6 +218,8 @@ jobs:
   dlna-software-renderer:
     name: DLNA software renderer (gmediarender)
     needs: classify
+    # Advisory until its first green hosted run: an unproven job must not hold qualification.
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
