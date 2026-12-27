@@ -520,6 +520,8 @@ py-modules = [
     "portal_external_art",
     "portal_external_identify",
     "portal_external_memory",
+    "portal_find_hold_js",
+    "portal_find_sources_js",
     "portal_find_suggest",
     "portal_find_suggest_js",
     "portal_find_watch",
