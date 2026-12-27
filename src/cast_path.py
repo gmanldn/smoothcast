@@ -72,6 +72,22 @@ def observe_ladder(media: object, model: object, *, direct: bool) -> dict | None
         return None
 
 
+def delivered_step(media: object, session: object, *, direct: bool) -> dict:
+    """What actually started, for the room to read (#8200); the ladder only predicts.
+
+    HLS always re-encodes audio, and video unless the session says it copied it.
+    """
+    if direct:
+        rung, reason = "direct", decoder_fallback.REASONS["direct"]
+    elif getattr(media, "is_audio_only", False):
+        rung, reason = "transcode", "Re-encoding the audio; quality may be reduced."
+    elif getattr(session, "video_copied", False) is True:
+        rung, reason = "selective", "Video is copied unchanged; audio is re-encoded."
+    else:
+        rung, reason = "transcode", decoder_fallback.REASONS["transcode"]
+    return {"media": media, "rung": rung, "reason": reason}
+
+
 def _ladder_fields(host: object, media: object) -> dict:
     ladder = getattr(host, "_decoder_ladder", None)
     if isinstance(ladder, dict) and ladder.get("media") is media:
@@ -386,6 +402,7 @@ class CastPathMixin:
                     session.stop(device, send_stop=send_stop)
                     raise streamer.StreamError("Cast cancelled during handoff to the TV or speaker")
 
+            self._decoder_ladder = None
             try:
                 if renderer is not None:
                     audio_choice = streamer.preferred_audio_track(media, audio_track)
@@ -428,7 +445,6 @@ class CastPathMixin:
                     and (aspect_mode == "original" or getattr(media, "is_audio_only", False)))
                 ladder = observe_ladder(media, model, direct=direct_eligible)
                 if ladder is not None:
-                    self._decoder_ladder = {"media": media, **ladder}
                     install_store.record_event(
                         "decoder_rung", {"result": ladder["rung"], "reason": "observed"})
                 if receiver_memory.should_try_direct(
@@ -474,6 +490,7 @@ class CastPathMixin:
                         stop_if_cancelled_after_start()
                         if outcome == "accepted" and receiver_key and direct_id:
                             learned.record(receiver_key, codec_key, "direct", True)
+                        self._decoder_ladder = delivered_step(media, session, direct=True)
                         return session, media
                 try:
                     session.start_transcode(
@@ -507,6 +524,7 @@ class CastPathMixin:
                 stop_if_cancelled_after_start()
                 if receiver_key:
                     learned.record(receiver_key, codec_key, "hls", True)
+                self._decoder_ladder = delivered_step(media, session, direct=False)
                 return session, media
             except Exception:  # noqa: BLE001 - cleanup must not mask the primary cast-start failure
                 # Preserve the startup failure; cleanup must not replace it.
