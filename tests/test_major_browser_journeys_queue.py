@@ -229,7 +229,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 layout = ann.page.evaluate("""() => {
                   const toolbar = document.querySelector('#queueAddToolbar');
                   const queue = document.querySelector('#queue');
-                  const links = [...toolbar.querySelectorAll('a,button')].filter(a => !a.hidden);
+                  const links = [...toolbar.querySelectorAll('.queue-add-links > :is(a,button)')].filter(a => !a.hidden);
+                  const help = toolbar.querySelector('.queue-add-links > #queueHelp');
+                  const summary = help?.querySelector('summary');
                   return {
                     above: toolbar.getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
                     workspaceAbove: document.querySelector('#queueContribution').getBoundingClientRect().bottom <= queue.getBoundingClientRect().top,
@@ -238,6 +240,9 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                         const probe = document.createElement('span'); probe.style.color = 'var(--info)';
                         document.body.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return c; })(),
                     helpClosed: !document.querySelector('#queueHelp').open && !document.querySelector('#queueTransferDiagnostics').open,
+                    helpCompact: !!summary && summary.getBoundingClientRect().height >= 44 &&
+                      summary.getBoundingClientRect().width <= 100 && summary.getBoundingClientRect().right <= innerWidth &&
+                      help.getBoundingClientRect().height <= 48,
                     // Closed <details> descendants can retain layout boxes without being visible.
                     idleReviewHidden: ['videoFile','uploadQueue','uploadButton','uploadSelectionSummary','musicFolderPick'].every(id=>!document.getElementById(id).checkVisibility({visibilityProperty:true})),
                     headingCompact: (() => {   // visible pane title that leads the pane, above the add toolbar
@@ -258,7 +263,7 @@ def test_empty_up_next_explains_itself_and_disables_bulk_actions():
                 }""")
                 # Loopback has the local-host share route; do not hard-code a guest count.
                 assert layout == {"above": True, "workspaceAbove": True, "framed": True, "helpClosed": True,
-                                  "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
+                                  "helpCompact": True, "idleReviewHidden": True, "headingCompact": True, "countInToolbar": True,
                                   "usable": True, "ids": [
                                       "openUploadEntry", "openFindEntry", "queueShareFolder"]}, layout
                 opener = ann.page.locator("#openUploadEntry")
