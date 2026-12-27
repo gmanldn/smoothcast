@@ -128,7 +128,7 @@ DEFAULT_DOWNLOAD_LIMIT = "8M"
 
 
 def download_limit_arg(playback=None, *, job_id: str = "bg", default: str = DEFAULT_DOWNLOAD_LIMIT) -> str:
-    """aria2 ``--max-overall-download-limit`` value for a background queue download.
+    """Rate limit for a background queue download (bytes/s; aria2c and yt-dlp syntax).
 
     ``playback`` is None unless a playback job is active, or a mapping with ``throughput_bps``,
     ``buffer_s``, ``playback_bps`` and optionally ``was_throttled``. Without it, or when the
@@ -151,12 +151,12 @@ RELAUNCH_MIN_S = 15.0  # aria2 takes its limit at launch only; each change costs
 class LiveLimit:
     """The limit of one running download, re-read from ``playback`` while it runs (#10113)."""
 
-    def __init__(self, playback, clock=time.monotonic) -> None:
-        self._playback, self._clock = playback, clock
-        self._value, self._since = DEFAULT_DOWNLOAD_LIMIT, 0.0
+    def __init__(self, playback, clock=time.monotonic, *, default: str = DEFAULT_DOWNLOAD_LIMIT) -> None:
+        self._playback, self._clock, self._default = playback, clock, default
+        self._value, self._since = default, 0.0
 
     def _wanted(self) -> str:
-        return download_limit_arg(self._playback() if self._playback else None)
+        return download_limit_arg(self._playback() if self._playback else None, default=self._default)
 
     def launch(self) -> str:
         """The limit for the process about to start."""
