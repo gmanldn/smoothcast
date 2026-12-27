@@ -433,3 +433,41 @@ def test_queue_mesh_targets_signature_sweep_rendered(room, scheme):
         assert paint[3] == ("rgb(66, 166, 255)" if scheme == "dark" else "rgb(20, 105, 188)")
         assert paint[4] >= 44
         g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_select_all_shown_signature_sweep_rendered(room, scheme):
+    room.app.queue.extend(["/private/web-controls/second.mp3",
+                           "/private/web-controls/third.mp3"])
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        select = g.page.locator("#selectVisibleQueue")
+        clear = g.page.locator("#clearQueueSelection")
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor,
+                    c.backgroundColor, e.getBoundingClientRect().height];
+        }"""
+
+        def assert_primary():
+            expect(select).to_be_enabled()
+            gradient, ink, outline, _, height = select.evaluate(paint)
+            assert "rgb(36, 227, 237)" in gradient
+            assert "rgb(80, 173, 255)" in gradient
+            assert ink == "rgb(7, 27, 45)"
+            assert height >= 44
+
+        assert_primary()
+        select.click()
+        expect(select).to_be_disabled()
+        gradient, ink, _, fill, _ = select.evaluate(paint)
+        assert gradient == "none"
+        assert fill == "rgb(40, 93, 140)"
+        assert ink == "rgb(244, 247, 251)"
+        expect(clear).to_be_enabled()
+        clear.click()
+        assert_primary()
+        g.assert_clean()

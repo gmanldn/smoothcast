@@ -3512,7 +3512,7 @@ __SC_ROOM_GLANCE__
 <div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
 <div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
 <span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
-<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
+<button id="selectVisibleQueue" data-entry-action="true" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
 <button id="clearQueueSelection" class="secondary tiny" type="button" disabled title="Deselect the items without changing playback or queue order.">Clear selection</button>
 <button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled title="Move selected items one place earlier together, preserving their relative order.">↑ Move selected</button>
 <button id="moveSelectedLater" class="secondary tiny" type="button" disabled title="Move selected items one place later together, preserving their relative order.">↓ Move selected</button>
