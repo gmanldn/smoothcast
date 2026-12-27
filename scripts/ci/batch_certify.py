@@ -506,11 +506,12 @@ def reconcile_hosted(ledger: Path | None, runs: list[HostedRun], *, is_ancestor:
 def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], bool],
                       pr_state: Callable[[str], str | None], branch_gone: Callable[[str], bool],
                       now: int | None = None, skip: set[str] = frozenset()) -> dict[str, dict]:
-    """Reclassify deferrals of abandoned branch commits as ``superseded`` (entry kept).
+    """Reclassify deferrals and suspects of abandoned branch commits as ``superseded`` (entry kept).
 
-    Only a deferral that is NOT on develop, has no open pull request (``pr_state`` is
+    Only a ``deferred`` or ``suspect`` entry that is NOT on develop, has no open pull request (``pr_state`` is
     ``merged``/``closed``, or unknown while the branch is gone) is touched. ``pr_state``
     returns ``open``, ``merged``, ``closed`` or None when unknown; an open PR always wins.
+    A suspect whose PR merged stays: its code landed, so the red is not abandoned.
     *skip* names entries not yet reconciled this pass; they wait for the next one.
     """
     now = int(time.time()) if now is None else now
@@ -518,13 +519,13 @@ def supersede_orphans(ledger: Path | None, *, is_on_develop: Callable[[str], boo
     def change(data: dict) -> dict:
         out = {}
         for sha, entry in data.items():
-            deferred = isinstance(entry, dict) and entry.get("verdict") == "deferred"
-            if sha in skip or not deferred or is_on_develop(sha):
+            was = entry.get("verdict") if isinstance(entry, dict) else None
+            if sha in skip or was not in ("deferred", "suspect") or is_on_develop(sha):
                 continue
             state = pr_state(sha)
-            if state == "open" or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
+            if state == "open" or (state == "merged" and was == "suspect") or not (state in ("merged", "closed") or (state is None and branch_gone(sha))):
                 continue
-            out[sha] = {**entry, "verdict": "superseded", "was": "deferred", "superseded_ts": now}
+            out[sha] = {**entry, "verdict": "superseded", "was": was, "superseded_ts": now}
         return out
     return _update_unlocked(ledger, change)
 
@@ -836,7 +837,7 @@ def _reconcile_hosted_cli(args) -> int:
     if not args.dry_run:
         moved = _supersede_cli(ledger, cache, args.repo, develop, skipped)
         if moved:
-            print(f"superseded {moved} deferral(s) of abandoned branch commits (entries kept)")
+            print(f"superseded {moved} deferral(s)/suspect(s) of abandoned branch commits (entries kept)")
     verb = "would update" if args.dry_run else "updated"
     certified = sorted(s for s, v in out.items() if v["verdict"] == "certified")
     print(f"hosted evidence: {len(runs)} run(s) " + " ".join(f"{r.run_id}@{r.sha[:12]}" for r in runs))
