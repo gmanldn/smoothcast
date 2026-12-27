@@ -219,7 +219,7 @@ function syncControls(){
   const active=localReady(),seekable=active&&metadataReady&&Number.isFinite(video.duration)&&video.duration>0;
   if(queueTitle){set(queueTitle,"hidden",!running);set(queueTitle,"textContent",running?source?.title||"Queued media":"")}
   if(queueAudioCard)set(queueAudioCard,"hidden",!running||source?.kind!=="audio");
-  if(running&&source)root.dataset.kind=source.kind;else delete root.dataset.kind;
+  if(running&&source){if(root.dataset.kind!==source.kind)root.dataset.kind=source.kind}else delete root.dataset.kind;
   set(controls,"hidden",!active);set(back,"disabled",!seekable);set(forward,"disabled",!seekable);
   syncPreviewSubtitleEntry(active);
   const stepable=seekable&&source?.kind==="video"&&video.videoWidth>0&&!video.error&&Number.isFinite(video.currentTime);

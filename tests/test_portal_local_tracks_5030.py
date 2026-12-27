@@ -549,6 +549,7 @@ function node(id){return nodes[id]??(nodes[id]={id,value:"",textContent:"",disab
 const document={getElementById:id=>node(id),
   createElement:()=>({value:"",textContent:"",disabled:false,dataset:{}})};
 const audioPick=node("localPreviewAudio"),audioRow=node("localPreviewAudioRow");
+const root=node("localPreview"),queueViewSwitch=node("localPreviewViewSwitch");
 let running=true,source={id:"sample",kind:"video"},session="csrf",epoch=1,playlist=[],
     metadataReady=false,startAt=3,video={currentTime:0},preparedAttempted=false,
     nativeGeneration=null;
