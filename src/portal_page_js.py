@@ -4807,7 +4807,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     // Keep its controls (including acquisition request IDs) until fresh
     // results arrive. Never reuse results across a session change.
     if(event?.type==="sc-find-submit"&&csrf&&csrf===shownSession&&input.value.trim()===shownQuery)return;
-    panel.hidden=true;forget();paintEpisodes(null);
+    panel.hidden=true;forget();
   }
   function request(){
     const q=input.value.trim(),session=csrf;
@@ -5521,6 +5521,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
+  input.addEventListener("input",()=>paintEpisodes(null));
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   button.addEventListener("click",()=>request());
