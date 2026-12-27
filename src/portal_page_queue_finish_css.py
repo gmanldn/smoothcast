@@ -230,11 +230,11 @@ CSS += r"""
 #queuePanel #queue>.queue-item[data-open]>div:first-child>:is(strong,.muted){white-space:normal;overflow-wrap:anywhere;overflow:visible}
 @media(hover:none){
   #queuePanel #queue>.queue-item:hover:not([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-row-inspect{display:none}
+  #queuePanel #queue>.queue-item:hover:not([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>div:first-child>:is(strong,.muted){white-space:nowrap;overflow:hidden}
 }
 /* Touch screens have no hover, so a narrow pane keeps the buttons until a bar is tapped. */
 @media(hover:none){@container queue-pane (max-width:649px){
   #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{display:none}
-  #queuePanel #queue>.queue-item[data-queue-id]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-actions{display:flex}
-  #queuePanel #queue[data-dragging="true"]>.queue-item[data-queue-id]:not(.pinned)>.queue-actions{display:none}
+  #queuePanel #queue:not([data-dragging="true"])>.queue-item[data-queue-id]:not(.pinned):is([data-open],[data-expanded="true"],:focus-within:not([data-pointer]))>.queue-actions{display:flex}
 }}
 """

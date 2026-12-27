@@ -1490,6 +1490,7 @@ def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
     from playwright.sync_api import sync_playwright, expect
 
     paths = [f"/private/song{i}.mp3" for i in range(6)]
+    paths[2] = "/private/A very long title that cannot fit on one phone line at all.mp3"
     rig = _RealQueueRig(list(paths))
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
@@ -1502,21 +1503,37 @@ def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
             def open_bar(index):
                 row = rows.nth(index)
                 row.locator("strong").scroll_into_view_if_needed()
-                top = row.bounding_box()["y"]
+                # Read the top at the press itself: tap() may scroll the page first.
+                row.evaluate("""el => el.addEventListener('pointerdown',
+                    () => { window.pressedTop = el.getBoundingClientRect().top }, {once: true})""")
                 row.locator("strong").tap()
                 expect(row.locator(".queue-actions")).to_be_visible()
-                assert abs(row.bounding_box()["y"] - top) <= 1, "the tapped bar stays under the finger"
+                top = page.evaluate("window.pressedTop")
+                # A page already scrolled to its top cannot scroll further to make up the difference.
+                assert abs(row.bounding_box()["y"] - top) <= 1 or page.evaluate("scrollY") == 0, \
+                    "the tapped bar stays under the finger"
                 expect(page.locator("#queue [data-queue-id][data-open]")).to_have_count(1)
 
+            # A stuck touch hover must not keep a long title unwrapped after its bar closes.
+            long_bar = rows.nth(2)
+            rest = long_bar.bounding_box()["height"]
+            long_bar.locator(".queue-select").tap()
+            assert abs(long_bar.bounding_box()["height"] - rest) <= 1
+            open_bar(2)
+            long_bar.locator("strong").tap()
+            expect(long_bar.locator(".queue-actions")).to_be_hidden()
+            assert abs(long_bar.bounding_box()["height"] - rest) <= 1
             # Open a bar, then one below it: the one above closes and the tapped one holds still.
             open_bar(1)
             open_bar(3)
             rows.nth(3).locator('[data-queue-action="move-earlier"]').tap()
             _wait_order(rig, [paths[i] for i in (0, 1, 3, 2, 4, 5)])
+            expect(rows.nth(2).locator("strong")).to_contain_text("song3")  # repainted
             open_bar(4)
             open_bar(1)
             rows.nth(1).locator('[data-queue-action="move-later"]').tap()
             _wait_order(rig, [paths[i] for i in (0, 3, 1, 2, 4, 5)])
+            expect(rows.nth(2).locator("strong")).to_contain_text("song1")  # repainted
             # Tapping the open bar again closes it.
             page.locator("#queue [data-queue-id][data-open] strong").tap()
             expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
