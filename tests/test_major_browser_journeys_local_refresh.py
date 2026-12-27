@@ -22,6 +22,8 @@ BOOT_READS = frozenset((
     ("/api/mix-projects", '{"op":"list"}'),
     ("/api/update", '{"action":"folders","op":"state"}'),
     ("/api/update", '{"action":"playback","op":"state"}'),
+    # The transcript panel asks once after a load (#8530); only "status" reads.
+    ("/api/transcript", '{"op":"status"}'),
 ))
 # The upload announce carries the guest's own file list, so only its path is fixed.
 BOOT_ANNOUNCE = "/api/uploads/announce"
@@ -49,6 +51,8 @@ def test_only_a_fresh_pages_own_reads_are_allowed():
         ("/api/update", '{"confirmed":true}'),
         ("/api/update", ""),
         ("/api/room/access", '{"op":"lock"}'),
+        ("/api/transcript", '{"op":"start"}'),
+        ("/api/transcript", '{"op":"tv_on"}'),
         ("/api/mix-projects", '{"op":"delete","id":"x"}'),
     )]
     assert stray_commands(commands) == commands

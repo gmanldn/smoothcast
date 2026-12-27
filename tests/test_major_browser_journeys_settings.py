@@ -13,16 +13,18 @@ from __future__ import annotations
 import pytest
 
 import api_spec
+import magnet_sources
 import portal_host_maintenance
 import portal_routing
-from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
+from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium, wait_until
+from test_major_browser_journeys_find import FixtureProvider
 
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
 PANELS = ("@#roomNameForm",  # Shared room: the section holding the rename form
           "#hostSettingsControls", "#hostFolders", "#hostMaintenance", "#hostTransfer",
-          "#magnetSettingsPanel", "#roomAccessPanel", "#roomLockPanel", "#hostReceiversPanel")
+          "#magnetSettingsPanel", "#roomAccessPanel", "#roomLockPanel", "#hostReceiversPanel", "#tmdbPanel")
 
 # Accessible name per WAI-ARIA order (labelledby, label, <label>, content, title);
 # a placeholder alone is not a name.
@@ -409,7 +411,7 @@ def test_host_settings_that_cannot_load_say_so_instead_of_vanishing(path, status
             page.locator("#playbackHeading").wait_for(state="attached")
             page.locator('nav a[href="#advancedPanel"]').first.click()
             status = page.locator(f"#{status_id}")
-            _select_group(page, "settings-playback" if save_id is None else "roomAccessPanel")
+            _select_group(page, "settings-playback" if save_id is None else "magnetSettingsPanel")
             status.wait_for(state="visible", timeout=8000)
             page.wait_for_function("id => /Unavailable here \\(test\\)/.test(document.getElementById(id).textContent)",
                                    arg=status_id, timeout=8000)
@@ -431,12 +433,18 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             recognize = room.server.is_host_client
             guest = _join(browser, room, "Owner", (1280, 900), host=False)
             page = guest.page
+            # The page's static markup is there before the join answers: wait for the cookie itself.
+            wait_until(lambda: any(c["name"] == "sc_portal_session" for c in guest.context.cookies()),
+                       what="the guest session cookie")
             old_cookie = next(c["value"] for c in guest.context.cookies()
                               if c["name"] == "sc_portal_session")
             assert not room.server.session_is_host(old_cookie)
+            shared: list[str] = []
+            page.on("request", lambda request: "/api/find/links" in request.url and shared.append(request.url))
             room.server.is_host_client = recognize
             room.server.pin_required = pin_required
             page.reload(wait_until="domcontentloaded")
+            shared.clear()  # the page before the reload was a real guest and may have read them
             guest.open("advancedPanel")
             if pin_required:
                 page.locator("#hostAccessRecovery").wait_for(state="visible")
@@ -462,7 +470,10 @@ def test_restored_guest_on_owner_computer_can_reauthenticate_settings(pin_requir
             assert page.url.startswith(room.origin + "/")
             assert room.app.now_playing is None
             assert not guest.errors and not guest.blocked
-            assert all(e == "POST /api/login -> 401" for e in guest.http_errors)
+            assert all(e == "POST /api/login -> 401" for e in guest.http_errors), guest.http_errors
+            # Open house signs the owner in at once, so no guest read may straddle that. A PIN room
+            # renders this computer as a guest until the PIN is typed, and a guest may read the links.
+            assert pin_required or shared == [], "the room's own computer must not use the guest read"
             guest.context.close()
     finally:
         room.close()
@@ -531,5 +542,90 @@ def test_local_owner_recovers_failed_queue_actions_on_original_origin(tmp_path):
             assert not jobs.provider.calls
             assert any(row["stage"] == "pending" for row in jobs.snapshot())
             guest.assert_clean()
+    finally:
+        room.close()
+
+
+def test_my_tracker_rows_hold_their_text_and_buttons_at_320px(tmp_path, monkeypatch):
+    """#9139: the capped list must not squeeze rows until addresses and buttons collide."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room = Room([])
+    room.server.link_readiness_provider = FixtureProvider()
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (320, 900))
+            page = host.page
+            _select_group(page, "magnetSettingsPanel")
+            page.wait_for_function("() => document.querySelectorAll('#magnetTrackerRows .tracker-row').length >= 8")
+            spills = page.evaluate(
+                "() => [...document.querySelectorAll('#magnetTrackerRows .tracker-row')].flatMap((row, i) => {"
+                " const box = row.getBoundingClientRect();"
+                " return [...row.querySelectorAll('.tracker-url, button')].filter(el => {"
+                "  const r = el.getBoundingClientRect();"
+                "  return r.top < box.top - 1 || r.bottom > box.bottom + 1;"
+                " }).map(el => (i + 1) + ': ' + el.textContent); })")
+            assert spills == []
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+def test_list_search_rows_drive_find_one_title_at_a_time(tmp_path, monkeypatch):
+    """#9139: the switches show in Settings, and a pasted list is searched through the real route."""
+    monkeypatch.setattr(magnet_sources.paths, "state_dir", lambda: tmp_path)
+    room, provider = Room([]), FixtureProvider()
+    room.server.link_readiness_provider = provider
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (320, 900))
+            page = host.page
+            _select_group(page, "magnetSettingsPanel")
+            boxes = page.locator("input[data-find-feature]")
+            page.wait_for_function("() => [...document.querySelectorAll('input[data-find-feature]')].every(b => b.checked)")
+            assert boxes.count() == 7
+            page.locator('nav a[href="#findPanel"]').first.click()
+            page.locator("#findLists > summary").click()
+            page.locator("#findListText").fill("Nosferatu\nMetropolis")
+            page.locator("#findListSearch").click()
+            page.wait_for_function("() => document.getElementById('findListStatus').textContent === '2 of 2 titles searched.'",
+                                   timeout=20000)
+            assert provider.queries == ["Nosferatu", "Metropolis"]
+            assert page.locator("#findListRows .queue-item").count() == 2
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            host.assert_clean()
+    finally:
+        room.close()
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_torrent_subscreen_is_separate_and_keeps_unsaved_draft(width):
+    room = Room([])
+    try:
+        with chromium() as browser:
+            host = _settled_host(browser, room, (width, 900))
+            page = host.page
+            _select_group(page, "roomAccessPanel")
+            assert page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert page.locator("#magnetSettingsPanel").is_visible()
+            assert not page.locator("#roomAccessPanel").is_visible()
+            assert not page.locator("#hostSettingsControls").is_visible()
+            assert not page.locator("#tmdbPanel").is_visible()
+            limit = page.locator("#magnetSettingLimit")
+            limit.wait_for(state="visible")
+            page.wait_for_function("() => !document.getElementById('magnetSettingsSave').disabled")
+            previous = limit.input_value()
+            draft = "13" if previous != "13" else "14"
+            limit.fill(draft)
+            _select_group(page, "tmdbPanel")
+            assert page.locator("#tmdbPanel").is_visible()
+            assert not page.locator("#magnetSettingsPanel").is_visible()
+            _select_group(page, "magnetSettingsPanel")
+            assert limit.input_value() == draft
+            assert page.evaluate("document.documentElement.scrollWidth") <= width + 1
+            limit.fill(previous)
+            host.assert_clean()
     finally:
         room.close()

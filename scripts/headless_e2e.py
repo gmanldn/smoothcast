@@ -42,19 +42,42 @@ BLOCKED_GI = 'raise ImportError("gi is blocked: the headless service must run wi
 PORT_RANGE = (20000, 32000)
 
 
+_handed_out: set[int] = set()  # a daemon binds late: a second probe would still find it free
+
+
+_PORT_SLOTS = 64
+
+
+def _port_slice() -> range:
+    """This pytest-xdist worker's share of PORT_RANGE, so two workers never pick one port."""
+    name = os.environ.get("PYTEST_XDIST_WORKER")
+    if not name:
+        return range(*PORT_RANGE)
+    # A replacement for a crashed worker is numbered past the worker count (gw4 of 4),
+    # so the slots are fixed; numbers wrap only after _PORT_SLOTS of them.
+    low, high = PORT_RANGE
+    size = (high - low) // _PORT_SLOTS
+    start = low + int(name.removeprefix("gw")) % _PORT_SLOTS * size
+    return range(start, start + size)
+
+
 def free_port() -> int:
     import random
     import socket
     chooser = random.SystemRandom()  # xdist workers must not walk one seeded sequence
+    ports = _port_slice()
     for _ in range(50):
-        port = chooser.randrange(*PORT_RANGE)
+        port = chooser.randrange(ports.start, ports.stop)
+        if port in _handed_out:
+            continue
         with socket.socket() as probe:
             try:
                 probe.bind(("127.0.0.1", port))
             except OSError:
                 continue
+        _handed_out.add(port)
         return port
-    raise RuntimeError(f"no free loopback port in {PORT_RANGE}")
+    raise RuntimeError(f"no free loopback port in {ports}")
 
 
 def tiny_wav(path: Path, seconds: float = 0.2, rate: int = 48000) -> Path:

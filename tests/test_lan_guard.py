@@ -34,6 +34,7 @@ def test_portal_refuses_non_lan_peer():
         def __init__(self, ip):
             self.client_address = (ip, 1234)
             self.errors = []
+            self.headers = {}  # a parsed request always carries headers
 
         def send_error(self, code, *a, **k):
             self.errors.append(code)

@@ -10,6 +10,15 @@ def _scrape(infohash: bytes, seeds: int, leeches: int = 1) -> bytes:
     return (b"d5:filesd20:" + infohash + b"d8:completei%de10:incompletei%deeee" % (seeds, leeches))
 
 
+def _addon_rows(monkeypatch, la, answer):
+    """Stand in for the host's addons: every magnet search is answered with ``answer()``."""
+    addon = {"url": "https://streams.example.org/manifest.json", "on": True, "manifest": {
+        "id": "x", "name": "Fixture", "version": "", "search": [], "stream": {"types": ["movie"], "prefixes": []}}}
+    monkeypatch.setattr(la.stremio_addons.Registry, "active", lambda self: [addon])
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane",
+                        lambda self, text, addons, cancelled, on_source, cap: lambda: (answer(), True))
+
+
 def test_seeders_come_from_the_first_tracker_that_answers_and_count_only_seeds():
     infohash = hashlib.sha1(b"x").digest()
     asked = []
@@ -56,20 +65,20 @@ def test_provider_sorts_by_measured_seeders_and_answers_repeats_from_cache(monke
     monkeypatch.setattr(la, "_MAGNET_CACHE", magnet_cache.Cache())
     monkeypatch.setattr(tracker_book.paths, "state_dir", lambda: tmp_path)
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "/bin/true", "/bin/true"
+    provider.launcher, provider.search_curl = "/bin/true", "/bin/true"
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
     calls = []
     hashes = [hashlib.sha1(bytes([i])).hexdigest() for i in range(3)]
 
-    def search(*args, **kwargs):
+    def search():
         calls.append(1)
-        return la.MagnetSearchResults([{"id": h, "title": f"t{i}", "seeders": None, "seed_provenance": "unknown"}
-                                       for i, h in enumerate(hashes)])
+        return [{"id": h, "title": f"t{i}", "seeders": None, "seed_provenance": "unknown"} for i, h in enumerate(hashes)]
 
     seeds = {hashes[0]: 2, hashes[1]: None, hashes[2]: 90}
-    monkeypatch.setattr(la, "_archive_search_command", search)
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h, **kw: seeds[h])
+    _addon_rows(monkeypatch, la, search)
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", lambda fetch, trackers, asked, **kw: {
+        h: seeds[h] for h in asked if seeds[h] is not None})
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(magnet_sources.DEFAULT_POLICY))
     first = provider.search_magnets("Sintel film", lambda: False)
     assert [row["id"] for row in first] == [hashes[2], hashes[0], hashes[1]]
@@ -141,11 +150,11 @@ def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
     import link_acquisition as la
 
     class Book:
-        def enabled(self):
-            return False
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
 
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     monkeypatch.setattr(la.tracker_book, "Book", Book)
     started, release = threading.Event(), threading.Event()
     rows = [{"id": "a" * 40, "seeders": None, "seed_provenance": "unknown"}]
@@ -156,13 +165,13 @@ def test_late_seed_probe_cannot_mutate_returned_results(monkeypatch):
     def probe(*args):
         started.set()
         assert release.wait(5)
-        return 99
+        return {"a" * 40: 99}
 
     def timeout(pending, *, timeout):
         assert started.wait(5)
         return set(), set(pending)
 
-    monkeypatch.setattr(la.tracker_probe, "seeders", probe)
+    monkeypatch.setattr(la.tracker_probe, "seeders_many", probe)
     monkeypatch.setattr(la, "wait", timeout)
     with ThreadPoolExecutor(max_workers=1) as pool:
         class Runtime:
@@ -192,8 +201,8 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
     import link_acquisition as la
 
     class Book:
-        def enabled(self):
-            return False
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
 
     class Runtime:
         def scope(self, deadline):
@@ -207,11 +216,12 @@ def test_measured_zero_ranks_above_unknown_and_bad_observations(monkeypatch):
             return future
 
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     monkeypatch.setattr(la.tracker_book, "Book", Book)
     monkeypatch.setattr(la.task_runtime, "shared", Runtime)
     observations = {"a": None, "b": 0, "c": -1, "d": 14, "e": True}
-    monkeypatch.setattr(la.tracker_probe, "seeders", lambda fetch, trackers, h: observations[h[0]])
+    monkeypatch.setattr(la.tracker_probe, "seeders_many",
+                        lambda fetch, trackers, hashes: {h: observations[h[0]] for h in hashes})
     rows = [{"id": c * 40, "seeders": None, "seed_provenance": "unknown"} for c in observations]
     provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
     assert [row["id"][0] for row in rows] == ["d", "b", "a", "c", "e"]
@@ -227,14 +237,13 @@ def test_cancelled_query_never_returns_or_caches_seed_results(monkeypatch):
     monkeypatch.setattr(la, "_MAGNET_CACHE", cache)
     monkeypatch.setattr(la.CommandProvider, "magnet_search_available", lambda self: True)
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
-    monkeypatch.setattr(la.CommandProvider, "_warm_public_catalogue", lambda self, policy: None)
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(la.magnet_sources.DEFAULT_POLICY))
-    monkeypatch.setattr(la, "_archive_search_command", lambda *args, **kwargs: la.MagnetSearchResults([
-        {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}]))
+    _addon_rows(monkeypatch, la, lambda: [
+        {"id": "a" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}])
     cancelled = [False]
     monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: cancelled.__setitem__(0, True))
     provider = object.__new__(la.CommandProvider)
-    provider.launcher, provider.archive_curl = "fixture", "fixture"
+    provider.launcher, provider.search_curl = "fixture", "fixture"
     with pytest.raises(la.LinkError) as exc:
         provider.search_magnets("Sintel", lambda: cancelled[0])
     assert exc.value.status == 403
@@ -255,3 +264,48 @@ def test_seed_observations_expire_independently_of_the_cached_answer():
     expired = {"id": "a" * 40, "seeders": None, "seeders_observed_at": None, "seed_provenance": "unknown"}
     assert cache.get(("q",)) == [expired, rows[1]]
     assert cache.lookup("a" * 40) == expired
+
+
+def _scrape_reply(url):
+    from urllib.parse import unquote_to_bytes
+    asked = [unquote_to_bytes(part.split("=", 1)[1]) for part in url.split("?", 1)[1].split("&")]
+    files = b"".join(b"20:" + h + b"d8:completei7ee" for h in sorted(asked))
+    return b"d5:filesd" + files + b"ee"
+
+
+def test_every_row_is_scraped_with_one_request_per_batch(monkeypatch):
+    import link_acquisition as la
+
+    class Book:
+        def owner_ranked(self, owner, schemes=("https",)):
+            return [url for url in owner if url.startswith("https://")]
+
+    urls = []
+
+    def fetch(launcher, curl, url, limit, cancelled, deadline):
+        urls.append(url)
+        return _scrape_reply(url)
+
+    provider = object.__new__(la.CommandProvider)
+    provider.launcher, provider.search_curl = "fixture", "fixture"
+    monkeypatch.setattr(la.tracker_book, "Book", Book)
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = [{"id": f"{n:040x}", "seeders": None, "seed_provenance": "unknown"} for n in range(95)]
+    provider._measure_seeds(rows, {"trackers": ["https://tracker.example.org/announce"]}, lambda: False)
+    assert [row["seeders"] for row in rows] == [7] * 95
+    assert len(urls) == 3
+
+
+def test_a_batch_the_trackers_barely_know_costs_no_more_than_the_tries():
+    import tracker_probe
+
+    hashes = [f"{n:040x}" for n in range(1, 41)]
+    asked = []
+
+    def fetch(url, limit):
+        asked.append(url)
+        return _scrape(bytes.fromhex(hashes[0]), 4)
+
+    trackers = [f"https://{n}.example.org/announce" for n in range(3)]
+    assert tracker_probe.seeders_many(fetch, trackers, hashes) == {hashes[0]: 4}
+    assert len(asked) == 2

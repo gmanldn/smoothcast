@@ -49,7 +49,7 @@ def _presets_json() -> str:
     table = {}
     for key, (label, _) in parametric_eq.PRESETS.items():
         bands = [{k: b[k] for k in ("type", "freq", "gain", "q")} for b in parametric_eq._emitted_bands(key, None)]
-        table[key] = {"label": label, "preamp": parametric_eq.headroom_db(key), "bands": bands}
+        table[key] = {"label": label, "preamp": -round(max(0.0, parametric_eq._peak_boost_db(parametric_eq._emitted_bands(key, None))), 1), "bands": bands}
     return json.dumps(table, separators=(",", ":")).replace("</", "<\\/")
 
 

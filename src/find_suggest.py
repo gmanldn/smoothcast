@@ -1,8 +1,10 @@
 """Find search completion (#8909): local titles first, then Wikidata film names.
 
 Pure apart from the ``fetch`` it is handed. Local rows come from the shared
-library and the cached catalogue. The one outbound request is Wikidata's
+library and the cached catalogue. The outbound requests are Wikidata's
 allowlisted ``wbsearchentities`` prefix search, bounded here for the whole room.
+That search mixes every kind of entity, so when it names few films a film-only
+prefix search, most-linked first, fills in (#8927).
 """
 from __future__ import annotations
 
@@ -13,10 +15,12 @@ import time
 from urllib.parse import urlencode
 
 import catalogue_https
+import find_film_wikidata
 import portal_commands
 import search_query
 
 MIN_ONLINE = 3
+ENOUGH_ONLINE = 3  # fewer films and series than this asks the film-only search
 MAX_QUERY = 100
 LIMIT = 8
 _LOCAL_SHARE = 5  # rows kept for local matches when Wikidata also has some
@@ -47,24 +51,25 @@ def _row(title, year, kind: str, source: str) -> dict:
             "kind": kind, "source": source}
 
 
+def _completes(typed: list[str], title) -> bool:
+    have = _folded(title).split()
+    return bool(typed) and all(any(word.startswith(part) for word in have) for part in typed)
+
+
 def local_rows(query: str, page, cached) -> list[dict]:
     """Titles from a library result page and cached records that complete ``query``."""
     typed = _folded(query).split()
-
-    def completes(title) -> bool:
-        have = _folded(title).split()
-        return bool(typed) and all(any(word.startswith(part) for word in have) for part in typed)
 
     rows = []
     for group in (page or {}).get("groups") or []:
         kind = _LIBRARY_KINDS.get(group.get("type"), "")
         for item in group.get("items") or []:
             title = item.get("title") or item.get("name")
-            if completes(title):
+            if _completes(typed, title):
                 rows.append(_row(title, item.get("year"), kind, "library"))
     for record in cached or []:
         kind, title = record.get("kind"), record.get("title")
-        if kind in _CACHED_KINDS and completes(title):
+        if kind in _CACHED_KINDS and _completes(typed, title):
             rows.append(_row(title, record.get("year"), _CACHED_KINDS[kind], "catalogue"))
     start = " ".join(typed)
     rows.sort(key=lambda row: not _folded(row["title"]).startswith(start))  # stable
@@ -128,52 +133,118 @@ def wikidata_rows(data) -> list[dict]:
     return rows
 
 
+def film_prefix_urls(query: str) -> tuple[str, ...]:
+    """The film-only prefix search in English and "all languages" labels."""
+    words = re.findall(r"[^\W_]+", clean(query).casefold())
+    if wikidata_url(query) is None or not words or len(" ".join(words)) > 200:  # casefold grows (#9338)
+        return ()
+    search = f"{' '.join(words)}* haswbstatement:P31=Q11424"
+    urls = tuple(find_film_wikidata._query_url(search, language) + "&gsrsort=incoming_links_desc"
+                 for language in ("en", "mul"))
+    for url in urls:
+        catalogue_https.endpoint(url)
+    return urls
+
+
+def film_prefix_rows(query: str, pages: dict) -> list[dict]:
+    """Film rows in the search's own order (non-numbers last) that complete ``query``."""
+    typed = _folded(query).split()
+    found = []
+    for page in sorted(pages.values(), key=lambda p: i if type(i := p.get("index")) is int else float("inf")):
+        terms = page["entityterms"]
+        found.append({field: (terms.get(field) or [None])[0] for field in ("label", "description")})
+    return [row for row in wikidata_rows({"search": found}) if _completes(typed, row["title"])]
+
+
 class Lookups:
     """Room-wide bound on outbound suggestion lookups.
 
-    At most two in flight and about two a second, a short reply cache, and a
-    newer request from one session cancels that session's older one.
+    At most two main and two film-only requests in flight (apart, so fill-ins never starve a
+    main lookup, #9346), about two main reads and one film-only read a second, a short reply
+    cache, and a newer request from one session cancels that session's older one.
     """
 
-    def __init__(self, clock=time.monotonic):
-        self._clock = clock
+    def __init__(self, clock=time.monotonic, sleep=time.sleep):
+        self._clock, self._sleep = clock, sleep
         self._lock = threading.Lock()
-        self._slots = threading.BoundedSemaphore(2)
-        self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={"wikidata": (6.0, 2.0)})
+        self._main_slots, self._slots = (threading.BoundedSemaphore(2) for _ in range(2))  # _slots: films
+        self._rate = portal_commands.ParticipantRateLimiter(clock=clock, limits={
+            "wikidata": (6.0, 2.0),
+            "films": (4.0, 1.0),  # the fill-in never spends the main search's budget (#9297)
+        })
         self._latest: OrderedDict[str, object] = OrderedDict()
         self._cache: OrderedDict[str, tuple[float, list]] = OrderedDict()
 
-    def search(self, session: str, url: str, fetch_for) -> list[dict]:
-        """``fetch_for(cancelled)`` returns the catalogue fetch; failures mean no rows."""
+    def search(self, session: str, url: str, fetch_for, query: str = "") -> list[dict]:
+        """``fetch_for(cancelled)`` returns the catalogue fetch; failures mean no rows.
+
+        With ``query``, a reply naming few films is filled from the film-only search,
+        under the same ticket so a newer request still cancels both.
+        """
         ticket = object()
         with self._lock:
             self._latest[session] = ticket
             self._latest.move_to_end(session)
             while len(self._latest) > 64:
                 self._latest.popitem(last=False)
-            hit = self._cache.get(url)
-            if hit and self._clock() < hit[0]:
-                return list(hit[1])
 
         def cancelled() -> bool:
             with self._lock:
                 return self._latest.get(session) is not ticket
 
-        if not self._slots.acquire(timeout=0.5):  # a superseded read frees its slot quickly
+        def mixed(fetch):
+            data = fetch(url)
+            if not isinstance(data, dict) or not isinstance(data.get("search"), list):
+                return None
+            return wikidata_rows(data)
+
+        rows = self._read(url, fetch_for, cancelled, mixed)
+        if rows is None:
             return []
-        try:
-            if cancelled() or self._rate.retry_after("room", "wikidata") > 0:
-                return []
-            data = fetch_for(cancelled)(url)
-        except (OSError, ValueError, RecursionError):  # includes timeouts and LinkError
-            return []
-        finally:
-            self._slots.release()
-        if not isinstance(data, dict) or not isinstance(data.get("search"), list):
-            return []
-        rows = wikidata_rows(data)
+        urls = film_prefix_urls(query) if len(rows) < ENOUGH_ONLINE else ()
+        if not urls:
+            return rows
+
+        def films(fetch):
+            def one(film_url):
+                try:
+                    reply = fetch(film_url)
+                    return reply if catalogue_https.shareable_response(film_url, reply) else None
+                except (OSError, ValueError, RecursionError):
+                    return None
+
+            replies = find_film_wikidata._both(lambda: one(urls[0]), lambda: one(urls[1]))
+            if any(reply is None for reply in replies):  # never cache half an answer
+                return None
+            pages = find_film_wikidata._merge_pages(*map(find_film_wikidata._pages, replies))
+            return film_prefix_rows(query, pages)
+
+        return rows + (self._read(urls[0], fetch_for, cancelled, films,
+                                  cost=len(urls), budget="films") or [])
+
+    def _read(self, key: str, fetch_for, cancelled, read, cost: int = 1,
+              budget: str = "wikidata") -> list[dict] | None:
+        """One cached, bounded read; None when nothing could be read."""
         with self._lock:
-            self._cache[url] = (self._clock() + _CACHE_SECONDS, rows)
+            hit = self._cache.get(key)
+            if hit and self._clock() < hit[0]:
+                return list(hit[1])
+        self._rate.wait("room", budget, cost, cancelled, self._sleep)  # outside the slot
+        slots = self._slots if budget == "films" else self._main_slots
+        held = sum(slots.acquire(timeout=0.5) for _ in range(cost))  # one per request in flight
+        try:
+            if held < cost or cancelled() or self._rate.retry_after("room", budget, cost) > 0:
+                return None
+            rows = read(fetch_for(cancelled))
+        except (OSError, ValueError, RecursionError):  # includes timeouts and LinkError
+            return None
+        finally:
+            for _ in range(held):
+                slots.release()
+        if rows is None:
+            return None
+        with self._lock:
+            self._cache[key] = (self._clock() + _CACHE_SECONDS, rows)
             while len(self._cache) > _CACHE_SIZE:
                 self._cache.popitem(last=False)
         return list(rows)

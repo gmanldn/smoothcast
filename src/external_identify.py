@@ -12,7 +12,6 @@ an edition on screen can differ.
 """
 from __future__ import annotations
 
-import difflib
 import re
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
@@ -97,6 +96,7 @@ def parse(text) -> tuple[str, int | None, int | None, int | None] | None:
 
 
 def _score(wanted: str, found: str) -> float:
+    import difflib
     if not wanted or not found:
         return 0.0
     if wanted == found:

@@ -64,6 +64,10 @@ class BeaconError(ValueError):
     """A datagram is malformed or oversized."""
 
 
+class BeaconVersionError(BeaconError, mesh_model.UnsupportedProtocolError):
+    """A well-formed datagram from a newer protocol: the same named refusal as for records."""
+
+
 # ---------------------------------------------------------------------------
 # Wire format
 
@@ -128,7 +132,10 @@ def decode(data: bytes) -> Message:
     kind = _KINDS.get(code) if isinstance(code, str) else None
     if kind is None:
         raise BeaconError("unknown message kind")
-    if raw.get("v") != PROTOCOL_VERSION or type(raw.get("v")) is not int:
+    version = raw.get("v")
+    if type(version) is int and version > PROTOCOL_VERSION:
+        raise BeaconVersionError("unsupported protocol version")
+    if version != PROTOCOL_VERSION or type(version) is not int:
         raise BeaconError("unsupported protocol version")
     for key, pattern in (("n", _HEX32), ("b", _HEX32), ("x", _NONCE)):
         if not isinstance(raw.get(key), str) or not pattern.fullmatch(raw[key]):

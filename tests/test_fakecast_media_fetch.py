@@ -15,7 +15,7 @@ import pytest
 import castctl
 import server as hls_server
 from fakecast import FakeCastReceiver
-from fakecast.media import HlsFetcher, MediaFetchError
+from fakecast.media import FetchResult, HlsFetcher, MediaFetchError
 from pychromecast_backend import PyChromecastBackend
 
 
@@ -318,3 +318,32 @@ def test_cancel_during_real_playlist_read_never_publishes_fetch_evidence(media_e
         fetcher.fetch(media_endpoint)
     assert fetcher.requests == [] and fetcher.bytes_received == 0
     assert fetcher.segment_count == 0 and fetcher.duration == 0.0
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_fetch_progress_and_completion_never_undo_an_acknowledged_pause(monkeypatch, ended):
+    receiver = FakeCastReceiver()
+    sent = []
+    monkeypatch.setattr(receiver, "_send", lambda _client, _request, _ns, data: sent.append(data))
+
+    def command(kind, **data):
+        receiver._media_command(None, None, {"type": kind, **data})
+        return sent[-1]["status"][0]
+
+    def fetch(_self, _url, on_segment):
+        on_segment(0.5, 1)
+        return FetchResult(1.25, 2, 15, ended, (), ())
+
+    monkeypatch.setattr(HlsFetcher, "fetch", fetch)
+    command("LOAD", media={"contentId": "http://127.0.0.1/movie.mp4"})
+    command("SEEK", currentTime=0.25)
+    command("PAUSE")
+    sent.clear()
+
+    receiver._fetch_media(None, None, "unused", receiver._fetch_cancelled)
+
+    statuses = [event["status"][0] for event in sent]
+    assert [(s["playerState"], s["currentTime"]) for s in statuses] == [("PAUSED", 0.25)] * 2
+    resumed = command("PLAY")
+    assert (resumed["playerState"], resumed.get("idleReason")) == (
+        ("IDLE", "FINISHED") if ended else ("PLAYING", None))

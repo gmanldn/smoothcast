@@ -407,3 +407,22 @@ replacement({seekTime:90});handlers.seekto({seekTime:28});
 const out={position:fileVideo.currentTime,calls,owner:MEDIA.owner.kind};
 """)
     assert out == {"position": 28, "calls": [], "owner": "file"}
+
+
+def test_media_key_jump_defaults_are_local_validated_and_live():
+    out = run("""
+store.sc_jump_back="5";store.sc_jump_forward="20";
+shortcutState={state:"PLAYING",title:"Remote",session_id:"a",duration:100,position:50};
+syncMediaSession(shortcutState);
+handlers.seekbackward({});handlers.seekforward({});handlers.seekforward({seekOffset:7});
+store.sc_jump_back="-3";handlers.seekbackward({seekOffset:NaN});
+store.sc_jump_forward="garbage";handlers.seekforward({});
+const room=calls.slice();
+previewActive=true;syncMediaSession(shortcutState);video.currentTime=40;
+store.sc_jump_back="15";store.sc_jump_forward="30";
+handlers.seekbackward({});handlers.seekforward({});handlers.seekforward({seekOffset:5});
+const out={room,calls,position:video.currentTime};
+""")
+    assert out["room"] == [["seek", 45], ["seek", 70], ["seek", 57], ["seek", 40], ["seek", 60]]
+    assert out["calls"] == out["room"]
+    assert out["position"] == 60

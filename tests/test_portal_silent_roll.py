@@ -62,7 +62,7 @@ const noticeLine={textContent:""};
 const document={getElementById(id){
   if(id==="updateNotice"&&!elements.has(id))elements.set(id,{hidden:true,files:[],focus(){},addEventListener(){},querySelector:()=>noticeLine});
   if(id==="dashboard")return {getAttribute:()=>blade||null};
-  if(!elements.has(id))elements.set(id,{hidden:false,files:[],focus(){},addEventListener(){}});
+  if(!elements.has(id))elements.set(id,{hidden:false,dataset:{},files:[],focus(){},addEventListener(){}});
   return elements.get(id);
 }};
 const location={reload(){reloads++}};
@@ -99,6 +99,7 @@ def test_changed_viewed_pane_or_core_keeps_the_notice():
 blade="audioPanel";
 assert.equal(reloadForChangedBuild({build:"new",client_schema:1,pane_builds:{"*":"c1",audioPanel:"CHANGED",videoPanel:"v1"}}),true);
 assert.equal(stalePage,true);assert.equal(flag,"sc_silent_roll=1");
+assert.equal(document.getElementById("updateNotice").hidden,true);
 """)
     _run_checked(r"""
 blade="videoPanel";
@@ -146,7 +147,11 @@ const notice=document.getElementById("updateNotice");
 assert.equal(reloads,0);assert.equal(notice.hidden,true);assert.equal(timers.length,1);
 assert.ok(timers[0][1]>=5000&&timers[0][1]<=30000);
 timers[0][0]();
-assert.equal(notice.hidden,false);assert.match(noticeLine.textContent,/out of date/);
+assert.equal(notice.hidden,true);
+const btn=document.getElementById("updateBtn");
+assert.equal(btn.dataset.pageRollPending,"1");
+assert.equal(btn.textContent,"Refresh pending");assert.equal(btn.disabled,false);
+assert.equal(btn.dataset.statusDetail,"When ready");
 assert.equal(stalePage,false); // controls keep working while the prompt is up
 """)
     _run_checked(r"""
@@ -228,7 +233,7 @@ assert.equal(reloads,0);assert.equal(stalePage,changed);
 assert.equal(watches.length,1);
 assert.equal(resets,changed?1:0);
 assert.equal(retainedLocalFile(),true);
-if(changed)assert.match(noticeLine.textContent,/Close it to allow the automatic reload/);
+if(changed){assert.match(document.getElementById("updateBtn").title,/Close your local file/);assert.equal(document.getElementById("updateNotice").hidden,true)}
 for(const state of [[true,false],[true,true],[false,false]]){
   [video.paused,video.ended]=state;
   watches[0]();assert.equal(reloads,0);

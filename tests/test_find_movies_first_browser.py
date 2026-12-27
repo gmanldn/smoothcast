@@ -10,6 +10,8 @@ import pytest
 
 from browser_journeys import OPT_IN, SKIP_REASON, Guest, Room, chromium
 
+expect = pytest.importorskip("playwright.sync_api").expect
+
 pytestmark = [pytest.mark.e2e, pytest.mark.major_browser,
               pytest.mark.skipif(not OPT_IN, reason=SKIP_REASON)]
 
@@ -144,7 +146,8 @@ def test_a_typo_with_no_downloads_still_leads_after_the_title_is_searched(find):
     page.route("**/api/search/magnets/stream", answer)
     page.locator("#findInput").fill("godfahter")
     page.locator("#magnetSearch").click()
-    page.wait_for_function("document.querySelector('#findInput').value === 'The Godfather'")
+    # expect() polls from outside the page; a string predicate needs eval, which the CSP blocks.
+    expect(page.locator("#findInput")).to_have_value("The Godfather")
     page.locator(".find-work-group").first.wait_for()
     assert _leads(page)
 

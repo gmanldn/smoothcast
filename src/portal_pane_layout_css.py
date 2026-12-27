@@ -3,6 +3,7 @@
 # One owner of the vertical room-shell contract. All consumers (sticky
 # header, navigation, notices and scroll offsets) share --bar-h. Desktop
 # does not grow to accommodate a branding or status-control change.
+# Below 560px the two header rows need 46 + 4 + 48 px, not 112 (#9626).
 MASTHEAD_HEIGHT_CSS = r"""
 :root:has(#appBar){--bar-h:92px}
 @media(max-width:760px){:root:has(#appBar){--bar-h:92px}}
@@ -10,8 +11,11 @@ MASTHEAD_HEIGHT_CSS = r"""
 @media(max-width:960px){
  :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])){--bar-h:112px}
 }
-@media(max-width:760px){
+@media(min-width:560.02px) and (max-width:760px){
  :root:has(#appBar #barNow:not([hidden])):not(:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden]))){--bar-h:112px}
+}
+@media(max-width:560px){
+ :root:has(#appBar #updateBtn:not([hidden]),#appBar #barTransfers:not([hidden])),:root:has(#appBar #barNow:not([hidden])){--bar-h:100px}
 }
 """
 
@@ -46,11 +50,15 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 @media(min-width:761px){
  #appBar .brand{min-width:min-content}
  #appBar .site-tagline{min-width:min-content;overflow-wrap:normal}
- #appBar #barNow{flex:1 1 0;min-width:48px}
+ /* The brand also grows: an equal share left the chip reading "Now pla..." beside empty bar. */
+ #appBar #barNow{flex:99 1 0;min-width:48px}
  /* A wide font or enlarged text must not push the page sideways: Update ellipsizes first (issue 9073). */
  #appBar #updateBtn.update-btn{flex:0 1 auto;min-width:88px}
  #appBar .brand,#appBar #projectHeaderControl,#appBar #receiverChip{flex-shrink:999}
 }
+/* The label outranks a long TV name: it stays whole and the other controls ellipsize (issue 9788).
+   Below 1200 px a floor would push a full bar sideways. */
+@media(min-width:1200px){#appBar #barNow{min-width:11.5em}}
 /* Between the phone and wide-desktop layouts the tagline plus Update and Transfers do not fit on one
    row (#7621): move the status controls to a second row, as phones do, until 960 px. */
 @media(min-width:761px) and (max-width:960px){
@@ -98,7 +106,29 @@ CSS = MASTHEAD_HEIGHT_CSS + r"""/* The tagline is a sibling of the unchanged wor
 /* A wrapped second row (now playing, Update, Transfers) leaves no room for the 75px logo (#8122). */
 @media(min-width:561px) and (max-width:760px){#appBar .brand .site-mark{width:57px;height:57px}#appBar .brand .site-mark svg{width:42px;height:42px}}
 @media(min-width:761px) and (max-width:960px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark{width:57px;height:57px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand .site-mark svg{width:42px;height:42px}}
+/* The 100px phone header holds a 46px logo above a 48px second row; a 57px one overflows it. */
+@media(min-width:400px) and (max-width:560px){#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .brand .site-mark{width:46px;height:46px}#appBar:has(#updateBtn:not([hidden]),#barTransfers:not([hidden]),#barNow:not([hidden])) .brand .site-mark svg{width:36px;height:36px}}
 @media(max-width:349px){#appBar{gap:var(--sc-space-xs);padding-inline:6px}#appBar .brand{--masthead-brand-gap:3px}}
+/* The narrowest phones wrap the update state and TV name onto two lines inside the same 48px controls. */
+@media(max-width:379px){
+ #appBar #updateBtn.update-btn{white-space:normal;line-height:12px}
+ #appBar #updateBtn.update-btn::after{display:none}
+ #appBar #receiverChip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:21px;font-size:.72rem;padding-block:0;padding-inline:var(--sc-space-xs)}
+}
+/* Masthead Donate control (issue 9314): the room's button role, the height of its neighbours. */
+#appBar .donate-btn{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;box-sizing:border-box;min-height:48px;min-width:44px;padding:0 var(--sc-space-md);
+  border:1px solid var(--entry-outline);border-radius:var(--sc-radius-button);text-decoration:none;font-size:.88rem;font-weight:650;white-space:nowrap;
+  background:linear-gradient(135deg,var(--button-glass-from),var(--button-glass-to));color:var(--button-glass-text);
+  box-shadow:0 0 10px color-mix(in srgb,var(--button-glow) 28%,transparent)}
+#appBar .donate-btn:hover{filter:brightness(1.07)}
+#appBar .donate-btn:focus-visible{outline:3px solid var(--button-focus);outline-offset:2px}
+.donate-heart{display:none}
+/* Phones have no room for the word on either masthead row: a heart, still announced as Donate. */
+@media(max-width:560px){#appBar .donate-btn{padding:0;min-height:44px}#appBar .donate-label{display:none}#appBar .donate-heart{display:inline}}
+/* A wrapped masthead keeps Donate on the logo row, so no third row appears. */
+@media(min-width:561px) and (max-width:960px){#appBar:has(#donateButton):has(#updateBtn:not([hidden]),#barTransfers:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+@media(min-width:561px) and (max-width:760px){#appBar:has(#donateButton):has(#barNow:not([hidden])) .brand{flex-basis:calc(100% - 7.5rem)}}
+@media(forced-colors:active){#appBar .donate-btn{border:2px solid ButtonText}}
 """
 
 import portal_receiver_chip

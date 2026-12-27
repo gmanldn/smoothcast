@@ -16,10 +16,12 @@ import secrets
 import stat
 
 import settings
-from portal_errors import PortalRequestError
+from portal_errors import PortalRequestError, QUEUE_NOT_SAVED
+import room_store
 import portal_uploads
 from queue_component import QueueComponent
 import queue_duplicate
+import room_activity
 import queue_metadata
 from queue_metadata import portal_queue_id
 import media_names
@@ -157,6 +159,24 @@ class PortalQueueController:
             w._enqueue([path], position=position, expected_revision=expected_revision)
         if path in w.queue:
             w._portal_record_contribution(path, contributor, source)
+            if position is None:
+                self._portal_pick_run()["picks"].discard(path)  # an append is not a pick
+            else:
+                self._portal_note_pick(path)
+
+    def _portal_pick_run(self) -> dict:
+        """Items queued "next" that have not been passed, kept on the host (#9457)."""
+        return self.w.__dict__.setdefault("_portal_next_picks", {"anchor": None, "picks": set()})
+
+    def _portal_note_pick(self, path: str) -> None:
+        w = self.w
+        run = self._portal_pick_run()
+        current = w.now_playing or getattr(w, "_local_video_path", None)
+        if current not in run["picks"]:
+            if current != run["anchor"]:
+                run["picks"].clear()
+            run["anchor"] = current
+        run["picks"].add(path)
 
     def _portal_queue_announce(self, path: object, title: str, size: int = 0) -> None:
         """Show a guest upload as a non-playable 'receiving' row before bytes arrive.
@@ -656,6 +676,8 @@ class PortalQueueController:
                     "item": w.queue[index], "index": position,
                     "base_revision": revision,
                 })
+                if result.get("reason") in QUEUE_NOT_SAVED:
+                    raise PortalRequestError(503, QUEUE_NOT_SAVED[result["reason"]])
                 if not result["ok"]:
                     code = 409 if result["reason"] == "stale_revision" else 400
                     raise PortalRequestError(code, "Up Next changed; refresh before editing")
@@ -664,6 +686,8 @@ class PortalQueueController:
             w.selected_index = w.queue.index(selected_path) if selected_path in w.queue else None
             w._rebuild_queue()
             w._portal_observe_queue()
+            if operation == "queue_next":
+                self._portal_note_pick(self.w.queue[position])  # later picks follow it
             return "Queued next." if operation == "queue_next" else "Queue order updated."
         if operation == "queue_add_key":
             if "queue_revision" in payload:
@@ -759,6 +783,10 @@ class PortalQueueController:
                 raise PortalRequestError(409, "SmoothCast is finishing another command")
             if w.now_playing is None:
                 raise PortalRequestError(409, "There is nothing playing")
+            # Old pages send no current_id; "" is a playing item that is not in Up Next.
+            shown = payload.get("current_id")
+            if shown is not None and shown != (playing_queue_id(w.queue, w.now_playing) or ""):
+                return room_activity.IGNORED_PRESS
             if operation == "next":
                 w.on_next()
             else:
@@ -798,7 +826,10 @@ class PortalQueueController:
             kind, args = "remove_many", (paths,)
         service = getattr(w, "_room_service", None)
         submit = service.submit_queue if service is not None else store_for(w).submit
-        events = submit(secrets.token_hex(8), kind, *args, expected_revision=revision)
+        try:
+            events = submit(secrets.token_hex(8), kind, *args, expected_revision=revision)
+        except room_store.JournalWriteError as exc:
+            raise PortalRequestError(503, QUEUE_NOT_SAVED["journal_unavailable"]) from exc
         if not events:
             if w._portal_observe_queue() != revision or operation == "queue_remove":
                 raise PortalRequestError(409, "Up Next changed; refresh before editing")
@@ -838,16 +869,21 @@ class PortalQueueController:
         Returns ``(None, None)`` for a plain append. A placement is refused
         against a stale revision so two guests adding at once cannot silently
         reorder a queue they did not see. The caller places the new item after
-        the current one, or at the front when nothing playing is still queued.
+        the current one and any earlier picks still waiting there, so picks play
+        in the order added (#9457); with nothing playing queued, at the front.
         """
         w = self.w
         if payload.get("placement") != "next":
             return None, None
         revision = w._portal_check_queue_revision(payload)
         current = w.now_playing or getattr(w, "_local_video_path", None)
-        if current is not None and current in w.queue:
-            return w.queue.index(current) + 1, revision
-        return 0, revision
+        position = w.queue.index(current) + 1 if current is not None and current in w.queue else 0
+        run = self._portal_pick_run()
+        # Playback moving anywhere but into the run ends it.
+        if current == run["anchor"] or current in run["picks"]:
+            while position < len(w.queue) and w.queue[position] in run["picks"]:
+                position += 1
+        return position, revision
 
     RESUME_RETRIES = 6
     RESUME_RETRY_SECONDS = 20.0

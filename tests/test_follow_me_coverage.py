@@ -129,3 +129,14 @@ def test_reap_keeps_newest_finished_and_all_active():
 ])
 def test_authorised(token_ok, role, expected):
     assert fm.authorised(token_ok, role) is expected
+
+
+@pytest.mark.parametrize("rate", [0.5, 2.0])
+def test_source_is_kept_until_the_target_is_confirmed_at_any_rate(rate):
+    h = fm.Handoff("h", "tv-a", "tv-b", {"media": "m", "rate": rate}, 0.0)
+    h.prepared(1.0, 1800.0)
+    h.started(1.0)
+    assert h.target_status(False, 0.0, 2.0) is None
+    assert h.target_status(True, 0.0, 3.0) is None  # playing from zero is not confirmation
+    assert "stop_source" not in h.actions
+    assert h.target_status(True, 1800.0 + 3.0 * rate, 4.0)["do"] == "stop_source"

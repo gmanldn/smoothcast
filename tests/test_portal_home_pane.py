@@ -195,7 +195,8 @@ check(elements.glanceTitle.textContent==="Media title unavailable","unknown titl
 
 def test_home_embeds_the_cast_entry_and_drops_the_old_welcome_block():
     page = _page()
-    assert page.parent["castEntry"] == "homePanel"
+    assert page.parent["castEntry"] == "homeFooter"
+    assert page.parent["homeFooter"] == "homePanel"
     assert 'class="welcome"' not in portal._HTML
 
 
@@ -286,3 +287,23 @@ def test_queue_embeds_the_complete_uploader_without_a_separate_blade():
     for element in ("videoFile", "uploadQueue", "uploadButton", "pauseUpload",
                     "cancelUpload", "transferJourney", "transferTech", "uploadStatus"):
         assert element in page.ids
+
+
+def test_lower_live_disclosures_share_one_container_and_keep_all_actions():
+    page = _page()
+    assert page.parent["livePlaybackExtras"] == "playback"
+    for ident in ("localPreview", "npFine", "nowMore"):
+        assert page.parent[ident] == "livePlaybackExtras"
+        assert page.tags[ident] == "details"
+        assert page.ids.count(ident) == 1
+    assert page.tags["localPreviewChooser"] == "dialog"
+    assert page.ids.count("localPreviewChooser") == 1
+    assert "localPreview" not in page.ancestors["localPreviewChooser"]
+    for ident, owner in (("localPreviewPlay", "localPreviewChooser"), ("localPreviewDevice", "localPreviewChooser"),
+                         ("localPreviewItem", "localPreviewChooser"),
+                         ("liveDiagnosticsLink", "nowMore")):
+        assert owner in page.ancestors[ident]
+    assert "npFine" not in page.ancestors["seekBackTen"]  # the skips sit under the transport (#9362)
+    assert "npFine" not in page.ancestors["toggleMute"]  # mute is never behind a disclosure (#9539)
+    assert page.parent["homeFooter"] == "homePanel"
+    assert portal._HTML.index('class="np-control-deck"') < portal._HTML.index('id="livePlaybackExtras"')

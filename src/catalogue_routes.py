@@ -13,6 +13,14 @@ def _title(value):
             and all(c.isprintable() and c not in "/\\:@" for c in value))
 
 
+def _popular_prefix(params):
+    """Completion's one optional sort: plain folded words, last one a prefix (#8927)."""
+    words = params["gsrsearch"].removesuffix("* haswbstatement:P31=Q11424")
+    return (params["gsrsort"] == "incoming_links_desc" and words != params["gsrsearch"]
+            and words == words.casefold() and _title(words)
+            and bool(re.fullmatch(r"[^\W_]+(?: [^\W_]+)*", words)))
+
+
 def _integer(value, maximum):
     return bool(re.fullmatch(r"[0-9]{1,9}", value) and int(value) <= maximum)
 
@@ -38,7 +46,7 @@ def endpoint(url):
     if parts.scheme != "https" or parts.fragment:
         raise ValueError("invalid catalogue scheme")
     host, path = parts.netloc, parts.path
-    raw = parse_qs(parts.query, strict_parsing=True, max_num_fields=9, keep_blank_values=True)
+    raw = parse_qs(parts.query, strict_parsing=True, max_num_fields=10, keep_blank_values=True)
     if any(len(values) != 1 for values in raw.values()):
         raise ValueError("duplicate catalogue parameter")
     params = {key: values[0] for key, values in raw.items()}
@@ -59,10 +67,11 @@ def endpoint(url):
                  and int(params["number"]) > 0)
     elif host == "www.wikidata.org" and path == "/w/api.php":
         if params.get("action") == "query":
-            valid = (set(params) == {"format", "action", "generator", "gsrsearch", "gsrlimit",
+            valid = (set(params) - {"gsrsort"} == {"format", "action", "generator", "gsrsearch", "gsrlimit",
                                      "prop", "ppprop", "wbetterms", "wbetlanguage"}
                      and params["format"] == "json" and params["generator"] == "search"
-                     and _wikidata_search(params["gsrsearch"])
+                     and (_popular_prefix(params) if "gsrsort" in params
+                          else _wikidata_search(params["gsrsearch"]))
                      and params["gsrlimit"] == "20" and params["prop"] == "entityterms|pageprops"
                      and params["ppprop"] == "wb-sitelinks"
                      and params["wbetterms"] == "label|description" and params["wbetlanguage"] in ("en", "mul"))

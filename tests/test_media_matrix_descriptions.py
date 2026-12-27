@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from runpy import run_path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,7 +137,8 @@ class SourceShapeTests(unittest.TestCase):
         Actual Session/FFmpeg output and device acceptance are separate gates.
         """
         self.assertEqual(len(media_matrix.SHAPES), 48)
-        self.assertEqual(len(PROFILES), 7)
+        self.assertEqual(len(PROFILES), 9)  # #9599 added the two Nest Hubs
+        self.assertLessEqual({"nest-hub", "nest-hub-max"}, set(PROFILES))
         for profile, spec in PROFILES.items():
             h264_heights = [
                 limit.max_height for limit in spec.codecs
@@ -215,12 +217,21 @@ class SourceShapeTests(unittest.TestCase):
 
     def test_report_matches_synthetic_video_capability_matrix(self):
         generator = run_path(str(ROOT / "scripts" / "ci" / "render_playback_matrix.py"))
-        expected = generator["render"]()
         actual = (ROOT / "docs" / "PLAYBACK_MATRIX.md").read_text("utf-8")
-        self.assertEqual(actual, expected, "Regenerate the checked-in matrix using --write")
-        self.assertEqual(sum(line.startswith("| sample-") for line in actual.splitlines()), 48)
-        self.assertIn("Not a direct/remux/transcode/playability matrix", actual)
-        self.assertIn("not playable-or-typed-refusal evidence", actual)
+        # #9202: the page records real planner outcomes. Comparing it with a fresh
+        # render needs real media: tests/test_playback_matrix_real.py does that.
+        self.assertNotIn("unknown", actual)
+        self.assertNotIn("Not a direct/remux/transcode/playability matrix", actual)
+        maker = run_path(str(ROOT / "scripts" / "ci" / "make_media_corpus.py"))
+        names = [spec.name for spec in self._corpus_specs(maker)]
+        for name in names:
+            self.assertIn(f"| {name} | ", actual)
+        for profile in generator["PROFILES"]:
+            self.assertIn(f"| {profile} | ", actual)
+
+    def _corpus_specs(self, maker):
+        with tempfile.TemporaryDirectory() as work:
+            return maker["_specs"](Path(work), set())
 
 
 if __name__ == "__main__":

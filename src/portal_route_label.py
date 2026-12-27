@@ -11,7 +11,7 @@ import portal_routing
 
 _GROUPS = {
     "page": ("page", "nodes_page", "screen_page", "openapi", "silence", "companion_page",
-             "companion_archive"),
+             "companion_archive", "donate_page"),
     "status": ("status", "events", "config", "session", "login", "profile", "launch_tab_release",
                "flows"),
     "search": ("search", "search_stream", "search_magnets", "search_magnets_stream", "search_youtube",
@@ -22,12 +22,12 @@ _GROUPS = {
                "upload_chunk", "upload_cancel"),
     "mesh": ("mesh", "mesh_events", "mesh_heartbeat", "mesh_profiles", "mesh_diagram",
              "mesh_library", "mesh_file"),
-    "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "link_jobs",
+    "action": ("action", "mix_projects", "room_rename", "room_access", "host_receivers", "transcript", "link_jobs",
                "link_jobs_cancel", "link_jobs_retry", "link_jobs_remove", "link_jobs_watch",
                "link_jobs_playback", "link_jobs_inspect", "pool", "pool_action", "network",
                "share_create", "share_pull", "share_pull_pause", "share_pull_status",
                "survey", "survey_prefs", "settings", "settings_shared", "settings_update", "magnet_settings",
-               "magnet_settings_update", "find_watch", "find_suggest", "tmdb_settings", "tmdb_settings_update", "state_import",
+               "magnet_settings_update", "find_watch", "find_suggest", "find_playlist", "find_links", "tmdb_settings", "tmdb_settings_update", "state_import",
                "export_bundle", "update_status",
                "update_apply", "screens", "screen_create", "screen", "screen_command",
                "screen_delete", "sender", "sender_session", "external_identify",

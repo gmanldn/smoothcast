@@ -141,7 +141,7 @@ def test_with_title_lookup_off_the_film_has_no_poster_and_no_poster_is_asked(bro
     room.server.title_lookup_enabled = lambda: False
     guest = _guest(browser, room, size)
     work = _pick_alien(guest)
-    guest.page.locator("#magnetSearchStatus").filter(has_text="No matches").wait_for()
+    guest.page.locator("#magnetSearchStatus").filter(has_text="No magnets returned").wait_for()
     assert work.locator("img").count() == 0
     tile = work.locator(".find-work-noposter").bounding_box()
     assert (tile["width"], tile["height"]) == (46, 69)  # #9016: same row height as a poster

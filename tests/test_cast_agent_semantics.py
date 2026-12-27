@@ -11,7 +11,10 @@ from __future__ import annotations
 import itertools
 import os
 import random
+import shutil
 import sys
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -1062,3 +1065,44 @@ def test_subscription_ack_and_backlog_leave_owner_free_and_preserve_live_boundar
     assert rig.status(sid)["state"] == "paused"
     assert rig.calls(sid) == ["load", "pause"]
     assert not rig.agent.subscribers
+
+
+def _signal_again_at_every_line(handler) -> bool:
+    """Run *handler* as a signal would, delivering it again before every line; False if stuck."""
+    def again(frame, event, arg):
+        if event == "line":
+            handler()  # CPython does not trace calls made by a trace function
+        return again
+
+    def first() -> None:
+        sys.settrace(again)
+        try:
+            handler()
+        finally:
+            sys.settrace(None)
+
+    thread = threading.Thread(target=first, daemon=True)  # a deadlock must not hang the run
+    thread.start()
+    thread.join(5)
+    return not thread.is_alive()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix socket, as test_cast_agent.py")
+def test_a_stop_signal_arriving_inside_the_agent_stop_handler_cannot_deadlock(monkeypatch):
+    """A second signal during the first handler used to block the main thread for good (#9148)."""
+    handlers, results = [], []
+    monkeypatch.setenv(cast_agent.FLAG_ENV, "1")
+    monkeypatch.setattr(cast_agent.signal, "signal", lambda n, h: handlers.append(h))
+
+    def stop_twice(_agent):
+        results.append(_signal_again_at_every_line(lambda: handlers[0](2, None)))
+        assert results[-1]  # raise here: the loop's own wait would hang on a held lock
+        return False  # leave by the stop flag
+
+    monkeypatch.setattr(cast_agent.Agent, "should_exit", stop_twice)
+    root = Path(tempfile.mkdtemp(prefix="sca-", dir="/tmp"))  # short AF_UNIX path
+    try:
+        assert cast_agent.main(["--socket", str(root / "a.sock"), "--state-dir", str(root)]) == 0
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    assert results == [True]

@@ -154,3 +154,14 @@ def test_one_section_at_a_time_hides_by_class_and_narrow_screens_get_a_selector(
     # The sub-navigation is the pane's own direct child, before every group, and not part of the catalogue.
     assert REGION.index('id="settingsJump"') < REGION.index('id="settingsYou"')
     assert 'id="settingsJump"' not in settings_catalog.web_overview_html()
+
+
+def test_torrent_and_online_film_sources_have_dedicated_settings_subscreens():
+    groups = dict(settings_catalog.SETTINGS_JUMP_GROUPS)
+    assert groups["Torrent sources and trackers"] == ("magnetSettingsPanel",)
+    assert groups["Online film discovery"] == ("tmdbPanel",)
+    assert groups["Room and receivers"] == ("roomAccessPanel", "roomLockPanel", "hostReceiversPanel")
+    targets = [target for group in groups.values() for target in group]
+    assert len(targets) == len(set(targets))
+    assert 'href="#magnetSettingsPanel"' in settings_catalog.settings_jump_html()
+    assert 'href="#tmdbPanel"' in settings_catalog.settings_jump_html()

@@ -12,6 +12,7 @@ import time
 
 import error_log
 import lan_guard
+import superquiz_name
 import task_runtime
 
 MAX_HEADER = 4096
@@ -36,7 +37,7 @@ def _fail(bind_ip: str, reason: str, hint: str) -> None:
 
 
 def response(header: bytes, peer: str, name: str, port: int) -> bytes:
-    """Only redirect a literal GET/HEAD root on the claimed name."""
+    """Only redirect a literal GET/HEAD root on the claimed name or ``superquiz.local``."""
     status, location = "400 Bad Request", ""
     if not lan_guard.is_lan_address(peer):
         status = "403 Forbidden"
@@ -46,10 +47,11 @@ def response(header: bytes, peer: str, name: str, port: int) -> bytes:
             method, target, protocol = lines[0].split(" ")
             hosts = [line.split(":", 1)[1].strip().lower() for line in lines[1:]
                      if line.lower().startswith("host:")]
-            if (method in ("GET", "HEAD") and target == "/" and protocol in ("HTTP/1.0", "HTTP/1.1")
-                    and hosts in ([name], [f"{name}:{ENTRY_PORT}"])):
-                status = "302 Found"
-                location = f"Location: http://{name}:{port}/\r\n"
+            if method in ("GET", "HEAD") and target == "/" and protocol in ("HTTP/1.0", "HTTP/1.1"):
+                for known in (name, superquiz_name.NAME):  # fixed names; never echo the client's
+                    if hosts in ([known], [f"{known}:{ENTRY_PORT}"]):
+                        status = "302 Found"
+                        location = f"Location: http://{known}:{port}/\r\n"
         except (UnicodeError, ValueError, IndexError):
             pass  # malformed input receives the fixed 400 response
     return (f"HTTP/1.1 {status}\r\n{location}Content-Length: 0\r\n"

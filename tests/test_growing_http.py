@@ -1,4 +1,6 @@
 import http.client
+import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -288,7 +290,6 @@ def test_index_read_waits_briefly_for_the_pages_first_poll(tmp_path):
 
 
 def _raw_get(url, *, rcvbuf=32 * 1024):
-    import socket
     from urllib.parse import urlsplit
 
     target = urlsplit(url)
@@ -299,6 +300,38 @@ def _raw_get(url, *, rcvbuf=32 * 1024):
     sock.sendall(f"GET {target.path} HTTP/1.1\r\nHost: x\r\n"
                  "Connection: close\r\n\r\n".encode())
     return sock
+
+
+def _drain(sock, srv, *, size, rate=None):
+    """Read to EOF at *rate* bytes/s; also describe the run for a failure message.
+
+    Paced against the clock, not by a fixed sleep per read: hosted macOS sleeps
+    overshot so far that the readers ran at a fifth of their rate (#9973).
+    """
+    received, reads, waiting, longest = bytearray(), 0, 0.0, 0.0
+    started = time.monotonic()
+    arrivals = [(started, 0)]
+    while True:
+        before = time.monotonic()
+        data = sock.recv(size)
+        blocked = time.monotonic() - before
+        waiting, longest = waiting + blocked, max(longest, blocked)
+        if not data:
+            break
+        received += data
+        reads += 1
+        arrivals.append((time.monotonic(), len(data)))
+        if rate:
+            time.sleep(max(0.0, len(received) / rate - (time.monotonic() - started)))
+    gap = max((b[0] - a[0] for a, b in zip(arrivals, arrivals[1:])), default=0.0)
+    last_wait = [sum(n for at, n in arrivals if why["at"] - srv.wait <= at <= why["at"])
+                 for why in srv.give_ups]
+    rcvbuf = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    return received, (
+        f"received {len(received)} bytes in {time.monotonic() - started:.2f}s, "
+        f"{reads} reads, {waiting:.2f}s blocked in recv (longest {longest:.2f}s), "
+        f"longest gap between reads {gap:.2f}s, read in the server's last wait "
+        f"{last_wait}, receive buffer {rcvbuf}; server gave up: {list(srv.give_ups)}")
 
 
 def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
@@ -312,19 +345,135 @@ def test_slow_but_steady_reader_receives_the_whole_body(tmp_path):
     srv = GrowingServer(wait=0.5)
     url = srv.add(g)
     srv.start()
-    sock = _raw_get(url)
-    received = bytearray()
-    try:
-        while True:  # ~1 MiB/s: each 1 MiB chunk takes about 2 read-waits
-            data = sock.recv(16 * 1024)
-            if not data:
-                break
-            received += data
-            time.sleep(0.016)
+    # Not the 32 KiB default: that is two loopback segments on macOS, where the
+    # body stopped at the same byte on two runs (51516144713, 51594839167).
+    sock = _raw_get(url, rcvbuf=64 * 1024)
+    try:  # ~650 KiB/s: each 1 MiB chunk takes about 3 read-waits
+        received, report = _drain(sock, srv, size=16 * 1024, rate=650 * 1024)
     finally:
         sock.close()
         srv.close()
-    assert received.endswith(body), f"body cut off: received {len(received)} of {len(body)} bytes"
+    assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+
+
+def test_reader_slower_than_the_writable_threshold_is_not_dropped(tmp_path):
+    # Linux reports a full send buffer writable only once about a third of it is
+    # free; this reader takes longer than one read wait to free that much while
+    # never pausing for more than a fraction of it (#9916).
+    import os
+
+    body = os.urandom(768 * 1024)
+    g = Growing(str(tmp_path / "trickle.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    # macOS keeps a ~400 KiB receive buffer whatever is asked and, with data still
+    # queued, reopens the window only once a quarter of it is free (XNU
+    # tcp_output): ~1 s at this rate, so half a second cannot tell slow from
+    # stopped there. The writable threshold under test is Linux's (#9973).
+    srv = GrowingServer(wait=2.0 if sys.platform == "darwin" else 0.5)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url, rcvbuf=16 * 1024)
+    try:  # ~100 KiB/s
+        received, report = _drain(sock, srv, size=4 * 1024, rate=100 * 1024)
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+
+
+def test_reader_is_kept_when_the_platform_takes_whole_slices(tmp_path, monkeypatch):
+    # Windows send semantics, modelled: a slice is taken whole while the backlog
+    # is under the send buffer, otherwise refused. The backlog drains at 160 KiB/s,
+    # so acceptance moves a slice at a time and a 64 KiB slice outlasts the wait
+    # (run 51931695025 cut after exactly three of them).
+    import os
+
+    import growing_http
+
+    real_send = socket.socket.send
+    taken, started = [0], []
+
+    def windows_send(sock, data, *args):
+        # Only the body sends of this server: headers and the client block.
+        if sock.getblocking() or sock.getsockname()[1] != srv.server_address[1]:
+            return real_send(sock, data, *args)
+        started.append(time.monotonic())
+        drained = (time.monotonic() - started[0]) * 160 * 1024
+        if taken[0] - drained >= growing_http.SEND_BUFFER:
+            raise BlockingIOError
+        sock.setblocking(True)
+        try:
+            sock.sendall(data)
+        finally:
+            sock.setblocking(False)
+        taken[0] += len(data)
+        return len(data)
+
+    monkeypatch.setattr(socket.socket, "send", windows_send)
+    body = os.urandom(384 * 1024)
+    g = Growing(str(tmp_path / "windows.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=0.3)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url)
+    try:
+        received, report = _drain(sock, srv, size=64 * 1024)
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body), f"body of {len(body)} cut off: {report}"
+
+
+def test_a_dropped_reader_leaves_the_reason_on_the_server(tmp_path):
+    g = Growing(str(tmp_path / "stopped.partial"), 4 * 1024 * 1024, "id")
+    g.append(bytes(4 * 1024 * 1024), 0, "id")
+    srv = GrowingServer(wait=0.2)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url)  # never reads
+    try:
+        deadline = time.monotonic() + 10
+        while not srv.give_ups and time.monotonic() < deadline:
+            time.sleep(0.02)
+    finally:
+        sock.close()
+        srv.close()
+    [why] = srv.give_ups
+    assert why["reason"] == "TimeoutError('reader stopped')"
+    assert 0 < why["body_accepted"] < g.total and why["refusals"]
+    assert why["since_last_accept"] >= 0.2
+
+
+def test_body_is_sent_in_slices_no_larger_than_the_send_slice(tmp_path, monkeypatch):
+    # Windows takes a whole buffer in one send and blocks the next until it drains,
+    # so a slow reader must never be handed a full CHUNK at once (#9887).
+    import os
+
+    import growing_http
+
+    sizes, real_send = [], socket.socket.send
+
+    def recording_send(sock, data, *args):
+        sizes.append(len(data))
+        return real_send(sock, data, *args)
+
+    monkeypatch.setattr(socket.socket, "send", recording_send)
+    body = os.urandom(2 * growing_http.CHUNK)
+    g = Growing(str(tmp_path / "sliced.partial"), len(body), "id")
+    g.append(body, 0, "id")
+    srv = GrowingServer(wait=5.0)
+    url = srv.add(g)
+    srv.start()
+    sock = _raw_get(url)
+    received = bytearray()
+    try:
+        while data := sock.recv(growing_http.CHUNK):
+            received += data
+    finally:
+        sock.close()
+        srv.close()
+    assert received.endswith(body) and max(sizes) == growing_http.SEND_SLICE
 
 
 def test_reader_that_stops_reading_is_still_dropped_and_releases_its_slot(

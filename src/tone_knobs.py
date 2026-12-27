@@ -12,6 +12,8 @@ MAX_DB = 12.0
 BANDS = ("bass", "mid", "treble")
 MIN_INTERVAL_S = 0.5
 LIMITER = "alimiter=limit=0.89:level=disabled"
+# 16-bit input keeps ffmpeg's biquads in s16p, where a boost hard-clips before the limiter.
+HEADROOM_FORMAT = "aformat=sample_fmts=dbl"
 _FILTER = {"bass": "bass=g={g}:f=100:w=0.7",
            "mid": "equalizer=f=1000:t=q:w=0.8:g={g}",
            "treble": "treble=g={g}:f=10000:w=0.7"}
@@ -39,7 +41,8 @@ def is_neutral(gains: dict | None) -> bool:
 def band_filters(gains: dict | None) -> list[str]:
     """Bass/Mid/Treble fragments in that order; empty when the curve is flat."""
     g = normalize(gains)
-    return [_FILTER[b].format(g=g[b]) for b in BANDS if g[b] != 0.0]
+    parts = [_FILTER[b].format(g=g[b]) for b in BANDS if g[b] != 0.0]
+    return [HEADROOM_FORMAT, *parts] if any(v > 0 for v in g.values()) else parts
 
 
 def filter_args(gains: dict | None) -> list[str]:

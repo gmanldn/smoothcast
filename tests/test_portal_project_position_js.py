@@ -14,6 +14,7 @@ const P=(o)=>Object.assign({position:10,duration:100,state:"PLAYING"},o);
 assert.equal(projectPosition(P({}),2000,1000),13);
 assert.equal(projectPosition(P({state:"PAUSED"}),2000,1000),10);
 assert.equal(projectPosition(P({rate:2}),1000,0),12);
+assert.equal(projectPosition(P({rate:0.5}),1000,0),10.5);
 assert.equal(projectPosition(P({rate:99}),1000,0),11);
 assert.equal(projectPosition(P({}),1e9,0),100);
 assert.equal(projectPosition(P({duration:0}),1e9,0),10+21600);

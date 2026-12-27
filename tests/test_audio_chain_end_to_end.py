@@ -23,7 +23,7 @@ COMP = {"threshold_db": -24, "ratio": 3}
 def _render(chain: list[str]) -> "np.ndarray":
     cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", SOURCE, *(["-af", ",".join(chain)] if chain else []),
            "-f", "f32le", "-ac", "1", "-ar", str(RATE), "-"]
-    return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True).stdout, dtype="<f4")
+    return np.frombuffer(subprocess.run(cmd, capture_output=True, check=True, timeout=60).stdout, dtype="<f4")
 
 
 def _band_db(x, lo, hi) -> float:
@@ -49,7 +49,7 @@ def test_eq_boost_survives_the_downstream_compressor_and_limiter_stays_last():
     boosted = audio_chain.from_settings(eq_name="custom", eq_custom=eq, compressor=COMP)
     assert boosted[-1] == audio_chain.LIMITER
     names = [p.split("=")[0] for p in boosted]
-    assert names.index("volume") < names.index("acompressor") < len(names) - 1
+    assert names.index("equalizer") < names.index("acompressor") < len(names) - 1
     a, b = _render(flat), _render(boosted)
     assert np.abs(b).max() <= 0.99 and np.isfinite(b).all()
     assert abs(len(a) - len(b)) <= 2048

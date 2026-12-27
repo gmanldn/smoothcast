@@ -1,0 +1,2 @@
+acquisition_status
+{"boot":"dddddddddddddddddddddddddddddddd","hello":{"app_version":"1.2.0","caps":["mesh.acquisition.telemetry.v1"],"min_proto":1,"proto":1},"node":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","target":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target_boot":"cccccccccccccccccccccccccccccccc"}

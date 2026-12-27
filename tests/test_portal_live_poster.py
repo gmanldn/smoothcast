@@ -300,6 +300,8 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
               scLocalPreview.update(sample,"auth");
             }""", kind)
             assert not any("/api/" in url for url in calls)
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("() => {const v=document.querySelector('#localPreviewVideo');return !v.paused && v.currentTime>0}")
             if kind == "video":
@@ -386,6 +388,8 @@ def test_local_browser_preview_plays_and_scrubs_without_room_actions(tmp_path, k
             page.evaluate("scLocalPreview.update({...sample,external_view:true,queue:[]},'auth')")
             assert page.locator("#localPreview").is_hidden()
             page.evaluate("scLocalPreview.update(sample,'auth')")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("() => scLocalPreview.active()")
             page.evaluate("scLocalPreview.update(sample,null)")
@@ -454,6 +458,8 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
                 }""", arg=item)
                 assert picker.input_value() == item
 
+            assert picker.is_hidden()
+            page.locator("#localPreviewDisclosure").click()
             assert picker.is_visible() and picker.is_enabled()
             before = len(calls)
             picker.select_option("b")
@@ -461,7 +467,9 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             page.evaluate("""scLocalPreview.update({active:true,external_view:true,
                 queue_playing_id:'c',position:999,queue:rows},'auth')""")
             assert picker.input_value() == "b"
-            page.locator("#localPreviewDisclosure").click()
+            assert page.locator("#localPreviewChooser").evaluate("(el)=>el.open")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             playing("b")
             assert video.evaluate("(v)=>v.currentTime<1")
@@ -472,7 +480,9 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             playing("b")
             page.locator("#localPreviewPrevious").click()
             playing("a")
+            page.locator("#localPreviewDisclosure").click()
             picker.select_option("b")
+            page.locator("#localPreviewChooserCancel").click()
             playing("b")
             # Receiver changes do not reset an independent local source.
             page.evaluate("""scLocalPreview.update({active:true,session_id:'tv-new',
@@ -501,6 +511,8 @@ def test_local_playlist_is_independent_of_receiver_and_queue_edits():
             assert "removed" in page.locator("#localPreviewStatus").inner_text()
             page.evaluate("scLocalPreview.update({active:false,queue:[rows[0],rows[2]]},'auth')")
             assert "removed" in page.locator("#localPreviewStatus").inner_text()
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             playing("a")
             page.evaluate("scLocalPreview.update(sample,null)")
@@ -573,6 +585,8 @@ def test_local_player_prepares_incompatible_media_and_seeks(tmp_path, mode):
             page.evaluate("""mode=>scLocalPreview.update({
                 active:mode.startsWith('paused_'),queue_playing_id:'sample',position:1,
                 queue:[{id:'sample',title:'Synthetic film',media_kind:'video'}]},'session')""", mode)
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             video = page.locator("#localPreviewVideo")
             if mode.startswith("paused_"):
@@ -678,6 +692,8 @@ def test_local_preparation_cancellation_and_generation_fences(action):
                 {id:'sample',title:'Synthetic film',media_kind:'video'}]};
                 scLocalPreview.update(sample,'session')""")
             with page.expect_response(lambda response: "&prepare=1" in response.url) as pending:
+                if page.locator("#localPreviewChooser:not([open])").count():
+                    page.locator("#localPreviewDisclosure").click()
                 page.locator("#localPreviewPlay").click()
             assert pending.value.status == 202
             page.wait_for_function("document.querySelector('#localPreviewStatus').textContent.includes('Preparing')")
@@ -723,7 +739,9 @@ def test_local_preview_component_preserves_served_room_controller_script_boundar
     assert "async function sendChunk(" in source
     assert "window.scLocalPreview?.update(s,csrf)" in source
     assert "window.scLocalPreview={" not in source
-    assert page.index(component) < page.index("<script>")
+    import ui_scale
+    # The page serves the component with its styles on the one page scale (#9854).
+    assert page.index(ui_scale.snap_page(component)) < page.index("<script>")
 
 
 
@@ -1079,6 +1097,8 @@ def test_local_transport_reports_metadata_buffering_and_seek_state():
             page.add_script_tag(content=local.SCRIPT)
             page.evaluate("""scLocalPreview.update({active:false,
                 queue:[{id:"a",title:"Synthetic",media_kind:"audio"}]},"auth")""")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("document.getElementById('localPreviewVideo').hasAttribute('src')")
             assert page.locator("#localPreviewForward").is_disabled()
@@ -1231,11 +1251,15 @@ def test_local_track_discovery_is_cancelled_and_source_scoped():
             }""")
             page.add_script_tag(content=local.SCRIPT)
             page.evaluate("selectSource('a')")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("trackCalls.length===1")
             page.locator("#localPreviewStop").click()
             assert page.evaluate("cancelled") == 1
             page.evaluate("selectSource('b')")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("trackCalls.length===2")
             # A successful HTTP response for another generation is not a valid menu.
@@ -1245,6 +1269,8 @@ def test_local_track_discovery_is_cancelled_and_source_scoped():
             assert page.locator("#localPreviewAudioRow").is_hidden()
             page.locator("#localPreviewStop").click()
             page.evaluate("selectSource('a')")
+            if page.locator("#localPreviewChooser:not([open])").count():
+                page.locator("#localPreviewDisclosure").click()
             page.locator("#localPreviewPlay").click()
             page.wait_for_function("trackCalls.length===3")
             page.evaluate("trackCalls[2].finish('a'.repeat(64),rows)")

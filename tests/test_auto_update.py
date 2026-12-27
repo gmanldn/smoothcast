@@ -1785,6 +1785,40 @@ def test_idle_install_waits_for_a_primary_before_commit(tmp_path, monkeypatch):
     assert managed_activation.read_active(installed)["current"] == tip
 
 
+@pytest.mark.skipif(os.name == "nt", reason="managed-generation updater is a POSIX/systemd flow")
+def test_daemon_started_during_idle_switch_keeps_the_switch_pending(tmp_path, monkeypatch):
+    """#9351: a daemon started mid-switch is the old build; no relaunch is claimed."""
+    import types
+    import managed_activation
+    repo, tip = _candidate_repo(tmp_path)
+    installed, _runtime = _managed_install(tmp_path)
+    _green_probe(monkeypatch)
+    daemon, launched, lines = [], [], []
+    monkeypatch.setitem(sys.modules, "launch",
+                        types.SimpleNamespace(gui_instances=lambda **_kw: list(daemon)))
+    monkeypatch.setitem(sys.modules, "paths", types.SimpleNamespace(cache_dir=lambda: tmp_path / "cache"))
+    monkeypatch.setitem(sys.modules, "checkout_refresh",
+                        types.SimpleNamespace(installed_revision=lambda _root: None))
+    monkeypatch.setattr(A, "relaunch", lambda *_a, **_k: launched.append(1))
+    monkeypatch.setattr(A, "reap_stale_launchers", lambda *_a, **_k: [])
+    monkeypatch.setattr(A, "_launcher_pids", lambda *_a, **_k: [])
+    real_install = A.install_update
+
+    def install_while_daemon_starts(*a, **k):
+        daemon.append(4_000_001)  # above pid_max: never a real process
+        return real_install(*a, **k)
+
+    monkeypatch.setattr(A, "install_update", install_while_daemon_starts)
+    assert A.install_idle(installed, repo, tip, log=lines.append) is True
+    assert not launched
+    assert "relaunch" not in "\n".join(lines) and "restart it" in lines[-1]
+    assert managed_activation.activation_outcome(installed) == ("awaiting_launch", tip)
+
+    daemon.clear()  # once it has quit, the pending generation still comes up
+    assert A.resume_pending_launch(installed, tip, log=lines.append) is True
+    assert launched == [1]
+
+
 def test_second_managed_update_targets_running_generation(monkeypatch, tmp_path):
     """The first managed switch leaves the original flat executable in place."""
     import types
@@ -2941,6 +2975,8 @@ def test_installer_text_matches_update_interval():
     (True, False, 1, "settle"), (False, False, 1, "wait"),
     (True, True, 1, "wait"), (True, None, 1, "wait"),
     (True, False, 2, "wait"),
+    # Equal to 1, but not an exact integer count (#8916).
+    (True, False, True, "wait"), (True, False, 1.0, "wait"),
 ])
 def test_run_once_dispatches_only_qualified_non_disruptive_candidate(
         tmp_path, monkeypatch, qualified, transfers, primaries, expected):

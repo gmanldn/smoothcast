@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from ipaddress import IPv4Address
 import re
+import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -123,7 +124,12 @@ def route(handler, method: str, path: str) -> bool:
             handler._send(200, png, content_type="image/png")
         return True
     if path == "/screen" and method == "GET":
-        handler._send(200, portal_screen_page.screen_page(pin_required=handler.server.pin_required),
+        # The handler's own module owns the page identity; reading it there avoids an import cycle.
+        owner = sys.modules[type(handler).__module__]
+        handler._send(200, portal_screen_page.screen_page(
+            pin_required=handler.server.pin_required,
+            client_schema=getattr(owner, "CLIENT_SCHEMA", 0),
+            client_build=owner.page_build() if hasattr(owner, "page_build") else ""),
                       content_type="text/html; charset=utf-8")
         return True
     if path == "/api/screens" and method in {"GET", "POST"}:
@@ -352,7 +358,8 @@ def _command(handler, screen_id: str) -> None:
     else:
         receipt = handler.server.screens.command(
             screen_id, action if isinstance(action, str) else "",
-            command_id=command_id, value=body.get("value"))
+            command_id=command_id, value=body.get("value"),
+            guest=not handler.server.session_is_host(handler._cookie_token()))
     handler.server.room.record(_participant(handler), "screen",
                                {"action": action, "screen": screen_id})
     handler._send(202, receipt)

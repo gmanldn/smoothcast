@@ -311,7 +311,9 @@ def test_empty_magnet_results_say_why_instead_of_a_blank_box(room_page):
     _click_enabled(page.locator("#magnetSearch"))
     status = page.locator("#magnetSearchStatus")
     expect(status).to_have_text("Failed to fetch")
-    assert status.bounding_box()["height"] > 10  # to_be_visible accepts the 1px screen-reader box
+    line = page.locator("#magnetLiveSummary")  # the one visible line; the status is screen-reader only (#9451)
+    expect(line).to_have_text("No magnets returned · Search incomplete: Failed to fetch")
+    assert line.bounding_box()["height"] > 10  # to_be_visible accepts the 1px screen-reader box
 
 
 def test_magnet_add_posts_one_link_job_with_the_canonical_magnet(room_page):
@@ -422,3 +424,42 @@ def test_every_static_find_and_link_button_has_a_type_and_an_accessible_name():
 
 def test_every_dynamic_add_button_sets_type_button_and_an_accessible_name():
     inventory.assert_every_dynamic_add_button_sets_type_button_and_an_accessible_name()
+
+
+def test_picking_an_episode_searches_for_it_and_typing_something_else_removes_the_picker(room_page):
+    page, _net = room_page
+    _open_find(page)
+    page.evaluate("""() => {
+      window.asked = [];
+      postMagnetStream = async body => {
+        window.asked.push(body.q);
+        const named = / S(\\d\\d)E(\\d\\d)$/.exec(body.q), show = body.q.startsWith("Example Show");
+        return {results: [{id: "a".repeat(40), title: body.q + " 1080p", kind: show ? "show" : "film"}],
+          ...(show ? {episode_guide: {title: "Example Show", season: named ? +named[1] : 1, episode: named ? +named[2] : 1,
+            seasons: [{season: 1, episodes: [[1, "Pilot"], [2, "Second <b>part</b>"]]}, {season: 2, episodes: [[1, ""], [2, "Return"]]},
+                      {season: 0, episodes: [[1, "Extras"]]}]}} : {})};
+      };
+    }""")
+    page.locator("#findInput").fill("Example Show")
+    page.evaluate("document.getElementById('magnetSearch').click()")
+    season, episode, find = (page.locator(s) for s in ("#magnetSeason", "#magnetEpisode", "#magnetEpisodeFind"))
+    expect(find).to_be_visible()
+    assert season.locator("option").all_text_contents() == ["1", "2", "Specials"]
+    assert episode.locator("option").all_text_contents() == ["1. Pilot", "2. Second <b>part</b>"]
+    season.select_option("2")
+    assert episode.locator("option").all_text_contents() == ["1", "2. Return"]
+    episode.select_option("2")
+    find.click()
+    expect(page.locator("#findInput")).to_have_value("Example Show S02E02")
+    expect(page.locator("#magnetResults")).to_contain_text("Example Show S02E02 1080p")
+    expect(season).to_have_value("2")
+    expect(episode).to_have_value("2")
+    assert page.evaluate("asked") == ["Example Show", "Example Show S02E02"]
+    for width in (1180, 390, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0, width
+    page.locator("#findInput").fill("Some film")
+    expect(page.locator("#magnetEpisodes")).to_be_hidden()
+    page.evaluate("document.getElementById('magnetSearch').click()")
+    expect(page.locator("#magnetResults")).to_contain_text("Some film 1080p")
+    expect(page.locator("#magnetEpisodes")).to_be_hidden()

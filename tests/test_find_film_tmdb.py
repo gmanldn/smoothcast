@@ -1,5 +1,7 @@
 """#8908: TMDB film posters and synopses in Find (fake HTTP only, no network)."""
 import json
+import shutil
+import subprocess
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -163,3 +165,31 @@ def test_first_list_is_published_before_enrichment(runtime):
         lambda data: events.append(data["works"]), enrich)
     finish()
     assert events == [[{"title": "Alien"}], "enrich", [{"title": "Alien", "description": "x"}]]
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_key_status_never_claims_no_key_after_a_failed_read_and_retries():
+    script = portal_find_watch._PANEL.split('<script type="text/javascript">')[1].split("</script>")[0]
+    harness = r"""
+const assert=require("node:assert/strict");
+let now=1000,tick,ok=false,reads=0;
+Date.now=()=>now;
+const elements={},lastRoom={can_rename:true};
+const document={getElementById:id=>elements[id]||(elements[id]={hidden:true,textContent:"",value:"",addEventListener(){}})};
+const setInterval=fn=>{tick=fn};
+const fetch=async()=>{reads++;return{ok,json:async()=>ok?{configured:true}:{error:"restarting"}}};
+""" + script + r"""
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+(async()=>{
+  tick();await settle();
+  assert.equal(elements.tmdbStatus.textContent,"Could not read the setting. Retrying.");
+  ok=true;tick();await settle();
+  assert.equal(reads,1,"a failed read is not retried on every tick");
+  now+=15000;tick();await settle();
+  assert.equal(elements.tmdbStatus.textContent,"Configured: yes");
+  tick();await settle();
+  assert.equal(reads,2);
+})().catch(error=>{console.error(error);process.exit(1)});
+"""
+    result = subprocess.run(["node", "-e", harness], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr

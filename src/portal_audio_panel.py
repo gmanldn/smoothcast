@@ -24,6 +24,7 @@ from typing import cast
 import settings_catalog
 import dialogue_compressor
 import parametric_eq
+from portal_live_tone import LIVE_TONE_STYLE, LIVE_TONE_SCRIPT, panel_html as _live_tone_html, trim_html as _master_trim_html
 
 # Built on the SmoothCast computer; no browser control exists yet.
 NOT_YET = (
@@ -52,6 +53,7 @@ STYLE = r"""<style>
 #audioPanel .audio-meter.live .audio-meter-peak{opacity:.85}
 #audioPanel .audio-meter:not(.live) .audio-meter-fill{background:var(--line)}
 #audioPanel .audio-meter-fill.clipping{background:var(--danger)}
+#audioPanel .audio-meter.unmeasurable :is(.audio-meter-ladder,.audio-meter-row,.audio-meter-scale),#audioPanel .audio-dynamics.unmeasurable .audio-dynamics-bank{display:none}
 #audioPanel .audio-meter-scale{display:flex;justify-content:space-between;margin:0 0 0 calc(1.1rem + var(--sc-space-sm));font-size:.68rem;color:var(--muted);font-variant-numeric:tabular-nums}
 #audioPanel .audio-clip{font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--danger)}
 #audioPanel .audio-levels{margin:0;font-size:.78rem;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -90,7 +92,7 @@ STYLE = r"""<style>
 @media(forced-colors:active){#audioPanel .audio-card,#audioPanel .audio-console{border:2px solid CanvasText}#audioPanel .audio-meter-fill{background:Highlight}#audioPanel .audio-meter-track{border:1px solid CanvasText}}
 
 /* One console, using room tokens and existing live telemetry. */
-#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
+#audioPanel .audio-workspace{display:grid;grid-template-columns:minmax(0,1203fr) minmax(12rem,289fr);grid-template-areas:"tone master" "voice master" "settings master" "scope master";gap:var(--sc-space-md);align-items:stretch;margin:var(--sc-space-md) 0 0}
 #audioPanel #audioShaping:not([hidden]),#audioPanel #audioShapingRest:not([hidden]){display:contents}
 #audioPanel .audio-settings{grid-area:settings;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:var(--sc-space-md);align-items:stretch;min-width:0}
 #audioPanel .audio-console,#audioPanel .audio-card{margin:0;min-width:0;border:1px solid var(--entry-outline);border-radius:var(--sc-radius-md);box-shadow:0 0 .6rem color-mix(in srgb,var(--entry-outline) 18%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--entry-outline) 7%,var(--card)),var(--card) 60%)}
@@ -103,6 +105,7 @@ STYLE = r"""<style>
 #audioPanel .audio-card>h3,#audioPanel .audio-card>p,#audioPanel .audio-tone-display{grid-column:1/-1}
 #audioPanel .audio-card>p{margin:0}
 #audioPanel .audio-row,#audioPanel .audio-row:last-child,#audioPanel .audio-row:last-of-type{margin:0;padding:0;border:0;min-width:0}
+#audioPanel #audioTrackMirrorRow[hidden]+#audioSyncRow{grid-column:1/-1}
 #audioPanel .audio-row-head{align-items:baseline}
 #audioPanel .audio-fader{grid-template-columns:minmax(0,1fr) minmax(3.5rem,5rem)}
 #audioPanel .audio-tone-display{display:grid;grid-template-columns:2rem minmax(0,1fr);gap:var(--sc-space-xs);font-size:.72rem;color:var(--muted)}
@@ -146,8 +149,8 @@ STYLE = r"""<style>
 #audioPanel .audio-meter-peak{inset:auto 0 calc(var(--peak,0%) - 2px);height:2px;width:100%;background:var(--text);transition:inset 40ms linear}
 #audioPanel .audio-meter-peak[data-motion=fall]{transition:inset 700ms linear 1.5s}
 #audioPanel .audio-meter-fill.clipping{background:linear-gradient(to top,var(--ok) 0 72%,var(--warn) 72% 92%,var(--danger) 92% 100%) bottom/100% var(--meter-height)}
-#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings"}
-@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings"}#audioPanel .audio-meter{--meter-height:12rem}}
+#audioPanel .audio-workspace:has(>#audioShaping[hidden]){grid-template-columns:minmax(0,1fr);grid-template-areas:"master" "settings" "scope"}
+@media(max-width:760px){#audioPanel .audio-card>h3 :is(span,strong),#audioPanel .audio-row-head strong,#audioPanel .audio-row-head label{min-width:0;overflow-wrap:anywhere;white-space:normal}#audioPanel .audio-workspace{grid-template-columns:minmax(0,1fr);grid-template-areas:"tone" "voice" "master" "settings" "scope"}#audioPanel .audio-meter{--meter-height:12rem}}
 @media(prefers-reduced-motion:reduce){#audioPanel .audio-meter-fill,#audioPanel .audio-meter-peak{transition:none!important}}
 @media(forced-colors:active){#audioPanel .audio-console,#audioPanel .audio-card{border:2px solid CanvasText;box-shadow:none;background:Canvas}#audioPanel .audio-meter-fill{background:Highlight;mask-image:none}#audioPanel .audio-tone-grid{stroke:CanvasText}#audioPanel #audioToneGraph{color:Highlight}}
 
@@ -210,12 +213,29 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-track{height:4.5rem}
 #audioPanel .audio-dynamics-dial svg{max-height:4.5rem}
 #audioPanel .audio-dynamics-dial small{display:none}
-#audioPanel .audio-advanced{margin:var(--sc-space-sm) 0 0;min-width:0;border:1px solid var(--line);border-radius:var(--sc-radius-md);padding:0 var(--sc-space-sm)}
-#audioPanel .audio-advanced>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:650}
-#audioPanel .audio-advanced[open]>summary{border-bottom:1px solid var(--line);margin-bottom:var(--sc-space-sm)}
-#audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;gap:var(--sc-space-sm);margin-bottom:var(--sc-space-sm)}
-#audioPanel .audio-advanced .audio-card{margin:0}
-#audioPanel .audio-advanced .audio-later{margin:0;padding:var(--sc-space-sm) 0 var(--sc-space-sm)}
+#audioPanel .audio-volume #audioAdvancedToggle{width:100%;min-width:0}
+#audioPanel .audio-advanced{margin:var(--sc-space-sm) 0 0;min-width:0;scroll-margin-top:calc(var(--bar-h,64px) + var(--sc-space-sm))}
+#audioPanel .audio-advanced-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-xs);margin-bottom:var(--sc-space-sm)}
+#audioPanel .audio-advanced-header h3{margin:0;font-size:1rem}
+#audioPanel .audio-advanced-tools{display:flex;flex-wrap:wrap;gap:var(--sc-space-xs)}
+#audioPanel .audio-advanced-header button{min-height:44px;margin:0}
+#audioPanel .audio-advanced #audioShapingAdvanced:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:var(--sc-space-sm);align-items:start;margin-bottom:var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-card{margin:0;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:var(--sc-space-xs) var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-card[aria-labelledby=audioAdvToneHeading]{grid-column:1/-1}
+#audioPanel .audio-advanced .audio-card{padding:var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-legacy-tone .audio-custom-grid{margin:var(--sc-space-xs) 0 0}
+#audioPanel .audio-advanced .audio-preset-summary dl{gap:var(--sc-space-xs);grid-template-columns:repeat(auto-fit,minmax(4.5rem,1fr))}
+#audioPanel .audio-advanced .audio-card>details,#audioPanel .audio-advanced .audio-card>.audio-preset-summary{grid-column:1/-1;min-width:0}
+#audioPanel .audio-advanced .audio-custom-compressor,#audioPanel .audio-advanced .audio-legacy-tone{border:1px solid var(--line);border-radius:var(--sc-radius-sm);padding:0 var(--sc-space-sm)}
+#audioPanel .audio-advanced :is(.audio-custom-compressor,.audio-legacy-tone)>summary{min-height:44px;cursor:pointer;font-weight:650}
+#audioPanel .audio-advanced :is(.audio-custom-compressor,.audio-legacy-tone)[open]{padding-bottom:var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-custom-grid{gap:var(--sc-space-xs) var(--sc-space-sm)}
+#audioPanel .audio-advanced .audio-group-purpose{display:none}
+#audioPanel .audio-advanced[data-show-help=true] .audio-group-purpose{display:block;color:var(--muted);font-size:.82rem;line-height:1.4}
+#audioPanel .audio-advanced[data-show-help=true] .audio-row>small[id$="-help"]{position:static;width:auto;height:auto;clip-path:none;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+#audioPanel .audio-advanced .audio-later{margin:0;padding:var(--sc-space-sm) 0}
+#audioPanel .audio-advanced-header button[aria-pressed=true]{border-color:var(--entry-outline);color:var(--text)}
+@media(max-width:760px){#audioPanel .audio-advanced-header{align-items:flex-start}#audioPanel .audio-advanced-tools{flex:1 1 100%}}
 /* compact: dials sit side by side; the drag hint stays for screen readers; controls keep touch size (issue 9073). */
 #audioPanel .audio-eq-gesture-help{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #audioPanel #audioEqPlot{height:clamp(6rem,10vw,8rem)}
@@ -224,6 +244,10 @@ STYLE = r"""<style>
 #audioPanel .audio-dynamics-track{height:3.5rem}
 #audioPanel .audio-dynamics-dial svg{max-height:3.5rem}
 #audioPanel .audio-knob{width:2.4rem;height:2.4rem}
+@media(max-width:560px){#audioPanel .audio-dynamics{grid-template-columns:2.75rem minmax(0,1fr) 2.75rem}#audioPanel .audio-dynamics-dial{column-gap:var(--sc-space-sm)}#audioPanel .audio-dynamics-dial :is(strong,output){font-size:.68rem}}
+@media(min-width:761px){#audioPanel .audio-row:has(#audioSetting-compressor_preset){grid-column:span 2}}
+#audioPanel #audioEqPlot .audio-dial-scale text:first-child{transform:translate(10px,-3px)}
+#audioPanel #audioEqPlot .audio-dial-scale text:last-child{transform:translate(-10px,-3px)}
 #audioPanel .audio-status:empty{display:none}
 </style>"""
 
@@ -253,11 +277,17 @@ CARDS = (
 # removed: each keeps its id and its mirror of the Settings input, so scripts and tests reach it.
 ADVANCED = (
     ("audioAdvToneHeading", "Equaliser and tone detail",
-     "Numeric band editing, A/B comparison and the simple three-band tone strip, for when the graph is too coarse.",
+     "Numeric band editing and A/B comparison; everyday three-band controls are on Live. Expand precision tone and trim for exact entry.",
      ("strip_mode", "strip_bass", "strip_mid", "strip_top", "strip_trim", "eq_bypass", "eq_bands")),
-    ("audioAdvVoiceHeading", "Compressor and loudness detail",
-     "Hand-set compressor values, preset A/B and the loudness, ducking and sync defaults applied to every cast.",
-     (*COMPRESSOR_KEYS, "audio_gain", "audio_loudness", "music_autogain", "ducking_db", "subtitle_boost_db", "audio_sync_ms")),
+    ("audioAdvVoiceHeading", "Compressor detail",
+     "Fine-tune dynamics with threshold, ratio, attack, release, knee, mix and gain. Compare saved A/B snapshots before the next cast.",
+     COMPRESSOR_KEYS),
+    ("audioAdvLevelHeading", "Gain and loudness",
+     "Manage overall gain and programme-to-programme loudness; leave headroom for peaks and EQ boosts.",
+     ("audio_gain", "audio_loudness", "music_autogain")),
+    ("audioAdvTimingHeading", "Dialogue and timing",
+     "Set default music ducking, dialogue boost with subtitles and audio delay. These are the SmoothCast computer's defaults, not the current film controls.",
+     ("ducking_db", "subtitle_boost_db", "audio_sync_ms")),
 )
 TONE_FADERS = ("strip_bass", "strip_mid", "strip_top", "strip_trim")
 # Everyday names inside the Tone card; Settings keeps the catalogue's fuller titles.
@@ -285,7 +315,7 @@ WHY = {
     "subtitle_boost_db": "Try +3 dB to lift dialogue while subtitles are on; 0 leaves it unchanged.",
     "audio_sync_ms": "Use a positive value when sound arrives before the picture; 0 adds no delay.",
     "ducking_db": "Try -12 dB for clear dialogue over music; 0 turns ducking off.",
-    "strip_mode": "Choose Manual to enable individual tone controls; leave Autogain for unattended playback.",
+    "strip_mode": "Autogain leaves the tone controls off; setting Bass, Mid, Top or Trim away from 0 switches to Manual.",
     "strip_bass": "Reduce boom on small speakers or lift thin bass; large boosts reduce headroom.",
     "strip_mid": "Lift speech presence or reduce harsh midrange; start with small changes.",
     "strip_top": "Lift dull recordings or reduce hiss and sibilance; avoid large boosts.",
@@ -320,11 +350,17 @@ def _mirror(key: str) -> str:
         default = "On" if default else "Off"
     elif item["kind"] in ("languages", "overrides", "eq_bands"):
         default = "file default" if item["kind"] != "eq_bands" else "the chosen preset"
+    bounds_help = ""
+    if item["kind"] == "number":
+        unit = str(item.get("unit", ""))
+        suffix = f" {unit}" if unit else ""
+        bounds_help = (f"Range: {item.get('min', 0):g} to {item.get('max', 24):g}{suffix}; "
+                       f"step {item.get('step', 1):g}{suffix}.")
     help_text = escape(" ".join(str(value) for value in (
-        item["description"], f"Default: {default}.", item["apply_timing"], reason, usage
+        item["description"], f"Default: {default}.", bounds_help, item["apply_timing"], reason, usage
     ) if value))
     common = (f'id="{ident}" data-audio-mirror="{source}" aria-describedby="{hint}" '
-              f'title="{help_text}" disabled')
+              f'title="{help_text}" data-tip="{help_text}" disabled')
     label, now = when(item)
     badge = f'<span class="audio-when{" now" if now else ""}">{escape(label)}</span>'
     kind = item["kind"]
@@ -353,7 +389,7 @@ def _mirror(key: str) -> str:
         control = (f'<div class="audio-fader{centre}">{knob}'
                    f'<input type="range" data-audio-range="{ident}" {bounds} value="{max(low, min(high, 0.0)):g}" '
                    f'data-default="{float(cast(float, item["default"])):g}" '
-                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" disabled>'
+                   f'aria-label="{title} slider" aria-describedby="{hint}" title="{help_text}" data-tip="{help_text}" disabled>'
                    f'<input {common} type="number" inputmode="decimal" {bounds}></div>')
     elif kind == "eq_bands":
         control = f'<input {common} type="text" hidden maxlength="2000">' + _eq_editor()
@@ -476,13 +512,13 @@ def _eq_plot() -> str:
         '<div class="audio-tone-axis" aria-hidden="true">'
         '<span>+15 dB</span><span>0</span><span>−15 dB</span></div>'
         '<svg id="audioEqPlot" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" '
-        'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, including headroom">'
+        'aria-label="Calculated channel EQ response at 48 kHz, 20 hertz to 20 kilohertz, before the safety limiter">'
         f'<g id="audioEqAxis-full"><path class="audio-tone-grid" d="{grid}"/>'
         f'<g class="audio-dial-scale">{marks}</g></g>{"".join(zoom_axes)}'
         f'<g id="audioEqCurves" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke">{paths}'
         '<path id="audioEqCustomCurve" hidden/><path id="audioEqBypassCurve" d="M0 60H600" hidden/></g>'
         f'<g id="audioEqNodes" aria-hidden="true">{nodes}</g></svg>'
-        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · headroom included</span></div>'
+        '<div class="audio-tone-labels"><span>Hz</span><span id="audioEqReadout" role="status">Flat</span><span>48 kHz model · limiter guards clipping</span></div>'
         '<small class="audio-eq-gesture-help">Drag an enabled numbered band: horizontal changes frequency, vertical changes gain. '
         'Pass filters move horizontally only in gain mode. Q drag changes bandwidth/resonance. '
         'Use the band fields for keyboard entry or Q.</small></div>')
@@ -519,7 +555,7 @@ def _dynamics_display() -> str:
         '<output id="audioDynReduction" aria-live="off">Unavailable</output>'
         '<small>Compressor stage only. Only shown when available for this source.</small></div>'
         + bars("Out", "OUT") +
-        '<p id="audioDynStatus" class="audio-levels">No analysed input/output reading yet</p></div>')
+        '<p id="audioDynStatus" class="audio-levels">Input and output readings appear during playback</p></div>')
 
 
 def _compressor_preset_readout() -> str:
@@ -589,7 +625,11 @@ def _advanced_groups() -> str:
             tip = "Set bass, mid, top and trim back to 0 dB, so you can start the simple tone strip again from neutral."
             extra = (f'<button id="audioToneReset" type="button" class="secondary" disabled data-audio-reset="{faders}" '
                      f'title="{tip}" data-tip="{tip}">Reset to 0</button>')
-            lead = '<details class="audio-legacy-tone"><summary>Three-band tone graph (legacy)</summary>' + _tone_graph() + "</details>"
+            tone_keys = ("strip_mode", *TONE_FADERS)
+            precision = "".join(_mirror(key) for key in tone_keys if key in keys)
+            rows = "".join(_mirror(key) for key in wanted if key in keys and key not in tone_keys)
+            lead = ('<details class="audio-legacy-tone"><summary>Precision master tone &amp; trim (also on Live)</summary>'
+                    + _tone_graph() + '<div class="audio-custom-grid">' + precision + "</div></details>")
         elif heading == "audioAdvVoiceHeading":
             lead = _compressor_preset_readout()
             custom = "".join(_mirror(key) for key in COMPRESSOR_KEYS if key in keys)
@@ -600,7 +640,8 @@ def _advanced_groups() -> str:
         if not rows and not lead:
             continue
         out.append(f'<section class="audio-card audio-adv-group" aria-labelledby="{heading}" title="{escape(why)}">'
-                   f'<h3 id="{heading}"><span>{escape(title)}</span>{extra}</h3>{lead}{rows}</section>')
+                   f'<h3 id="{heading}"><span>{escape(title)}</span>{extra}</h3>'
+                   f'<p class="audio-group-purpose">{escape(why)}</p>{lead}{rows}</section>')
     return "".join(out)
 
 
@@ -656,17 +697,20 @@ def _tip(html: str) -> str:
 def panel_html() -> str:
     later = "".join(f"<li><strong>{escape(name)}</strong><span>{escape(why)}</span></li>"
                     for name, why in NOT_YET)
-    return _tip(STYLE + (
+    return _tip(STYLE + LIVE_TONE_STYLE + (
         '<section id="audioPanel" aria-labelledby="audioHeading">'
         '<div class="room-heading"><h2 id="audioHeading" class="pane-title" tabindex="-1">Audio</h2></div>'
         '<div class="audio-workspace">'
         f'<div id="audioShaping" hidden>{_cards()}</div>'
         '<section class="audio-console" aria-labelledby="audioNowHeading"><h3 id="audioNowHeading"><span>Master</span>'
-        '<span class="audio-when now" id="audioNowHint">Straight away</span></h3>'
+        '<span class="audio-when now" id="audioNowHint">Volume now</span>'
+        f'{_master_trim_html(why)}</h3>'
         '<div class="audio-volume"><label for="audioVolume"><span>TV or speaker volume</span>'
         '<output id="audioVolumeText" for="audioVolume" role="status" aria-live="polite">Volume unavailable</output></label>'
         '<input id="audioVolume" title="Volume of the TV or speaker playing now. Changes straight away." type="range" min="0" max="100" value="0" disabled aria-describedby="audioVolumeText">'
-        '<button id="audioMute" title="Mute or unmute the TV or speaker." type="button" class="secondary" disabled>Mute</button></div>'
+        '<button id="audioMute" title="Mute or unmute the TV or speaker." type="button" class="secondary" disabled>Mute</button>'
+        '<button id="audioAdvancedToggle" type="button" class="secondary" aria-expanded="false" aria-controls="audioAdvanced" '
+        'title="Open advanced audio settings. Fine-tune equalisation, compression, loudness and timing without changing anything merely by opening this panel.">Advanced...</button></div>'
         '<div class="audio-meter" id="audioMeter" title="Master output level of the stream sent to the TV or speaker. Fast rise, slow fall; the white tick holds the recent peak." role="group" aria-labelledby="audioMeterLabel">'
         '<div class="audio-meter-head"><span id="audioMeterLabel">Master A</span>'
         '<span class="audio-clip" id="audioClip" title="The output reached full scale. Lower the volume or tone boosts to avoid distortion." hidden aria-label="Master A peak: clipping">PEAK</span></div>'
@@ -695,17 +739,21 @@ def panel_html() -> str:
         f'<div id="audioShapingRest" hidden>{_cards(True)}</div>'
         '</div>'
         '</div>'
-        '<details id="audioAdvanced" class="audio-advanced" '
-        'title="Hand-tuning for people who like to fine-tune: numeric EQ bands, compressor values, loudness, ducking and sync defaults, and the second meter. Nothing here is needed for everyday listening.">'
-        '<summary>Advanced…</summary>'
+        '<section id="audioAdvanced" class="audio-advanced" aria-labelledby="audioAdvancedHeading" hidden>'
+        '<div class="audio-advanced-header"><h3 id="audioAdvancedHeading" tabindex="-1">Advanced audio</h3>'
+        '<div class="audio-advanced-tools" id="audioAdvancedTools" hidden>'
+        '<button id="audioAdvancedHelp" type="button" class="secondary" aria-pressed="false" aria-controls="audioShapingAdvanced" '
+        'title="Show each parameter’s purpose, default, supported range, step and when it takes effect. Useful for learning the controls without hovering.">Show parameter help</button>'
+        '<button id="audioAdvancedEditors" type="button" class="secondary" aria-controls="audioShapingAdvanced" '
+        'title="Open or close the legacy tone and custom compressor editors together. This changes only the display, not audio settings.">Expand editors</button></div>'
+        '<button id="audioAdvancedClose" type="button" class="secondary" title="Close advanced audio and return to the Advanced button.">Close</button></div>'
         f'<div id="audioShapingAdvanced" hidden>{_advanced_groups()}</div>'
         f'<section class="audio-later" aria-labelledby="audioLaterHeading"><h3 id="audioLaterHeading">Not in the browser yet</h3>'
         f'<p>Built into SmoothCast, but without a control on this page so far.</p><ul>{later}</ul></section>'
-        '</details>'
-        '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are set on the SmoothCast computer. '
-        'Open this page there to change them.</p>'
+        '</section>'
+        '<p id="audioShapingGuest" class="audio-guest">Tone, voice and language settings are loading from the SmoothCast computer.</p>'
         '<small id="audioShapingStatus" class="audio-status" role="status" aria-live="polite"></small>'
-        '</section>') + SCRIPT)
+        '</section>') + SCRIPT + LIVE_TONE_SCRIPT)
 
 
 SCRIPT = r"""<script>
@@ -736,16 +784,19 @@ SCRIPT = r"""<script>
   const shaping=get("audioShaping"),guest=get("audioShapingGuest"),status=get("audioShapingStatus");
   const text=(node,value)=>{if(node&&node.textContent!==value)node.textContent=value};
   const flag=(node,name,value)=>{if(node&&node[name]!==value)node[name]=value};
+  // Guests share the sound controls while the rest of host settings stays hidden.
+  const audioOpen=gate=>!!gate&&(!gate.hidden||gate.dataset?.guestAudio==="1");
   const usable=node=>!!node&&!node.disabled&&!node.closest("[hidden]");
   function fire(node,type){node.dispatchEvent(new Event(type,{bubbles:true}))}
   function sync(){
     const real={volume:get("volume"),mute:get("toggleMute"),track:get("audioTrackJump")};
     if(real.volume){
+      if(volume.max!==real.volume.max)volume.max=real.volume.max;
       if(document.activeElement!==volume&&volume.value!==real.volume.value)volume.value=real.volume.value;
       flag(volume,"disabled",real.volume.disabled);
       text(volumeText,(get("volumeText")?.textContent||"").trim()||"Volume unavailable");
     }
-    if(real.mute){flag(mute,"disabled",real.mute.disabled);text(mute,(real.mute.textContent||"").trim()||"Mute")}
+    if(real.mute){flag(mute,"disabled",real.mute.disabled);text(mute,(real.mute.textContent||"").trim()||"Mute");const pressed=real.mute.getAttribute?.("aria-pressed");if(pressed==null)mute.removeAttribute?.("aria-pressed");else mute.setAttribute("aria-pressed",pressed)}
     const tracks=!!real.track&&!real.track.closest("[hidden]")&&real.track.options.length>0;
     flag(trackRow,"hidden",!tracks);
     if(tracks){
@@ -771,14 +822,14 @@ SCRIPT = r"""<script>
       if(metered&&Number.isFinite(pct)){bar.setAttribute("aria-valuenow",String(pct));const said=new RegExp(side==="L"?"left ([^,\u00b7]+)":"right ([^,\u00b7]+)","i").exec(reading);bar.setAttribute("aria-valuetext",(side==="L"?"Left ":"Right ")+(said?said[1].trim():pct+" percent of the meter scale"))}
       else{bar.removeAttribute("aria-valuenow");bar.setAttribute("aria-valuetext","No level reading")}
     }
-    mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
+    mark(meter,"unmeasurable",!!live?.classList?.contains("unmeasurable"));mark(meter,"live",metered);mark(meter,"clipping",metered&&!!live.classList?.contains("clipping"));
     const levelsPct=["L","R"].map(side=>parseInt(get("audioMeter"+side)?.style.getPropertyValue("--level")||"",10));
     const silent=metered&&levelsPct.every(v=>Number.isFinite(v)&&v<=0);
     meter.dataset.state=!metered?"unavailable":silent?"silent":"live";
     flag(clip,"hidden",!(metered&&get("levelsClip")&&!get("levelsClip").hidden));
     text(levels,live&&!live.hidden&&reading?(silent?"Silence":reading):"No level reading yet");
-    const host=get("hostSettingsControls"),open=!!host&&!host.hidden;
-    flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(get("audioShapingAdvanced"),"hidden",!open);flag(guest,"hidden",open);
+    const host=get("hostSettingsControls"),open=audioOpen(host);
+    flag(shaping,"hidden",!open);flag(get("audioShapingRest"),"hidden",!open);flag(get("audioShapingAdvanced"),"hidden",!open);flag(get("audioAdvancedTools"),"hidden",!open);flag(guest,"hidden",open);
     if(open){
       for(const mine of mirrors){
         const theirs=get(mine.dataset.audioMirror);if(!theirs){flag(mine,"disabled",true);continue}
@@ -808,7 +859,7 @@ SCRIPT = r"""<script>
       text(power,on?"EQ on":"EQ off");
     }
     for(const node of panel.querySelectorAll("[data-tip]")){
-      const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?"no live stream or source yet.":"only the SmoothCast computer can change this."):base;
+      const base=node.dataset.tip,want=node.disabled?base+" Unavailable now: "+(open?(node.dataset.audioMirror||node.dataset.audioRange?"the host setting is currently unavailable or being saved.":"no live stream or source yet."):"waiting for the SmoothCast computer."):base;
       if(node.title!==want)node.title=want;
     }
     syncTone();
@@ -894,9 +945,9 @@ SCRIPT = r"""<script>
       span=span**(1/8);
     }
     const boost=Math.max(0,best,...bands.filter(b=>gained(b[0])).map(b=>b[2]));
-    const scaled=boost*10,base=Math.floor(scaled),fraction=scaled-base;
+    const excess=Math.max(0,boost-12),scaled=excess*10,base=Math.floor(scaled),fraction=scaled-base;
     const rounded=Math.abs(fraction-.5)<1e-10?base+(base%2):Math.round(scaled);
-    const preamp=boost>=.05?-rounded/10:0;
+    const preamp=excess>=.05?-rounded/10:0;
     return {db:freqs.map(f=>preamp+sectionDb(f)),preamp};
   }
   // EQ_RESPONSE_END
@@ -994,7 +1045,7 @@ SCRIPT = r"""<script>
   function eqEditable(){
     const host=get("hostSettingsControls"),realPreset=get("hostSetting-eq_preset"),realBands=get("hostSetting-eq_bands");
     const pick=get("audioSetting-eq_preset"),box=get("audioSetting-eq_bands");
-    return shown()&&!eqSnapshotBusy&&!!host&&!host.hidden&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
+    return shown()&&!eqSnapshotBusy&&audioOpen(host)&&!!realPreset&&!realPreset.disabled&&!!realBands&&!realBands.disabled&&
       !!pick&&!pick.disabled&&!!box&&!box.disabled&&!shaping.hidden;
   }
   function syncEqEditor(){
@@ -1260,7 +1311,7 @@ SCRIPT = r"""<script>
   }
   function presetUsable(){
     const host=get("hostSettingsControls"),profile=get("hostSetting-audio"),preset=get("hostSetting-compressor_preset");
-    return shown()&&!!host&&!host.hidden&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
+    return shown()&&audioOpen(host)&&!!profile&&!profile.disabled&&profile.value==="dialogue"&&!!preset&&!preset.disabled;
   }
   function choosePreset(value){
     const mine=get("audioSetting-compressor_preset"),real=mine&&get(mine.dataset.audioMirror);
@@ -1351,7 +1402,7 @@ SCRIPT = r"""<script>
 
   // Retain only the latest validated sample; repaint through the existing
   // coalesced visible-tab sync. No new timer or meter request.
-  let dynamics=null,fenced=null;
+  let dynamics=null,fenced=null,unmeasured="";
   // Compressor reduction is drawn only when the host declares the capability,
   // the number is finite and >= 0, and the source/position/generation fence is
   // well formed and does not contradict the last accepted one (the same
@@ -1366,7 +1417,9 @@ SCRIPT = r"""<script>
     fenced={source:sample.source,generation:sample.generation};
     return value;
   }
-  window.scAudioDynamics=(sample,floor)=>{
+  window.scAudioDynamics=(sample,floor,note)=>{
+    unmeasured=typeof note==="string"?note:"";
+    get("audioDynamics")?.classList?.toggle("unmeasurable",!!unmeasured);
     const keys=["in_l","in_r","out_l","out_r","net_gain_db"];
     const valid=sample&&keys.every(key=>typeof sample[key]==="number"&&Number.isFinite(sample[key]));
     dynamics=valid&&typeof floor==="number"&&Number.isFinite(floor)&&floor<0?
@@ -1402,16 +1455,45 @@ SCRIPT = r"""<script>
         " dBFS / Output L "+dynamics.out_l.toFixed(1)+" · R "+dynamics.out_r.toFixed(1)+" dBFS");
     }else{
       text(get("audioDynGain"),"Unavailable");
-      text(get("audioDynStatus"),"No analysed input/output reading yet");
+      text(get("audioDynStatus"),unmeasured||"Input and output readings appear during playback");
     }
   }
   let queued=false;
   const shown=()=>dash.getAttribute("data-room-blade")==="audioPanel";
   function request(){
+    window.scLiveToneSync?.();
     if(queued||!shown())return;queued=true;
     requestAnimationFrame(()=>{queued=false;if(shown())try{sync()}catch(_){}});
   }
   window.scAudioTabSync=request;
+  // Local presentation only: do not write a host setting to open or close a panel.
+  function wireAdvanced(get){
+    const region=get("audioAdvanced"),toggle=get("audioAdvancedToggle"),close=get("audioAdvancedClose");
+    const help=get("audioAdvancedHelp"),editors=get("audioAdvancedEditors"),heading=get("audioAdvancedHeading");
+    if(!region||!toggle||!close||!help||!editors||!heading)return;
+    const nested=[...region.querySelectorAll(".audio-legacy-tone,.audio-custom-compressor")];
+    const setOpen=open=>{
+      region.hidden=!open;toggle.setAttribute("aria-expanded",String(open));
+      if(open){heading.focus({preventScroll:true});region.scrollIntoView({block:"start"})}
+      else toggle.focus();
+    };
+    toggle.addEventListener("click",()=>setOpen(region.hidden));
+    close.addEventListener("click",()=>setOpen(false));
+    help.addEventListener("click",()=>{
+      const on=help.getAttribute("aria-pressed")!=="true";
+      help.setAttribute("aria-pressed",String(on));region.dataset.showHelp=String(on);
+      help.textContent=on?"Hide parameter help":"Show parameter help";
+    });
+    const syncEditors=()=>{editors.textContent=nested.some(node=>!node.open)?"Expand editors":"Collapse editors"};
+    editors.addEventListener("click",()=>{
+      const open=nested.some(node=>!node.open);
+      for(const node of nested)node.open=open;
+      syncEditors();
+    });
+    for(const node of nested)node.addEventListener("toggle",syncEditors);
+    syncEditors();
+  }
+  wireAdvanced(get);
   volume.addEventListener("input",()=>{const real=get("volume");if(!usable(real))return;real.value=volume.value;fire(real,"input")});
   volume.addEventListener("change",()=>{const real=get("volume");if(!usable(real))return;real.value=volume.value;fire(real,"change")});
   mute.addEventListener("click",()=>{const real=get("toggleMute");if(usable(real))real.click()});
@@ -1421,7 +1503,7 @@ SCRIPT = r"""<script>
   for(const range of ranges){
     const box=()=>get(range.dataset.audioRange),knob=get(range.dataset.audioRange+"-knob");
     const real=()=>get(box()?.dataset.audioMirror);
-    const authorized=()=>shown()&&!!get("hostSettingsControls")&&!get("hostSettingsControls").hidden&&
+    const authorized=()=>shown()&&audioOpen(get("hostSettingsControls"))&&
       !!box()&&!box().disabled&&!!real()&&!real().disabled;
     // Dragging previews the number; only letting go saves, so one drag is one write.
     range.addEventListener("input",()=>{const b=box();if(b&&!b.disabled)b.value=range.value;rotaries.get(range)?.paint()});
@@ -1487,7 +1569,7 @@ SCRIPT = r"""<script>
     request();
   });
   for(const mine of mirrors)mine.addEventListener("change",()=>{
-    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!host||host.hidden||!theirs||theirs.disabled)return;
+    const theirs=get(mine.dataset.audioMirror),host=get("hostSettingsControls");if(!audioOpen(host)||!theirs||theirs.disabled)return;
     if(mine.type==="checkbox")theirs.checked=mine.checked;else theirs.value=mine.value;
     fire(theirs,"change");request();
   });
@@ -1496,7 +1578,7 @@ SCRIPT = r"""<script>
   const watch=new MutationObserver(request);
   for(const id of ["playback","hostSettingsControls"]){
     const node=get(id);
-    if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled"]});
+    if(node)watch.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:["hidden","disabled","aria-pressed"]});
   }
   // Meter bars move by style and class only; watch just that small group.
   const liveMeter=get("masterLevels");
@@ -1505,3 +1587,7 @@ SCRIPT = r"""<script>
   request();
 })();
 </script>"""
+
+
+def live_tone_html() -> str:
+    return _live_tone_html(why)

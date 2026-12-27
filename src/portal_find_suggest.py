@@ -53,7 +53,6 @@ def _remote(handler, query: str) -> list[dict]:
         return []
     server = handler.server
     key = server._session_key(handler._cookie_token() or "")
-    deadline = time.monotonic() + SECONDS
 
     def fetch_for(superseded):
         override = getattr(server, "find_suggest_fetch", None)  # tests supply a catalogue
@@ -61,9 +60,10 @@ def _remote(handler, query: str) -> list[dict]:
             return override
         return portal_external_art._fetcher(
             getattr(server, "link_readiness_provider", None),
-            lambda: superseded() or not server.session_key_active(key), deadline)
+            lambda: superseded() or not server.session_key_active(key),
+            time.monotonic() + SECONDS)  # per read: a wait for budget does not eat it
 
-    return _lookups(server).search(key, url, fetch_for)
+    return _lookups(server).search(key, url, fetch_for, query)
 
 
 def post(handler, body: dict) -> None:
@@ -80,7 +80,32 @@ def post(handler, body: dict) -> None:
                                "suggestions": find_suggest.merge(local, remote)})
 
 
-_POSTS = {"find_suggest": post, "find_watch": portal_find_watch.lookup,
+PLAYLIST_MAX_BODY = 400 * 1024      # a 256 KiB playlist, JSON-escaped
+
+
+def playlist(handler, body: dict) -> None:
+    """Match an opened playlist file to the shared library; nothing is fetched or opened."""
+    text, name = body.get("text"), body.get("name", "")
+    if not isinstance(text, str) or not text.strip() or not isinstance(name, str) or len(name) > 255 \
+            or set(body) - {"text", "name"}:
+        return handler._error(400, "Choose an M3U, PLS or XSPF playlist file.")
+    browser = getattr(handler.server, "library_browser", None)
+    if browser is None:
+        return handler._error(409, "This room has no shared library to match a playlist against.")
+    try:
+        found = browser.playlist(text, name.rsplit(".", 1)[-1].lower() if "." in name else "")
+    except _LOCAL_FAULTS:
+        return handler._error(503, "The library is busy. Try the playlist again in a moment.")
+    if not found["ok"]:
+        words = {"playlist too large": "That playlist is too large. The limit is 256 KB.",
+                 "empty playlist": "That playlist is empty.",
+                 "unknown format": "That file is not an M3U, PLS or XSPF playlist.",
+                 "malformed playlist": "That playlist could not be read."}
+        return handler._error(400, words.get(found["reason"], "That playlist could not be read."))
+    return handler._send(200, {k: v for k, v in found.items() if k not in ("ok", "reason")})
+
+
+_POSTS = {"find_playlist": playlist, "find_suggest": post, "find_watch": portal_find_watch.lookup,
           "tmdb_settings_update": portal_find_watch.save_key}
 HANDLERS = frozenset(_POSTS)
 

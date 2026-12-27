@@ -35,6 +35,8 @@ class Catalogue:
     def __call__(self, url):
         catalogue_https.endpoint(url)
         self.urls.append(url)
+        if "gsrsort=" in url:  # the film-only search has its own envelope
+            return {"batchcomplete": ""}
         if isinstance(self.reply, Exception):
             raise self.reply
         return self.reply
@@ -143,7 +145,7 @@ def test_a_newer_request_cancels_the_older_one_and_failures_give_no_rows():
 
 
 def test_outbound_lookups_are_rate_bounded_and_cached():
-    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0), Catalogue()
+    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0, sleep=lambda _: None), Catalogue()
     for number in range(10):
         lookups.search("s", find_suggest.wikidata_url(f"alien {number}"), lambda _: catalogue)
     assert len(catalogue.urls) == 6
@@ -206,3 +208,193 @@ def test_cached_uploads_of_one_film_do_not_crowd_out_the_real_one():
     online = [row("Robin Hood: Prince of Thieves", 1991, "wikidata")]
     assert [r["year"] for r in find_suggest.merge(local, online)] == [1991]
     assert [r["year"] for r in find_suggest.merge(local, [])] == [2012]
+
+
+def _page(index, label, description):
+    terms = {"description": [description]}
+    if label:
+        terms["label"] = [label]
+    return {"title": f"Q{index}", "index": index, "entityterms": terms}
+
+
+def test_a_fragment_the_mixed_search_misses_is_completed_by_the_film_only_search(rig):
+    """#8927: twenty mixed hits held no film, so "alie" never offered Alien."""
+    catalogue = _equip(rig.server)
+    rig.server.library_search = lambda query, limit, cursor: {}
+    rig.server.find_lookup = lambda query: []
+    english = {"query": {"pages": {
+        "2": _page(2, "", "1979 film by Ridley Scott"),
+        "1": _page(1, "Aliens", "1986 film by James Cameron"),
+        "3": _page(3, "Species", "1995 film with an alien")}}}
+    shared = {"query": {"pages": {"2": _page(2, "Alien", "1979 film by Ridley Scott")}}}
+
+    def fetch(url):
+        catalogue(url)
+        if "gsrsort=" not in url:
+            return {"search": WIKIDATA["search"][:1]}
+        return shared if "wbetlanguage=mul" in url else english
+
+    rig.server.find_suggest_fetch = fetch
+    status, data = _ask(rig, {"q": "Alie", "online": True})
+    assert status == 200
+    assert [(r["title"], r["year"]) for r in data["suggestions"]] == [("Aliens", 1986), ("Alien", 1979)]
+    sent = [parse_qs(urlsplit(url).query) for url in catalogue.urls[1:]]
+    assert {p["gsrsearch"][0] for p in sent} == {"alie* haswbstatement:P31=Q11424"}
+    assert sorted(p["wbetlanguage"][0] for p in sent) == ["en", "mul"]
+
+
+def test_the_film_only_search_is_skipped_when_films_are_plentiful_and_survives_failures(rig):
+    catalogue = _equip(rig.server)
+    catalogue.reply = {"search": [{"label": f"Alien {n}", "description": "1999 film"} for n in range(3)]}
+    assert _ask(rig, {"q": "alie", "online": True})[0] == 200
+    assert len(catalogue.urls) == 1
+
+    def fail(_url):
+        raise TimeoutError("slow")
+
+    url = find_suggest.wikidata_url("alie")
+
+    def films_down(film_url):
+        return fail(film_url) if "gsrsort=" in film_url else {"search": catalogue.reply["search"][:1]}
+
+    rows = find_suggest.Lookups().search("s", url, lambda _: films_down, "alie")
+    assert [row["title"] for row in rows] == ["Alien 0"]
+
+
+def test_typed_operators_never_reach_the_film_only_search():
+    url = find_suggest.film_prefix_urls('"Godf" OR -incategory~ *')[0]
+    assert parse_qs(urlsplit(url).query)["gsrsearch"] == [
+        "godf or incategory* haswbstatement:P31=Q11424"]
+    base = find_suggest.film_prefix_urls("alie")[0]
+    for old, new in (("incoming_links_desc", "random"), ("alie%2A", "alie"),
+                     ("alie%2A", "Alie%2A"), ("alie%2A", "-alie%2A"), ("alie%2A", "a%7Cb%2A")):
+        with pytest.raises(ValueError):
+            catalogue_https.endpoint(base.replace(old, new))
+
+
+def test_the_film_fill_leaves_the_main_search_its_budget_while_someone_types():
+    """#9297: two film reads a keystroke emptied the bucket, so the finished title got nothing."""
+    now = [0.0]
+    lookups = find_suggest.Lookups(clock=lambda: now[0], sleep=lambda _: None)
+    main, films = [], []
+
+    def fetch(url):
+        if "gsrsort=" in url:
+            films.append(url)
+            return {"query": {"pages": {}}}
+        main.append(url)
+        return {"search": WIKIDATA["search"][:1]}
+
+    typed = ["godfather"[:n] for n in range(3, 10)]
+    for text in typed:  # a steady typist: each pause is just long enough for the page to ask
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+        now[0] += 0.33
+    assert main == [find_suggest.wikidata_url(text) for text in typed]
+    assert films, "the film-only fill-in still runs"
+    for number in range(20):  # and it stays bounded
+        text = f"other {number}"
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+    assert len(films) <= 12
+
+
+@pytest.mark.parametrize("title", ["alien", "jurassic", "the godfather"])
+def test_the_finished_word_gets_its_film_fill_at_a_steady_typing_pace(title):
+    """#9297: a refused fill-in spent a token, so only the first two prefixes were ever filled."""
+    now, typing = [0.0], [True]
+    lookups = find_suggest.Lookups(
+        clock=lambda: now[0],
+        # While someone types, the next key supersedes a waiting read before time passes.
+        sleep=lambda seconds: None if typing[0] else now.__setitem__(0, now[0] + seconds))
+    main, films = [], []
+
+    def fetch(url):
+        if "gsrsort=" in url:
+            films.append(url)
+            return {"query": {"pages": {}}}
+        main.append(url)
+        return {"search": []}
+
+    typed = [title[:size] for size in range(3, len(title) + 1) if title[size - 1] != " "]
+    for text in typed:
+        typing[0] = text != typed[-1]
+        lookups.search("s", find_suggest.wikidata_url(text), lambda _: fetch, text)
+        now[0] += 0.33
+    assert main[-1] == find_suggest.wikidata_url(title)
+    assert sorted(films[-2:]) == sorted(find_suggest.film_prefix_urls(title))  # read in parallel
+
+
+def test_a_superseded_wait_for_budget_leaves_without_spending():
+    newer = []
+
+    def supersede(_seconds):
+        if not newer:
+            newer.append(lookups.search("s", find_suggest.wikidata_url("alien 0"), lambda _: catalogue))
+
+    lookups, catalogue = find_suggest.Lookups(clock=lambda: 0.0, sleep=supersede), Catalogue()
+    for number in range(6):  # empties the main budget; "alien 0" stays cached
+        lookups.search("s", find_suggest.wikidata_url(f"alien {number}"), lambda _: catalogue)
+    assert lookups.search("s", find_suggest.wikidata_url("alien 9"), lambda _: catalogue) == []
+    assert newer[0] and len(catalogue.urls) == 6
+
+
+@pytest.mark.parametrize("index", [None, "2", {}])
+def test_a_film_with_a_non_numeric_provider_index_ranks_last(index):
+    def page(position, label):
+        return {"index": position, "entityterms": {"label": [label], "description": ["1979 film"]}}
+
+    pages = {"1": page(index, "Alien"), "2": page(40, "Aliens")}  # sparse ranks exceed the page count
+    rows = find_suggest.film_prefix_rows("alie", pages)
+    assert [row["title"] for row in rows] == ["Aliens", "Alien"]
+
+
+def test_the_film_only_pair_waits_for_two_free_slots():
+    lookups, sent = find_suggest.Lookups(), []
+
+    def fetch(url):
+        sent.append(url)
+        return {"search": []}
+
+    assert lookups._slots.acquire(blocking=False)  # another lookup is in flight
+    try:
+        assert lookups.search("s", find_suggest.wikidata_url("alie"), lambda _: fetch, "alie") == []
+        assert len(sent) == 1
+        assert lookups._slots.acquire(blocking=False)  # nothing was left held
+        lookups._slots.release()
+    finally:
+        lookups._slots.release()
+
+
+def test_slow_film_only_reads_leave_the_main_search_its_slots():
+    """#9346: another session's film-only pair held both slots, so a main lookup got nothing."""
+    lookups = find_suggest.Lookups()
+    assert lookups._slots.acquire(blocking=False) and lookups._slots.acquire(blocking=False)
+    try:
+        found = lookups.search("s", find_suggest.wikidata_url("alien"), lambda _: Catalogue(), "alien")
+        assert found
+    finally:
+        lookups._slots.release()
+        lookups._slots.release()
+
+
+def test_each_read_gets_its_own_deadline_after_waiting_for_budget(monkeypatch):
+    """#9346: one deadline for both reads left the film-only read too little time."""
+    import types
+    import portal_external_art
+    import portal_find_suggest
+
+    now, deadlines = [0.0], []
+    monkeypatch.setattr(portal_find_suggest.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(portal_external_art, "_fetcher",
+                        lambda _provider, _cancelled, deadline: deadlines.append(deadline))
+
+    class Waited:
+        def search(self, _key, _url, fetch_for, _query):
+            fetch_for(lambda: False)
+            now[0] = 2.0  # the wait for the film-only budget
+            fetch_for(lambda: False)
+            return []
+
+    server = types.SimpleNamespace(_session_key=lambda _token: "s", find_suggest_lookups=Waited())
+    handler = types.SimpleNamespace(server=server, _cookie_token=lambda: "t")
+    portal_find_suggest._remote(handler, "alien")
+    assert deadlines == [3.0, 5.0]

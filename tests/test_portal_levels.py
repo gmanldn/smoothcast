@@ -59,7 +59,7 @@ def test_status_applies_the_levels_field_without_a_new_poll():
     # Source-text only: read the page directly so the node-slice drift guard does not treat
     # this slice as node-fed through the shared _script() helper.
     script = portal._HTML
-    assert "renderLevels(s.levels);" in script
+    assert "renderLevels(s.levels,s);" in script
     meter = script[script.index("function meterPercent"):script.index("function renderExternalCast")]
     assert "setInterval" not in meter and "fetch(" not in meter
 
@@ -93,6 +93,10 @@ renderLevels({l:-60,r:-60,peak_l:-60,peak_r:-60,clip:false,floor:-60});
 out.silentText=els.levelsText.textContent;out.silentLevel=els.levelsL.style["--level"];
 renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,clip:false,floor:-60,provenance:"sender_estimate"});
 out.estimated=els.levelsText.textContent;
+renderLevels(null,{levels_note:"No level meter for YouTube."});
+out.noteText=els.levelsText.textContent;out.noteBars=new Map(els.masterLevels.classList.toggles).get("unmeasurable");
+renderLevels({l:-12,r:-30,peak_l:-6,peak_r:-20,clip:false,floor:-60},{levels_note:"stale"});
+out.meteredText=els.levelsText.textContent;out.meteredBars=new Map(els.masterLevels.classList.toggles).get("unmeasurable");
 process.stdout.write(JSON.stringify(out));
 """ % helpers
     done = subprocess.run(["node", "-e", harness], capture_output=True, text=True,
@@ -108,3 +112,20 @@ process.stdout.write(JSON.stringify(out));
     assert out["nullText"] == "Metering unavailable" and out["nullLevel"] == "0%"
     assert out["silentText"] == "Left silent, right silent" and out["silentLevel"] == "0%"
     assert out["estimated"] == "Estimated source level · Left -12 dB, right -30 dB"
+    assert out["noteText"] == "No level meter for YouTube." and out["noteBars"] is True  # bars hidden
+    assert out["meteredText"] == "Left -12 dB, right -30 dB" and out["meteredBars"] is False
+
+
+def test_unmeasurable_sources_hide_the_empty_bars():
+    assert "#playback .np-levels.unmeasurable .np-levels-pair{display:none}" in portal_page_live_css.LIVE_CSS
+
+
+def test_live_output_controls_use_full_width_and_keep_hidden_state():
+    from portal_page_finish_css import CSS
+    assert "#playback .np-control-deck #masterLevels{" in CSS
+    rule = CSS.split("#playback .np-control-deck #masterLevels{", 1)[1].split("}", 1)[0]
+    assert "grid-column:1/-1" in rule and "flex-wrap:wrap" in rule
+    assert "#playback .np-control-deck #masterLevels[hidden]," in CSS
+    assert "#playback .np-control-deck #levelsClip[hidden]{display:none}" in CSS
+    volume = CSS.split("#playback .np-control-deck .np-audio #volume{", 1)[1].split("}", 1)[0]
+    assert "min-height:44px" in volume and "min-width:0" in volume

@@ -97,6 +97,11 @@ class WatchService:
         self._films.clear()
         return bool(text)
 
+    def search_films(self, name, cancelled, deadline):
+        """Independent Find title source; never expose the configured key."""
+        return find_film_tmdb.search_titles(name, self._key(), self._http_get,
+                                            cancelled, deadline)
+
     def film_details(self, works: list) -> list:
         """Posters and synopses for film works; unchanged, and no request, with no key."""
         key = self._key()

@@ -64,6 +64,7 @@ _READINESS_TEXT = {
     "ready": "Isolation qualified and this room can now download links.",
     "owner_off": "Isolation qualified, but link downloads are off in Settings. "
                  "Turn them on there; SmoothCast will not change it for you.",
+    "deferred": "Isolation qualified. The new worker will be rechecked when current downloads finish; playback is not interrupted.",
     "restart_needed": "Isolation qualified, but this room is still running with the old worker. "
                       "Restart SmoothCast on the host at a quiet moment to use it.",
     "search_only": "Isolation qualified, but this room can search only; downloads are not ready. "
@@ -82,6 +83,9 @@ def _peer_room_message(room) -> str:
     jobs = getattr(room, "link_jobs", None)
     if jobs is not None and jobs.capabilities().get("magnet") is True:
         return "BitTorrent worker qualified and available in this room."
+    if "magnet" in getattr(room, "link_deferred_kinds", ()):
+        return ("BitTorrent worker qualified. Current downloads are still using the existing worker. "
+                "The new worker will be rechecked when they finish; no restart is needed while waiting.")
     if "magnet" in getattr(room, "link_restart_kinds", ()):
         return ("BitTorrent worker qualified, but downloads are not available in this room: it is still "
                 "running with its earlier worker. Existing jobs were preserved. "
@@ -413,7 +417,8 @@ _PANEL = r"""<section id="hostMaintenance" class="preference-map" hidden aria-la
 <span id="hostSleepStatus" class="field-hint" role="status"></span>
 <select id="hostSleep" aria-label="Sleep timer"></select></div>
 <div class="host-setting"><strong>Set up link isolation</strong>
-<span id="hostLinkSetupStatus" class="field-hint" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span>
+<span id="hostLinkLiveStatus" class="field-hint" role="status">Local downloads: checking…</span>
+<span class="field-hint">Last setup: <span id="hostLinkSetupStatus" role="status">Installs the bundled launcher and attack-tests it. Nothing is enabled for guests.</span></span>
 <span><button id="hostLinkSetup" type="button" class="secondary">Set up</button>
 <button id="hostPeerSetup" type="button" class="secondary">Set up BitTorrent worker (Linux)</button></span></div>
 <div class="host-setting"><strong>Save diagnostics bundle</strong>
@@ -640,18 +645,25 @@ function addAbRepeat(){
   // Literal ids, so the parity ratchet can see them in the served page.
   markA.id="abMarkA";markB.id="abMarkB";clear.id="abClear";
   box.append(markA,markB,clear);
+  const note=document.createElement("p");note.id="abNote";note.className="field-hint";note.hidden=true;box.append(note);
+  // One rule for offering a button and for sending it: an offered mark is never dropped silently.
+  const canSend=state=>Boolean(!busy&&!stalePage&&csrf&&state&&state.active&&typeof state.session_id==="string"&&Number.isSafeInteger(state.revision));
   const send=op=>{
     const state=shortcutState;
-    if(busy||stalePage||!csrf||!state||!state.active||typeof state.session_id!=="string"||!Number.isSafeInteger(state.revision))return;
+    if(!canSend(state))return;
     void act("ab_repeat",undefined,{client_id:extraTransportClient,command_id:"control-"+(++extraTransportSequence),
       expected_session_id:state.session_id,expected_revision:state.revision,payload:{op}});
   };
   markA.addEventListener("click",()=>send("mark_a"));markB.addEventListener("click",()=>send("mark_b"));clear.addEventListener("click",()=>send("clear"));
   row.after(box);
-  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active)&&!busy;
-    box.hidden=!shortcutState||!shortcutState.active;
+  // A host with no A-B state (the headless room, #9600) refuses every mark: offer none.
+  const sync=()=>{const ab=shortcutState&&shortcutState.ab_repeat,ok=Boolean(shortcutState&&shortcutState.active&&ab)&&!busy;
+    box.hidden=!shortcutState||!shortcutState.active;box.title=ab?"":"A–B loop is not available for this room";
     markA.textContent=ab&&ab.a_label?ab.a_label:"Mark A";markB.textContent=ab&&ab.b_label?ab.b_label:"Mark B";
-    markA.disabled=markB.disabled=!ok;clear.disabled=!ok||!ab||(ab.a===null&&ab.b===null)};
+    // The room refuses both marks until the TV or speaker is playing or paused: say so.
+    const wait=ok&&(shortcutState.starting||shortcutState.state==="BUFFERING")?"Still buffering. Mark A and B once it is playing or paused.":"";
+    note.textContent=wait;note.hidden=!wait;
+    markA.disabled=markB.disabled=!ok||!canSend(shortcutState)||Boolean(wait);clear.disabled=!ok||!canSend(shortcutState)||!ab||(ab.a===null&&ab.b===null)};
   setInterval(sync,1000);sync();
 }
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",addAbRepeat);else addAbRepeat();

@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import permutations, product
 from pathlib import Path, PurePosixPath
 import sys
+import time
 from types import SimpleNamespace
 from threading import Lock, RLock
 
@@ -16,6 +17,7 @@ from cast_agent_port import RealAgentReceiverPort
 import cast_agent_protocol as agent_proto
 import early_cast_policy
 from federated_search import FederatedSearch, merge
+import find_lookup
 import find_query
 import find_schema as fs
 import link_acquisition as links
@@ -156,6 +158,22 @@ def test_find_title_evidence_and_swarm_evidence_are_distinct():
         "fresh", "zero", "stale", "unmeasured"]
     assert [row.availability for row in rows] == ["unknown", "available", "stale", "unavailable"]
     assert rows[0].seeders is None
+
+
+@pytest.mark.parametrize("apple_up,film", [(True, "partial"), (False, "unavailable")])
+def test_find_wholly_unreadable_reply_is_a_failed_source(apple_up, film):
+    """#9062: a well-shaped reply nobody can read must not count as a successful search."""
+    def fetch(url):
+        if "action=query" in url:
+            return {"query": {"pages": {"1": {"entityterms": ["not", "an", "object"]}}}}
+        if url.startswith("https://api.tvmaze.com/"):
+            return []
+        if apple_up and url.startswith("https://itunes.apple.com/"):
+            return {"results": []}
+        raise OSError("down")
+
+    found = find_lookup.live_candidates("jaws", fetch, lambda: False, time.monotonic() + 8)
+    assert found.coverage["film"] == film and found.coverage["show"] == "searched"
 
 
 def test_find_cache_is_policy_scoped_isolated_and_expires_at_boundary():
@@ -312,10 +330,9 @@ def test_mp4_box_map_must_tile_the_file_with_one_bounded_index():
         assert mp4_index.plan(boxes, size) == mp4_index.UNUSABLE
 
 
-def test_find_partial_catalogue_preserves_identity_and_source_coverage():
-    rows = links.MagnetSearchResults(
-        [{"id": "a" * 40, "title": "Example Film", "kind": "film"}],
-        unavailable_sources=("archive", "unknown"), partial_sources=("webtorrent",))
+def test_find_incomplete_addon_answer_preserves_identity_and_says_so():
+    rows = links.MagnetSearchResults([{"id": "a" * 40, "title": "Example Film", "kind": "film"}])
+    rows.complete = False   # one addon did not answer
     def lookup(name):
         return [{"kind": "film", "title": name}]
     result = links.magnet_discovery_response(lambda: rows, "Example Film", None,
@@ -323,14 +340,13 @@ def test_find_partial_catalogue_preserves_identity_and_source_coverage():
     assert result["results"] == rows
     assert result["work"]["title"] == "Example Film"
     assert result["title_matches"] == {"a" * 40: 2}
-    assert result["unavailable_sources"] == ["archive"]
-    assert result["partial_sources"] == ["webtorrent"]
-    assert "discovery_error" not in result
+    assert result["incomplete"] is True and "discovery_error" not in result
+    rows.complete = True
+    assert "incomplete" not in links.magnet_discovery_response(lambda: rows, "Example Film", None, lookup, lambda: False)
 
 
 @pytest.mark.parametrize("status", [400, 403, 429, 503])
 def test_find_errors_never_hide_admission_or_invent_availability(status, monkeypatch):
-    monkeypatch.setattr(links.magnet_catalogue, "cached_results", lambda *_: [])
     def search():
         raise links.LinkError(status, "fixture error")
 
@@ -346,37 +362,6 @@ def test_find_errors_never_hide_admission_or_invent_availability(status, monkeyp
         with pytest.raises(links.LinkError) as error:
             links.magnet_discovery_response(search, "Example Film", None, lookup, lambda: False)
         assert error.value.status == status
-
-
-@pytest.mark.parametrize("status", [429, 502, 503, 504])
-def test_find_recovers_policy_filtered_cache_on_early_live_failure(status, monkeypatch):
-    policy = {"archive": True, "webtorrent": False, "result_limit": 2}
-    rows = [{"id": "a" * 40, "title": "Example Film", "kind": "film"}]
-    revoked = False
-
-    def cached(text, current_policy):
-        assert text == "Example Film"
-        assert current_policy == policy
-        return rows
-
-    def search():
-        raise links.LinkError(status, "live discovery failed")
-
-    monkeypatch.setattr(links.magnet_sources.Policy, "read", lambda _: policy)
-    monkeypatch.setattr(links.magnet_catalogue, "cached_results", cached)
-    result = links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
-    assert result["results"] == rows
-    assert "previously verified" in result["discovery_error"]
-
-    def revoke_during_read(text, current_policy):
-        nonlocal revoked
-        revoked = True
-        return cached(text, current_policy)
-
-    monkeypatch.setattr(links.magnet_catalogue, "cached_results", revoke_during_read)
-    with pytest.raises(links.LinkError) as error:
-        links.magnet_discovery_response(search, "Example Film", None, None, lambda: revoked)
-    assert error.value.status == 403
 
 
 def test_find_revocation_after_discovery_discards_results():

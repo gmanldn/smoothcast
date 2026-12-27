@@ -121,9 +121,9 @@ def journey():
                         text = reply.text()[:110]
                     except Exception as exc:  # noqa: BLE001 - diagnostics only
                         text = f"unreadable: {exc}"
-                    actions.append(f"{reply.url[len(origin):]} {(reply.request.post_data or '')[:40]} {reply.status} {text[:60]}")
+                    actions.append(f"{reply.url[len(origin):]} {_body(reply.request, 40)} {reply.status} {text[:60]}")
             page.on("response", action_reply)
-            page.on("request", lambda req: actions.append(f"REQ {req.method} {req.url[len(origin):][:30]} {(req.post_data or '')[:50]}")
+            page.on("request", lambda req: actions.append(f"REQ {req.method} {req.url[len(origin):][:30]} {_body(req, 50)}")
                     if req.method != "GET" and "/api/" in req.url else None)
             page.route(lambda url: not url.startswith(origin + "/"), lambda route: route.abort())
             return page
@@ -210,6 +210,12 @@ def _stream_records(root, limit=700):
             except OSError as exc:
                 out.append(f"{path.name}: unreadable {exc}")
     return out[:12] or "none written"
+
+
+def _body(request, limit):
+    """The start of a request body for diagnostics. ``post_data`` decodes UTF-8 and raises on a
+    binary upload chunk; an exception in a Playwright listener left that PUT unsent (#9341)."""
+    return (request.post_data_buffer or b"")[:limit].decode("utf-8", "replace")
 
 
 def join(page, origin, pin, name):
@@ -400,3 +406,15 @@ def test_until_pumps_the_page_instead_of_sleeping_when_given_one():
     assert until(lambda: next(calls), 5, 0.25, pump=page) is True
     assert page.waits == [250, 250]
     assert until(lambda: True, 1) is True
+
+
+def test_request_log_reads_a_binary_upload_body_without_raising():
+    """A raising listener stalls the request it was logging, so binary bodies must be readable."""
+    class Chunk:
+        post_data_buffer = b"RIFF\xa4\x00WAVE"
+
+        @property
+        def post_data(self):
+            return self.post_data_buffer.decode()
+
+    assert _body(Chunk(), 6) == "RIFF\ufffd\x00"

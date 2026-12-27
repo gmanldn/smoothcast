@@ -22,8 +22,11 @@ from typing import Callable
 # width (4): a 2-wide lane let two slow renderers starve a fast one (#3872).
 LIMITS = {"network": 4, "network_probe": 2, "discovery_protocol": 2,
           "discovery_detail": 4, "disk": 2, "cpu": 2, "media": 2,
-          # Catalogue fan-out can be called from an ordinary network worker.
-          "catalogue": 2,
+          # Title lookups and the one admitted magnet search, which waits for its addon requests.
+          "catalogue": 4,
+          # Stremio addon requests in one magnet search; a lane of their own
+          # because the catalogue worker running that search waits for them.
+          "addons": 6,
           # Optional tracker scrapes cannot occupy live title search workers.
           "magnet_seed_probe": 2,
           # Independent Find metadata lanes must not wait behind torrent probes.

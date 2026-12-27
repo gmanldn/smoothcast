@@ -293,7 +293,10 @@ def test_checkers_catch_planted_failures():
                 assert ident in flagged, names
             assert "axNoRing" not in flagged and "axDimRing" not in flagged
             marked = page.evaluate("window.__a11y.mark(document.querySelector('#axPlant'))")
-            _tab_walk(page, marked["count"] + 40)
+            # The walk may start past the plants and wrap round the whole page to reach them.
+            stops = page.evaluate("document.querySelectorAll('a[href],button,input,select,textarea,"
+                                  "summary,audio,video,[tabindex]').length")
+            _tab_walk(page, stops + marked["count"])
             missed = page.evaluate("window.__a11y.unreached()")
             assert [m["id"] for m in missed if not m["inTablist"]] == ["axSkipped"], missed
             page.locator("#axNoRing").focus()
@@ -443,7 +446,7 @@ def test_room_text_meets_aa_contrast_in_every_section_and_state(scheme, viewport
             _contrast(page, "#findPanel", f"{scheme} {viewport} find status", problems, used)
             page.locator("#findInput").fill("sherlock homes")
             page.locator("#magnetSearch").click()
-            page.locator("#magnetSearchStatus").filter(has_text="catalogue results").wait_for(timeout=8000)
+            page.locator("#magnetSearchStatus").filter(has_text="magnet results").wait_for(timeout=8000)
             page.locator("#findChips button[data-kind='film']").click()
             assert page.locator("#findChips button[aria-pressed='true']").count() == 1
             _contrast(page, "#findPanel", f"{scheme} {viewport} find results", problems, used)
