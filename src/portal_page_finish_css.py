@@ -463,7 +463,7 @@ CSS += r"""
   padding:var(--sc-space-sm) 0;border:0;background:none;box-shadow:none
 }
 #dashboard #roomIdentityPrefix{flex:none;font-size:1rem;font-weight:400;color:var(--on-nav);white-space:nowrap}
-# Shared title typography applied last. Keep the Live geometry.
+/* Shared title typography applied last. Keep the Live geometry. */
 #dashboard #homePanel #homeHeading{margin:0;min-width:0;line-height:1.2;overflow-wrap:anywhere}
 /* One pane-title style: the Live room name is the reference. Every pane header and the
    navigation labels (smaller) share this weight, colour and glow; only the size differs. */
