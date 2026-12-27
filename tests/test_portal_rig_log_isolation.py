@@ -4,6 +4,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import error_log
+import test_portal
+
 ROOT = Path(__file__).resolve().parents[1]
 PROBE = """
 import sys, time
@@ -29,3 +32,11 @@ def test_a_probe_outside_pytest_never_writes_the_users_error_log(tmp_path):
     assert done.returncode == 0, done.stderr
     written = [p for p in tmp_path.rglob("errors.log") if p.stat().st_size]
     assert written == [], written[0].read_text()
+
+
+def test_the_rig_keeps_pytests_own_log_without_pytest_version(monkeypatch):
+    sentinel = object()  # pytest 8.0 and 8.1 set no PYTEST_VERSION
+    monkeypatch.setattr(error_log, "LOG", sentinel)
+    monkeypatch.delenv("PYTEST_VERSION", raising=False)
+    test_portal._keep_out_of_the_users_log()
+    assert error_log.LOG is sentinel

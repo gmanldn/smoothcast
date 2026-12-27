@@ -37,7 +37,7 @@ _TRANSIENT_CONNECTION_ERRORS = (ConnectionAbortedError, ConnectionResetError,
 
 def _keep_out_of_the_users_log():
     """Probe and screenshot scripts run this rig in the user's HOME, without conftest (#9809)."""
-    if "PYTEST_VERSION" not in os.environ and not isinstance(error_log.LOG, _ProbeLog):
+    if "PYTEST_CURRENT_TEST" not in os.environ and not isinstance(error_log.LOG, _ProbeLog):
         error_log.LOG = _ProbeLog(Path(tempfile.mkdtemp(prefix="smoothcast-probe-")) / error_log.FILENAME)
 
 
