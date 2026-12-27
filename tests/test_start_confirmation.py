@@ -164,3 +164,23 @@ class HlsReadinessTests(unittest.TestCase):
         ):
             result = session._await_receiver("TV", lambda v: playback_state.hls_start_confirmed(v, url, "Film"))
         assert result == playing and info.call_count == 3
+
+
+    def test_exact_receiver_confirmation_matrix(self):
+        import playback_state
+        url = "http://192.168.1.10:9000/current.m3u8"
+        cases = [
+            (None, False),
+            ([], False),
+            ({"player_state": "PLAYING", "title": "Film"}, False),
+            ({"player_state": "PLAYING", "content_id": url,
+              "media_metadata": {"title": "Previous film"}}, False),
+            ({"player_state": "IDLE", "content_id": url, "title": "Film"}, False),
+            ({"player_state": "BUFFERING", "content_id": url, "title": "Film"}, False),
+            ({"player_state": "PAUSED", "content_id": url,
+              "media_metadata": {"title": "Film"}}, True),
+            ({"player_state": "PLAYING", "content_id": url}, True),
+        ]
+        for report, expected in cases:
+            with self.subTest(report=report):
+                self.assertIs(playback_state.hls_start_confirmed(report, url, "Film"), expected)
