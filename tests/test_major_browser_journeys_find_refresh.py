@@ -31,6 +31,7 @@ def _row(n: int, title: str) -> dict:
 
 OLD = _row(1, "Sintel 2010")
 NEW = _row(2, "Sintel 2012")
+LIVE = _row(3, "Sintel 2013")
 
 
 class Addons:
@@ -41,10 +42,13 @@ class Addons:
         self.release = threading.Event()
         self.release.set()
         self.asked = 0
+        self.live: list[dict] = []   # rows an addon reports before the whole search ends
 
-    def lane(self):
+    def lane(self, on_source):
         def join():
             self.asked += 1
+            if self.live and on_source is not None:
+                on_source("Fixture addon", [dict(row) for row in self.live])
             assert self.release.wait(15), "test never released the addons"
             rows, complete = self.answer
             return [dict(row) for row in rows], complete
@@ -81,7 +85,7 @@ def addons(monkeypatch, tmp_path):
     monkeypatch.setattr(la.magnet_sources.Policy, "read", lambda self: dict(policy))
     monkeypatch.setattr(la.CommandProvider, "_refresh_trackers", lambda self: None)
     monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: None)
-    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lambda self, *args: fake.lane())
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lambda self, text, rows, cancelled, on_source, cap: fake.lane(on_source))
     yield fake
     fake.release.set()
 
@@ -181,11 +185,11 @@ def test_a_complete_empty_refresh_stops_the_older_answer_being_replayed(addons):
             _status(ben, "No magnets returned.")
             _shows(ben, [])
             addons.release.clear()
+            addons.live = [LIVE]
             cat = _ask(browser, room, "Cat")
-            wait_until(lambda: addons.asked == 3, "the third live search", pump=cat.page)
-            # Held rows, if any, are sent before the addons are asked.
-            cat.page.wait_for_timeout(500)
-            assert _titles(cat) == []
+            # The stream is ordered and held rows are sent before the addons are asked,
+            # so once the live row is on screen a held one would be there too.
+            _shows(cat, [LIVE["title"]])
             addons.release.set()
             _status(cat, "No magnets returned.")
             assert _titles(cat) == []
