@@ -1489,12 +1489,7 @@ const liveLinkForm=$("liveLinkForm");
 if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
   const input=$("liveLinkInput"),status=$("liveLinkStatus");
   // Keep the normal status short. Host troubleshooting remains accessible on demand.
-  const feedback=document.createElement("div"),details=document.createElement("details"),
-    summary=document.createElement("summary"),explanation=document.createElement("p");
-  feedback.id="liveLinkFeedback";feedback.hidden=true;
-  details.id="liveLinkDetails";details.hidden=true;
-  summary.textContent="Setup details";details.append(summary,explanation);
-  status.before(feedback);feedback.append(status,details);
+  const feedback=$("liveLinkFeedback"),details=$("liveLinkDetails"),explanation=$("liveLinkExplanation");
   const say=(text,bad,detail="",invalid=bad)=>{
     status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
     details.open=false;details.hidden=!detail;explanation.textContent=detail;
