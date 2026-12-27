@@ -2,6 +2,8 @@
 import re
 import shutil
 import subprocess
+from html.parser import HTMLParser
+from xml.etree import ElementTree
 
 import pytest
 
@@ -48,13 +50,35 @@ def test_thin_seek_track_keeps_the_touch_target():
     assert not re.search(r"#seek\{[^}]*height:\s*[0-9.]+px", css), "input box must stay full height"
 
 
-def test_preview_pane_hides_room_surface_only_when_local_view_is_selected():
-    assert '#playback:has(#localPreview[data-view=local]:not([hidden]))' in lp.CSS
-    assert '.np-overview,.np-timeline,.np-control-deck' in lp.CSS
-    assert '#localPreview[data-view=room]' in lp.CSS
-    assert 'id="localPreviewViewSwitch"' in lp.HTML
-    assert 'id="localPreviewAudioCard"' in lp.HTML
-    assert 'id="localPreviewTitle"' in lp.HTML
+def test_preview_pane_is_single_column_and_hides_the_poster():
+    """The local view replaces the whole room overview, poster included (#10011)."""
+    import portal
+
+    local = "#playback:has(#localPreview[data-view=local]:not([hidden]))"
+    assert local + ">:is(.np-overview,.np-timeline,.np-control-deck," in lp.CSS
+    assert "#localPreview{grid-column:1/-1;" in lp.CSS
+    assert "#localPreview[data-view=room]" in lp.CSS
+    # The child selector only reaches the poster if the served page nests it this way.
+    served = ElementTree.Element("page")
+    stack = [served]
+
+    class Tree(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            node = ElementTree.SubElement(stack[-1], tag, {key: value or "" for key, value in attrs})
+            if tag not in ("br", "hr", "img", "input", "link", "meta", "source", "track"):
+                stack.append(node)
+
+        def handle_endtag(self, tag):
+            for index in range(len(stack) - 1, 0, -1):
+                if stack[index].tag == tag:
+                    del stack[index:]
+                    return
+
+    Tree().feed(portal._HTML)
+    overview = served.find(".//section[@id='playback']/div[@class='np-overview']")
+    assert overview is not None and overview.find(".//figure[@id='livePoster']") is not None
+    for ident in ("localPreviewViewSwitch", "localPreviewAudioCard", "localPreviewTitle"):
+        assert f'id="{ident}"' in lp.HTML
 
 
 def test_independent_queue_player_has_explicit_disclosure_and_cannot_displace_transport():
