@@ -103,7 +103,10 @@ def test_download_restarts_at_the_new_limit_and_resumes(download, monkeypatch, c
 def test_the_download_starts_at_the_limit_current_after_the_metadata_resolved(download, monkeypatch):
     run, work = download
     monkeypatch.setenv("FINISH_AT", "1")
-    resolved = lambda: any(work.glob("*.torrent"))
+
+    def resolved():
+        return any(work.glob("*.torrent"))
+
     assert [a["--max-overall-download-limit"]
             for a in run(lambda: buffer(4 if resolved() else 90))] == [THIN]
 
