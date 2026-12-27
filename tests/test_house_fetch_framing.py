@@ -112,3 +112,52 @@ def test_cancel_at_last_byte_recovers_complete_partial_without_retransmission(tm
     assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, min_free=0,
                     connect=offline) == final
     assert final.read_bytes() == data and not part.exists()
+
+
+def test_verified_cache_survives_lru_touch_failure(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified offline media")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    source.rename(final)
+
+    def denied(*args, **kwargs):
+        raise PermissionError("timestamp update denied")
+
+    def offline(*args, **kwargs):
+        pytest.fail("verified local media must not require a peer")
+
+    monkeypatch.setattr(hf.os, "utime", denied)
+    assert hf.fetch("http://127.0.0.1:80/", key, tmp_path, connect=offline) == final
+    assert final.read_bytes() == b"verified offline media"
+
+
+def test_cache_disappearance_during_lru_touch_is_a_miss(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified media")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    source.rename(final)
+
+    def vanished(path):
+        path.unlink()
+        raise FileNotFoundError("evicted concurrently")
+
+    monkeypatch.setattr(hf.os, "utime", vanished)
+    assert hf.cached(tmp_path, key, ".bin") is None
+    assert not final.exists()
+
+
+def test_corrupt_cache_is_not_rescued_by_lru_touch_failure(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.write_bytes(b"verified")
+    key = fingerprint.quick_hash(source)
+    final = hf.cache_path(tmp_path, key, ".bin")
+    final.write_bytes(b"corrupt!")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unverified media must not be touched")
+
+    monkeypatch.setattr(hf.os, "utime", unexpected)
+    assert hf.cached(tmp_path, key, ".bin") is None
+    assert not final.exists()
