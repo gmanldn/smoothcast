@@ -91,6 +91,7 @@ def verify(dist: Path) -> None:
     check_project_legal(executable)
     # Do not launch the normal GUI or the HLS server. All probes exit promptly.
     check(executable, ["--version"], "SmoothCast v")
+    check(executable, ["--version"], "+g")  # the artefact must name its commit
     check(executable, ["--_smoothcast-catt", "--help"], "Usage:")
     expected = hashlib.sha256(ICON.read_bytes()).hexdigest()
     check(executable, ["--_smoothcast-package-check"], expected)

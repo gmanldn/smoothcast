@@ -86,11 +86,11 @@ jobs:
           apt-get install -y "$package"
           test "$(dpkg-query -W -f='${Version}' smoothcast)" = "$version"
           export HOME="$smoke" XDG_CONFIG_HOME="$smoke/config" XDG_CACHE_HOME="$smoke/cache" XDG_DATA_HOME="$smoke/data" XDG_STATE_HOME="$smoke/state"
-          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version"
+          timeout 30 /usr/bin/smoothcast --version | grep -Ex "SmoothCast v${version//./\\.}\+g[0-9a-f]{12}"
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-package-check
           timeout 30 /usr/lib/smoothcast/SmoothCastCLI --_smoothcast-media-probe
           apt-get install --reinstall -y "$package"
-          timeout 30 /usr/bin/smoothcast --version | grep -Fx "SmoothCast v$version"
+          timeout 30 /usr/bin/smoothcast --version | grep -Ex "SmoothCast v${version//./\\.}\+g[0-9a-f]{12}"
           apt-get purge -y smoothcast
           test ! -e /usr/bin/smoothcast
           printf 'source=%s\nversion=%s\ntarget=%s-amd64\ninstall=pass\nheadless=pass\nrepair=pass\nremove=pass\n' "$GITHUB_SHA" "$version" "$TARGET" > dist/debian-test/smoke.txt
