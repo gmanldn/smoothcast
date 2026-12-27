@@ -341,6 +341,7 @@ def _warm(monkeypatch, la, tmp_path):
     provider.search_magnets("Sintel", lambda: False)
     held["events"].clear()
     held["clock"] = now
+    held["plain"] = lambda: provider.search_magnets("Sintel", lambda: False)
     held["search"] = lambda: provider.search_magnets(
         "Sintel", lambda: held["cancelled"],
         on_source=lambda source, rows: held["events"].append((source, [r["id"] for r in rows])))
@@ -398,3 +399,25 @@ def test_revoked_or_reconfigured_streamed_search_emits_no_held_rows(monkeypatch,
     with pytest.raises(la.LinkError) as gone:
         warm["search"]()
     assert gone.value.status == 403 and warm["events"] == []
+
+
+def test_a_complete_empty_refresh_stops_the_held_rows_being_replayed(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([], True)
+    assert warm["search"]() == []
+    warm["events"].clear()
+    warm["search"]()
+    assert warm["events"] == [("asked",)]
+    warm["events"].clear()
+    assert warm["plain"]() == [] and warm["events"] == [("asked",)]
+
+
+def test_an_incomplete_refresh_does_not_evict_the_held_answer(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], False)
+    warm["search"]()
+    assert [r["id"] for r in warm["plain"]()] == ["a" * 40]
