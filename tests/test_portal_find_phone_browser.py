@@ -48,6 +48,28 @@ HEADER = """() => {
 }"""
 
 
+def test_source_cards_use_the_full_width_on_a_phone_and_sit_side_by_side_on_desktop(browser):
+    """The source cards became compact pills (#10131, owner 27 Dec 2026).
+
+    The readability intent of #8393 is kept: both sources stay visible, side by
+    side, touch sized and inside the pane at phone and desktop widths.
+    """
+    room = ExternalRoom()
+    try:
+        for viewport in (390, 1180):
+            context, page = _open(browser, room, viewport)
+            got = page.evaluate(HEADER)
+            cards = page.locator("#findPanel .find-source").count()
+            context.close()
+            assert cards == 0, cards
+            assert len(got["pills"]) == 2, got["pills"]
+            assert got["pills"][0]["top"] == got["pills"][1]["top"], (viewport, got["pills"])
+            assert all(44 <= pill["w"] < 500 and pill["h"] >= 44 for pill in got["pills"]), (viewport, got["pills"])
+            assert max(pill["right"] for pill in got["pills"]) <= got["panel"], (viewport, got)
+    finally:
+        room.close()
+
+
 def test_header_is_one_row_with_touch_sized_controls_and_no_overflow(browser):
     room = ExternalRoom()
     try:
