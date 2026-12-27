@@ -361,3 +361,23 @@ def test_the_host_is_offered_the_way_to_addons_when_none_lists_torrents():
         "No addon that lists torrents is installed")
     assert 'link.href="#addonSection";link.textContent="Open Addons settings"' in JS
     assert "lastRoom?.can_rename===true&&" in JS[JS.index("function addonHint("):JS.index("function paintMagnetSummary(")]
+
+
+def test_malformed_stream_envelope_is_incomplete_and_not_cached_as_success(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    sa.Registry().install("https://broken.example.org/manifest.json", sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "broken.example.org" in url:
+            return b'{"error":"temporarily unavailable"}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets("big buck bunny", lambda: False)
+    assert [row["id"] for row in rows] == [A]
+    assert rows.complete is False and la.magnet_search_response(rows)["incomplete"] is True
+    calls = len(provider.asked)
+    provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls
