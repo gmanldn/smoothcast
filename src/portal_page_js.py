@@ -5595,14 +5595,22 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
   if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
   let requested="",loading=false,confirmedUrl="";
+  // The code is small beside the player; pressing it makes it scannable across a room.
+  const zoom=$("inviteQrZoom");
+  function setZoom(open=false){
+    if(!zoom)return;
+    zoom.disabled=img.hidden;zoom.setAttribute("aria-expanded",String(open&&!img.hidden));
+    zoom.setAttribute("aria-label",open&&!img.hidden?"Shrink the QR code":"Enlarge the QR code");
+  }
+  zoom?.addEventListener?.("click",()=>setZoom(zoom.getAttribute("aria-expanded")!=="true"));
   function setHint(message){if(hint.textContent!==message)hint.textContent=message}
   function clearInvite(message){
-    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom();
     if(link.value!=="")link.value="";
     copy.disabled=true;setHint(message);
   }
-  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
-  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}setZoom()});
+  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom()});
   async function refreshInvite(){
     if(loading||document.hidden)return;
     loading=true;

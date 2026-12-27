@@ -3334,7 +3334,7 @@ __SC_PAGE_CSS__
 <details class="help"><summary>Room privacy and what guests can do</summary><div class="help-body"><p>Everyone who joins can control playback and contribute to the same Up Next queue. Playback actions affect the selected TV or speaker, not just your phone.</p><p>The room runs on a computer in this home, not in the cloud. Only join rooms you trust, and ask the person who runs SmoothCast if you are unsure.</p></div></details>
 </section>
 <section id="localFileRecovery" aria-label="Independent local playback during room reconnection" hidden><p class="field-hint" role="status">Your local file stays on this device. Keep watching or use its controls while reconnecting to the room.</p></section>
-<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><button id="inviteQrZoom" type="button" aria-expanded="false" aria-label="Enlarge the QR code" title="Enlarge the code so people across the room can scan it" disabled><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden></button><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
@@ -3410,12 +3410,12 @@ __SC_LOCAL_PREVIEW__
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>
 </div></details>
 </div>
+<div id="homeInviteSlot"></div>
 </section>
 </div>
 </div>
 __SC_TRANSCRIPT_VIEW__
 __SC_ROOM_GLANCE__
-<div id="homeInviteSlot"></div>
 <div class="home-grid" id="homeFooter">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
 <details class="home-card help"><summary>How the room works</summary><div class="help-body"><p><strong>1. Pick a device.</strong> SmoothCast plays on the TV or speaker selected above; use the playback controls to move it.</p><p><strong>2. Add media.</strong> Upload a file, paste a YouTube or magnet link, or find something already in the house. New items go to <strong>Up Next</strong> without interrupting what is playing.</p><p><strong>3. Share the room.</strong> Everyone here sees the same queue and can vote, reorder or remove waiting items. See who is here under <strong>In the room</strong>.</p></div></details>

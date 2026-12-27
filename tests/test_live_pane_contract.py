@@ -426,19 +426,43 @@ def test_live_output_strip_uses_available_width_without_overflow(pane, width, sc
 
 
 def test_wide_live_pane_puts_room_status_beside_the_player(pane):
-    """Issue 9992, owner: "Reduce and compact smartly every single pane not to waste space"."""
+    """Historical test ID. Owner, 27 December (issue 9992): no second column; the invitation
+    is the last row inside Now Playing, and everything else follows underneath."""
     probe = """() => { const r = id => document.getElementById(id).getBoundingClientRect();
-      const p = r('playback'), g = r('glance'), i = r('homeInviteSlot'), c = r('companionOffer');
-      return {playerRight: p.right, playerTop: p.top, playerBottom: p.bottom, glanceLeft: g.left, glanceTop: g.top,
-              inviteLeft: i.left, inviteTop: i.top, offerLeft: c.width ? c.left : null,
+      const p = r('playback'), i = r('homeInviteSlot'), x = r('livePlaybackExtras'), h = r('homePanel');
+      const below = ['glance', 'companionOffer', 'getStarted', 'homeFooter'].map(r).filter(b => b.width);
+      return {playerWidth: p.width, paneWidth: h.width, playerBottom: p.bottom, belowTop: below.map(b => b.top),
+              inviteLeft: i.left, inviteRight: i.right, inviteTop: i.top, inviteBottom: i.bottom,
+              inviteHeight: i.height, playerLeft: p.left, playerRight: p.right, extrasBottom: x.bottom,
               overflow: document.documentElement.scrollWidth - innerWidth}; }"""
-    for width, beside in ((1440, True), (1200, False)):
+    for width in (1920, 1440, 1200, 820, 390):
         pane.page.set_viewport_size({"width": width, "height": 900})
         seen = pane.page.evaluate(probe)
         assert seen["overflow"] <= 0, (width, seen)
-        if beside:
-            assert min(seen["glanceLeft"], seen["inviteLeft"]) >= seen["playerRight"], seen
-            assert seen["glanceTop"] - seen["playerTop"] <= 2 and seen["inviteTop"] < seen["playerBottom"], seen
-            assert seen["offerLeft"] is None or seen["offerLeft"] >= seen["playerRight"], seen
-        else:
-            assert min(seen["glanceTop"], seen["inviteTop"]) >= seen["playerBottom"], seen
+        assert abs(seen["playerWidth"] - seen["paneWidth"]) <= 2, (width, seen)
+        assert seen["belowTop"] and min(seen["belowTop"]) >= seen["playerBottom"], (width, seen)
+        assert seen["playerLeft"] < seen["inviteLeft"] and seen["inviteRight"] < seen["playerRight"], (width, seen)
+        assert seen["extrasBottom"] <= seen["inviteTop"] < seen["inviteBottom"] <= seen["playerBottom"], (width, seen)
+        assert seen["inviteHeight"] <= (90 if width >= 820 else 150), (width, seen)
+
+
+def test_pressing_the_small_invite_code_enlarges_it_for_the_room(pane):
+    page = pane.page
+    page.route("**/join-info.json", lambda route: route.fulfill(json={"url": "http://room.local/"}))
+    page.route("**/join-qr.png?*", lambda route: route.fulfill(
+        content_type="image/svg+xml",
+        body='<svg xmlns="http://www.w3.org/2000/svg" width="144" height="144"><rect width="144" height="144"/></svg>'))
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    zoom, code = page.locator("#inviteQrZoom"), page.locator("#inviteQr")
+    code.wait_for(state="visible")
+    small = code.bounding_box()["width"]
+    zoom.click()
+    assert zoom.get_attribute("aria-expanded") == "true"
+    assert code.bounding_box()["width"] >= 3 * small
+    assert zoom.get_attribute("aria-label") == "Shrink the QR code"
+    zoom.press("Enter")
+    assert zoom.get_attribute("aria-expanded") == "false" and code.bounding_box()["width"] == small
+    # A failed picture leaves nothing to enlarge.
+    code.dispatch_event("error")
+    assert zoom.is_disabled()
+
