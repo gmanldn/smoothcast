@@ -19,7 +19,7 @@ CSS = """
 #openLocal[hidden],#openLocal [hidden]{display:none}
 /* One visible playback surface per destination; retain both engines and their state. */
 #openLocalViewSwitch{justify-self:start;min-height:44px}
-/* !important: shared entry-action display rules outrank a plain id (#10117). */
+/* !important: shared entry-action display rules outrank a plain id. */
 #openLocalViewSwitch:not(:has(+ #openLocal[data-view]:not([hidden]))){display:none!important}
 #playback>#openLocal[data-view=room]{display:none}
 #playback:has(>#openLocal[data-view=local]:not([hidden]))>:is(.np-overview,.np-timeline,.np-control-deck,#livePlaybackExtras,#liveToneStrip,#transcriptLine){display:none!important}
