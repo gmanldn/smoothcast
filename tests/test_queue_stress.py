@@ -120,7 +120,9 @@ def check(room, clients, number: int) -> None:
         assert view == server, f"client {client.number} diverged after burst {number}"
 
 
-def run(folder: Path, seed: int, *, lossy: bool = False) -> None:
+def run(folder: Path, seed: int, *, lossy: bool = False) -> set[str]:
+    """Run one script; returns the kinds of edit the server acknowledged."""
+    kinds: set[str] = set()
     pick = random.Random(seed)
     films = []
     for n in range(40):
@@ -149,6 +151,7 @@ def run(folder: Path, seed: int, *, lossy: bool = False) -> None:
             committed = Counter((e.kind, e.item) for e in room.queue.events_since(before))
             assert committed == acked, "acknowledged edits and committed events differ"
             check(room, clients, number)
+            kinds.update(kind for kind, _ in acked)
             # A flaky connection redelivers an answered edit: no second effect.
             payload = next(p for p, r in results if r["ok"])
             revision = room.queue.revision
@@ -159,11 +162,13 @@ def run(folder: Path, seed: int, *, lossy: bool = False) -> None:
         (keep / f"queue-stress-seed-{seed}.json").write_text(json.dumps(
             {"seed": seed, "clients": {c.number: c.log for c in clients}}), encoding="utf-8")
         raise
+    return kinds
 
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_every_screen_matches_the_server_after_every_burst(tmp_path, seed):
-    run(tmp_path, seed)
+    # A script that stopped exercising some edit would pass while proving nothing.
+    assert run(tmp_path, seed) == {"add", "remove", "move", "clear"}
 
 
 def test_a_merge_that_drops_one_event_fails_the_suite(tmp_path, monkeypatch):
