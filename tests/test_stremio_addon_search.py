@@ -399,3 +399,50 @@ def test_refreshing_manifest_at_same_url_invalidates_previous_search(provider, m
     calls = len(provider.asked)
     assert provider.search_magnets("Big Buck Bunny", lambda: False) == second
     assert len(provider.asked) == calls
+
+
+@pytest.mark.parametrize("worker_result, expected", [
+    (None, ([], False)),
+    (([], True), ([], True)),
+    (([], False), ([], False)),
+    (([{"id": A}], True), ([{"id": A}], True)),
+])
+def test_addon_lane_handles_missing_worker_result_and_cancels_scope(
+        provider, monkeypatch, worker_result, expected):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    future = Future()
+    future.set_result(worker_result)
+    cancelled = []
+    scope = SimpleNamespace(cancel=lambda: cancelled.append(True))
+    runtime = SimpleNamespace(scope=lambda **kwargs: scope,
+                              submit=lambda *args: future)
+    monkeypatch.setattr(la.task_runtime, "shared", lambda: runtime)
+    events = []
+    join = provider._addon_lane(
+        "Big Buck Bunny", [{"manifest": {"stream": {"types": ["movie"]}}}],
+        lambda: False, lambda source, rows: events.append((source, rows)), 10)
+    assert join() == expected
+    assert join() == expected
+    assert cancelled == [True]
+    assert events == ([("addons", expected[0])] if expected[0] else [])
+
+
+def test_addon_lane_cancels_scope_if_join_raises(provider, monkeypatch):
+    from concurrent.futures import Future
+    from types import SimpleNamespace
+
+    future = Future()
+    future.set_exception(RuntimeError("fixture future failure"))
+    cancelled = []
+    scope = SimpleNamespace(cancel=lambda: cancelled.append(True))
+    runtime = SimpleNamespace(scope=lambda **kwargs: scope,
+                              submit=lambda *args: future)
+    monkeypatch.setattr(la.task_runtime, "shared", lambda: runtime)
+    join = provider._addon_lane(
+        "Big Buck Bunny", [{"manifest": {"stream": {"types": ["movie"]}}}],
+        lambda: False, None, 10)
+    with pytest.raises(RuntimeError, match="fixture future failure"):
+        join()
+    assert cancelled == [True]

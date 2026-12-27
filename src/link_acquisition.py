@@ -1285,11 +1285,17 @@ class CommandProvider:
         def join():
             if not answer:
                 rows, complete = [], False
-                if future is not None:
-                    wait([future], timeout=max(0.0, deadline - time.monotonic()) + 1)
-                    if future.done() and not future.cancelled():
-                        rows, complete = future.result()
-                scope.cancel()
+                try:
+                    if future is not None:
+                        wait([future], timeout=max(0.0, deadline - time.monotonic()) + 1)
+                        if future.done() and not future.cancelled():
+                            result = future.result()
+                            # Runtime.submit can return None after a worker failure
+                            # or revocation. That is not an empty successful search.
+                            if result is not None:
+                                rows, complete = result
+                finally:
+                    scope.cancel()
                 answer.append((rows, complete))
                 if on_source is not None and rows and not cancelled():
                     on_source("addons", [row.copy() for row in rows[:cap]])
