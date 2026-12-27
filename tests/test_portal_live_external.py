@@ -9,6 +9,7 @@ the top-level ``volume``; ``art`` is shown only when it is a same-origin path (p
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -43,10 +44,8 @@ def test_live_card_leads_with_title_and_adjacent_preview_before_timeline():
     positions = [home.index(n) for n in order]
     assert positions == sorted(positions), list(zip(order, positions))
     transport = home[home.index('class="actions np-transport"'):home.index("</div>", home.index("np-transport"))]
-    actions = [a for a in ("previous", "play_pause", "next", "stop") if f'data-action="{a}"' in transport]
-    assert actions == ["previous", "play_pause", "next", "stop"]
-    assert sorted(transport.index(f'data-action="{a}"') for a in actions) == \
-        [transport.index(f'data-action="{a}"') for a in actions]
+    # Owner order for the main buttons: Prev, Play, Stop, Next.
+    assert re.findall(r'data-action="([a-z_]+)"', transport) == ["previous", "play_pause", "stop", "next"]
     player = home[home.index('id="playback"'):home.index("</section>", home.index('id="playback"'))]
     for ident in ("quickCastCard", "homeActions", "uploadCastNow", "homeChooseScreen",
                   "homeAddToggle", "identifyExternal", "volume"):

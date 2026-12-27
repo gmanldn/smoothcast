@@ -415,7 +415,7 @@ _LIVE_ACTION_GROUPS = (
     # Owner order: Add to Up Next precedes the TV destination (#9406).
     ("quickCastCard", "id", ("uploadCastNow", "openLocalNow", "homeAddToggle",
                              "homeChooseScreen", "identifyExternal", "liveLinkGo")),
-    ("actions np-transport", "data-action", ("previous", "play_pause", "next", "stop")),
+    ("actions np-transport", "data-action", ("previous", "play_pause", "stop", "next")),
     ("actions np-skip", "id", ("seekBackTen", "seekForwardTen")),
     ("actions np-secondary", "id", ("pictureOpen",)),
     ("np-audio", "id", ("toggleMute",)),  # in view beside the volume slider (#9539)
@@ -446,7 +446,7 @@ def _assert_live_action_membership(html):
     assert "disabled" in doc.nodes[doc.one(id="identifyExternal")]["attrs"], "ID unavailable initially"
     persistent = [node["attrs"].get("data-action") for node in doc.nodes
                   if "data-entry-paint" in node["attrs"]]
-    assert persistent == ["previous", "play_pause", "next", "stop"], "persistent primary inventory"
+    assert persistent == ["previous", "play_pause", "stop", "next"], "persistent primary inventory"
 
 
 def _assert_live_button_palette(palette):
