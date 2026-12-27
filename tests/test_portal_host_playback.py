@@ -50,10 +50,13 @@ def test_bad_choices_are_refused_without_mutation(payload):
 
 
 def test_guests_cannot_change_playback_settings():
+    # Speed, sleep, bookmarks and shuffle are shared (#10007); the rest stays host-only.
     w, calls = _window(host=False)
     with pytest.raises(PortalRequestError) as denied:
-        _call(w, op="sleep_set", minutes=15)
+        _call(w, op="history_clear")
     assert denied.value.status == 403 and calls == []
+    _call(w, op="sleep_set", minutes=15)
+    assert len(calls) == 1
 
 
 def test_controls_are_served_in_the_settings_pane():
@@ -131,9 +134,15 @@ def test_housekeeping_ops_call_the_same_methods_as_the_desktop_menu():
     assert _call(w, op="state")["favourites"] == ["a.mkv"]
     guest, gcalls = _window(host=False)
     guest._shuffle_queue = lambda: gcalls.append("shuffle")
-    with pytest.raises(PortalRequestError):
-        _call(guest, op="queue_shuffle")
-    assert gcalls == []
+    guest._clear_watch_history = lambda: gcalls.append("history")
+    guest.cfg.update(favourites=["/films/a.mkv"], recents=["/films/b.mkv"])
+    out = _call(guest, op="queue_shuffle")
+    assert gcalls == ["shuffle"] and out["favourites"] == [] == out["recents"]
+    for op in ("history_clear", "recents_clear", "favourites_clear", "bookmark_clear", "playlist_load",
+               "playlist_save", "recent_open", "screenshot"):
+        with pytest.raises(PortalRequestError):
+            _call(guest, op=op)
+    assert gcalls == ["shuffle"]
 
 
 def test_playlist_load_adds_only_new_entries_and_save_never_overwrites(tmp_path, monkeypatch):

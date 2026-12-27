@@ -303,6 +303,8 @@ Chapters appear with their titles. Bookmarks save named positions and survive a 
 
 #### Queue, playlists and sleep
 
+Guests share playback speed, the sleep timer, bookmarks and queue shuffle from **Playback for everyone** in their settings. Clearing bookmarks, opening recent files and loading or saving playlist files on the computer stay with the host; a guest opens their own playlist file on the Find page instead.
+
 Search the queue with **Ctrl+F**, reorder by drag or arrow buttons, loop one title, and save or load the order as an M3U playlist. A sleep timer (15 to 60 minutes) fades a Google Cast receiver's volume down before it stops, then restores it.
 
 #### At home on the desktop
