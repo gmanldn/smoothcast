@@ -15,6 +15,7 @@ import math
 
 UPDATE_CHANNELS = ("develop", "main")
 COLOR_SCHEMES = ("default", "force-light", "prefer-dark")
+DEFAULT_AUTO_NEXT = True
 
 
 def _flag(cfg: dict, key: str, default: bool) -> bool:
@@ -220,7 +221,7 @@ class PlaybackSettings:
     loop: bool = False
     loop_all: bool = False
     shuffle_seed: int = 1          # 1..9999; advances on every queue shuffle
-    auto_next: bool = False        # play the next queued item when one finishes
+    auto_next: bool = DEFAULT_AUTO_NEXT  # play the next queued item when one finishes
     auto_shutdown: bool = False    # close the app once playback is cleaned up
     skip_intro_auto: bool = False  # jump past chapter-named intros without a press (#9330)
     auto_crop: bool = False        # detect and crop black bars before casting (#54)
@@ -228,7 +229,7 @@ class PlaybackSettings:
 
     @classmethod
     def from_config(cls, cfg: dict) -> "PlaybackSettings":
-        return cls(auto_next=_flag(cfg, "autonext", False),
+        return cls(auto_next=_flag(cfg, "autonext", DEFAULT_AUTO_NEXT),
                    speed=_number(cfg, "playback_speed", 1.0, 0.25, 4.0),
                    sleep_fade_seconds=int(_number(cfg, "sleep_fade_seconds", 30, 0, 600)),
                    sleep_deadline=_deadline(cfg, "sleep_timer_deadline"),
