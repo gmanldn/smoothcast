@@ -1,6 +1,7 @@
 """List searches and the daily source check (#9139). Fakes only: no network."""
 from __future__ import annotations
 
+import js_slice
 import json
 import shutil
 import subprocess
@@ -104,7 +105,7 @@ def test_list_parsing_covers_pasted_titles_csv_m3u_and_seasons():
     if not shutil.which("node"):
         pytest.skip("node is not installed")
     script = find_extras_view.script()
-    pure = "const FIND_LIST_MAX=100;\n" + script[script.index("function parseFindList("):script.index("function paintFindExtras(")]
+    pure = "const FIND_LIST_MAX=100;\n" + js_slice.functions(script, "parseFindList", "seasonTitles")
     checks = r"""
 const assert=require("node:assert/strict");
 assert.deepEqual(parseFindList("Nosferatu\n\n nosferatu \nMetropolis"),["Nosferatu","Metropolis"]);

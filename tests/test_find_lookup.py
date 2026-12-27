@@ -1,4 +1,5 @@
 """Cache-backed Find lookup (#8070). Offline: the cache is a fake."""
+import js_slice
 import sys
 from pathlib import Path
 
@@ -314,8 +315,6 @@ def test_metadata_coverage_browser_note_only_warns_for_unchecked_categories():
 
     if not shutil.which("node"):
         pytest.skip("node is not installed")
-    start = JS.index("  function coverageNote(response){")
-    end = JS.index("  // #8070:", start)
     scenario = r"""
 const assert=require("node:assert/strict");
 assert.equal(coverageNote({}),"");
@@ -334,7 +333,7 @@ assert.equal(coverageNote({discovery_error:"Your addons did not answer. Try agai
 // Fields from before addons say nothing now.
 assert.equal(coverageNote({unavailable_sources:["archive"],partial_sources:["webtorrent"],indexer_coverage:"unavailable"}),"");
 """
-    subprocess.run(["node", "-"], input=JS[start:end]+scenario, text=True,
+    subprocess.run(["node", "-"], input=js_slice.functions(JS, "coverageNote")+scenario, text=True,
                    check=True, timeout=10)
 
 

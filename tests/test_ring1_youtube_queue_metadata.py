@@ -10,6 +10,7 @@ import pytest
 
 import link_acquisition as links
 import native_youtube as yt
+import js_slice
 import portal
 import portal_cover
 from portal_page_js import JS
@@ -242,13 +243,12 @@ def test_same_origin_image_route_validates_token_and_authentication():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node required for queue renderer contract")
 def test_renderer_updates_existing_row_with_image_channel_and_duration():
-    labels = JS[JS.index("function mediaKindLabel("):JS.index("function renderQueue(items")]
+    labels = js_slice.functions(JS, "mediaKindLabel", "clearQueueWatchLinks")
     clock = JS[JS.index("function clock("):JS.index("// Format only recognisable dot-separated")]
-    render = JS[JS.index("function renderQueue(items"):JS.index("let statusRequest=null")]
+    render = js_slice.functions(JS, "renderQueue")
     dom = DOM.replace('clock=n=>String(n),mediaKindLabel=x=>x||"",', "")
     assert dom != DOM
-    start = JS.index("function appendQueueFacts(")
-    facts = JS[start:JS.index("function paintIncoming()", start)]
+    facts = js_slice.functions(JS, "appendQueueFacts")
     setup = r"""
 let queuePressed=false,deferredQueue=null,queueRevision=1,queueState=[],queueLimit=100,
     queuePlayingId=null,queueRenderKey=null,pendingQueueAnnouncement=null,queueBulkRemoving=false;
