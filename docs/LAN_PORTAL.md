@@ -349,8 +349,10 @@ parameters are discarded. BitTorrent metadata is acquired first via DHT,
 matched to the requested infohash, checked for unsafe paths and aggregate
 size, and the largest supported audio/video file is selected. Private,
 v2-only, unsafe or oversized torrents are rejected. No post-download seeding
-is requested. The per-job maximum is 2 GiB, with a 512 MiB disk reserve and a
-30-minute time budget. Only completed readable audio/video is offered to Up
+is requested. Free disk space is the only size limit: a download starts when the
+file fits with 2 GiB to spare, and stops if free space falls below 512 MiB.
+The time budget is 30 minutes for files up to 2 GiB and grows with the size,
+to 12 hours at most. Only completed readable audio/video is offered to Up
 Next; acquisition does not bypass DRM or access controls. Acquire only media
 you are entitled to download.
 
@@ -379,10 +381,9 @@ unfinished jobs require a new authorised submission; ambiguous queue
 delivery is preserved and never automatically replayed. Previously accepted
 jobs are historical receipts, not proof that the recovered queue still
 contains the media. Damaged or busy recovery storage disables acquisition
-without disabling playback. The retained-cache budget is 8 GiB with a
-reservation for each new 2 GiB job and a bounded directory count. Files
-that might still be queued or playing are never automatically evicted;
-owner review is required when the cache is full.
+without disabling playback. Retained downloads are bounded by free
+disk space and by a count of 128 jobs. Files that might still be queued or
+playing are never automatically evicted; owner review is required at 128.
 
 **Remaining work:** authenticated remote assignment and verified node-to-node
 delivery, engine-verified resume and safe cache reuse/eviction, secure worker provisioning. Follow

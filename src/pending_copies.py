@@ -58,6 +58,7 @@ def _save(directory: object, rows: list[dict]) -> None:
     if path is None:
         return
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)   # the first copy makes the cache folder
         store.replace_bytes(path, json.dumps(rows[-MAX_ENTRIES:]).encode("utf-8"), durable=False)
     except OSError:
         pass  # best effort: a lost entry only means the copy is not resumed after a restart

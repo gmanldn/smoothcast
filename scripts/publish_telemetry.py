@@ -204,7 +204,8 @@ def snapshot(db=None, log=None):
 
 # Wire identifiers once emitted remain valid for retained historical rows.
 # Explicit names only: do not loosen the allowlist for new or arbitrary data.
-RETIRED_ERROR_CODES = frozenset({"app.web_ui_unavailable"})
+RETIRED_ERROR_CODES = frozenset({"app.web_ui_unavailable",
+                                 "media.catalogue_read", "media.catalogue_write"})
 
 
 def valid_snapshot(value, *, historical=False):

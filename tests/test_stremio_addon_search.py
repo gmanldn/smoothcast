@@ -165,6 +165,65 @@ def test_an_addon_outage_still_shows_the_identified_work(provider, monkeypatch):
         la.magnet_discovery_response(down, "zzzz qqqq", None, lambda query: [], lambda: False)
 
 
+def _show(url):
+    if "/catalog/series/" in url:
+        return json.dumps({"metas": [{"id": "tt0000001", "name": "Example Show", "releaseInfo": "2019-"}]}).encode()
+    if "/catalog/" in url:
+        return b'{"metas": []}'
+    if "/meta/series/tt0000001.json" in url:
+        return json.dumps({"meta": {"name": "Example Show", "videos": [
+            {"season": 0, "episode": 1, "name": "Behind the scenes", "released": "2019-05-01T00:00:00.000Z"},
+            {"season": 2, "number": 1, "name": "Return", "firstAired": "2021-01-01T00:00:00.000Z"},
+            {"season": 1, "episode": 2, "name": "Second", "released": "2019-01-08T00:00:00.000Z"},
+            {"season": 1, "episode": 1, "name": "Pilot", "released": "2019-01-01T00:00:00.000Z"},
+            {"season": 3, "episode": 1, "name": "Not out yet", "released": "2999-01-01T00:00:00.000Z"},
+            {"season": "1", "episode": 9}, {"season": 1, "episode": True}, "junk"]}}).encode()
+    return json.dumps({"streams": [{"infoHash": A, "title": "Example.Show.1080p.mkv"}]}).encode()
+
+
+def test_a_show_search_offers_its_released_seasons_and_episodes(provider, monkeypatch):
+    _policy(monkeypatch)
+    monkeypatch.setattr(la, "_https_fetch", lambda launcher, curl, url, *args, **kwargs: provider.asked.append(url) or _show(url))
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    rows = provider.search_magnets("example show", lambda: False)
+    guide = la.magnet_search_response(rows, "example show")["episode_guide"]
+    assert guide == {"title": "Example Show", "season": 1, "episode": 1, "seasons": [
+        {"season": 1, "episodes": [[1, "Pilot"], [2, "Second"]]},
+        {"season": 2, "episodes": [[1, "Return"]]},
+        {"season": 0, "episodes": [[1, "Behind the scenes"]]}]}
+    # The picker's own search names the episode, asks for that one, and reuses the list.
+    provider.asked.clear()
+    rows = provider.search_magnets("Example Show S02E01", lambda: False)
+    assert any("/stream/series/tt0000001%3A2%3A1.json" in url for url in provider.asked)
+    assert not any("/meta/" in url for url in provider.asked)
+    guide = la.magnet_search_response(rows, "Example Show S02E01")["episode_guide"]
+    assert (guide["season"], guide["episode"]) == (2, 1)
+
+
+def test_a_film_search_has_no_episode_picker_and_a_failed_list_fails_nothing(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    rows = provider.search_magnets("big buck bunny", lambda: False)
+    assert "episode_guide" not in la.magnet_search_response(rows, "big buck bunny")
+    assert not any("/meta/" in url for url in provider.asked)
+
+    def broken(launcher, curl, url, *args, **kwargs):
+        if "/meta/" in url:
+            raise la.LinkError(502, "no answer")
+        return _show(url)
+
+    monkeypatch.setattr(la, "_https_fetch", broken)
+    rows = provider.search_magnets("example show", lambda: False)
+    assert [row["id"] for row in rows] == [A] and rows.complete is True
+    assert "episode_guide" not in la.magnet_search_response(rows, "example show")
+
+
+@pytest.mark.parametrize("raw", [b"[]", b"{", b"null", b'{"meta": 3}'])
+def test_an_unreadable_episode_list_is_refused(raw):
+    with pytest.raises(ValueError):
+        sa.parse_episodes(raw)
+
+
 def test_installing_reads_the_manifest_through_the_qualified_curl(provider, monkeypatch):
     monkeypatch.setattr(la.CommandProvider, "_read_only_verified", lambda self, name, tool: True)
     monkeypatch.setattr(la, "_https_fetch", lambda launcher, curl, url, limit, *a, **k: MANIFEST
@@ -302,3 +361,41 @@ def test_the_host_is_offered_the_way_to_addons_when_none_lists_torrents():
         "No addon that lists torrents is installed")
     assert 'link.href="#addonSection";link.textContent="Open Addons settings"' in JS
     assert "lastRoom?.can_rename===true&&" in JS[JS.index("function addonHint("):JS.index("function paintMagnetSummary(")]
+
+
+def test_malformed_stream_envelope_is_incomplete_and_not_cached_as_success(provider, monkeypatch):
+    _policy(monkeypatch)
+    sa.Registry().install(STREAMS, sa.parse_manifest(MANIFEST))
+    sa.Registry().install("https://broken.example.org/manifest.json", sa.parse_manifest(MANIFEST))
+
+    def fetch(launcher, curl, url, *args, **kwargs):
+        provider.asked.append(url)
+        if "broken.example.org" in url:
+            return b'{"error":"temporarily unavailable"}'
+        return _answers(url)
+
+    monkeypatch.setattr(la, "_https_fetch", fetch)
+    rows = provider.search_magnets("big buck bunny", lambda: False)
+    assert [row["id"] for row in rows] == [A]
+    assert rows.complete is False and la.magnet_search_response(rows)["incomplete"] is True
+    calls = len(provider.asked)
+    provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls
+
+
+def test_refreshing_manifest_at_same_url_invalidates_previous_search(provider, monkeypatch):
+    _policy(monkeypatch)
+    reg = sa.Registry()
+    reg.install(STREAMS, sa.parse_manifest(MANIFEST))
+    first = provider.search_magnets("big buck bunny", lambda: False)
+    assert first[0]["source"] == "Example Streams"
+    calls = len(provider.asked)
+    refreshed = json.dumps({**json.loads(MANIFEST), "name": "Updated Streams", "version": "2"}).encode()
+    result = sa.change({"action": "test", "url": STREAMS}, lambda url: refreshed, reg)
+    assert result["ok"]
+    second = provider.search_magnets("big buck bunny", lambda: False)
+    assert len(provider.asked) > calls
+    assert second[0]["source"] == "Updated Streams"
+    calls = len(provider.asked)
+    assert provider.search_magnets("Big Buck Bunny", lambda: False) == second
+    assert len(provider.asked) == calls

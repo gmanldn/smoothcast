@@ -155,6 +155,7 @@ class MeshService:
         self.error = ""
         self.errors = 0
         self.primary_listeners: list = []   # called with each PrimaryChanged (#419)
+        self.on_rebuilt: Callable[[], None] | None = None   # an identity restart replaced ``feed``
         self.started_at = 0.0
         self.first_peer_after: float | None = None
         self._screens: list[dict[str, Any]] = []
@@ -597,7 +598,8 @@ class MeshService:
                     self._on_error(exc)
                     self.state = "unavailable"
                     return
-                self.start()
+                if self.start() and self.on_rebuilt is not None:
+                    self.on_rebuilt()
             finally:
                 if self._regen_loop is loop:
                     self._regen_loop = None

@@ -14,7 +14,8 @@ function showUpdateNotice(){
   // The native chooser occupies the top layer; recovery controls outside it
   // cannot be focused until it closes. Preserve all file/link drafts.
   const queueChooser=document.getElementById("queueAddDialog");
-  if(queueChooser?.open)queueChooser.close();
+  const chooserWasOpen=!!queueChooser?.open;
+  if(chooserWasOpen)queueChooser.close();
   const queueEntry=document.getElementById("openUploadEntry");
   if(queueEntry)queueEntry.disabled=true;
   // #5600: a guest watching on this device keeps their film; the page moves on when it ends.
@@ -23,16 +24,15 @@ function showUpdateNotice(){
   stopPlayhead();
   roomEvents.stop();
   void syncRemoteWakeLock();
-  document.getElementById("updateNotice").hidden=false;
-  if(retainedLocalFile()){
-    const line=document.getElementById("updateNotice").querySelector?.("p");
-    if(line)line.textContent="This page is out of date. Your local file can keep playing. Close it to allow the automatic reload, or reload now.";
-  }
+  // Ordinary rollover is never a pop-up, including when a private file holds it.
+  const notice=document.getElementById("updateNotice");
+  if(notice)notice.hidden=true;
   document.getElementById("login").hidden=true;
   // A new build cannot recreate File objects or safely replay draft writes.
   // Keep the old page available for copying input and explicit recovery.
   if(flipForward())return;
-  document.getElementById("reloadNow").focus?.({preventScroll:true});
+  showReloadPrompt();
+  if(chooserWasOpen)document.getElementById("updateBtn")?.focus?.({preventScroll:true});
   if(window.scBootReady)window.scBootReady();
   // #5512: flip forward unprompted as soon as nothing unsaved is in the way.
   const watch=setInterval(()=>{if(flipForward())clearInterval(watch)},1000);
@@ -57,11 +57,12 @@ function flipForward(){
   reloadWithGrace();return true;
 }
 window.scReloadAfterUpdate=showUpdateNotice;
-document.getElementById("reloadNow").addEventListener("click",()=>{
+window.scRequestPageReload=()=>{
   if(reloadBlocked()&&
       !window.confirm("Reloading may discard selected files or unsaved changes. Reload anyway?"))return;
   reloadWithGrace();
-});
+};
+document.getElementById("reloadNow")?.addEventListener("click",window.scRequestPageReload);
 @@PANE_FINGERPRINT_JS@@
 let silentRoll=false;
 function rollSilently(){
@@ -76,19 +77,24 @@ function rollSilently(){
   };
   if(!tryRoll()){
     const watch=setInterval(()=>{if(tryRoll())clearInterval(watch)},1000);
-    // A roll held up by casting, an upload or drafts must never leave an out-of-date tab
-    // unsignalled: the fingerprints ignore scripts and styles, so most audio-pane changes
-    // arrive here. Offer the reload without freezing the controls (not ``stalePage``).
+    // Only the existing version control reflects a prolonged wait. The
+    // compatible page keeps working; no popup, focus theft or forced reload.
     setTimeout(()=>{if(!rolled&&!stalePage)showReloadPrompt()},SILENT_ROLL_PROMPT_MS);
   }
 }
 const SILENT_ROLL_PROMPT_MS=10000;
 function showReloadPrompt(){
   const notice=document.getElementById("updateNotice");
-  if(!notice)return;
-  const line=notice.querySelector?.("p");
-  if(line)line.textContent="This page is out of date. It reloads by itself when playback and uploads finish, local files are closed and edits are saved. Or reload now."
-  notice.hidden=false;
+  if(notice)notice.hidden=true;
+  const btn=document.getElementById("updateBtn");
+  if(!btn?.dataset)return;
+  btn.hidden=false;btn.disabled=false;btn.dataset.pageRollPending="1";
+  btn.textContent="Refresh pending";btn.dataset.statusDetail="When ready";
+  delete btn.dataset.updateReady;delete btn.dataset.updateAction;delete btn.dataset.updateHint;
+  delete btn.dataset.statusTone;delete btn.dataset.stash;
+  btn.title=retainedLocalFile()?"Close your local file to allow the automatic reload. Press to reload now.":
+    "Refreshes automatically when playback, transfers and unsaved edits are finished. Press to reload now.";
+  btn.setAttribute?.("aria-label",btn.textContent+". "+btn.title);
 }
 @@PAGE_BUILD_JS@@
 function matchingBuild(data){
@@ -737,58 +743,201 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
-// A drag uses the revision seen when it began, never a newer revision with
-// a stale target index. Keyboard and touch retain the existing move buttons.
-let queueDrag=null,queueDropRow=null;
-function clearQueueDrop(){
-  if(queueDropRow)queueDropRow.classList.remove("drag-target");
-  queueDropRow=null;
+// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move uses the
+// revision seen when it began, never a newer revision with a stale target index.
+let queueDrag=null,queuePress=null;
+const QUEUE_EDGE=56,QUEUE_HOLD_MS=250;
+const queueNoMotion=()=>document.documentElement?.hasAttribute?.("data-sc-reduce-motion")||
+  !!window.matchMedia?.("(prefers-reduced-motion:reduce)").matches;
+const queueAnnounce=text=>{$("queueFeedback").textContent=text};
+const queueCurrentRow=row=>row.getAttribute("aria-current")==="true";
+const queueIndexOf=id=>queueState.findIndex(item=>String(item.id)===id);
+function queueMovable(row){return !!row&&!queueCurrentRow(row)&&!queueBulkRemoving&&!!csrf&&!stalePage}
+function queueSlots(){
+  // Layout positions in document coordinates, with every transform cleared.
+  const rows=Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  for(const row of rows){row.style.transition="none";row.style.transform=""}
+  return rows.map(row=>{const box=row.getBoundingClientRect();return {row,top:box.top+window.scrollY,height:box.height}});
 }
-queueElement.addEventListener("dragstart",event=>{
-  const handle=event.target?.closest?.("[data-queue-drag]");
-  const row=handle?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
-  queueDrag={id:row.dataset.queueId,revision:queueRevision};
-  queueElement.dataset.dragging="true";
-  event.dataTransfer.effectAllowed="move";
-  event.dataTransfer.setData("text/plain","SmoothCast queue item");
-});
-queueElement.addEventListener("dragover",event=>{
-  if(!queueDrag)return;
+function startQueueDrag(row,y,keyboard){
+  queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===row);
+  const title=row.querySelector("strong")?.textContent||"item";
+  queueDrag={id:row.dataset.queueId,row,title,revision:queueRevision,slots,from,to:from,keyboard,y,
+    startY:y+window.scrollY,frame:0};
+  row.classList.add("drag-lifted");
+}
+function paintQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const {slots,from,to}=drag,moving=slots[from],still=queueNoMotion();
+  const gap=parseFloat(getComputedStyle(queueElement).rowGap)||0,shift=moving.height+gap;
+  slots.forEach((slot,i)=>{
+    const row=slot.row,target=i===to&&to!==from;
+    row.classList.toggle("drag-target",target);
+    row.classList.toggle("drag-before",target&&to<from);
+    row.classList.toggle("drag-after",target&&to>from);
+    if(i===from)return;
+    const offset=!still&&from<to&&i>from&&i<=to?-shift:!still&&to<from&&i>=to&&i<from?shift:0;
+    row.style.transition=still?"none":"transform 120ms ease";
+    row.style.transform=offset?"translateY("+offset+"px)":"";
+  });
+  if(still){moving.row.style.transform="";return}
+  let lift=drag.y+window.scrollY-drag.startY;
+  if(drag.keyboard)lift=to===from?0:slots[to].top-moving.top+(to>from?slots[to].height-moving.height:0);
+  moving.row.style.transform="translateY("+lift+"px) scale(1.02)";
+}
+function aimQueueDrag(){
+  const drag=queueDrag,y=drag.y+window.scrollY;
+  let best=drag.from,distance=Infinity;
+  drag.slots.forEach((slot,i)=>{
+    if(queueCurrentRow(slot.row))return; // nothing lands above the Playing row
+    const gap=Math.abs(y-(slot.top+slot.height/2));
+    if(gap<distance){distance=gap;best=i}
+  });
+  drag.to=best;
+  paintQueueDrag();
+}
+function scrollQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const above=QUEUE_EDGE-drag.y,below=drag.y-(window.innerHeight-QUEUE_EDGE);
+  const depth=above>0?-Math.min(above,QUEUE_EDGE):below>0?Math.min(below,QUEUE_EDGE):0;
+  if(!depth){drag.frame=0;return}
+  window.scrollBy(0,Math.ceil(depth/4));
+  aimQueueDrag();
+  drag.frame=requestAnimationFrame(scrollQueueDrag);
+}
+function clearQueuePress(){
+  if(queuePress){clearTimeout(queuePress.timer);queuePress=null}
+}
+function finishQueueDrag(){
+  clearQueuePress();
+  const drag=queueDrag;if(!drag)return null;
+  queueDrag=null;
+  cancelAnimationFrame(drag.frame);
+  for(const {row} of drag.slots){
+    row.style.transition="";row.style.transform="";
+    row.classList.remove("drag-target","drag-before","drag-after","drag-lifted");
+  }
+  delete queueElement.dataset.dragging;
+  return drag;
+}
+function cancelQueueDrag(message="Cancelled."){
+  if(finishQueueDrag())queueAnnounce(message);
+}
+function dropQueueDrag(){
+  const drag=finishQueueDrag();if(!drag||queueBulkRemoving)return;
+  if(drag.revision!==queueRevision){queueAnnounce("Up Next changed while dragging. Try the move again.");return}
+  const target=drag.slots[drag.to]?.row.dataset.queueId;
+  const from=queueIndexOf(drag.id),position=queueIndexOf(target);
+  if(from<0||position<0||from===position){if(drag.keyboard)queueAnnounce("Dropped.");return}
+  queueAnnounce(drag.keyboard?"Dropped.":"Moving item to position "+(position+1)+"…");
+  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+}
+// The list was rebuilt under a live drag: a new revision ends it, anything else is re-measured.
+function queueDragRerendered(){
+  const drag=queueDrag;if(!drag)return;
+  if(drag.revision!==queueRevision){cancelQueueDrag("Up Next changed while dragging. Try the move again.");return}
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===drag.row);
+  if(from<0){cancelQueueDrag();return}
+  drag.slots=slots;drag.from=from;drag.to=Math.min(drag.to,slots.length-1);
+  drag.row.classList.add("drag-lifted");
+  paintQueueDrag();
+}
+queueElement.addEventListener("pointerdown",event=>{
+  if(queueDrag||queuePress){if(event.pointerId!==(queueDrag||queuePress).pointer)cancelQueueDrag();clearQueuePress();return}
   const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||row.dataset.queueId===queueDrag.id){clearQueueDrop();return}
-  event.preventDefault();
-  event.dataTransfer.dropEffect="move";
-  if(queueDropRow!==row){clearQueueDrop();queueDropRow=row;row.classList.add("drag-target")}
+  if(event.button!==0||!queueMovable(row)||
+    event.target.closest("button,a,input,select,textarea,summary,.queue-row-inspect"))return;
+  const touch=event.pointerType==="touch";
+  if(touch&&!event.target.closest(".queue-position"))return; // elsewhere a swipe scrolls
+  queuePress={row,pointer:event.pointerId,x:event.clientX,y:event.clientY,touch,timer:0};
+  if(touch)queuePress.timer=setTimeout(()=>{
+    const press=queuePress;clearQueuePress();
+    if(!press||!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+    navigator.vibrate?.(10);
+    paintQueueDrag();
+  },QUEUE_HOLD_MS);
 });
-queueElement.addEventListener("dragleave",event=>{
-  if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
+document.addEventListener("pointermove",event=>{
+  const press=queuePress;
+  if(press&&event.pointerId===press.pointer){
+    const moved=Math.hypot(event.clientX-press.x,event.clientY-press.y);
+    if(press.touch){if(moved>8)clearQueuePress();return}
+    if(moved<4)return;
+    clearQueuePress();
+    if(!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+  }
+  if(!queueDrag||queueDrag.keyboard||event.pointerId!==queueDrag.pointer)return;
+  event.preventDefault?.();
+  queueDrag.y=event.clientY;
+  aimQueueDrag();
+  if(!queueDrag.frame)queueDrag.frame=requestAnimationFrame(scrollQueueDrag);
 });
-function finishQueueDrag(){queueDrag=null;delete queueElement.dataset.dragging;clearQueueDrop()}
-// The original row may have been replaced by an authoritative queue update.
-// A document-level dragend releases the transient layout state in either case.
-document.addEventListener("dragend",finishQueueDrag);
-queueElement.addEventListener("drop",event=>{
-  if(!queueDrag)return;
-  event.preventDefault();
-  const drag=queueDrag;finishQueueDrag();
-  const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving)return;
-  if(drag.revision!==queueRevision){
-    $("queueFeedback").textContent="Up Next changed while dragging. Try the move again.";
+document.addEventListener("pointerup",event=>{
+  if(queuePress&&event.pointerId===queuePress.pointer)clearQueuePress();
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId===queueDrag.pointer)dropQueueDrag();
+});
+document.addEventListener("pointercancel",event=>{
+  clearQueuePress();
+  if(queueDrag&&event.pointerId===queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("pointerdown",event=>{
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId!==queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelQueueDrag()});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&(queueDrag||queuePress)){event.preventDefault();clearQueuePress();cancelQueueDrag()}
+});
+queueElement.addEventListener("keydown",event=>{
+  if(!event.target?.classList?.contains("queue-position"))return;
+  const key=event.key,pick=key===" "||key==="Enter";
+  const count=()=>queueState.length,at=()=>queueIndexOf(queueDrag.slots[queueDrag.to].row.dataset.queueId)+1;
+  if(!queueDrag){
+    const row=event.target.closest("[data-queue-id]");
+    if(!pick||!queueMovable(row))return;
+    event.preventDefault();
+    startQueueDrag(row,0,true);
+    queueAnnounce("Picked up "+queueDrag.title+". Position "+at()+" of "+count()+".");
     return;
   }
-  const from=queueState.findIndex(item=>String(item.id)===drag.id);
-  const position=queueState.findIndex(item=>String(item.id)===row.dataset.queueId);
-  if(from<0||position<0||from===position)return;
-  $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
-  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+  if(!queueDrag.keyboard)return;
+  if(pick){event.preventDefault();dropQueueDrag();return}
+  const open=queueDrag.slots.map((slot,i)=>queueCurrentRow(slot.row)?-1:i).filter(i=>i>=0);
+  const now=open.indexOf(queueDrag.to);
+  const next={ArrowUp:open[now-1],ArrowDown:open[now+1],Home:open[0],End:open[open.length-1]};
+  if(!(key in next))return;
+  event.preventDefault();
+  if(next[key]===undefined)return;
+  queueDrag.to=next[key];
+  paintQueueDrag();
+  queueDrag.slots[queueDrag.to].row.scrollIntoView?.({block:"nearest"});
+  queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
+queueElement.addEventListener("focusout",event=>{
+  if(queueDrag?.keyboard&&event.target?.classList?.contains("queue-position"))cancelQueueDrag();
+});
+// Rows stay draggable elements for assistive naming; the native drag itself is never used.
+queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
 // Clicked focus must not hold a row open: it would collapse under the next click (#7791).
 queueElement.addEventListener("keyup",event=>{const row=event.target.closest?.(".queue-item");if(row)delete row.dataset.pointer});
 queueElement.addEventListener("pointerdown",event=>{
   const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
+});
+// A finger has no hover: tapping a bar opens it and closes the others (#7791).
+let queueTouched=false;
+queueElement.addEventListener("pointerdown",event=>{queueTouched=event.pointerType==="touch"||event.pointerType==="pen"});
+queueElement.addEventListener("click",event=>{
+  const row=event.target?.closest?.(".queue-item[data-queue-id]");
+  if(!queueTouched||!row||event.target.closest("button,a,input,select,textarea,label,summary,.queue-position,.queue-row-inspect"))return;
+  const open=!row.hasAttribute("data-open"),top=row.getBoundingClientRect().top;
+  for(const other of queueElement.querySelectorAll("[data-open]"))other.removeAttribute("data-open");
+  if(open)row.setAttribute("data-open","");
+  window.scrollBy(0,row.getBoundingClientRect().top-top); // a row closing above must not move this one
 });
 function releaseQueuePointer(){
   if(!queuePressed)return;
@@ -825,7 +974,8 @@ function renderQueue(items,revision=queueRevision){
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
   const focusedRow=focused?.closest?.("[data-queue-id]");
-  const focusTarget=focusedRow&&focused.dataset?.queueAction
+  const handleFocused=!!focused?.classList?.contains("queue-position");
+  const focusTarget=focusedRow&&(focused.dataset?.queueAction||handleFocused)
     ?{id:focusedRow.dataset.queueId,action:focused.dataset.queueAction}:null;
   queueRenderKey=key;
   const oldRows=new Map(Array.from(queue.children)
@@ -874,14 +1024,15 @@ function renderQueue(items,revision=queueRevision){
       select.dataset.queueSelect=id;
       text.append(select);
       const position=document.createElement("span");
-      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      position.className="queue-position";position.tabIndex=0;position.setAttribute("role","button");
       text.append(position);
     }
     set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     li.dataset.queueDrag="1";li.draggable=true; // the whole bar drags, not only its handle (#7791)
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
-    li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
+    li.children[0].children[4].title="Drag to reorder Up Next, or press Space then the arrow keys.";
+    attr(li.children[0].children[4],"aria-label","Reorder "+itemTitle);
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -1021,7 +1172,7 @@ function renderQueue(items,revision=queueRevision){
       button.className="secondary";
       button.dataset.queueMore="1";
       button.title="Show the next 100 accepted items without changing queue order.";
-      button.addEventListener("click",()=>{
+      button.addEventListener("click",event=>{
       queueLimit+=100;
       queueRenderKey=null;
       renderQueue(queueState,queueRevision);
@@ -1031,7 +1182,10 @@ function renderQueue(items,revision=queueRevision){
       const waiting=total-(queueState.some(item=>String(item.id)===queuePlayingId)?1:0);
       const countText=queueState.length?(shown<total?`${shown} of ${total} shown`:waiting?`${waiting} waiting`:"Nothing waiting"):"";
       $("queueCount").textContent=countText;
-      queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100]?.querySelector("button")?.focus();
+      const next=queueElement.querySelectorAll("[data-queue-id]")[queueLimit-100];
+      // A pointer press must not leave that row held open: it would collapse under the next click (#7791).
+      if(next&&event?.detail)next.dataset.pointer="1";
+      next?.querySelector("button")?.focus();
       $("queueFeedback").textContent="Showing "+Math.min(queueLimit,queueState.length)+" of "+queueState.length+" Up Next items.";
       });
       more.append(button);
@@ -1044,10 +1198,11 @@ function renderQueue(items,revision=queueRevision){
   const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
   if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
+  if(typeof queueDragRerendered==="function")queueDragRerendered();
   if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
-    const target=row&&Array.from(row.children[1].children)
-      .find(item=>item.dataset.queueAction===focusTarget.action);
+    const target=row&&(focusTarget.action?Array.from(row.children[1].children)
+      .find(item=>item.dataset.queueAction===focusTarget.action):row.children[0].children[4]);
     (target||queue).focus({preventScroll:true});
   }
   announceQueueMove();
@@ -1483,12 +1638,7 @@ const liveLinkForm=$("liveLinkForm");
 if(liveLinkForm&&typeof liveLinkForm.addEventListener==="function"){
   const input=$("liveLinkInput"),status=$("liveLinkStatus");
   // Keep the normal status short. Host troubleshooting remains accessible on demand.
-  const feedback=document.createElement("div"),details=document.createElement("details"),
-    summary=document.createElement("summary"),explanation=document.createElement("p");
-  feedback.id="liveLinkFeedback";feedback.hidden=true;
-  details.id="liveLinkDetails";details.hidden=true;
-  summary.textContent="Setup details";details.append(summary,explanation);
-  status.before(feedback);feedback.append(status,details);
+  const feedback=$("liveLinkFeedback"),details=$("liveLinkDetails"),explanation=$("liveLinkExplanation");
   const say=(text,bad,detail="",invalid=bad)=>{
     status.textContent=text;status.hidden=!text;status.dataset.tone=bad?"error":"";
     details.open=false;details.hidden=!detail;explanation.textContent=detail;
@@ -1525,7 +1675,7 @@ function renderLibraryCopies(state){
   queueLibraryCopies=(rows||[]).filter(row=>row.stage!=="ready"&&row.stage!=="cancelled");paintIncomingSoon();
   const signature=JSON.stringify(rows);if(signature===libraryCopySignature)return;libraryCopySignature=signature;
   if(!rows||!rows.length){list.replaceChildren();return}
-  const labels={copying:"Copying and verifying media",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
+  const labels={copying:"Copying and verifying media",waiting:"Waiting for the other computer",ready:"Queue accepted",failed:"Copy failed — try again from Find",cancelled:"Cancelled",uncertain:"Queue acceptance uncertain — check Up Next"};
   list.replaceChildren(...rows.filter(row=>row.stage!=="copying"&&row.stage!=="ready").map(row=>{
     const li=document.createElement("li"),title=document.createElement("strong"),detail=document.createElement("p");
     title.textContent=row.title||"Shared media";
@@ -1717,7 +1867,7 @@ function paintIncoming(){
         if(target.kind==="link")return actOnQueueLink(target);
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
-      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
+      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny queue-remove-action";remove.hidden=true;
       remove.addEventListener("click",()=>{
         const target=li._remove;if(!target||remove.disabled)return;
         if(target.kind!=="external")return actOnQueueLink(target);
@@ -4866,6 +5016,36 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!link&&show){link=document.createElement("a");link.id="magnetAddonHint";link.href="#addonSection";link.textContent="Open Addons settings";$("magnetLiveSummary")?.after(link)}
     if(link)link.hidden=!show;
   }
+  // A show's seasons and episodes, from the catalogue addon that named it (#9462).
+  let episodeBox=null,episodeGuide=null;
+  function paintEpisodes(guide){
+    episodeGuide=guide&&typeof guide.title==="string"&&Array.isArray(guide.seasons)&&guide.seasons.length?guide:null;
+    if(!episodeGuide){if(episodeBox)episodeBox.box.hidden=true;return}
+    const option=(value,text)=>{const o=document.createElement("option");o.value=String(value);o.textContent=text;return o};
+    if(!episodeBox){
+      const field=(text,id)=>{const label=document.createElement("label"),select=document.createElement("select");select.id=id;label.append(text+" ",select);return [label,select]};
+      const box=document.createElement("div"),go=document.createElement("button"),name=document.createElement("strong");
+      const [seasonLabel,season]=field("Season","magnetSeason"),[episodeLabel,episode]=field("Episode","magnetEpisode");
+      box.id="magnetEpisodes";box.setAttribute("role","group");box.setAttribute("aria-label","Choose an episode");
+      go.type="button";go.id="magnetEpisodeFind";go.dataset.entryAction="true";go.textContent="Find episode";
+      const fill=wanted=>{
+        const rows=episodeGuide?.seasons.find(s=>String(s.season)===season.value)?.episodes||[];
+        episode.replaceChildren(...rows.map(([n,title])=>option(n,title?n+". "+title:String(n))));
+        if(rows.some(([n])=>n===wanted))episode.value=String(wanted);
+      };
+      season.addEventListener("change",()=>fill(1));
+      go.addEventListener("click",()=>{
+        if(!episodeGuide||!season.value||!episode.value)return;
+        const two=n=>String(n).padStart(2,"0");
+        input.value=episodeGuide.title+" S"+two(season.value)+"E"+two(episode.value);request();
+      });
+      box.append(name,seasonLabel,episodeLabel,go);$("magnetLiveSummary")?.after(box);episodeBox={box,name,season,fill};
+    }
+    episodeBox.name.textContent=episodeGuide.title;
+    episodeBox.season.replaceChildren(...episodeGuide.seasons.map(s=>option(s.season,s.season?String(s.season):"Specials")));
+    if(episodeGuide.seasons.some(s=>s.season===guide.season))episodeBox.season.value=String(guide.season);
+    episodeBox.fill(guide.episode);episodeBox.box.hidden=false;
+  }
   function paintMagnetSummary(text){const line=$("magnetLiveSummary");if(line){line.textContent=text;line.title=status.textContent||""}}
   function visibleProgressCount(){
     let shown=0;
@@ -5413,7 +5593,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       // request() already reset for a first answer: forgetting again would wipe its search links (#9731).
       if(shownQuery&&(job.q!==shownQuery||job.session!==shownSession))forget();
       shownQuery=job.q;shownSession=job.session;
-      showKind(response.classification);
+      showKind(response.classification);paintEpisodes(response.episode_guide);
       showWorks(response.works,response.metadata_coverage||{});
       // Keep the original per-query placement decision; never move results again at completion.
       placeWorks(response.works);
@@ -5490,6 +5670,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     finally{activeMagnetController=null;busy=false;if(pending)void drain()}
   }
   input.addEventListener("input",invalidate);
+  input.addEventListener("input",()=>paintEpisodes(null));
   input.addEventListener("sc-find-submit",invalidate);
   input.addEventListener("sc-find-external",request);
   button.addEventListener("click",()=>request());
@@ -5595,14 +5776,22 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   const img=$("inviteQr"),fallback=$("inviteQrFallback"),link=$("roomLinkText"),copy=$("roomLinkCopy"),hint=$("roomLinkHint");
   if(!img||!fallback||!link||!copy||!hint||!img.addEventListener)return;
   let requested="",loading=false,confirmedUrl="";
+  // The code is small beside the player; pressing it makes it scannable across a room.
+  const zoom=$("inviteQrZoom");
+  function setZoom(open=false){
+    if(!zoom)return;
+    zoom.disabled=img.hidden;zoom.setAttribute("aria-expanded",String(open&&!img.hidden));
+    zoom.setAttribute("aria-label",open&&!img.hidden?"Shrink the QR code":"Enlarge the QR code");
+  }
+  zoom?.addEventListener?.("click",()=>setZoom(zoom.getAttribute("aria-expanded")!=="true"));
   function setHint(message){if(hint.textContent!==message)hint.textContent=message}
   function clearInvite(message){
-    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;
+    requested="";confirmedUrl="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom();
     if(link.value!=="")link.value="";
     copy.disabled=true;setHint(message);
   }
-  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}});
-  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false});
+  img.addEventListener("load",()=>{if(requested){img.hidden=false;fallback.hidden=true}setZoom()});
+  img.addEventListener("error",()=>{requested="";img.hidden=true;img.removeAttribute("src");fallback.hidden=false;setZoom()});
   async function refreshInvite(){
     if(loading||document.hidden)return;
     loading=true;

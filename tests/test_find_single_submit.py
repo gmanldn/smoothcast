@@ -1,4 +1,5 @@
 """One Find submission, no manual continuation mode (Refs #9521)."""
+import js_slice
 import shutil
 import subprocess
 
@@ -25,9 +26,7 @@ def test_magnet_controller_has_no_secondary_search_action():
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
 def test_normal_stream_posts_once_without_continuation_flag():
     js = portal_page_js.JS
-    start = js.index("async function postMagnetStream(")
-    end = js.index("const keepScreenOn=", start)
-    helper = js[start:end]
+    helper = js_slice.functions(js, "postMagnetStream")
     harness = r"""
 const assert=require("node:assert/strict");
 const stalePage=false,csrf="fixture",clientHeaders={};

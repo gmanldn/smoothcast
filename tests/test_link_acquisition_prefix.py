@@ -173,7 +173,7 @@ else:
     book = tracker_book.Book(tmp_path / "trackers.json")
     monkeypatch.setattr(magnet_sources, "Policy", lambda: policy)
     monkeypatch.setattr(tracker_book, "Book", lambda: book)
-    monkeypatch.setattr(la.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 * la.MAX_BYTES))
+    monkeypatch.setattr(la.shutil, "disk_usage", lambda path: SimpleNamespace(free=64 * 1024**3))
     provider = la.CommandProvider(("magnet",))
     provider.launcher = _script(tmp_path / "launcher", '#!/bin/sh\nexec "$@"\n')
     provider.probe = _script(tmp_path / "ffprobe", "#!/bin/sh\necho video\n")
@@ -204,7 +204,7 @@ def test_the_prefix_is_read_from_the_control_file_aria2_writes(tmp_path, monkeyp
     identity = hashlib.sha1(info).hexdigest()
     relative = Path("movie.mp4") if folder is None else Path(folder, "movie.mp4")
 
-    def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None):
+    def run(_tool, args, directory, _cancelled, _progress, _deadline, watch=None, needed=0):
         if "--bt-metadata-only=true" in args:
             (directory / (identity + ".torrent")).write_bytes(b"d4:info" + info + b"e")
             return

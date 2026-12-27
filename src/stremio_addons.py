@@ -12,11 +12,13 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import hashlib
 import ipaddress
 import json
 from pathlib import Path
 import re
 import threading
+import time
 from urllib.parse import quote, urlsplit
 
 import find_query
@@ -30,6 +32,9 @@ MAX_URL = 2048
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_CATALOG_BYTES = 1024 * 1024
 MAX_STREAM_BYTES = 2 * 1024 * 1024
+MAX_META_BYTES = 2 * 1024 * 1024
+MAX_EPISODES = 1500       # one show's episode list; a longer one keeps its latest
+MAX_GUIDES = 64
 MAX_TITLES = 3            # works one search follows from catalogue to streams
 MAX_ROWS = 100            # stream rows one search returns
 MAX_STREAM_TRACKERS = 20  # announce addresses kept from one stream
@@ -90,6 +95,10 @@ def catalog_url(url: str, kind: str, catalog: str, text: str) -> str:
     return f"{_base(url)}/catalog/{quote(kind, safe='')}/{quote(catalog, safe='')}/search={quote(text, safe='')}.json"
 
 
+def meta_url(url: str, kind: str, ident: str) -> str:
+    return f"{_base(url)}/meta/{quote(kind, safe='')}/{quote(ident, safe='')}.json"
+
+
 def stream_url(url: str, kind: str, video: str) -> str:
     return f"{_base(url)}/stream/{quote(kind, safe='')}/{quote(video, safe='')}.json"
 
@@ -114,8 +123,12 @@ def _searchable(catalog: object) -> list[str] | None:
     if not (isinstance(kind, str) and _TYPE.fullmatch(kind) and isinstance(ident, str) and _ID.fullmatch(ident)):
         return None
     extra = [e for e in catalog.get("extra") or [] if isinstance(e, dict)] if isinstance(catalog.get("extra"), list) else []
-    supported = {e.get("name") for e in extra} | set(_strings(catalog.get("extraSupported")))
-    required = {e.get("name") for e in extra if e.get("isRequired") is True} | set(_strings(catalog.get("extraRequired")))
+    # A malformed name must not crash manifest parsing or accidentally admit a
+    # catalogue with unknown required parameters.
+    if any(not isinstance(e.get("name"), str) for e in extra):
+        return None
+    supported = {e["name"] for e in extra} | set(_strings(catalog.get("extraSupported")))
+    required = {e["name"] for e in extra if e.get("isRequired") is True} | set(_strings(catalog.get("extraRequired")))
     return [kind, ident] if "search" in supported and required <= {"search"} else None
 
 
@@ -252,8 +265,9 @@ def snapshot(registry: Registry | None = None) -> dict:
 
 
 def signature(addons: list[dict]) -> str:
-    """Changes whenever the set of addons a search would ask changes."""
-    return "|".join(sorted(addon["url"] for addon in addons))
+    """Cache identity for the ordered active addons and their capabilities."""
+    payload = json.dumps(addons, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -273,8 +287,10 @@ def parse_titles(raw: bytes, kind: str) -> list[Title]:
         metas = json.loads(raw.decode("utf-8")).get("metas")
     except (ValueError, AttributeError, RecursionError):
         raise ValueError("The addon's title answer could not be read.") from None
+    if not isinstance(metas, list):
+        raise ValueError("The addon's title answer could not be read.")
     found = []
-    for meta in metas[:50] if isinstance(metas, list) else []:
+    for meta in metas[:50]:
         if not isinstance(meta, dict):
             continue
         ident, name = meta.get("id"), _label(meta.get("name"), 200)
@@ -323,7 +339,9 @@ def parse_streams(raw: bytes, title: Title, addon: str) -> list[tuple[dict, dict
         streams = json.loads(raw.decode("utf-8")).get("streams")
     except (ValueError, AttributeError, RecursionError):
         raise ValueError("The addon's stream answer could not be read.") from None
-    rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500] if isinstance(streams, list) else [])
+    if not isinstance(streams, list):
+        raise ValueError("The addon's stream answer could not be read.")
+    rows = map(lambda stream: _stream_row(stream, title, addon), streams[:500])
     return [row for row in rows if row is not None]
 
 
@@ -334,6 +352,63 @@ def episode(text: str) -> tuple[str, int, int] | None:
         return None
     season, number = (int(v) for v in found.groups() if v is not None)
     return " ".join((text[:found.start()] + " " + text[found.end():]).split()), season, number
+
+
+def parse_episodes(raw: bytes, now: float | None = None) -> dict | None:
+    """A show's released episodes by season, specials last; None when it lists none."""
+    try:
+        meta = json.loads(raw.decode("utf-8")).get("meta")
+        videos, name = meta.get("videos"), _label(meta.get("name"), 150)
+    except (ValueError, AttributeError, RecursionError):
+        raise ValueError("The addon's episode answer could not be read.") from None
+    today = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now))
+    seasons: dict[int, dict[int, str]] = {}
+    for video in videos[-MAX_EPISODES:] if isinstance(videos, list) else []:
+        if not isinstance(video, dict):
+            continue
+        season, number = video.get("season"), video.get("episode", video.get("number"))
+        released = video.get("released") or video.get("firstAired")
+        # The same bounds a typed S01E02 has; an unreleased episode has nothing to find.
+        if (type(season) is int and type(number) is int and 0 <= season < 100 and 0 < number < 1000
+                and not (isinstance(released, str) and released[:19] > today)):
+            seasons.setdefault(season, {})[number] = _label(video.get("name") or video.get("title"), 80)
+    if not name or not seasons:
+        return None
+    return {"title": name, "seasons": [{"season": s, "episodes": [list(e) for e in sorted(seasons[s].items())]}
+                                       for s in sorted(seasons, key=lambda s: (s == 0, s))]}
+
+
+def _guide_key(text: str) -> str:
+    named = episode(text)
+    return " ".join(re.findall(r"[^\W_]+", (named[0] if named else text).casefold()))
+
+
+def _learn_guide(text: str, title: Title, addons: list[dict], fetch, stopped) -> None:
+    """Keep the episode list of the show a search named, from the first catalogue that has it."""
+    for addon in addons:
+        if stopped() or not any(kind == "series" for kind, _ in addon["manifest"]["search"]):
+            continue
+        try:
+            guide = parse_episodes(fetch(meta_url(addon["url"], title.type, title.id), MAX_META_BYTES))
+        except (OSError, ValueError):
+            continue
+        if guide:
+            with _hints_lock:
+                _guides[_guide_key(text)] = guide
+                _guides.move_to_end(_guide_key(text))
+                while len(_guides) > MAX_GUIDES:
+                    _guides.popitem(last=False)
+            return
+
+
+def guide_for(text: str) -> dict | None:
+    """The episode list for a search that named a show, and the episode it asked for."""
+    with _hints_lock:
+        guide = _guides.get(_guide_key(text))
+    if guide is None:
+        return None
+    named = episode(text)
+    return {**guide, "season": named[1] if named else 1, "episode": named[2] if named else 1}
 
 
 def _serves(addon: dict, title: Title) -> bool:
@@ -405,7 +480,11 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
 
     rows: dict[str, dict] = {}
     reported: dict[str, int] = {}
-    for answer in at_once([lambda one=one: ask(*one) for one in asks]):
+    show = next((title for title in titles if title.type == "series"), None)
+    jobs = [lambda one=one: ask(*one) for one in asks]
+    if show is not None and guide_for(text) is None:   # beside the streams, and never a failed search
+        jobs.append(lambda: _learn_guide(text, show, addons, fetch, stopped))
+    for answer in at_once(jobs)[:len(asks)]:
         if answer is None:
             complete = False
             continue
@@ -418,6 +497,7 @@ def search(text: str, addons: list[dict], fetch, stopped=lambda: False, *, at_on
 
 
 _hints: OrderedDict[str, dict] = OrderedDict()
+_guides: OrderedDict[str, dict] = OrderedDict()
 _hints_lock = threading.Lock()
 
 
@@ -438,3 +518,4 @@ def hints_for(infohash: str) -> dict:
 def forget_hints() -> None:
     with _hints_lock:
         _hints.clear()
+        _guides.clear()

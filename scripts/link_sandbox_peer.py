@@ -51,8 +51,9 @@ if os.read(int(gate), 1) != b"1":
 os.close(int(gate))
 # Never execute the worker after an incomplete or rejected ruleset.
 subprocess.run([nft, "-f", "-"], input=rules, text=True, check=True, timeout=8)
-resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024**3, 2 * 1024**3))
-resource.setrlimit(resource.RLIMIT_CPU, (1800, 1800))
+# Backstops only: link_acquisition stops a job on free space and on time (MAX_JOB_SECONDS).
+resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 40, 1 << 40))
+resource.setrlimit(resource.RLIMIT_CPU, (43200, 43200))
 os.execv(command[0], command)
 """
 

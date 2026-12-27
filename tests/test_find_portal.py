@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import library_folders as lf
 import library_index_v2 as li
+import js_slice
 import portal
 from cast_portal_queue import PortalQueueMixin
 from test_room_conformance import RoomHarness
@@ -190,8 +191,7 @@ def test_find_open_torrents_are_explicit_and_use_existing_acquisition():
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_explicit_smartfind_completion_once_and_magnet_cascade():
     html = page()
-    start = html.index("  function submitFind(){")
-    source = html[start:html.index("  if(form)form.addEventListener", start)]
+    source = js_slice.functions(html, "submitFind")
     harness = r"""
 const assert=require("node:assert/strict");
 let csrf="paired",events=[],local=0,kind="film",availableOnly=true;
@@ -609,10 +609,8 @@ assert.equal(workSummary(null),"");
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js required")
 def test_addon_outage_marks_previous_rows_stale_and_reports_failure():
     html = page()
-    start = html.index("  function retainUnavailableRows")
-    retain = html[start:html.index("  // #8070:", start)]
-    start = html.index("  function coverageNote")
-    coverage = html[start:html.index("  // #8070:", start)]
+    retain = js_slice.functions(html, "retainUnavailableRows")
+    coverage = js_slice.functions(html, "coverageNote")
     checks = r"""
 const assert=require("node:assert/strict");
 const magnetResultLimit=50;

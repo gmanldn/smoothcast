@@ -10,6 +10,7 @@ from unittest import mock
 import playback_state
 import queue_metadata
 import queue_successor
+import settings
 
 
 def load_mixin(async_jobs, ffprobe):
@@ -22,6 +23,7 @@ def load_mixin(async_jobs, ffprobe):
         "playback_state": playback_state,
         "queue_metadata": queue_metadata,
         "queue_successor": queue_successor,
+        "settings": settings,
         "streamer": SimpleNamespace(ffprobe=ffprobe),
         "Async": SimpleNamespace(run=async_jobs),
     }

@@ -25,6 +25,9 @@ JS = r"""(function(){
   }
   function name(text,detail){btn.textContent=text;const b=btn.dataset.build,full=detail?text+". "+detail:text;btn.setAttribute?.("aria-label",b?full+". Host version "+b:full)}
   function show(d){
+    // The pending page refresh owns this control until navigation. Do not replace
+    // it with an install action or claim the new version is loaded early.
+    if(btn.dataset.pageRollPending==="1")return;
     if(!d||!d.ok){
       // The host drops while it installs: keep saying so (calm), not "unavailable" (#3987).
       const last=window.scUpdateSnapshot?.d,going=last&&(last.state==="updating"||last.state==="restarting");
@@ -217,6 +220,10 @@ JS = r"""(function(){
     return load();
   }
   btn.addEventListener("click",async()=>{
+    if(btn.dataset.pageRollPending==="1"){
+      if(!btn.disabled&&!btn.hidden)window.scRequestPageReload?.();
+      return;
+    }
     if(!csrf||stalePage||busy||btn.disabled||btn.hidden)return;
     const session=csrf;
     busy=true;btn.disabled=true;

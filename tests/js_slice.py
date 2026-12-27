@@ -159,6 +159,6 @@ def function(js: str, name: str, params: str | None = None) -> str:
     return cut(js, *found[0])
 
 
-def functions(js: str, *names: str) -> str:
-    """Several declarations, one per line, in the order given."""
-    return "\n".join(function(js, name) for name in names) + "\n"
+def functions(js: str, *names: str | tuple[str, str]) -> str:
+    """Several declarations, one per line, in the order given; ``(name, params)`` picks by signature."""
+    return "\n".join(function(js, *((name,) if isinstance(name, str) else name)) for name in names) + "\n"

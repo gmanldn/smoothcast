@@ -42,6 +42,7 @@ from portal_errors import PortalError as PortalError, PortalRequestError as Port
 import command_trace
 import demo_mode
 import design_tokens
+import donate
 import ui_tokens
 import smoothcast_assets
 import error_log
@@ -500,7 +501,8 @@ class _PortalHTTPServer(ThreadingHTTPServer):
             raise portal_commands.CommandError(exc.status, exc.message) from exc
         except Exception as exc:  # noqa: BLE001 - any dispatch failure becomes a 503 command error
             raise portal_commands.CommandError(
-                503, "SmoothCast could not accept that command") from exc
+                503, "SmoothCast could not accept that command. Retry the action.",
+                code="internal.unexpected") from exc
         session_id, revision, _owner = self.fence.rotate()
         if self.after_command is not None:
             try:
@@ -1034,7 +1036,7 @@ class _PortalHTTPServer(ThreadingHTTPServer):
                 except PortalRequestError as exc:
                     status, result = exc.status, exc.message
                 except Exception:  # noqa: BLE001 - any queue edit failure becomes a 503
-                    status, result = 503, "SmoothCast could not accept that queue edit"
+                    status, result = 503, "SmoothCast could not accept that queue edit. Retry the action."
                 if status >= 400:
                     command_trace.stage("rejected", code=status)
             self.room.record(participant_id, "action", {
@@ -1168,8 +1170,16 @@ def _guarded(method):
         self._started = False
         try:
             return method(self)
-        except (ConnectionError, TimeoutError):
-            self.close_connection = True  # the peer went away; nobody to answer
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, TimeoutError):
+            # The caller went away, or a dependency dropped or timed out (#9436): a
+            # listener still waiting is told so, a gone one makes the write fail quietly.
+            self.close_connection = True
+            if not self._started:
+                try:
+                    self._error(503, "SmoothCast lost a connection it needed. Retry the action.",
+                                code="internal.unexpected")
+                except OSError:
+                    pass
             return None
         except PortalRequestError as exc:
             if not self._started:
@@ -1243,7 +1253,8 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
     def _send(self, status: int, payload: dict | bytes, *, content_type="application/json",
-              cookie: str | None = None, extra_headers: dict[str, str] | None = None) -> None:
+              cookie: str | None = None, extra_headers: dict[str, str] | None = None,
+              csp: str | None = None) -> None:
         data = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -1253,7 +1264,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'unsafe-inline'; "
+                         csp or "default-src 'self'; style-src 'unsafe-inline'; "
                          "script-src 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; "
                          # A file opened on this device plays from an object URL (#5586): media only.
                          "media-src 'self' blob:; "
@@ -1887,6 +1898,8 @@ class _Handler(BaseHTTPRequestHandler):
     _PUBLIC_GET = {
         "page": _public_page,
         "nodes_page": lambda self: self._nodes_page(),
+        "donate_page": lambda self: self._send(200, donate.holding_page(), content_type="text/html; charset=utf-8",
+                                              csp=donate.PAGE_CSP),
         "openapi": lambda self: self._send(200, api_spec.spec()),
         "silence": lambda self: self._send(200, SILENT_WAV, content_type="audio/wav"),
         "config": _public_config,
@@ -2863,7 +2876,8 @@ class _Handler(BaseHTTPRequestHandler):
                             self.server.room.record(participant_id, "action", {
                                 "action": action, "outcome": "uncertain", "reason": "error",
                             })
-                            return self._error(503, "SmoothCast could not accept that command")
+                            return self._error(503, "SmoothCast could not accept that command. Retry the action.",
+                                               code="internal.unexpected")
                         if result != room_activity.IGNORED_PRESS:  # it moved nothing (#9832)
                             self.server.room.record(participant_id, "action", {
                                 "action": action, "id": body.get("id"), "outcome": "accepted"})
@@ -3100,6 +3114,7 @@ class Portal:
         try:
             self.peers = peer_discovery.PeerDirectory(
                 self.bind_ip, self.name, self.port, zeroconf=self._zeroconf,
+                instance_id=peer_discovery.stable_instance_id(),
             )
             self.peer_discovery_available = True
         except Exception:  # noqa: BLE001 - peer discovery is optional; run without it
@@ -3320,7 +3335,7 @@ __SC_PAGE_CSS__
     splash.hidden=false;
     reload.hidden=false;
   });
-})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1></div><span class="site-tagline">__SC_TAGLINE__</span><!--SC_DEMO--></div><div id="projectHeaderControl" class="project-header-control" hidden><label for="projectHeaderSelect" class="sr-only">Project</label><select id="projectHeaderSelect" aria-label="Switch saved project" title="Open a saved project" disabled hidden><option value="">No saved projects</option></select><a id="projectHeaderEdit" href="#projectsPanel" title="Open project controls"><span class="project-header-edit-full">Projects</span><span class="project-header-edit-compact">Projects</span></a><span id="projectHeaderStatus" role="status" aria-live="polite"></span></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" data-build="__SC_VERSION__" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
+})();</script><noscript><p style="margin:0;padding:14px 16px;text-align:center;font:16px/1.4 system-ui,sans-serif">SmoothCast needs JavaScript to work. Turn it on in your browser settings, then reload this page.</p></noscript><header class="app-bar" id="appBar">__SC_HEADER_SCENE__<a class="home-btn" id="homeButton" href="#roomTop" title="Back to the top of the room"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M12 3.2 2.6 11a1 1 0 0 0 1.3 1.5l.8-.7V20a1 1 0 0 0 1 1h4.3v-5.5h4v5.5h4.3a1 1 0 0 0 1-1v-8.2l.8.7a1 1 0 1 0 1.3-1.5z"/></svg><span>Home</span></a><div class="brand"><a class="site-mark" id="homeLogo" href="#roomTop" aria-label="SmoothCast home" title="SmoothCast home">__SC_HEADER_BRAND__</a><div class="brand-text"><h1>SmoothCast</h1></div><span class="site-tagline">__SC_TAGLINE__</span><!--SC_DEMO--></div><a id="donateButton" class="donate-btn" href="/donate" target="_blank" rel="noopener" title="Support SmoothCast" aria-label="Donate"><span class="donate-label">Donate…</span><span class="donate-heart" aria-hidden="true">♥</span></a><div id="projectHeaderControl" class="project-header-control" hidden><label for="projectHeaderSelect" class="sr-only">Project</label><select id="projectHeaderSelect" aria-label="Switch saved project" title="Open a saved project" disabled hidden><option value="">No saved projects</option></select><a id="projectHeaderEdit" href="#projectsPanel" title="Open project controls"><span class="project-header-edit-full">Projects</span><span class="project-header-edit-compact">Projects</span></a><span id="projectHeaderStatus" role="status" aria-live="polite"></span></div><a id="barTransfers" href="#queuePanel" class="bar-transfers" hidden aria-label="File transfers"><span id="barTransferCount"></span><span id="barTransferProgress"></span></a><button type="button" class="update-btn" id="updateBtn" data-build="__SC_VERSION__" hidden></button><a class="bar-now" id="barNow" href="#playback" hidden><span class="bar-dot" aria-hidden="true"></span><span class="bar-now-text"><span class="bar-now-label">Now playing</span> <span id="barNowTitle"></span></span></a></header><main><p class="update-status" id="updateStatus" role="status" hidden></p><p class="site-intro" id="roomTop" tabindex="-1">Watch, listen and build the queue together, on your own Wi-Fi.</p>
 <div id="updateNotice" role="alert" hidden><strong>SmoothCast was updated</strong><p>This page reloads by itself once your upload or unsaved changes are finished.</p><button id="reloadNow" type="button">Reload page</button></div>
 <section id="login" aria-labelledby="joinTitle"><p class="eyebrow">Welcome to the shared room</p><h2 id="joinTitle">Join the house</h2>
 <p>Use your phone or computer as a remote, add your own music or films, and help choose what's next. No app, account or cloud connection needed.</p>
@@ -3334,7 +3349,7 @@ __SC_PAGE_CSS__
 <details class="help"><summary>Room privacy and what guests can do</summary><div class="help-body"><p>Everyone who joins can control playback and contribute to the same Up Next queue. Playback actions affect the selected TV or speaker, not just your phone.</p><p>The room runs on a computer in this home, not in the cloud. Only join rooms you trust, and ask the person who runs SmoothCast if you are unsure.</p></div></details>
 </section>
 <section id="localFileRecovery" aria-label="Independent local playback during room reconnection" hidden><p class="field-hint" role="status">Your local file stays on this device. Keep watching or use its controls while reconnecting to the room.</p></section>
-<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
+<section id="roomInvite" class="invite" aria-labelledby="inviteHeading"><div class="invite-text"><h2 id="inviteHeading">Invite someone</h2><p class="invite-how" id="inviteHow">Scan to join · same Wi-Fi only.</p><div class="room-link"><label for="roomLinkText">Room link</label><input id="roomLinkText" type="text" readonly aria-describedby="roomLinkHint" title="Local address guests can open in their browser"><button id="roomLinkCopy" type="button">Copy link</button><p id="roomLinkHint" class="field-hint">The link contains no PIN or account information.</p><p id="roomLinkStatus" role="status" aria-live="polite"></p></div></div><figure class="invite-qr"><button id="inviteQrZoom" type="button" aria-expanded="false" aria-label="Enlarge the QR code" title="Enlarge the code so people across the room can scan it" disabled><img id="inviteQr" width="144" height="144" alt="QR code that opens this SmoothCast room" hidden></button><figcaption id="inviteQrFallback" hidden>The code isn't available right now. Send the link instead.</figcaption></figure></section>
 <div id="dashboard" hidden>
 __SC_ROOM_NAV__
 <p id="errorDash" role="status" aria-live="polite"></p>
@@ -3371,7 +3386,7 @@ __SC_TRANSCRIPT_PANEL__
 <div id="quickCastCard" role="group" aria-label="Cast and add media">
 <div class="actions"><button id="uploadCastNow" data-entry-action="true" class="primary-action" type="button" aria-describedby="quickCastStatus" title="Choose a local media file, then confirm the destination before requesting immediate playback.">Choose a file to cast</button>__SC_OPEN_LOCAL_BUTTON__<button id="homeAddToggle" data-entry-action="true" class="secondary" type="button" aria-expanded="false" aria-controls="homeActions" title="Add files, links or media from the library to Up Next">Add to Up Next</button><a href="#screensPanel" id="homeChooseScreen" data-entry-action="true" title="Open Screens in Mesh to inspect and select the room's playback destination.">Choose a TV or speaker</a><button id="identifyExternal" data-entry-action="true" aria-label="ID External Stream &amp; Download Automatically" class="secondary" type="button" aria-describedby="externalAcquireStatus" disabled title="Identify the media playing from another app and find an exact available copy or authorised download; choose a match if more than one is possible.">ID Stream &amp; Download</button></div>
 <p id="externalAcquireStatus" class="field-hint" role="status" aria-live="polite" hidden title="Result of identifying media from another app or requesting a download; this does not confirm the download is complete."></p>
-<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p></form>
+<form id="liveLinkForm" novalidate><input id="liveLinkInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Paste a YouTube or magnet link" aria-describedby="liveLinkStatus" placeholder="Paste a YouTube or magnet link" title="Paste a YouTube video or magnet link, then press Enter."><button id="liveLinkGo" data-entry-action="true" type="submit" class="secondary" aria-label="Add this link to Up Next" title="Add this link to Up Next">Go</button><div id="liveLinkFeedback" hidden><p id="liveLinkStatus" class="field-hint" role="status" aria-live="polite" hidden></p><details id="liveLinkDetails" hidden><summary>Setup details</summary><p id="liveLinkExplanation"></p></details></div></form>
 <p id="quickCastStatus" class="field-hint" role="status" aria-live="polite" title="The selected destination is checked before a file is sent.">Choose a file or add media. Casting confirms the destination before sending.</p>
 </div>
 <div class="home-actions" id="homeActions" role="group" aria-label="Add to Up Next options" hidden>
@@ -3410,12 +3425,12 @@ __SC_LOCAL_PREVIEW__
 <details class="help np-diagnostics"><summary>Explain playback controls</summary><div class="help-body"><p><strong>Play / pause</strong> resumes or pauses the TV or speaker. <strong>Stop</strong> ends its current playback. <strong>Previous</strong> and <strong>Next</strong> change what everybody hears or sees.</p><p><strong>Seek</strong> changes the current position without changing the shared queue. If a control is dimmed, the TV or speaker is not ready or cannot do that. When another app is casting, only the controls that TV or speaker allows are available.</p></div></details>
 </div></details>
 </div>
+<div id="homeInviteSlot"></div>
 </section>
 </div>
 </div>
 __SC_TRANSCRIPT_VIEW__
 __SC_ROOM_GLANCE__
-<div id="homeInviteSlot"></div>
 <div class="home-grid" id="homeFooter">
 <details class="home-card"><summary>In the room</summary><div id="homePeople" class="participants"></div><div class="quick-links"><a href="#peoplePanel">See everyone</a></div></details>
 <details class="home-card help"><summary>How the room works</summary><div class="help-body"><p><strong>1. Pick a device.</strong> SmoothCast plays on the TV or speaker selected above; use the playback controls to move it.</p><p><strong>2. Add media.</strong> Upload a file, paste a YouTube or magnet link, or find something already in the house. New items go to <strong>Up Next</strong> without interrupting what is playing.</p><p><strong>3. Share the room.</strong> Everyone here sees the same queue and can vote, reorder or remove waiting items. See who is here under <strong>In the room</strong>.</p></div></details>
@@ -3425,7 +3440,7 @@ __SC_ROOM_GLANCE__
 
 <section id="queuePanel" aria-labelledby="queueHeading">
 <div class="room-heading"><h2 id="queueHeading" class="pane-title" tabindex="-1" title="Shared playback order and active media transfers. Drag a numbered row or use its move buttons to change the order.">Queue</h2></div>
-<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
+<div id="queueAddToolbar" class="contribute" role="group" aria-labelledby="contributeHeading"><div class="queue-add-meta"><strong id="contributeHeading" title="Choose a file, paste a link or find media. Up Next keeps current playback uninterrupted.">Add media</strong><span id="queueCount" class="muted" title="Number of accepted queue items; incoming transfers are shown separately in the list."></span></div><div class="queue-add-links"><button type="button" id="openUploadEntry" data-entry-action="true" aria-haspopup="dialog" aria-controls="queueAddDialog" title="Choose files or paste a supported media link; review before adding to the queue."><strong>Add To Queue</strong></button><a href="#findPanel" id="openFindEntry" data-entry-action="true" title="Open Find to search the room libraries and supported external sources."><strong>Find Media</strong></a><a href="#hostFolders" id="queueShareFolder" data-entry-action="true" hidden aria-label="Add a library folder as a mesh shared source" title="Select a library folder on this computer and enable sharing in Settings."><strong>Share Library Folder</strong></a><details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance" aria-label="Queue help">Help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details></div></div><dialog id="queueAddDialog" aria-labelledby="queueAddTitle" aria-describedby="queueAddIntro">
 <h3 id="queueAddTitle">Add To Queue</h3>
 <p id="queueAddIntro">Choose how to add media to this room. Nothing is uploaded or downloaded until you confirm your choice in the next step.</p>
 <div class="queue-add-options">
@@ -3492,20 +3507,19 @@ __SC_ROOM_GLANCE__
 <p id="linkFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </section>
 <p id="queueTransferSummary" class="sr-only" role="status" aria-live="polite">No pending items</p>
-<details id="queueHelp" class="help"><summary title="Upload, playback and shared queue guidance">Queue help</summary><div class="help-body"><p><strong>Add to Up Next:</strong> files join the waiting queue without interrupting playback. Untick for Play now: compatible video may start playing during transfer. Audio always goes into Up Next. Keep this page open to pause or resume your upload.</p><p><strong>Reorder:</strong> drag a title or use move buttons. Vote expresses preference; Next changes playback order. Remove and Clear Up Next edit waiting items without stopping the currently playing item.</p><p>Everyone in the room can edit waiting items. If the queue changes while you edit, refresh and retry.</p></div></details>
 </div>
 <ul id="queue" aria-label="Playback queue" tabindex="-1"><li class="empty">Queue is empty. Add media above.</li></ul>
 <div id="queueManagement" class="queue-management" role="group" aria-label="Queue management"><div class="queue-management-row">
 <div class="queue-toolbar" role="group" aria-label="Manage shared queue selection">
 <span id="queueSelectionCount" role="status" aria-live="polite" title="Number of accepted queue items selected for bulk actions.">No items selected</span>
-<button id="selectVisibleQueue" class="secondary tiny" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
+<button id="selectVisibleQueue" data-entry-action="true" type="button" disabled title="Select every currently shown accepted queue item for a bulk move or removal.">Select all shown</button>
 <button id="clearQueueSelection" class="secondary tiny" type="button" disabled title="Deselect the items without changing playback or queue order.">Clear selection</button>
 <button id="moveSelectedEarlier" class="secondary tiny" type="button" disabled title="Move selected items one place earlier together, preserving their relative order.">↑ Move selected</button>
 <button id="moveSelectedLater" class="secondary tiny" type="button" disabled title="Move selected items one place later together, preserving their relative order.">↓ Move selected</button>
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
 </div>
-<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
+<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" data-entry-action="true" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
 </div>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>

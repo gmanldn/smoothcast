@@ -37,6 +37,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_compact_video_audio_panes.py",
     "tests/test_portal_queue_browser.py",
     "tests/test_portal_button_tags_browser.py",
+    "tests/test_portal_guest_playback_browser.py",
     "tests/test_portal_refresh_browser.py",
     "tests/test_portal_screens_browser.py",
     "tests/test_portal_guest_upload_smoke.py",
@@ -83,6 +84,7 @@ EXISTING_BROWSER_SUITES = (
     "tests/test_find_movies_first_browser.py",
     "tests/test_portal_home_dialogs.py",
     "tests/test_portal_mute_state.py",
+    "tests/test_donate.py",
 )
 BROWSER_SHARDS = 8
 OPT_IN_ENV = "SMOOTHCAST_BROWSER_SMOKE"

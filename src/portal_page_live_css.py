@@ -282,6 +282,7 @@ html[data-sc-reduce-motion] #scBoot>strong{animation:none;background:none;-webki
 #dashboard #homePanel #playback #liveLinkDetails>p{margin:var(--sc-space-xs) 0 0;overflow-wrap:anywhere}
 #dashboard #homePanel #playback #quickCastCard>#liveLinkForm{grid-column:1/-1}
 #dashboard #homePanel #playback #quickCastCard>#quickCastStatus{margin:0}
+@media(min-width:761px){#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden]){grid-template-columns:minmax(0,1fr) fit-content(22rem);column-gap:var(--sc-space-md)}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>*{grid-column:1/-1}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>#liveLinkForm{grid-column:1;grid-row:3}#dashboard #homePanel #playback #quickCastCard:has(#liveLinkFeedback[hidden])>#quickCastStatus{grid-column:2;grid-row:3}}
 
 #playback .np-control-deck .np-move{display:grid;gap:6px;min-width:0}#playback .np-control-deck .np-skip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sc-space-sm);margin:0}
 #dashboard #homePanel #playback .np-skip button{min-width:0;min-height:44px;margin:0}

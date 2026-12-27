@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "runner": "local",
+  "profile": {
+    "machine": "x86_64",
+    "python": "3.13.5"
+  },
+  "writers": {
+    "1": {
+      "p50_ms": 14.39,
+      "p95_ms": 32.17,
+      "p99_ms": 62.41,
+      "edits": 2000,
+      "fsync_calls": 6000,
+      "commits": 2000,
+      "edits_per_commit": 1.0
+    },
+    "8": {
+      "p50_ms": 22.52,
+      "p95_ms": 54.17,
+      "p99_ms": 85.02,
+      "edits": 2000,
+      "fsync_calls": 837,
+      "commits": 279,
+      "edits_per_commit": 7.17
+    }
+  }
+}

@@ -15,6 +15,10 @@ ICON = ICON_ROOT / ("SmoothCast.ico" if sys.platform == "win32" else "SmoothCast
 if sys.platform in {"win32", "darwin"} and not ICON.is_file():
     raise FileNotFoundError(f"Build icon missing: {ICON}; use scripts/build_release.py")
 
+BUILD_COMMIT = ROOT / "build" / "pyinstaller" / "build_commit.txt"
+if not BUILD_COMMIT.is_file():
+    raise FileNotFoundError(f"Build commit missing: {BUILD_COMMIT}; use scripts/build_release.py")
+
 catt_datas, catt_binaries, catt_modules = collect_all("catt")
 ytdlp_datas, ytdlp_binaries, ytdlp_modules = collect_all("yt_dlp")
 
@@ -27,6 +31,7 @@ a = Analysis(
         (str(ROOT / "packaging" / "SmoothCast-NOTICE.txt"), "legal"),
         (str(ROOT / "src" / "smoothcast_assets" / "local.cast-control.png"), "smoothcast_assets"),
         (str(ROOT / "data" / "cast-control.png"), "data"),
+        (str(BUILD_COMMIT), "."),
         *catt_datas,
         *ytdlp_datas,
     ],

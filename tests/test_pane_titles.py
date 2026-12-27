@@ -328,9 +328,11 @@ def test_menu_buttons_do_not_change_size(room_page, width):
     assert [b[0] for b in first] == ORDER
     if width <= 768:   # strip: 44 px tall; width follows the label only
         assert all(abs(h - 44) < 0.5 for _, _, h in first), first
-    else:   # side rail: fixed 136 px column, buttons fill it exactly as before
+    else:   # side rail: fixed 136 px column; #9984 shares the 900 px height between equal blades
         for panel, w, h in first:
-            assert abs(w - 119) < 1.5 and abs(h - 89) < 1.5, (panel, w, h)
+            assert abs(w - 119) < 1.5 and h >= 44 and abs(h - first[0][2]) < 1.5, (panel, w, h)
+        assert page.evaluate("() => { const n = document.querySelector('#dashboard > nav');"
+                             " return n.scrollHeight <= n.clientHeight; }"), first  # whole rail fits
     for panel in ORDER:   # showing a pane and its title must not resize any button
         _show_pane(page, panel)
         for (name, w, h), (_, w0, h0) in zip(page.evaluate(MENU_BOXES), first):

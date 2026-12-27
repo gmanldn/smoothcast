@@ -148,7 +148,9 @@ class StreamClock:
                     return
                 self._position = position
                 sample = (position, state)
-                if sample != self._sample:
+                # A new stamped capture is evidence even when the receiver's
+                # clock has not advanced. Only cached/legacy repeats may project.
+                if stamp is not None or sample != self._sample:
                     self._sample = sample
                     self._display_base, self._display_at = position, time.monotonic()
                     self._display_state = state

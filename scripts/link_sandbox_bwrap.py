@@ -63,8 +63,9 @@ for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
     env[k] = "http://127.0.0.1:%(port)d"
 env["NO_PROXY"] = env["no_proxy"] = ""
 def limits():
-    resource.setrlimit(resource.RLIMIT_FSIZE, (2 * 1024**3, 2 * 1024**3))
-    resource.setrlimit(resource.RLIMIT_CPU, (1800, 1800))
+    # Backstops only: link_acquisition stops a job on free space and on time (MAX_JOB_SECONDS).
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 40, 1 << 40))
+    resource.setrlimit(resource.RLIMIT_CPU, (43200, 43200))
     os.setsid()
 sys.exit(subprocess.call(sys.argv[1:], env=env, preexec_fn=limits))
 """ % {"port": PROXY_PORT}
