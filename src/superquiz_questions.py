@@ -85,6 +85,15 @@ def _question_signature(question: dict[str, object]) -> tuple[str, str, str]:
     )
 
 
+def _prompt_key(prompt: object) -> str:
+    """One question is its wording, whatever its source, category or answer says (#9871)."""
+    return " ".join(str(prompt or "").casefold().split())
+
+
+def _prompts(signatures: Optional[set[tuple[str, str, str]]]) -> set[str]:
+    return {_prompt_key(signature[0]) for signature in signatures or ()}
+
+
 def _parse_excluded_question_signatures(raw_questions: object) -> set[tuple[str, str, str]]:
     """Parse question-signature payloads from the UI into a stable exclusion set."""
     excluded: set[tuple[str, str, str]] = set()
@@ -140,19 +149,18 @@ def _randomize_unique_questions(
     if count <= 0:
         return []
 
-    excluded = excluded_signatures or set()
     unique: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen = _prompts(excluded_signatures)
     for question in questions:
         if not isinstance(question, dict):
             continue
         normalized = _normalize_question(question, str(question.get("source", "Local")))
         if not normalized["question"] or not normalized["answer"]:
             continue
-        signature = _question_signature(normalized)
-        if signature in seen or signature in excluded:
+        prompt = _prompt_key(normalized["question"])
+        if prompt in seen:
             continue
-        seen.add(signature)
+        seen.add(prompt)
         unique.append(normalized)
 
     if not unique:
@@ -308,8 +316,7 @@ _LAST_OPENING_COOKIE = "superquiz_last_opening"
 
 def _opening_key(prompt: object) -> str:
     """Opaque, stable prompt identity, irrespective of answer or source."""
-    normal = " ".join(str(prompt or "").casefold().split())
-    return hashlib.sha256(normal.encode("utf-8")).hexdigest()
+    return hashlib.sha256(_prompt_key(prompt).encode("utf-8")).hexdigest()
 
 
 def _avoid_previous_opening(questions, previous, alternatives):
@@ -374,16 +381,16 @@ def _pool(category: Optional[str], excluded: set[tuple[str, str, str]]) -> list[
     """Every playable question for a topic: the live bank first, then the packaged catalogue."""
     banked = [_normalize_question(q, str(q.get("source", "Online"))) for q in superquiz_bank.shared().all(_topic(category))]
     local = _local_questions(category, len(_load_local_question_catalog()), excluded_signatures=excluded)
-    return [q for q in banked if _question_signature(q) not in excluded] + local
+    played = _prompts(excluded)
+    return [q for q in banked if _prompt_key(q["question"]) not in played] + local
 
 
 def gather_questions(category: Optional[str], count: int,
                      excluded_signatures: Optional[set[tuple[str, str, str]]] = None) -> list[dict[str, object]]:
     """A randomised, duplicate-free room deck from the live bank and the packaged catalogue.
 
-    Unseen questions come first; when the exclusions exhaust the pool the remainder is
-    filled from already-seen questions. Never waits for the internet: a top-up is only
-    requested for next time.
+    Excluded prompts are never dealt again: an exhausted mix gives a shorter or empty
+    deck. Never waits for the internet: a top-up is only requested for next time.
     """
     if count <= 0:
         return []
@@ -391,15 +398,12 @@ def gather_questions(category: Optional[str], count: int,
     ledger = superquiz_deck.shared()
 
     def fresh_first(pool, wanted):   # never asked in this household first, then asked longest ago
-        return superquiz_deck.pick(_randomize_unique_questions(pool, len(pool)), wanted, ledger.asked(), _question_signature)
+        unseen = _randomize_unique_questions(pool, len(pool), excluded_signatures=excluded)
+        return superquiz_deck.pick(unseen, wanted, ledger.asked(), _question_signature)
 
     gathered = fresh_first(_pool(category, excluded), count)
     shortfall = count - len(gathered)
     gathered.extend(_generated(category, shortfall, excluded | {_question_signature(q) for q in gathered}))
-    if len(gathered) < count and excluded:
-        taken = {_question_signature(q) for q in gathered}
-        gathered.extend(fresh_first([q for q in _pool(category, set()) if _question_signature(q) not in taken],
-                                    count - len(gathered)))
     _request_refill(category, shortfall=shortfall)
     return superquiz_deck.arrange(gathered)
 

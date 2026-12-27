@@ -26,7 +26,7 @@ def test_the_round_is_shared_evenly_without_duplicates(rig):
     assert sorted(Counter(q["category"] for q in body["questions"]).values()) == [3, 3, 4]
 
 
-def test_a_short_topic_is_topped_up_and_seen_questions_come_last(monkeypatch):
+def test_a_short_topic_is_topped_up_and_seen_questions_never_return(monkeypatch):
     def pool(name, count, *, excluded_signatures=None, **_):
         size = {"Small": 2, "Big": 20}[name]
         deck = [{"question": f"{name}{i}", "answer": "a", "category": name} for i in range(size)]
@@ -37,7 +37,8 @@ def test_a_short_topic_is_topped_up_and_seen_questions_come_last(monkeypatch):
     assert Counter(q["category"] for q in deck) == {"Small": 2, "Big": 8}
     seen = {questions._question_signature(q) for q in deck}
     again = superquiz_mix.gather(["Small", "Big"], 16, seen)
-    assert len(names(again)) == 16 and names(pool("Big", 20)) - names(deck) <= names(again)
+    assert names(again) == names(pool("Big", 20)) - names(deck)
+    assert superquiz_mix.gather(["Small", "Big"], 16, seen | {questions._question_signature(q) for q in again}) == []
 
 
 def test_room_keeps_its_topics_for_the_rematch(rig):
