@@ -5645,7 +5645,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
       const shown=out.querySelectorAll(".queue-item").length;
       const relatedOnly=results.length>0&&results.every(r=>r&&r.title_match_rank===0)?"No exact or possible title matches; related results only. ":"";
       const matched=corrected&&corrected.title===job.q?"Showing downloads for “"+corrected.title+"”, matched from “"+corrected.from+"”. ":"";
-      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
+      status.textContent=lastStatus=matched+relatedOnly+(response.discovery_error&&!results.length?"No fresh results.":shown?shown+" magnet "+(shown===1?"result":"results")+". "+(linkCapabilities.magnet?"Make sure you may use what you pick.":"Copy a magnet; no qualified download worker available."):"No magnets returned.");
       if(!shown&&staleNote)status.textContent=lastStatus+" "+staleNote;
       applyKind();
       }finally{restore()}
