@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 import pytest
+import js_slice
 import portal
 from test_portal_pane_contract import PANES
 from test_portal_pane_navigation import _hidden_by_css
@@ -94,9 +95,8 @@ def test_destination_and_link_controls_without_receiver_or_provider():
     html = portal._HTML
     # Only the destination renderer is exercised; stop before the transport rollback
     # helpers (they call playhead/toggle helpers this harness never defines).
-    target = html[html.index("function playbackFeedback("):
-                  html.index("let networkActivityKey")]
-    origin = html[html.index("function sourceResumeStart(s)"):html.index("function renderTimelineStart(")]
+    target = js_slice.functions(html, "playbackFeedback", "quickCastDestinationCopy", "roomTimelineCopy", "renderQueueDestination")
+    origin = js_slice.functions(html, "sourceResumeStart")
     links = html[html.index("function updateLinkControls("):
                  html.index("function renderLinkJobs(")]
     harness = """
