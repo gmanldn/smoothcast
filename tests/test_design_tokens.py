@@ -174,6 +174,29 @@ def test_token_registry_classifies_every_palette_token_once():
     assert registry["muted"]["high_contrast"] == "text"
 
 
+def test_named_button_style_inventory():
+    assert dt.BUTTON_STYLES == {
+        "Signature Sweep": (("entry_text", "entry_fill"), ("entry_text", "entry_fill_end")),
+        "Electric Glass": (("button_glass_text", "button_glass_from"),
+                           ("button_glass_text", "button_glass_to")),
+        "Mint Pulse": (("queue_vote_text", "queue_vote"),
+                       ("queue_vote_on_text", "queue_vote_on")),
+        "Ember Glow": (("negative_text", "negative_fill"),
+                       ("negative_text", "negative_fill_end")),
+    }
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("style", tuple(dt.BUTTON_STYLES))
+def test_collective_button_style_contrast(scheme, style):
+    colours = dt.SCHEMES[scheme]
+    registry = dt.token_registry()
+    for foreground, background in dt.BUTTON_STYLES[style]:
+        assert dt.contrast_ratio(colours[foreground], colours[background]) >= 7
+        assert registry[foreground]["scope"] == registry[background]["scope"] == "fixed"
+        assert foreground in dt.FORCED and background in dt.FORCED
+
+
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 def test_signature_sweep_and_electric_glass_button_contrast(scheme):
     c = dt.SCHEMES[scheme]
@@ -220,3 +243,41 @@ def test_native_file_picker_uses_shared_secondary_palette():
     assert 'input[type="file"]:disabled::file-selector-button{background:var(--button-disabled);color:var(--button-disabled-text)' in CSS
     assert 'input[type="file"]::file-selector-button{background:var(--button-glass-from);filter:none}' in CSS
     assert '#queuePanel #uploadCard #videoFile::file-selector-button{display:none}' in CSS
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_vote_green_palette_is_fixed_and_readable(scheme):
+    colours = dt.SCHEMES[scheme]
+    assert colours["queue_vote"] == "#B9F1CA"
+    assert colours["queue_vote_on"] == "#6FE08F"
+    for fg, bg in (("queue_vote_text", "queue_vote"),
+                   ("queue_vote_on_text", "queue_vote_on")):
+        assert dt.contrast_ratio(colours[fg], colours[bg]) >= 7
+    assert dt.contrast_ratio(colours["queue_vote_line"], colours["queue_vote"]) >= 3
+    assert dt.FORCED["queue_vote"] == "ButtonFace"
+    assert dt.FORCED["queue_vote_text"] == "ButtonText"
+    assert dt.FORCED["queue_vote_on"] == "Highlight"
+    assert dt.FORCED["queue_vote_on_text"] == "HighlightText"
+
+
+def test_queue_vote_green_is_scoped_to_queue_buttons():
+    from portal_page_css import CSS
+
+    assert re.search(r'#queuePanel \.queue-actions button\.vote\{background:var\(--queue-vote\);border:1px solid var\(--queue-vote-line\);color:var\(--queue-vote-text\)\}', CSS)
+    assert re.search(r'#queuePanel \.queue-actions button\.vote\.on\{background:var\(--queue-vote-on\);color:var\(--queue-vote-on-text\)\}', CSS)
+    assert ".vote{background:var(--vote);" in CSS
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_ember_glow_exact_palette_and_outline(scheme):
+    colours = dt.SCHEMES[scheme]
+    assert colours["negative_fill"] == "#F0A55C"
+    assert colours["negative_fill_end"] == "#E39342"
+    assert colours["negative_text"] == "#2B1408"
+    assert colours["negative_line"] == "#7A3508"
+    for fill in ("negative_fill", "negative_fill_end"):
+        assert dt.contrast_ratio(colours["negative_text"], colours[fill]) >= 7
+        assert dt.contrast_ratio(colours["negative_line"], colours[fill]) >= 3
+        assert dt.FORCED[fill] == "ButtonFace"
+    assert dt.FORCED["negative_text"] == "ButtonText"
+    assert dt.FORCED["negative_line"] == "ButtonBorder"

@@ -380,7 +380,94 @@ def test_queue_has_visible_order_and_compact_header(room, size):
             assert len(g.page.locator("#" + ident).get_attribute("title")) > 25
         assert rows.nth(1).locator('[data-queue-action="play"]').is_visible()
         assert rows.nth(1).locator('[data-queue-action="next"]').is_visible()
-        assert rows.nth(1).locator('[data-queue-action="remove"]').is_visible()
+        remove = rows.nth(1).locator('[data-queue-action="remove"]')
+        assert remove.is_visible()
         assert rows.nth(1).locator(".queue-select").is_visible()
+        # Check rendered colours, not just presence of a rule: later CSS must
+        # never repaint the semantic removal controls with the blue palette.
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor];
+        }"""
+        for scheme in ("dark", "light"):
+            g.page.emulate_media(color_scheme=scheme)
+            for negative in (remove, g.page.locator("#clearQueue")):
+                expect(negative).to_be_enabled()
+                gradient, ink, outline = negative.evaluate(paint)
+                assert "rgb(240, 165, 92)" in gradient
+                assert "rgb(227, 147, 66)" in gradient
+                assert ink == "rgb(43, 20, 8)"
+                assert outline == "rgb(122, 53, 8)"
+            for action in ("play", "next", "move-earlier"):
+                assert "rgb(227, 147, 66)" not in rows.nth(1).locator(
+                    f'[data-queue-action="{action}"]').evaluate(paint)[0]
         assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_mesh_targets_signature_sweep_rendered(room, scheme):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        # Exercise paint independently of live mesh availability; the existing
+        # showNetworkNavigation contract owns discovery and link visibility.
+        paint = g.page.locator("#queueMeshLink").evaluate("""e => {
+            const wasHidden = e.hidden;
+            try {
+                e.hidden = true;
+                const hiddenDisplay = getComputedStyle(e).display;
+                e.hidden = false;
+                const c = getComputedStyle(e);
+                return [hiddenDisplay, c.backgroundImage, c.color,
+                        c.borderTopColor, e.getBoundingClientRect().height];
+            } finally {
+                e.hidden = wasHidden;
+            }
+        }""")
+        assert paint[0] == "none"
+        assert "rgb(36, 227, 237)" in paint[1]
+        assert "rgb(80, 173, 255)" in paint[1]
+        assert paint[2] == "rgb(7, 27, 45)"
+        assert paint[3] == ("rgb(66, 166, 255)" if scheme == "dark" else "rgb(20, 105, 188)")
+        assert paint[4] >= 44
+        g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_select_all_shown_signature_sweep_rendered(room, scheme):
+    room.app.queue.extend(["/private/web-controls/second.mp3",
+                           "/private/web-controls/third.mp3"])
+    room.app._changed()
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        select = g.page.locator("#selectVisibleQueue")
+        clear = g.page.locator("#clearQueueSelection")
+        paint = """e => {
+            const c = getComputedStyle(e);
+            return [c.backgroundImage, c.color, c.borderTopColor,
+                    c.backgroundColor, e.getBoundingClientRect().height];
+        }"""
+
+        def assert_primary():
+            expect(select).to_be_enabled()
+            gradient, ink, outline, _, height = select.evaluate(paint)
+            assert "rgb(36, 227, 237)" in gradient
+            assert "rgb(80, 173, 255)" in gradient
+            assert ink == "rgb(7, 27, 45)"
+            assert height >= 44
+
+        assert_primary()
+        select.click()
+        expect(select).to_be_disabled()
+        gradient, ink, _, fill, _ = select.evaluate(paint)
+        assert gradient == "none"
+        assert fill == "rgb(40, 93, 140)"
+        assert ink == "rgb(244, 247, 251)"
+        expect(clear).to_be_enabled()
+        clear.click()
+        assert_primary()
         g.assert_clean()

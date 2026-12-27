@@ -49,6 +49,27 @@ def test_queue_is_first_and_links_remain_discoverable():
         assert section in html
 
 
+def test_queue_select_all_shown_uses_signature_sweep():
+    page = Layout()
+    page.feed(portal._HTML)
+    button = page.ids["selectVisibleQueue"]
+    assert button["data-entry-action"] == "true"
+    assert button["type"] == "button"
+    assert "disabled" in button
+    assert "secondary" not in button.get("class", "").split()
+    assert "data-entry-action" not in page.ids["clearQueueSelection"]
+
+
+def test_queue_mesh_targets_uses_signature_sweep():
+    page = Layout()
+    page.feed(portal._HTML)
+    link = page.ids["queueMeshLink"]
+    assert link["data-entry-action"] == "true"
+    assert link["href"] == "#meshPanel"
+    assert "hidden" in link
+    assert "Open Mesh" in link["title"]
+
+
 def test_room_heading_and_rename_controls_follow_host_permission():
     if not shutil.which("node"):
         pytest.skip("Node.js needed for headless browser checks")

@@ -1867,7 +1867,7 @@ function paintIncoming(){
         if(target.kind==="link")return actOnQueueLink(target);
         else{$("cancelUpload").click();paintIncomingSoon()}
       });
-      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny";remove.hidden=true;
+      const remove=document.createElement("button");remove.type="button";remove.className="secondary tiny queue-remove-action";remove.hidden=true;
       remove.addEventListener("click",()=>{
         const target=li._remove;if(!target||remove.disabled)return;
         if(target.kind!=="external")return actOnQueueLink(target);
