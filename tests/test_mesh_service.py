@@ -725,6 +725,21 @@ def test_delayed_identity_worker_cannot_restart_retired_generation(
     assert service.state == state
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_a_fresh_identity_tells_the_owner_only_once_the_mesh_is_back(
+        tmp_path, monkeypatch, started):
+    service = make(tmp_path, "rebuilt")
+    loop = service._loop = object()
+    service.state = "running"
+    order = []
+    monkeypatch.setattr(service, "stop", lambda **_kw: order.append("stop"))
+    monkeypatch.setattr(service, "start", lambda: order.append("start") or started)
+    monkeypatch.setattr(svc, "new_identity", lambda _path: order.append("identity"))
+    service.on_rebuilt = lambda: order.append("rebuilt")
+    service._regenerate_worker(loop)
+    assert order == ["stop", "identity", "start"] + (["rebuilt"] if started else [])
+
+
 def test_roster_burst_coalesces_and_never_updates_new_generation(tmp_path):
     from types import SimpleNamespace
     service = make(tmp_path, "roster")

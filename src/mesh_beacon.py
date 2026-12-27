@@ -583,6 +583,9 @@ class Beacon:
                 self._dup_reported[message.boot_id] = now
                 self._emit_safe(DuplicateIdentity(message.node_id, message.boot_id,
                                                   datagram.src, True, message.boot_epoch))
+                # Without multicast a clone that started later never hears us, so
+                # it would keep the shared id: show it the clash (#9317).
+                self._send_unicast(datagram.src, "heartbeat")
             return
         if message.kind == "welcome":
             sent = self._nonces.get(message.echo)

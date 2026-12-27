@@ -385,7 +385,8 @@ class MeshLibrary:
                 continue
             with self._lock:
                 self.store.touch_origin(pid, str(peer.get("name", "")), now)
-                due = now - self._poll_times.get(pid, 0.0) >= 30.0
+                # With the manager's 10 s tick this stays inside the 30 s one-library budget (#9317).
+                due = now - self._poll_times.get(pid, 0.0) >= 10.0
                 if due:
                     self._poll_times[pid] = now
             if due:

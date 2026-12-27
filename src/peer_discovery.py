@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import error_log
+import hashlib
 import ipaddress
 import re
 import secrets
@@ -10,6 +11,9 @@ import socket
 import threading
 import time
 from typing import Any, cast
+import uuid
+
+import paths
 
 # zeroconf costs ~60 ms to import, so it is resolved on first use, not at startup
 # (#463). Module-level names stay patchable for tests.
@@ -63,6 +67,16 @@ class Peer:
             "url": f"http://{self.address}:{self.port}/",
             "playing": self.playing,
         }
+
+
+def stable_instance_id() -> str:
+    """The same id after every restart, so peers see one computer and not a second (#9317).
+
+    Derived rather than stored: a copied configuration on another computer (or
+    another user's profile) still announces its own id.
+    """
+    seed = f"{uuid.getnode()}|{socket.gethostname()}|{paths.config_dir()}"
+    return hashlib.sha256(seed.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
 def parse_peer(instance_id: object, name: object, version: object,
@@ -122,6 +136,8 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
         if not _INSTANCE_ID.fullmatch(self.instance_id):
             raise ValueError("instance_id must be 128-bit lowercase hex")
         self.name = name
+        # Per start, not the instance id: a crashed room's record may still be cached.
+        self._service_name = f"{name}-{secrets.token_hex(4)}.{SERVICE_TYPE}"
         self._clock = clock
         self._lock = threading.RLock()
         self._peers: dict[str, Peer] = {}
@@ -152,7 +168,7 @@ class PeerDirectory:  # a duck-typed zeroconf ServiceListener
             flag = f"{flag}.{secrets.token_hex(4)}"
         return ServiceInfo(
             SERVICE_TYPE,
-            f"{self.name}-{self.instance_id[:8]}.{SERVICE_TYPE}",
+            self._service_name,
             addresses=[socket.inet_aton(self._bind_ip)],
             port=self._port,
             host_ttl=PEER_TTL_SECONDS,
