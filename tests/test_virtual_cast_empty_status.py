@@ -84,7 +84,7 @@ def test_empty_media_status_never_finishes_or_claims_active_session(profile, sta
             for _ in range(2):
                 before = len(updates)
                 receiver.emit_empty_media_status()
-                assert wait_for(lambda: any(unknown(s) for s in updates[before:]), WAIT), updates[before:]
+                assert wait_for(lambda start=before: any(unknown(s) for s in updates[start:]), WAIT), updates[before:]
                 assert not events and watch.item == "fixture"
 
             # Receiver-only refresh must not resurrect the cached media status.
