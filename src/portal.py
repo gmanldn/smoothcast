@@ -3114,6 +3114,7 @@ class Portal:
         try:
             self.peers = peer_discovery.PeerDirectory(
                 self.bind_ip, self.name, self.port, zeroconf=self._zeroconf,
+                instance_id=peer_discovery.stable_instance_id(),
             )
             self.peer_discovery_available = True
         except Exception:  # noqa: BLE001 - peer discovery is optional; run without it
