@@ -928,6 +928,17 @@ queueElement.addEventListener("pointerdown",event=>{
   const pointed=event.target?.closest?.(".queue-item");if(pointed)pointed.dataset.pointer="1";
   if(event.target?.closest?.("[data-queue-action]"))queuePressed=true;
 });
+// A finger has no hover: tapping a bar opens it and closes the others (#7791).
+let queueTouched=false;
+queueElement.addEventListener("pointerdown",event=>{queueTouched=event.pointerType==="touch"||event.pointerType==="pen"});
+queueElement.addEventListener("click",event=>{
+  const row=event.target?.closest?.(".queue-item[data-queue-id]");
+  if(!queueTouched||!row||event.target.closest("button,a,input,select,textarea,label,summary,.queue-position,.queue-row-inspect"))return;
+  const open=!row.hasAttribute("data-open"),top=row.getBoundingClientRect().top;
+  for(const other of queueElement.querySelectorAll("[data-open]"))other.removeAttribute("data-open");
+  if(open)row.setAttribute("data-open","");
+  window.scrollBy(0,row.getBoundingClientRect().top-top); // a row closing above must not move this one
+});
 function releaseQueuePointer(){
   if(!queuePressed)return;
   queuePressed=false;

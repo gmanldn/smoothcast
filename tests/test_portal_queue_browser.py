@@ -1483,3 +1483,42 @@ def test_cancelled_and_swiped_gestures_move_nothing():
             assert rig.host_obj.queue == paths
         finally:
             browser.close()
+
+
+def test_phone_bars_rest_thin_and_a_tap_opens_one_without_moving_it():
+    """Issue 7791: thin at 375 px; a tap opens one bar, and every button under a finger lands."""
+    from playwright.sync_api import sync_playwright, expect
+
+    paths = [f"/private/song{i}.mp3" for i in range(6)]
+    rig = _RealQueueRig(list(paths))
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True, args=["--disable-background-networking"])
+        try:
+            page = _reorder_page(browser, rig, 375, touch=True)
+            rows = page.locator("#queue [data-queue-id]")
+            assert max(row.bounding_box()["height"] for row in rows.all()) <= 76
+            expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
+
+            def open_bar(index):
+                row = rows.nth(index)
+                row.locator("strong").scroll_into_view_if_needed()
+                top = row.bounding_box()["y"]
+                row.locator("strong").tap()
+                expect(row.locator(".queue-actions")).to_be_visible()
+                assert abs(row.bounding_box()["y"] - top) <= 1, "the tapped bar stays under the finger"
+                expect(page.locator("#queue [data-queue-id][data-open]")).to_have_count(1)
+
+            # Open a bar, then one below it: the one above closes and the tapped one holds still.
+            open_bar(1)
+            open_bar(3)
+            rows.nth(3).locator('[data-queue-action="move-earlier"]').tap()
+            _wait_order(rig, [paths[i] for i in (0, 1, 3, 2, 4, 5)])
+            open_bar(4)
+            open_bar(1)
+            rows.nth(1).locator('[data-queue-action="move-later"]').tap()
+            _wait_order(rig, [paths[i] for i in (0, 3, 1, 2, 4, 5)])
+            # Tapping the open bar again closes it.
+            page.locator("#queue [data-queue-id][data-open] strong").tap()
+            expect(page.locator("#queue [data-queue-action]:visible")).to_have_count(0)
+        finally:
+            browser.close()
