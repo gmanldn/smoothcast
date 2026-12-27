@@ -99,7 +99,8 @@ def unadvertise(zeroconf: Any, info: Any) -> None:
 
 def _peer_directory(bind_ip: str, name: str, port: int, *, zeroconf: Any) -> Any:
     import peer_discovery
-    return peer_discovery.PeerDirectory(bind_ip, name, port, zeroconf=zeroconf)
+    return peer_discovery.PeerDirectory(bind_ip, name, port, zeroconf=zeroconf,
+                                        instance_id=peer_discovery.stable_instance_id())
 
 
 def _entry_name(bind_ip: str, port: int) -> Any:

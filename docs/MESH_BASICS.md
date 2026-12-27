@@ -16,7 +16,7 @@ Two computers on the same LAN see each other with no settings.
 - Budget: Visible on every computer within 1 s typically, 3 s at p99.
 - Source: docs/VISION.md, Engineering bar; docs/MESH_DESIGN.md, Budgets
 - Test: `tests/test_mesh_service.py::test_two_services_find_each_other_sync_targets_and_see_departures`
-- Still to prove: Two real daemons over real multicast, timed. The service test uses stand-in peers in one process.
+- Still to prove: Real multicast, timed. Seeded daemons on loopback are timed within 3 s by tests/test_mesh_end_to_end.py (Linux only).
 
 ## 2. One library (partial)
 
@@ -25,7 +25,7 @@ A file added on one computer is listed on the others.
 - Budget: Listed on every other computer within 30 s of being indexed (proposed).
 - Source: proposed
 - Test: `tests/test_federated_search.py::test_two_real_nodes_search_each_others_libraries`
-- Still to prove: A file added while two daemons run, seen in the other's library, timed.
+- Still to prove: A listed proof. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
 
 ## 3. Play anywhere (partial)
 
@@ -65,7 +65,7 @@ A computer that stops or crashes leaves the others' lists promptly, never linger
 - Test: `tests/test_mesh_membership.py::test_a_clean_goodbye_removes_the_node_within_half_a_second`
 - Test: `tests/test_mesh_membership.py::test_a_silent_crash_is_declared_dead_everywhere_within_budget`
 - Test: `tests/test_mesh_membership.py::test_sleeping_node_is_marked_down_by_others_and_rejoins_without_duplicates`
-- Still to prove: The same stop, kill and restart with real daemons. These tests run the membership layer in the simulator.
+- Still to prove: A listed proof of the stop, kill and restart with real daemons. tests/test_mesh_end_to_end.py covers it on Linux loopback; it skips elsewhere, so it is not listed as proof.
 
 ## 7. Never interrupts (unproven)
 
