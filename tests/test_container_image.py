@@ -195,7 +195,7 @@ def test_health_check_passes_only_while_something_answers_with_the_room_page():
 
 def test_ci_job_builds_and_fetches_the_room_page_without_publishing():
     yaml = pytest.importorskip("yaml")
-    flow = REPO / ".github" / "workflows" / "develop-regressions.yml"
+    flow = REPO / ".github" / "workflows" / "advisory-lanes.yml"
     job = yaml.safe_load(flow.read_text(encoding="utf-8"))["jobs"]["container-image"]
     script = "\n".join(step.get("run", "") for step in job["steps"])
     assert "docker build -f packaging/container/Containerfile" in script
