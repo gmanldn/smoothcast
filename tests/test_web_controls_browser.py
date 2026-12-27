@@ -403,3 +403,33 @@ def test_queue_has_visible_order_and_compact_header(room, size):
                     f'[data-queue-action="{action}"]').evaluate(paint)[0]
         assert g.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
         g.assert_clean()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+def test_queue_mesh_targets_signature_sweep_rendered(room, scheme):
+    with chromium() as browser:
+        g = Guest(browser, room, "Ann", (390, 844))
+        g.open("queuePanel")
+        g.page.emulate_media(color_scheme=scheme)
+        # Exercise paint independently of live mesh availability; the existing
+        # showNetworkNavigation contract owns discovery and link visibility.
+        paint = g.page.locator("#queueMeshLink").evaluate("""e => {
+            const wasHidden = e.hidden;
+            try {
+                e.hidden = true;
+                const hiddenDisplay = getComputedStyle(e).display;
+                e.hidden = false;
+                const c = getComputedStyle(e);
+                return [hiddenDisplay, c.backgroundImage, c.color,
+                        c.borderTopColor, e.getBoundingClientRect().height];
+            } finally {
+                e.hidden = wasHidden;
+            }
+        }""")
+        assert paint[0] == "none"
+        assert "rgb(36, 227, 237)" in paint[1]
+        assert "rgb(80, 173, 255)" in paint[1]
+        assert paint[2] == "rgb(7, 27, 45)"
+        assert paint[3] == ("rgb(66, 166, 255)" if scheme == "dark" else "rgb(20, 105, 188)")
+        assert paint[4] >= 44
+        g.assert_clean()

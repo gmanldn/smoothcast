@@ -3519,7 +3519,7 @@ __SC_ROOM_GLANCE__
 <button id="removeSelectedQueue" class="secondary tiny" type="button" disabled title="Remove selected accepted items from the shared queue after confirmation.">Remove selected (0)</button>
 <button id="clearQueue" class="secondary tiny" type="button" title="Remove every waiting item from Up Next for everyone, without stopping current playback." disabled>Clear Up Next</button>
 </div>
-<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
+<div class="quick-links"><a href="#meshPanel" id="queueMeshLink" data-entry-action="true" hidden title="Open Mesh to inspect connected computers and casting targets.">Mesh targets</a></div>
 </div>
 <p id="queueFeedback" class="field-hint" role="status" aria-live="polite"></p>
 </div>
