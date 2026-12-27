@@ -34,6 +34,7 @@ class DaemonLibrary:
         self.host = host
         self._ensure = ensure
         self._stop = stop
+        self._resumed = False
 
     def attach(self) -> None:
         """Start indexing the configured folders and listen for folder edits."""
@@ -45,11 +46,24 @@ class DaemonLibrary:
         try:
             self._ensure(self.host, folders)
             portal_host_folders.report_indexer(False)
+            self._resume_copies()
         except Exception:  # noqa: BLE001 - the room serves without a library
             portal_host_folders.report_indexer(True)  # the Folders panel says why (#5579)
             error_log.log(error_log.site_tag("library_start") + "Library indexer could not start for the web room",
                           exc_info=True,
                           code="runtime.background_job_failed")
+
+    def _resume_copies(self) -> None:
+        """Copies a restart interrupted: pick them up once the house library is up (#9318)."""
+        if self._resumed or getattr(self.host, "_mesh_library", None) is None:
+            return
+        self._resumed = True
+        import cast_portal_queue
+        try:
+            cast_portal_queue.PortalQueueController(self.host).resume_pending_copies()
+        except Exception:  # noqa: BLE001 - resuming is best effort, never blocks the library
+            error_log.log(error_log.site_tag("library_start") + "Interrupted copies could not be resumed",
+                          exc_info=True, code="runtime.background_job_failed")
 
     def close(self) -> None:
         try:
