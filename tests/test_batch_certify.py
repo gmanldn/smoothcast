@@ -1050,6 +1050,21 @@ def test_supersede_never_overrides_an_open_pr_even_if_branch_is_gone(tmp_path):
                                 branch_gone=lambda s: True, now=9) == {}
 
 
+def test_supersede_drops_abandoned_suspects_from_the_board_but_keeps_landed_and_open_ones(tmp_path):
+    ledger = tmp_path / "l.json"
+    _put_sup(ledger, {k * 40: {"verdict": "suspect", "ts": 1, "tests": [f"tests/test_{k}.py::test_x"]}
+                      for k in "abcf"})
+    state = {"a" * 40: "closed", "b" * 40: "closed", "c" * 40: "open", "f" * 40: "merged"}
+    bc.supersede_orphans(ledger, is_on_develop=lambda s: s == "b" * 40, pr_state=lambda s: state[s],
+                         branch_gone=lambda s: False, now=9)
+    data = json.loads(ledger.read_text())
+    assert data["a" * 40]["verdict"] == "superseded" and data["a" * 40]["was"] == "suspect"
+    assert data["a" * 40]["tests"] == ["tests/test_a.py::test_x"]  # evidence is kept
+    text = "\n".join(bc.board_lines(ledger, now=10))
+    assert "SUSPECT " + "a" * 12 not in text
+    assert all("SUSPECT " + k * 12 in text for k in "bcf")
+
+
 def test_board_counts_superseded_separately_and_not_as_pending(tmp_path):
     ledger = tmp_path / "l.json"
     data = _entries()
