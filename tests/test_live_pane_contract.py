@@ -425,6 +425,25 @@ def test_live_output_strip_uses_available_width_without_overflow(pane, width, sc
     assert m["meter"]["h"] == 0
 
 
+def test_main_transport_reads_and_tabs_previous_play_stop_next(pane):
+    """Owner: the main buttons are ordered Prev, Play, Stop, Next, to the eye and to the keyboard."""
+    buttons = pane.page.locator("#playback .np-transport button")
+    wanted = ["previous", "play_pause", "stop", "next"]
+    for width in (1440, 1000, 390, 320):
+        pane.page.set_viewport_size({"width": width, "height": 900})
+        seen = buttons.evaluate_all("""all => all.map(b => { const r = b.getBoundingClientRect();
+          return {action: b.dataset.action, x: r.x, y: Math.round(r.y)}; })""")
+        assert [b["action"] for b in seen] == wanted, (width, seen)
+        assert [b["action"] for b in sorted(seen, key=lambda b: (b["y"], b["x"]))] == wanted, (width, seen)
+    buttons.evaluate_all("all => all.forEach(b => b.disabled = false)")
+    buttons.first.focus()
+    tabbed = []
+    for _ in wanted:
+        tabbed.append(pane.page.evaluate("document.activeElement.dataset.action"))
+        pane.page.keyboard.press("Tab")
+    assert tabbed == wanted
+
+
 def test_wide_live_pane_puts_room_status_beside_the_player(pane):
     """Historical test ID. Owner, 27 December (issue 9992): no second column; the invitation
     is the last row inside Now Playing, and everything else follows underneath."""

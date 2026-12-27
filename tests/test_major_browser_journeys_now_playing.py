@@ -155,7 +155,7 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                     } finally { el.disabled = disabled; }
                 });
             }""")
-            assert [row["id"] for row in transport] == ["previous", "play_pause", "next", "stop"]
+            assert [row["id"] for row in transport] == ["previous", "play_pause", "stop", "next"]
             for row in transport:
                 assert not row["secondary"], row
                 assert row["actual"] == row["expected"], row
@@ -172,7 +172,7 @@ def test_live_transport_shares_primary_paint_and_respects_motion(viewport, schem
                 });
             }""")
             assert [control["id"] for control in roles] == [
-                "previous", "play_pause", "next", "stop",
+                "previous", "play_pause", "stop", "next",
                 "seekBackTen", "seekForwardTen", "toggleMute",
                 "seekBackThirty", "seekForwardThirty", "pictureOpen"]
             for control in roles:
