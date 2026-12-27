@@ -133,7 +133,16 @@ _ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
                  "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
                  "button_glow": "#2685F3", "button_disabled": "#285D8C",
                  "button_disabled_text": "#F4F7FB"}
+# Mint Pulse (owner approval #10084): queue voting only, not generic buttons.
+_QUEUE_VOTE = {"queue_vote": "#B9F1CA", "queue_vote_on": "#6FE08F",
+               "queue_vote_text": "#102D1B", "queue_vote_on_text": "#102D1B",
+               "queue_vote_line": "#317746"}
+# Ember Glow: explicit negative/destructive actions, not routine navigation.
+_EMBER_GLOW = {"negative_fill": "#F0A55C", "negative_fill_end": "#E39342",
+               "negative_text": "#2B1408", "negative_line": "#7A3508"}
 for _palette in (DARK, LIGHT):
+    _palette.update(_EMBER_GLOW)
+    _palette.update(_QUEUE_VOTE)
     _palette.update(_ENTRY_ACTION)
     _palette["button_focus"] = "#67DFFF" if _palette is DARK else "#1469BC"
     _palette["room_glow"] = _ROOM_GLOW["dark" if _palette is DARK else "light"]
@@ -186,6 +195,11 @@ FORCED = {
     "button_glass_text": "ButtonText", "button_glow": "Canvas",
     "button_disabled": "ButtonFace", "button_disabled_text": "GrayText",
     "button_focus": "Highlight",
+    "queue_vote": "ButtonFace", "queue_vote_text": "ButtonText",
+    "queue_vote_on": "Highlight", "queue_vote_on_text": "HighlightText",
+    "queue_vote_line": "ButtonBorder",
+    "negative_fill": "ButtonFace", "negative_fill_end": "ButtonFace",
+    "negative_text": "ButtonText", "negative_line": "ButtonBorder",
 }
 
 
@@ -203,6 +217,22 @@ _TOKEN_GROUPS = {
                "brand_mark_from", "brand_mark_to", "brand_mark_edge", "brand_mark_glow"),
     "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
     "scene": tuple(_CINEMATIC),
+    "queue_vote": tuple(_QUEUE_VOTE),
+    "negative": tuple(_EMBER_GLOW),
+}
+
+
+# Named button styles and their foreground/background contrast pairs. This
+# inventory is shared by the collective regression contract; tokens remain
+# the single source of truth for the actual colours.
+BUTTON_STYLES = {
+    "Signature Sweep": (("entry_text", "entry_fill"), ("entry_text", "entry_fill_end")),
+    "Electric Glass": (("button_glass_text", "button_glass_from"),
+                       ("button_glass_text", "button_glass_to")),
+    "Mint Pulse": (("queue_vote_text", "queue_vote"),
+                   ("queue_vote_on_text", "queue_vote_on")),
+    "Ember Glow": (("negative_text", "negative_fill"),
+                   ("negative_text", "negative_fill_end")),
 }
 
 
