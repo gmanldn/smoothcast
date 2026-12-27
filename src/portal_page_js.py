@@ -743,53 +743,185 @@ queueElement.addEventListener("click",event=>{
   const button=event.target?.closest?.("[data-queue-action]");
   if(button&&queueElement.contains(button))queueAction(button);
 });
-// A drag uses the revision seen when it began, never a newer revision with
-// a stale target index. Keyboard and touch retain the existing move buttons.
-let queueDrag=null,queueDropRow=null;
-function clearQueueDrop(){
-  if(queueDropRow)queueDropRow.classList.remove("drag-target");
-  queueDropRow=null;
+// One Pointer Events reorder for mouse, pen, touch and keyboard (issue 9370). A move uses the
+// revision seen when it began, never a newer revision with a stale target index.
+let queueDrag=null,queuePress=null;
+const QUEUE_EDGE=56,QUEUE_HOLD_MS=250;
+const queueNoMotion=()=>document.documentElement?.hasAttribute?.("data-sc-reduce-motion")||
+  !!window.matchMedia?.("(prefers-reduced-motion:reduce)").matches;
+const queueAnnounce=text=>{$("queueFeedback").textContent=text};
+const queueCurrentRow=row=>row.getAttribute("aria-current")==="true";
+const queueIndexOf=id=>queueState.findIndex(item=>String(item.id)===id);
+function queueMovable(row){return !!row&&!queueCurrentRow(row)&&!queueBulkRemoving&&!!csrf&&!stalePage}
+function queueSlots(){
+  // Layout positions in document coordinates, with every transform cleared.
+  const rows=Array.from(queueElement.children).filter(row=>row.dataset?.queueId);
+  for(const row of rows){row.style.transition="none";row.style.transform=""}
+  return rows.map(row=>{const box=row.getBoundingClientRect();return {row,top:box.top+window.scrollY,height:box.height}});
 }
-queueElement.addEventListener("dragstart",event=>{
-  const handle=event.target?.closest?.("[data-queue-drag]");
-  const row=handle?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving||!csrf||stalePage||!event.dataTransfer){event.preventDefault();return}
-  queueDrag={id:row.dataset.queueId,revision:queueRevision};
-  queueElement.dataset.dragging="true";
-  event.dataTransfer.effectAllowed="move";
-  event.dataTransfer.setData("text/plain","SmoothCast queue item");
-});
-queueElement.addEventListener("dragover",event=>{
-  if(!queueDrag)return;
+function startQueueDrag(row,y,keyboard){
+  queueElement.dataset.dragging="true"; // collapses hover detail before anything is measured
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===row);
+  const title=row.querySelector("strong")?.textContent||"item";
+  queueDrag={id:row.dataset.queueId,row,title,revision:queueRevision,slots,from,to:from,keyboard,y,
+    startY:y+window.scrollY,frame:0};
+  row.classList.add("drag-lifted");
+}
+function paintQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const {slots,from,to}=drag,moving=slots[from],still=queueNoMotion();
+  const gap=parseFloat(getComputedStyle(queueElement).rowGap)||0,shift=moving.height+gap;
+  slots.forEach((slot,i)=>{
+    const row=slot.row,target=i===to&&to!==from;
+    row.classList.toggle("drag-target",target);
+    row.classList.toggle("drag-before",target&&to<from);
+    row.classList.toggle("drag-after",target&&to>from);
+    if(i===from)return;
+    const offset=!still&&from<to&&i>from&&i<=to?-shift:!still&&to<from&&i>=to&&i<from?shift:0;
+    row.style.transition=still?"none":"transform 120ms ease";
+    row.style.transform=offset?"translateY("+offset+"px)":"";
+  });
+  if(still){moving.row.style.transform="";return}
+  let lift=drag.y+window.scrollY-drag.startY;
+  if(drag.keyboard)lift=to===from?0:slots[to].top-moving.top+(to>from?slots[to].height-moving.height:0);
+  moving.row.style.transform="translateY("+lift+"px) scale(1.02)";
+}
+function aimQueueDrag(){
+  const drag=queueDrag,y=drag.y+window.scrollY;
+  let best=drag.from,distance=Infinity;
+  drag.slots.forEach((slot,i)=>{
+    if(queueCurrentRow(slot.row))return; // nothing lands above the Playing row
+    const gap=Math.abs(y-(slot.top+slot.height/2));
+    if(gap<distance){distance=gap;best=i}
+  });
+  drag.to=best;
+  paintQueueDrag();
+}
+function scrollQueueDrag(){
+  const drag=queueDrag;if(!drag)return;
+  const above=QUEUE_EDGE-drag.y,below=drag.y-(window.innerHeight-QUEUE_EDGE);
+  const depth=above>0?-Math.min(above,QUEUE_EDGE):below>0?Math.min(below,QUEUE_EDGE):0;
+  if(!depth){drag.frame=0;return}
+  window.scrollBy(0,Math.ceil(depth/4));
+  aimQueueDrag();
+  drag.frame=requestAnimationFrame(scrollQueueDrag);
+}
+function clearQueuePress(){
+  if(queuePress){clearTimeout(queuePress.timer);queuePress=null}
+}
+function finishQueueDrag(){
+  clearQueuePress();
+  const drag=queueDrag;if(!drag)return null;
+  queueDrag=null;
+  cancelAnimationFrame(drag.frame);
+  for(const {row} of drag.slots){
+    row.style.transition="";row.style.transform="";
+    row.classList.remove("drag-target","drag-before","drag-after","drag-lifted");
+  }
+  delete queueElement.dataset.dragging;
+  return drag;
+}
+function cancelQueueDrag(message="Cancelled."){
+  if(finishQueueDrag())queueAnnounce(message);
+}
+function dropQueueDrag(){
+  const drag=finishQueueDrag();if(!drag||queueBulkRemoving)return;
+  if(drag.revision!==queueRevision){queueAnnounce("Up Next changed while dragging. Try the move again.");return}
+  const target=drag.slots[drag.to]?.row.dataset.queueId;
+  const from=queueIndexOf(drag.id),position=queueIndexOf(target);
+  if(from<0||position<0||from===position){if(drag.keyboard)queueAnnounce("Dropped.");return}
+  queueAnnounce(drag.keyboard?"Dropped.":"Moving item to position "+(position+1)+"…");
+  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+}
+// The list was rebuilt under a live drag: a new revision ends it, anything else is re-measured.
+function queueDragRerendered(){
+  const drag=queueDrag;if(!drag)return;
+  if(drag.revision!==queueRevision){cancelQueueDrag("Up Next changed while dragging. Try the move again.");return}
+  const slots=queueSlots(),from=slots.findIndex(slot=>slot.row===drag.row);
+  if(from<0){cancelQueueDrag();return}
+  drag.slots=slots;drag.from=from;drag.to=Math.min(drag.to,slots.length-1);
+  drag.row.classList.add("drag-lifted");
+  paintQueueDrag();
+}
+queueElement.addEventListener("pointerdown",event=>{
+  if(queueDrag||queuePress){if(event.pointerId!==(queueDrag||queuePress).pointer)cancelQueueDrag();clearQueuePress();return}
   const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||row.dataset.queueId===queueDrag.id){clearQueueDrop();return}
-  event.preventDefault();
-  event.dataTransfer.dropEffect="move";
-  if(queueDropRow!==row){clearQueueDrop();queueDropRow=row;row.classList.add("drag-target")}
+  if(event.button!==0||!queueMovable(row)||
+    event.target.closest("button,a,input,select,textarea,summary,.queue-row-inspect"))return;
+  const touch=event.pointerType==="touch";
+  if(touch&&!event.target.closest(".queue-position"))return; // elsewhere a swipe scrolls
+  queuePress={row,pointer:event.pointerId,x:event.clientX,y:event.clientY,touch,timer:0};
+  if(touch)queuePress.timer=setTimeout(()=>{
+    const press=queuePress;clearQueuePress();
+    if(!press||!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+    navigator.vibrate?.(10);
+    paintQueueDrag();
+  },QUEUE_HOLD_MS);
 });
-queueElement.addEventListener("dragleave",event=>{
-  if(queueDropRow&&!queueDropRow.contains(event.relatedTarget))clearQueueDrop();
+document.addEventListener("pointermove",event=>{
+  const press=queuePress;
+  if(press&&event.pointerId===press.pointer){
+    const moved=Math.hypot(event.clientX-press.x,event.clientY-press.y);
+    if(press.touch){if(moved>8)clearQueuePress();return}
+    if(moved<4)return;
+    clearQueuePress();
+    if(!queueMovable(press.row))return;
+    startQueueDrag(press.row,press.y,false);
+    queueDrag.pointer=press.pointer;
+  }
+  if(!queueDrag||queueDrag.keyboard||event.pointerId!==queueDrag.pointer)return;
+  event.preventDefault?.();
+  queueDrag.y=event.clientY;
+  aimQueueDrag();
+  if(!queueDrag.frame)queueDrag.frame=requestAnimationFrame(scrollQueueDrag);
 });
-function finishQueueDrag(){queueDrag=null;delete queueElement.dataset.dragging;clearQueueDrop()}
-// The original row may have been replaced by an authoritative queue update.
-// A document-level dragend releases the transient layout state in either case.
-document.addEventListener("dragend",finishQueueDrag);
-queueElement.addEventListener("drop",event=>{
-  if(!queueDrag)return;
-  event.preventDefault();
-  const drag=queueDrag;finishQueueDrag();
-  const row=event.target?.closest?.("[data-queue-id]");
-  if(!row||queueBulkRemoving)return;
-  if(drag.revision!==queueRevision){
-    $("queueFeedback").textContent="Up Next changed while dragging. Try the move again.";
+document.addEventListener("pointerup",event=>{
+  if(queuePress&&event.pointerId===queuePress.pointer)clearQueuePress();
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId===queueDrag.pointer)dropQueueDrag();
+});
+document.addEventListener("pointercancel",event=>{
+  clearQueuePress();
+  if(queueDrag&&event.pointerId===queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("pointerdown",event=>{
+  if(queueDrag&&!queueDrag.keyboard&&event.pointerId!==queueDrag.pointer)cancelQueueDrag();
+});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)cancelQueueDrag()});
+document.addEventListener("keydown",event=>{
+  if(event.key==="Escape"&&(queueDrag||queuePress)){event.preventDefault();clearQueuePress();cancelQueueDrag()}
+});
+queueElement.addEventListener("keydown",event=>{
+  if(!event.target?.classList?.contains("queue-position"))return;
+  const key=event.key,pick=key===" "||key==="Enter";
+  const count=()=>queueState.length,at=()=>queueIndexOf(queueDrag.slots[queueDrag.to].row.dataset.queueId)+1;
+  if(!queueDrag){
+    const row=event.target.closest("[data-queue-id]");
+    if(!pick||!queueMovable(row))return;
+    event.preventDefault();
+    startQueueDrag(row,0,true);
+    queueAnnounce("Picked up "+queueDrag.title+". Position "+at()+" of "+count()+".");
     return;
   }
-  const from=queueState.findIndex(item=>String(item.id)===drag.id);
-  const position=queueState.findIndex(item=>String(item.id)===row.dataset.queueId);
-  if(from<0||position<0||from===position)return;
-  $("queueFeedback").textContent="Moving item to position "+(position+1)+"…";
-  void act("queue_move",undefined,{id:drag.id,position,queue_revision:drag.revision});
+  if(!queueDrag.keyboard)return;
+  if(pick){event.preventDefault();dropQueueDrag();return}
+  const open=queueDrag.slots.map((slot,i)=>queueCurrentRow(slot.row)?-1:i).filter(i=>i>=0);
+  const now=open.indexOf(queueDrag.to);
+  const next={ArrowUp:open[now-1],ArrowDown:open[now+1],Home:open[0],End:open[open.length-1]};
+  if(!(key in next))return;
+  event.preventDefault();
+  if(next[key]===undefined)return;
+  queueDrag.to=next[key];
+  paintQueueDrag();
+  queueDrag.slots[queueDrag.to].row.scrollIntoView?.({block:"nearest"});
+  queueAnnounce("Moved to position "+at()+" of "+count()+".");
 });
+queueElement.addEventListener("focusout",event=>{
+  if(queueDrag?.keyboard&&event.target?.classList?.contains("queue-position"))cancelQueueDrag();
+});
+// Rows stay draggable elements for assistive naming; the native drag itself is never used.
+queueElement.addEventListener("dragstart",event=>{if(event.target?.closest?.("[data-queue-id]"))event.preventDefault()});
 // Clicked focus must not hold a row open: it would collapse under the next click (#7791).
 queueElement.addEventListener("keyup",event=>{const row=event.target.closest?.(".queue-item");if(row)delete row.dataset.pointer});
 queueElement.addEventListener("pointerdown",event=>{
@@ -831,7 +963,8 @@ function renderQueue(items,revision=queueRevision){
   if(key===queueRenderKey){announceQueueMove();return}
   const focused=document.activeElement;
   const focusedRow=focused?.closest?.("[data-queue-id]");
-  const focusTarget=focusedRow&&focused.dataset?.queueAction
+  const handleFocused=!!focused?.classList?.contains("queue-position");
+  const focusTarget=focusedRow&&(focused.dataset?.queueAction||handleFocused)
     ?{id:focusedRow.dataset.queueId,action:focused.dataset.queueAction}:null;
   queueRenderKey=key;
   const oldRows=new Map(Array.from(queue.children)
@@ -880,14 +1013,15 @@ function renderQueue(items,revision=queueRevision){
       select.dataset.queueSelect=id;
       text.append(select);
       const position=document.createElement("span");
-      position.className="queue-position";position.setAttribute("aria-hidden","true");
+      position.className="queue-position";position.tabIndex=0;position.setAttribute("role","button");
       text.append(position);
     }
     set(li.children[0].children[4],"textContent",String(index+1).padStart(2,"0"));
     li.dataset.queueDrag="1";li.draggable=true; // the whole bar drags, not only its handle (#7791)
     li.children[0].children[4].dataset.queueDrag="1";
     li.children[0].children[4].draggable=true;
-    li.children[0].children[4].title="Drag this handle to change the item’s position in Up Next.";
+    li.children[0].children[4].title="Drag to reorder Up Next, or press Space then the arrow keys.";
+    attr(li.children[0].children[4],"aria-label","Reorder "+itemTitle);
     attr(li,"aria-posinset",String(index+1));
     attr(li,"aria-setsize",String(rows.length));
     const titleNode=li.children[0].children[0];
@@ -1050,10 +1184,11 @@ function renderQueue(items,revision=queueRevision){
   const structural=existingQueueRows.length!==nodes.length||nodes.some((node,i)=>existingQueueRows[i]!==node);
   if(structural)queue.replaceChildren(...nodes);
   paintIncoming();
+  if(typeof queueDragRerendered==="function")queueDragRerendered();
   if(structural&&focusTarget){
     const row=nodes.find(item=>item.dataset?.queueId===focusTarget.id);
-    const target=row&&Array.from(row.children[1].children)
-      .find(item=>item.dataset.queueAction===focusTarget.action);
+    const target=row&&(focusTarget.action?Array.from(row.children[1].children)
+      .find(item=>item.dataset.queueAction===focusTarget.action):row.children[0].children[4]);
     (target||queue).focus({preventScroll:true});
   }
   announceQueueMove();
