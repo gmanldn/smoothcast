@@ -85,7 +85,31 @@
    "POST /api/uploads/probe": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
    "POST /api/uploads/target": "anonymous malformed not-an-object oversized revoked stale-token",
    "PUT /api/browser-source/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
-   "PUT /api/uploads/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types"
+   "PUT /api/uploads/": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action ab_repeat": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action audio_delay": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action audio_track": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action music_autogain": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action mute": "anonymous malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action next": "anonymous malformed not-an-object oversized revoked stale-token",
+   "POST /api/action picture": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action play_key": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action play_pause": "anonymous malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action previous": "anonymous malformed not-an-object oversized revoked stale-token",
+   "POST /api/action queue_add_key": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action queue_clear": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action queue_move": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action queue_next": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed not-an-object oversized revoked stale-token",
+   "POST /api/action queue_play": "anonymous malformed not-an-object oversized revoked stale-token",
+   "POST /api/action queue_remove": "anonymous dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action queue_vote": "anonymous malformed not-an-object oversized revoked stale-token",
+   "POST /api/action recover": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action seek": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action stop": "anonymous malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action subtitle_delay": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action subtitle_toggle": "anonymous malformed not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action subtitle_track": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types",
+   "POST /api/action volume": "anonymous malformed missing-fields not-an-object oversized revoked stale-token wrong-types"
   }
  },
  "not-a-sentence": {
@@ -168,7 +192,31 @@
    "POST /api/uploads/": "dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized wrong-types",
    "POST /api/uploads/probe": "dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized wrong-types",
    "POST /api/uploads/target": "malformed not-an-object oversized",
-   "PUT /api/browser-source/": "dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized wrong-types"
+   "PUT /api/browser-source/": "dependency-ConnectionRefusedError dependency-ConnectionResetError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError dependency-TimeoutError malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action ab_repeat": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action audio_delay": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action audio_track": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action music_autogain": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action mute": "malformed not-an-object oversized wrong-types",
+   "POST /api/action next": "malformed not-an-object oversized",
+   "POST /api/action picture": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action play_key": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action play_pause": "malformed not-an-object oversized wrong-types",
+   "POST /api/action previous": "malformed not-an-object oversized",
+   "POST /api/action queue_add_key": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_clear": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_move": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_next": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_play": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_remove": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action queue_vote": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action recover": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action seek": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action stop": "malformed not-an-object oversized wrong-types",
+   "POST /api/action subtitle_delay": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action subtitle_toggle": "malformed not-an-object oversized wrong-types",
+   "POST /api/action subtitle_track": "malformed missing-fields not-an-object oversized wrong-types",
+   "POST /api/action volume": "malformed missing-fields not-an-object oversized wrong-types"
   }
  },
  "uncatalogued-code": {
@@ -181,7 +229,8 @@
    "POST /api/sender/bind": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError",
    "POST /api/sender/release": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError",
    "POST /api/sender/report": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError",
-   "POST /api/uploads/target": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError missing-fields wrong-types"
+   "POST /api/uploads/target": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError missing-fields wrong-types",
+   "POST /api/action queue_vote": "dependency-ConnectionRefusedError dependency-FileNotFoundError dependency-OSError dependency-OperationalError dependency-RuntimeError"
   }
  }
 }
