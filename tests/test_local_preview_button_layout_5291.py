@@ -48,9 +48,13 @@ def test_thin_seek_track_keeps_the_touch_target():
     assert not re.search(r"#seek\{[^}]*height:\s*[0-9.]+px", css), "input box must stay full height"
 
 
-def test_preview_pane_is_single_column_and_hides_the_poster():
-    assert "#playback:has(#localPreviewVideo:not([hidden])) .np-overview{grid-template-columns:minmax(0,1fr)}" in lp.CSS
-    assert "#livePoster{display:none}" in lp.CSS
+def test_preview_pane_hides_room_surface_only_when_local_view_is_selected():
+    assert '#playback:has(#localPreview[data-view=local]:not([hidden]))' in lp.CSS
+    assert '.np-overview,.np-timeline,.np-control-deck' in lp.CSS
+    assert '#localPreview[data-view=room]' in lp.CSS
+    assert 'id="localPreviewViewSwitch"' in lp.HTML
+    assert 'id="localPreviewAudioCard"' in lp.HTML
+    assert 'id="localPreviewTitle"' in lp.HTML
 
 
 def test_independent_queue_player_has_explicit_disclosure_and_cannot_displace_transport():
