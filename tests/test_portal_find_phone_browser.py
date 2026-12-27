@@ -73,13 +73,15 @@ def test_source_cards_use_the_full_width_on_a_phone_and_sit_side_by_side_on_desk
 def test_header_is_one_row_with_touch_sized_controls_and_no_overflow(browser):
     room = ExternalRoom()
     try:
-        for viewport in (360, 390, 1180):
+        for viewport in (320, 360, 390, 1180):
             context, page = _open(browser, room, viewport)
             got = page.evaluate(HEADER)
             context.close()
             assert got["small"] == [], (viewport, got["small"])
             assert got["overflow"] <= 0, (viewport, got)
-            assert got["field"]["h"] <= 64, (viewport, got["field"])
+            # At 320px SmartFind drops to its own full-width row under the input.
+            assert got["field"]["h"] <= (120 if viewport == 320 else 64), (viewport, got["field"])
+            assert (got["submit"]["top"] >= got["input"]["top"] + got["input"]["h"]) == (viewport == 320), (viewport, got)
             assert got["clipped"] <= 0, (viewport, got["clipped"])
             assert got["submit"]["right"] <= got["panel"], (viewport, got)
             assert len(got["pills"]) == 2 and got["pills"][0]["top"] == got["pills"][1]["top"], (viewport, got["pills"])
