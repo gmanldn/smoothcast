@@ -16,10 +16,6 @@ on:
       - scripts/ci/platform_journey.py
       - scripts/ci/vision_budgets.py
       - scripts/ci/verify_installed_artifact.py
-      - src/**
-      - setup/**
-      - sc.py
-      - pyproject.toml
 
 permissions:
   contents: read
