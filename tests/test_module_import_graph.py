@@ -71,9 +71,15 @@ def test_no_new_src_module_is_left_unwired():
                      f"ship them yet: {sorted(new)}")
 
 
-def test_unwired_baseline_only_shrinks():
-    fixed = _unwired_allowed() - unwired_modules.unwired()
-    assert not fixed, f"now wired in or deleted; remove from {unwired_modules.BASELINE.name}: {sorted(fixed)}"
+def test_wired_modules_left_in_the_baseline_are_reported_not_failed(recwarn):
+    """A PR that wires a module in may merge beside one that froze the list: never redden develop."""
+    import warnings
+    stale = _unwired_allowed() - unwired_modules.unwired()
+    if stale:
+        warnings.warn(f"wired in or deleted; run python3 tests/unwired_modules.py --write: {sorted(stale)}",
+                      stacklevel=1)
+    assert unwired_modules.shrunk(_unwired_allowed() | {"zz_never_existed"}, frozenset({"a"})) == []
+    assert unwired_modules.shrunk({"a", "b"}, frozenset({"a", "c"})) == ["a"]  # never grows
 
 
 def test_unwired_reachability_follows_lazy_imports_and_refuses_islands(tmp_path):

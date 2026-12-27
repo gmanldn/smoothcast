@@ -3,7 +3,8 @@
 A module with passing tests that nothing imports is not a feature: the product cannot run
 it. ``room_journal`` (a durable queue journal) sat that way while the live queue had no
 journal. Modules already in that state are frozen in ``unwired_modules_baseline.json``;
-the list may only shrink, by wiring the module in or deleting it.
+the list may only shrink, by wiring the module in or deleting it
+(``python3 tests/unwired_modules.py --write`` drops the ones no longer unwired).
 
 "Loaded" means reachable by imports from something the product starts: a console entry
 point, or a module that a script, the setup tree, packaging, the fake receiver, a workflow
@@ -85,3 +86,18 @@ def unwired(root: Path = ROOT) -> frozenset[str]:
             reached.add(name)
             todo.extend(loads[name] - reached)
     return known - reached
+
+
+def shrunk(allowed: set[str], now: frozenset[str]) -> list[str]:
+    """The baseline with wired or deleted modules dropped; it never gains a name."""
+    return sorted(set(allowed) & set(now))
+
+
+if __name__ == "__main__":  # python3 tests/unwired_modules.py --write
+    import json
+    import sys
+
+    kept = shrunk(set(json.loads(BASELINE.read_text(encoding="utf-8"))["modules"]), unwired())
+    if "--write" in sys.argv[1:]:
+        BASELINE.write_text(json.dumps({"modules": kept}, indent=1) + "\n", encoding="utf-8")
+    print(f"{len(kept)} unwired modules in the baseline")
