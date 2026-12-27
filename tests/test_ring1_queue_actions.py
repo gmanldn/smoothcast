@@ -1793,6 +1793,7 @@ def test_accepted_queue_layout_uses_action_identity_not_primary_paint():
     assert CSS.count(".queue-actions>[data-queue-action]") >= 2
     assert ".queue-actions>[data-entry-action]" not in CSS
     assert 'button[data-queue-action="remove"]:not(:disabled)' in CSS
+    assert CSS.count(".queue-item.pinned .queue-actions>button.queue-remove-action:not(:disabled)") == 2
     assert "background:linear-gradient(135deg,var(--negative-fill),var(--negative-fill-end))" in CSS
     assert "color:var(--negative-text);border:1px solid var(--negative-line)" in CSS
     assert "#dashboard #queuePanel :is(#removeSelectedQueue,#clearQueue):not(:disabled)" in CSS
@@ -1810,6 +1811,7 @@ const button=()=>queue.children[0].children[1].children[2];
 poll(paused);
 assert.equal(button().hidden,false);
 assert.equal(button().textContent,"Remove");
+assert.ok(button().className.split(" ").includes("queue-remove-action"));
 els.openUploadEntry=new El("button");
 els.openUploadEntry.focus=options=>{
   assert.deepEqual(options,{preventScroll:true});
