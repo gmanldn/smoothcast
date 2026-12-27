@@ -465,3 +465,61 @@ def test_stall_failover_does_not_extend_read_deadline(monkeypatch):
     monkeypatch.setattr(swarm, "_open", original)
     swarm.busy.clear()
     assert source.read(BLOCK_BYTES, 1) == b"x"
+
+
+def test_failover_rejects_holder_withdrawn_during_witness(monkeypatch):
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm._open
+
+    def withdraw(url, key, header, head, **kwargs):
+        conn, reply = original(url, key, header, head, **kwargs)
+        if url == swarm.peers["b"] and not head:
+            read = reply.read
+
+            def remove_holder(length):
+                data = read(length)
+                swarm.origins = ["a"]
+                return data
+
+            reply.read = remove_holder
+        return conn, reply
+
+    monkeypatch.setattr(swarm, "_open", withdraw)
+    with pytest.raises(Superseded):
+        source.read(BLOCK_BYTES, 1)
+    assert source._origin == "a"
+    assert swarm.peer_url("b") is not None
+    assert not any(name == "b" and not head and start == BLOCK_BYTES
+                   for name, head, start, end in swarm.reads)
+    with pytest.raises(Cancelled):
+        source.read(0, 1)
+
+
+def test_failover_membership_recheck_respects_remaining_budget(monkeypatch):
+    import mesh_playback_source
+
+    now = [100.0]
+    monkeypatch.setattr(mesh_playback_source.time, "monotonic", lambda: now[0])
+    swarm = Swarm()
+    source = open_source(swarm, KEY)
+    assert source.read(0, 1) == b"x"
+    del swarm.peers["a"]
+    original = swarm.peers_with
+    lookups = []
+
+    def slow_membership(key):
+        lookups.append(key)
+        if len(lookups) == 2:
+            now[0] += 2.0
+        return original(key)
+
+    monkeypatch.setattr(swarm, "peers_with", slow_membership)
+    with pytest.raises(Stalled):
+        source.read(BLOCK_BYTES, 1, wait=1.0)
+    assert lookups == [KEY, KEY]
+    assert source._origin == "a"
+    monkeypatch.setattr(swarm, "peers_with", original)
+    assert source.read(BLOCK_BYTES, 1) == b"x"

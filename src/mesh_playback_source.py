@@ -209,6 +209,10 @@ class MeshPlaybackSource:
             except (Stalled, Superseded):
                 continue
             self._remaining(deadline)
+            # The endpoint can remain live after its catalogue withdraws this
+            # object. Recheck membership outside the relay/cache locks.
+            if origin not in self._files.peers_with(self._key):
+                continue
             with self._relay_lock:
                 self._remaining(deadline)
                 if self._files.peer_url(origin) != candidate_url:
