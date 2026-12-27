@@ -559,6 +559,12 @@ body:has(#dashboard:not([hidden])[data-room-blade]:not([data-room-blade="homePan
 #queuePanel [data-queue-drag]{cursor:grab}
 #queuePanel [data-queue-drag]:active{cursor:grabbing}
 #queuePanel .queue-item.drag-target{outline:2px dashed var(--accent);outline-offset:-2px}
+#queuePanel #queue>.queue-item[data-queue-drag]:not([aria-current="true"]){-webkit-user-select:none;user-select:none;position:relative}
+#queuePanel #queue .queue-position{touch-action:none;align-self:stretch;display:flex;align-items:center;justify-content:center}
+#queuePanel #queue .queue-item.drag-lifted{z-index:2;box-shadow:0 8px 22px color-mix(in srgb,var(--media-surface) 45%,transparent);opacity:.92}
+#queuePanel #queue .queue-item:is(.drag-before,.drag-after)::after{content:"";position:absolute;left:0;right:0;height:3px;background:var(--accent);border-radius:var(--sc-radius-pill)}
+#queuePanel #queue .queue-item.drag-before::after{top:-4px}
+#queuePanel #queue .queue-item.drag-after::after{bottom:-4px}
 #queuePanel.drop-active{outline:3px dashed var(--accent);outline-offset:-4px}
 #queuePanel .queue-transfer-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--sc-space-sm);padding:10px;border:1px solid var(--line);border-radius:var(--sc-radius-sm);margin:var(--sc-space-sm) 0}
 #queuePanel .queue-transfer-summary a{display:inline-flex;align-items:center;min-height:44px}
