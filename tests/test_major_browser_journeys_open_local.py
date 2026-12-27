@@ -9,6 +9,7 @@ Run through ``scripts/ci/major_browser_smoke.py``.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import wave
@@ -62,6 +63,12 @@ STATE = r"""() => {
       .filter(([, w, h]) => w < 44 || h < 44),
   };
 }"""
+
+
+def _blue_glow(shadow: str) -> bool:
+    """The 9px blue halo a greyed-out main button keeps (#9978): no offset, no spread."""
+    match = re.fullmatch(r"color\(srgb ([\d.]+) ([\d.]+) ([\d.]+) / [\d.]+\) 0px 0px 9px 0px", shadow)
+    return bool(match) and float(match[3]) > float(match[1])
 
 
 @pytest.fixture(scope="module")
@@ -502,10 +509,12 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
                 assert all(style == first for style in result["styles"]), result
                 assert "linear-gradient" in first[0] and first[3] == "2px" and first[5] != "none"
                 assert all(height >= 44 for height in result["heights"])
-                assert result["wasDisabled"] and result["disabledAppearance"] == ["none", "1", "rgb(40, 93, 140)", "none"]
+                resting_glow = result["disabledAppearance"][0]
+                assert result["wasDisabled"] and _blue_glow(resting_glow), result
+                assert result["disabledAppearance"][1:] == ["1", "rgb(40, 93, 140)", "none"]
                 assert "rgb(36, 227, 237)" in first[0] and "rgb(80, 173, 255)" in first[0]
                 assert first[1] == "rgb(7, 27, 45)"
-                disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", "none", "1", "12px"]
+                disabled_blue = ["none", "rgb(40, 93, 140)", "rgb(244, 247, 251)", resting_glow, "1", "12px"]
                 assert len(result["category"]) == 14
                 for control in result["category"]:
                     assert control["count"] == 1 and control["hook"] == "true", control
@@ -525,8 +534,9 @@ def test_entry_action_style_is_identical_and_accessible(viewport):
             page.emulate_media(forced_colors="active")
             assert page.locator("#openLocalNow").evaluate("(el) => getComputedStyle(el).boxShadow") == "none"
             page.emulate_media(forced_colors="none")
-            assert page.locator("#openLocalNow").evaluate(
-                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}") == "none"
+            greyed = page.locator("#openLocalNow").evaluate(
+                "(el) => {el.disabled=true;return getComputedStyle(el).boxShadow}")
+            assert _blue_glow(greyed), greyed
             page.locator("#openLocalNow").evaluate("(el) => {el.disabled=false}")
             page.locator("#uploadCastNow").focus()
             page.keyboard.press("Tab")
@@ -569,7 +579,7 @@ def test_queue_and_smart_upload_share_live_entry_style(viewport):
                           entry:style(start)[0]};
                 }""")
                 assert result["same"], result
-                assert result["disabledGlow"] == "none"
+                assert _blue_glow(result["disabledGlow"]), result
                 assert result["hiddenDisplay"] == "none"
                 assert result["neutral"] != result["entry"]
         finally:

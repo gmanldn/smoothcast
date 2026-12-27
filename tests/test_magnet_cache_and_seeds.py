@@ -432,3 +432,49 @@ def test_a_partial_answer_carries_no_whole_search_failure(monkeypatch, tmp_path)
     warm["answer"] = ([{"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}], False)
     payload = la.magnet_search_response(warm["search"]())
     assert payload["incomplete"] is True and "discovery_error" not in payload
+
+
+@pytest.mark.parametrize("stage", ["lane", "seeds"])
+def test_successful_refresh_rejects_changed_policy(monkeypatch, tmp_path, stage):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    fresh = {"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+    warm["answer"] = ([fresh], True)
+
+    def change_policy():
+        warm["policy"]["result_limit"] = 1
+
+    if stage == "lane":
+        warm["during"] = change_policy
+    else:
+        monkeypatch.setattr(la.CommandProvider, "_measure_seeds", lambda *args: change_policy())
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 409
+    assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    la._MAGNET_SEARCH_SLOT.release()
+
+
+def test_refresh_does_not_emit_addon_rows_after_policy_change(monkeypatch, tmp_path):
+    import link_acquisition as la
+
+    warm = _warm(monkeypatch, la, tmp_path)
+    fresh = {"id": "b" * 40, "title": "Sintel", "seeders": None, "seed_provenance": "unknown"}
+
+    def lane(self, text, addons, cancelled, on_source, cap):
+        def join():
+            warm["policy"]["result_limit"] = 1
+            on_source("addons", [fresh])
+            return [fresh], True
+        return join
+
+    monkeypatch.setattr(la.CommandProvider, "_addon_lane", lane)
+    with pytest.raises(la.LinkError) as refused:
+        warm["search"]()
+    assert refused.value.status == 409
+    assert warm["events"] == [("retained", ["a" * 40])]
+    assert la._MAGNET_CACHE.lookup(fresh["id"]) is None
+    assert la._MAGNET_SEARCH_SLOT.acquire(blocking=False)
+    la._MAGNET_SEARCH_SLOT.release()

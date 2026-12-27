@@ -1209,8 +1209,13 @@ class CommandProvider:
         self._refresh_trackers()
         limit = policy["result_limit"]
         cached = _MAGNET_CACHE.get(key)
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        def require_current():
+            if cancelled():
+                raise LinkError(403, guest_messages.ACCESS_REMOVED)
+            if current()[2] != key:
+                raise LinkError(409, "Magnet settings changed. Search again.")
+
+        require_current()
         if cached is not None:
             if on_source is None:
                 return MagnetSearchResults(cached)
@@ -1235,8 +1240,14 @@ class CommandProvider:
             if kept is None:
                 raise
             return kept
+        def publish_current(source, rows):
+            require_current()
+            on_source(source, rows)
+
         try:
-            rows, complete = self._addon_lane(text, addons, cancelled, on_source, limit)()
+            require_current()
+            rows, complete = self._addon_lane(
+                text, addons, cancelled, publish_current if on_source is not None else None, limit)()
         finally:
             _release_search_slot()
         if cancelled():
@@ -1247,11 +1258,11 @@ class CommandProvider:
             if kept is not None:
                 return kept
             raise LinkError(502, silent)
+        require_current()
         found = MagnetSearchResults(rows)
         found.complete = complete
         self._measure_seeds(found, policy, cancelled)
-        if cancelled():
-            raise LinkError(403, guest_messages.ACCESS_REMOVED)
+        require_current()
         found.sort(key=lambda row: find_query.title_order(text, row.get("title")))
         del found[limit:]
         # An incomplete answer is never replayed for a query; submit still needs the listed title and size.

@@ -4372,14 +4372,14 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(type==="artists"||type==="albums"){
       meta.textContent=(it.artist?it.artist+" - ":"")+it.count+" "+(it.count===1?"song":"songs");
       text.append(title,meta);li.append(text);
-      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
+      const go=document.createElement("button");go.className="tiny";go.type="button";go.dataset.entryAction="true";go.textContent="Show";go.setAttribute("aria-label","Show songs for "+(it.name||"this item"));
       go.addEventListener("click",()=>{input.value=(type==="artists"?"artist:":"album:")+JSON.stringify(it.name);input.dispatchEvent(new Event("input"));run()});
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
     if(type==="shows"){
       meta.textContent=it.count+" episode"+(it.count===1?"":"s");text.append(title,meta);li.append(text);
       // Open the show: its episodes by season, each playable, with whole seasons queueable.
-      const go=document.createElement("button");go.className="tiny secondary";go.type="button";go.textContent="Episodes";go.setAttribute("aria-label","Show episodes of "+(it.name||"this show"));
+      const go=document.createElement("button");go.className="tiny";go.type="button";go.dataset.entryAction="true";go.textContent="Episodes";go.setAttribute("aria-label","Show episodes of "+(it.name||"this show"));
       go.addEventListener("click",()=>{input.value="show:"+JSON.stringify(String(it.name||"").replace(/"/g,""));input.dispatchEvent(new Event("input"));run()});
       const a=document.createElement("div");a.className="queue-actions";a.append(go);li.append(a);return li;
     }
@@ -4388,7 +4388,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const where_=document.createElement("div");where_.className="muted find-availability";where_.textContent=where(it.copies);
     text.append(title,meta,where_);li.append(text);
     const feedback=document.createElement("p");feedback.className="field-hint";feedback.setAttribute("role","status");text.append(feedback);
-    const add=document.createElement("button");add.className="tiny";add.type="button";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
+    const add=document.createElement("button");add.className="tiny";add.type="button";add.dataset.entryAction="true";add.textContent="Add to Up Next";add.setAttribute("aria-label","Add "+(it.title||it.name||"media")+" to Up Next");
     if(!(it.copies||[]).some(c=>c.online)){add.disabled=true;add.title="Its computer is offline"}
     // #4459: a re-add names the row it matched; the guest jumps there or, for a playing title with no row, adds it anyway.
     let warn=true;
@@ -4419,7 +4419,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
         void refresh();
       }catch(err){if(csrf===session){feedback.textContent=err.message||"Could not add media. Retry.";add.disabled=false;void refresh()}}
     });
-    const play=document.createElement("button");play.className="tiny";play.type="button";play.textContent="Play";play.setAttribute("aria-label","Play "+(it.title||it.name||"media")+" now");
+    const play=document.createElement("button");play.className="tiny";play.type="button";play.dataset.entryAction="true";play.textContent="Play";play.setAttribute("aria-label","Play "+(it.title||it.name||"media")+" now");
     if(!(it.copies||[]).some(c=>c.online)){play.disabled=true;play.title="Its computer is offline"}
     play.addEventListener("click",async()=>{
       if(play.disabled)return;
@@ -4447,7 +4447,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   // A button that sends a list of library rows to Up Next in order, with a status line beside it.
   function queueAllControl(rows,words){
     const note=document.createElement("p");note.className="field-hint";note.setAttribute("role","status");
-    const all=document.createElement("button");all.type="button";all.className="tiny secondary";all.textContent=words.text;
+    const all=document.createElement("button");all.type="button";all.className="tiny";all.dataset.entryAction="true";all.textContent=words.text;
     all.title=words.why;all.setAttribute("aria-label",words.aria);
     const ready=rows.filter(it=>(it.copies||[]).some(c=>c.online));
     if(!ready.length){all.disabled=true;all.title="Its computer is offline"}
