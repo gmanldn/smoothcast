@@ -158,13 +158,15 @@ class PayloadTests(unittest.TestCase):
             self.assertEqual((path, count), (manifest, 2))
 
     def test_frozen_cli_version_probe_requires_exact_canonical_version(self):
-        for code, stdout in ((0, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.380"),
-                             (1, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.37")):
+        good = "SmoothCast v2.0.38+g" + "a" * 12
+        for code, stdout in ((0, good), (0, "SmoothCast v2.0.380+g" + "a" * 12), (1, good),
+                             (0, "SmoothCast v2.0.38"), (0, "SmoothCast v2.0.38+g" + "b" * 12)):
             with self.subTest(code=code, stdout=stdout), \
                     mock.patch.object(msi, "release_version", return_value="2.0.38"), \
+                    mock.patch.object(msi, "source_revision", return_value="a" * 40), \
                     mock.patch.object(msi.subprocess, "run", return_value=SimpleNamespace(
                         returncode=code, stdout=stdout)) as run:
-                if code == 0 and stdout == "SmoothCast v2.0.38":
+                if code == 0 and stdout == good:
                     msi.check_frozen_version()
                     self.assertEqual(run.call_args.args[0][-1], "--version")
                     self.assertEqual(run.call_args.kwargs["timeout"], 30)
