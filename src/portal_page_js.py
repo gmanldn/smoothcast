@@ -4962,7 +4962,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
   let workBox=null,worksHeld=false,magnetIncomplete=false;
   function closeKindMenu(refocus){if(!kindMenu||!kindChip)return;kindMenu.hidden=true;kindChip.setAttribute("aria-expanded","false");if(refocus)kindChip.focus()}
   function syncKindSession(session){if(kindSession!==session){kindSession=session;kindOverride="";if(kindBox)kindBox.hidden=true;closeKindMenu(false)}}
-  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;if(typeof panel.after==="function")panel.after(workBox)}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
+  function forget(){rows.clear();groupItems.clear();seasonItems.clear();shownQuery="";shownSession="";staleNote="";searchNote="";magnetIncomplete=false;out.replaceChildren();worksHeld=false;if(workBox){workBox._workSignature=null;workBox.replaceChildren();workBox.hidden=true;homeWorks()}if(kindBox)kindBox.hidden=true;closeKindMenu(false);clearOnlineOffers()}
   function invalidate(event){
     syncKindSession(csrf);
     generation++;pending=null;searchNote="";
@@ -5210,6 +5210,11 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     const runtime=Number.isFinite(work.runtime)&&work.runtime>0&&work.runtime<=604800?" · "+Math.round(work.runtime/60)+" min (catalogue estimate)":"";
     return "Identified work: "+work.title+year+" · "+kindNames[work.kind]+runtime+". ";
   }
+  // The catalogue rests after the video results, which follow the magnet results (#10131).
+  function homeWorks(){
+    const videoPanel=$("youtubeResultsPanel"),anchor=videoPanel&&typeof videoPanel.after==="function"?videoPanel:panel;
+    if(workBox&&typeof anchor.after==="function")anchor.after(workBox);
+  }
   // The recognised film the person typed goes above the video results. It moves
   // once per query, never from under the pointer and never past video rows in use.
   function placeWorks(records){
@@ -5253,7 +5258,7 @@ globalThis.scCaptureFindViewport=captureFindViewport;
     if(!workBox){
       if(typeof panel.after!=="function")return;
       workBox=document.createElement("section");workBox.className="find-work-catalogue";
-      workBox.setAttribute("aria-label","Recognised media (not magnet results)");panel.after(workBox);
+      workBox.setAttribute("aria-label","Recognised media (not magnet results)");homeWorks();
     }
     const previous=new Map([...workBox.querySelectorAll("details[data-kind]")].map(group=>[group.dataset.kind,{group,open:group.open,hadWorks:group.dataset.hasWorks==="true"}]));
     const previousWorks=new Map([...workBox.querySelectorAll("details[data-work-id]")].map(row=>[row.dataset.workId,row.open]));
@@ -5898,6 +5903,10 @@ JS += UPDATE_DETAILS_JS
 from portal_find_suggest_js import JS as FIND_SUGGEST_JS
 
 JS += FIND_SUGGEST_JS  # #8909
+
+from portal_find_hold_js import JS as FIND_HOLD_JS
+
+JS += FIND_HOLD_JS  # #10131
 
 from portal_page_update_js import JS as UPDATE_JS
 

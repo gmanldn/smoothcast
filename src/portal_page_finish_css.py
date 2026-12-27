@@ -466,6 +466,7 @@ CSS += r"""
 #dashboard #findPanel #findInfo{margin-inline-start:auto}
 @media(max-width:520px){#dashboard #findPanel #findSubmit{padding-inline:var(--sc-space-sm)}}
 @media(max-width:400px){#dashboard #findPanel .find-field{padding-inline-start:var(--sc-space-xs);gap:0}#dashboard #findPanel #findInput{padding-inline:var(--sc-space-xs)}}
+@media(max-width:340px){#dashboard #findPanel .find-field{flex-wrap:wrap;padding-inline:var(--sc-space-xs)}#dashboard #findPanel #findSubmit{flex:1 1 100%}}
 #dashboard #findPanel #findEmpty{padding:0;border:0;background:transparent;box-shadow:none}
 """
 
