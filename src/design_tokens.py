@@ -133,7 +133,12 @@ _ENTRY_ACTION = {"entry_fill": "#24E3ED", "entry_fill_end": "#50ADFF",
                  "button_glass_to": "#153F66", "button_glass_text": "#FFFFFF",
                  "button_glow": "#2685F3", "button_disabled": "#285D8C",
                  "button_disabled_text": "#F4F7FB"}
+# Queue votes are the owner-approved green exception to ordinary blue controls.
+_QUEUE_VOTE = {"queue_vote": "#B9F1CA", "queue_vote_on": "#6FE08F",
+               "queue_vote_text": "#102D1B", "queue_vote_on_text": "#102D1B",
+               "queue_vote_line": "#317746"}
 for _palette in (DARK, LIGHT):
+    _palette.update(_QUEUE_VOTE)
     _palette.update(_ENTRY_ACTION)
     _palette["button_focus"] = "#67DFFF" if _palette is DARK else "#1469BC"
     _palette["room_glow"] = _ROOM_GLOW["dark" if _palette is DARK else "light"]
@@ -186,6 +191,9 @@ FORCED = {
     "button_glass_text": "ButtonText", "button_glow": "Canvas",
     "button_disabled": "ButtonFace", "button_disabled_text": "GrayText",
     "button_focus": "Highlight",
+    "queue_vote": "ButtonFace", "queue_vote_text": "ButtonText",
+    "queue_vote_on": "Highlight", "queue_vote_on_text": "HighlightText",
+    "queue_vote_line": "ButtonBorder",
 }
 
 
@@ -203,6 +211,7 @@ _TOKEN_GROUPS = {
                "brand_mark_from", "brand_mark_to", "brand_mark_edge", "brand_mark_glow"),
     "entry": tuple(_ENTRY_ACTION) + ("button_focus",),
     "scene": tuple(_CINEMATIC),
+    "queue_vote": tuple(_QUEUE_VOTE),
 }
 
 
